@@ -1,13 +1,13 @@
 /**
  * Bloom's design tokens for React Native: the values of
- * packages/sdk-js/src/tokens.css, with its `oklch()` colours converted to
+ * packages/ui/src/tokens.css, with its `oklch()` colours converted to
  * sRGB hex and its rems to points. Change them there first. The typeface is
  * Inter, with Geist Mono for code.
  */
 
 import {useColorScheme} from 'react-native';
 
-import type {Theme} from '@bloom/sdk/protocol';
+import type {Theme} from '@bloom/ui/protocol';
 
 const light = {
   frame: '#f5f5f5',

@@ -12,6 +12,7 @@ ci: lint test sandbox-test web mobile api-client compose workflows
 install:
 	for p in $(PYTHON_PROJECTS); do (cd $$p && uv sync --locked) || exit 1; done
 	pnpm install --frozen-lockfile
+	cd apps/mobile && pnpm install --frozen-lockfile
 	cd apps/docs && pnpm install --frozen-lockfile
 
 lint: lint-python lint-node
@@ -42,8 +43,9 @@ web:
 	pnpm --recursive typecheck
 	pnpm --recursive build
 
+# The mobile app is outside the pnpm workspace: Expo pins its own toolchain.
 mobile:
-	cd apps/mobile && pnpm typecheck
+	cd apps/mobile && pnpm typecheck && pnpm lint
 
 docs:
 	cd apps/docs && pnpm check:reference && pnpm typecheck && pnpm build && pnpm check:links

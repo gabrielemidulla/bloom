@@ -12,6 +12,7 @@ import {SafeAreaView} from 'react-native-safe-area-context';
 import {
   useHardware,
   useLoaded,
+  useCan,
   useMe,
   useModules,
   useStorage,
@@ -173,6 +174,7 @@ export default function HomeScreen() {
   const hardware = useHardware();
   const loaded = useLoaded();
   const storage = useStorage();
+  const seesModels = useCan('models:read');
   const enabled = modules.data?.filter(module => module.status !== 'disabled');
   const name = me.data?.name.split(' ')[0];
 
@@ -224,8 +226,8 @@ export default function HomeScreen() {
             <Text tone="destructive">{modules.error.message}</Text>
           ) : enabled?.length === 0 ? (
             <Text tone="muted">
-              No modules are enabled yet. An admin can install and enable them
-              in the dashboard.
+              No modules are enabled for you yet. Whoever manages this Bloom can
+              enable them in the dashboard.
             </Text>
           ) : (
             enabled?.map(module => (
@@ -234,10 +236,12 @@ export default function HomeScreen() {
           )}
         </View>
 
-        <View style={styles.section}>
-          <Text variant="label">This machine</Text>
-          <AtAGlance />
-        </View>
+        {seesModels && (
+          <View style={styles.section}>
+            <Text variant="label">This machine</Text>
+            <AtAGlance />
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

@@ -8,9 +8,9 @@ importers:
 
   .:
     dependencies:
-      '@bloom/sdk':
-        specifier: link:../../packages/sdk-js
-        version: link:../../packages/sdk-js
+      '@bloom/ui':
+        specifier: link:../../packages/ui
+        version: link:../../packages/ui
       '@expo-google-fonts/geist-mono':
         specifier: ^0.4.3
         version: 0.4.3

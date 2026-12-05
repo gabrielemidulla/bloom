@@ -30,7 +30,11 @@ adb shell am start -a android.intent.action.VIEW \
   -d "exp://10.0.2.2:8081/--/pair?url=10.0.2.2:4100\&code=<code>"
 ```
 
-In a build of the app the same link is `bloom://pair?url=...&code=...`.
+In a build of the app the same link is `bloom://pair?url=...&code=...`, which
+is what the dashboard's `/pair` page opens.
+
+The app is outside the root pnpm workspace, with its own lockfile: Expo pins
+its own React and toolchain. It links `@bloom/ui` for the bridge protocol only.
 
 ## Layout
 
@@ -42,5 +46,5 @@ In a build of the app the same link is `bloom://pair?url=...&code=...`.
 | `src/ui` | Design tokens and the few shared components |
 | `src/api/generated` | Generated client. Never edit it. |
 
-The tokens in `src/ui/theme.ts` mirror `packages/sdk-js/src/tokens.css`; change
+The tokens in `src/ui/theme.ts` mirror `packages/ui/src/tokens.css`; change
 them together. Text is set in Inter, code in Geist Mono.

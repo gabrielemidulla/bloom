@@ -13,7 +13,7 @@
     "gen:api": "openapi-ts"
   },
   "dependencies": {
-    "@bloom/sdk": "link:../../packages/sdk-js",
+    "@bloom/ui": "link:../../packages/ui",
     "@expo-google-fonts/geist-mono": "^0.4.3",
     "@expo-google-fonts/inter": "^0.4.2",
     "@tanstack/react-query": "^5.108.4",

@@ -1,0 +1,2 @@
+# Outside the root workspace: Expo pins its own React and toolchain.
+packages: []

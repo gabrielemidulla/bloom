@@ -75,8 +75,18 @@ export function useForget() {
 
 export const useMe = () =>
   useQuery({queryKey: ['me'], queryFn: () => api.getMe()});
+
+/** Whether the user's role allows something; not before core has said. */
+export const useCan = (permission: string) =>
+  useMe().data?.permissions.includes(permission) ?? false;
+
+// What a role does not allow is not asked for: core would refuse it.
 export const useSystemInfo = () =>
-  useQuery({queryKey: ['system'], queryFn: () => api.getSystemInfo()});
+  useQuery({
+    queryKey: ['system'],
+    queryFn: () => api.getSystemInfo(),
+    enabled: useCan('settings:read'),
+  });
 
 const BUSY: Array<Module['status']> = ['installing', 'downloading', 'starting'];
 
@@ -95,18 +105,26 @@ export const useHardware = () =>
   useQuery({
     queryKey: ['models', 'hardware'],
     queryFn: () => api.modelsGetHardware(),
+    enabled: useCan('models:read'),
   });
 export const useLoaded = () =>
   useQuery({
     queryKey: ['models', 'loaded'],
     queryFn: () => api.modelsListLoaded(),
+    enabled: useCan('models:read'),
   });
 export const useStorage = () =>
   useQuery({
     queryKey: ['models', 'storage'],
     queryFn: () => api.modelsGetStorage(),
+    enabled: useCan('models:read'),
   });
 
 /** Mints the short-lived token a module's page calls its backend with. */
 export const createUiToken = (moduleId: string) =>
   api.createUiToken({module_id: moduleId});
+
+export const getToolCall = (id: string) => api.getToolCall({call_id: id});
+export const approveToolCall = (id: string) =>
+  api.approveToolCall({call_id: id});
+export const denyToolCall = (id: string) => api.denyToolCall({call_id: id});

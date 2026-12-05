@@ -1,4 +1,4 @@
-import type {BridgeErrorCode, EncodedBlob} from '@bloom/sdk/protocol';
+import type {BridgeErrorCode, EncodedBlob} from '@bloom/ui/protocol';
 import {
   RecordingPresets,
   requestRecordingPermissionsAsync,

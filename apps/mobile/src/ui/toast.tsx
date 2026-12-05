@@ -1,4 +1,4 @@
-import type {ToastKind} from '@bloom/sdk/protocol';
+import type {ToastKind} from '@bloom/ui/protocol';
 import {createContext, use, useEffect, useRef, useState} from 'react';
 import {Animated, Easing, StyleSheet} from 'react-native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';

@@ -104,10 +104,10 @@ jobs:
           cd apps/mobile && pnpm install --frozen-lockfile
       - name: Typecheck and build
         run: make web
-      - name: Typecheck the mobile app
-        run: make mobile
       - name: Lint
         run: make lint-node
+      - name: Typecheck and lint the mobile app
+        run: make mobile
 
   api-client:
     name: API client is up to date

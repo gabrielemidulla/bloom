@@ -4,7 +4,7 @@ import {
   type HostMessage,
   type InitState,
   type ModuleMessage,
-} from '@bloom/sdk/protocol';
+} from '@bloom/ui/protocol';
 import {getLocales} from 'expo-localization';
 import {router} from 'expo-router';
 import {ChevronLeft} from 'lucide-react-native';
@@ -32,6 +32,7 @@ import {space, useTheme} from '~/ui/theme';
 import {useToast} from '~/ui/toast';
 
 import {BridgeRefusal, useAudioRecorder} from './audio-recorder';
+import {useToolCallReview} from './tool-call-review';
 
 /** How long a module's page gets to say `ready` before we call it stuck. */
 const READY_TIMEOUT_MS = 10_000;
@@ -60,6 +61,7 @@ export function ModuleView({
   const server = useServer();
   const toast = useToast();
   const recorder = useAudioRecorder(moduleName);
+  const toolCalls = useToolCallReview(moduleName);
   // `object`: the library's default type argument makes its props `never`.
   const webview = useRef<WebView<object>>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'stuck' | 'left'>(
@@ -75,8 +77,18 @@ export function ModuleView({
   const left = useRef(false);
   const asking = useRef(false);
   // The message handler outlives renders; it reads the latest values here.
-  const latest = useRef({user, theme, record: recorder.record});
-  latest.current = {user, theme, record: recorder.record};
+  const latest = useRef({
+    user,
+    theme,
+    record: recorder.record,
+    review: toolCalls.show,
+  });
+  latest.current = {
+    user,
+    theme,
+    record: recorder.record,
+    review: toolCalls.show,
+  };
 
   const page = `${server.url}/modules/${moduleId}/ui/`;
   const isPage = (url: string) => url.split('#')[0] === page;
@@ -197,13 +209,17 @@ export function ModuleView({
         routes.current = ['/'];
         const state: InitState = {
           moduleId,
-          user: now.user,
+          // Bridge users stay `admin` or `member`; custom roles are members.
+          user: {
+            ...now.user,
+            role: now.user.role === 'admin' ? 'admin' : 'member',
+          },
           theme: now.theme,
           locale: getLocales()[0].languageTag,
           platform: Platform.OS === 'ios' ? 'ios' : 'android',
           route: '/',
           token: await token(),
-          features: ['recordAudio'],
+          features: ['recordAudio', 'approveToolCall'],
         };
         return state;
       }
@@ -213,6 +229,8 @@ export function ModuleView({
         return confirm(message.options);
       case 'recordAudio':
         return now.record();
+      case 'approveToolCall':
+        return now.review(message.callId);
       case 'ready':
         return setStatus('ready');
       case 'navigate':
@@ -345,6 +363,7 @@ export function ModuleView({
         )}
       </KeyboardAvoidingView>
       {recorder.sheet}
+      {toolCalls.sheet}
     </SafeAreaView>
   );
 }

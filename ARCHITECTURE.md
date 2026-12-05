@@ -508,21 +508,24 @@ command palette (⌘K) reaches every page, module and common action.
 
 A native Expo app (React Native) in the dashboard's design language, with its
 own client generated from core's OpenAPI. It is for using Bloom: installing
-modules, models, users and settings stay in the dashboard. Nothing in the
-server is web-only or mobile-only.
+modules, models, people and settings stay in the dashboard. Nothing in the
+server is web-only or mobile-only. It is outside the pnpm workspace, with its
+own lockfile, and links `@bloom/ui` for the bridge protocol only.
 
-It is paired with one Bloom at a time, by scanning the pairing QR code. The
-code may hold the JSON payload or a pairing link, `<address>/pair?code=<code>`;
-`bloom://pair?url=<address>&code=<code>` opens the app and pairs. Entering the
-address and the code by hand is the fallback. The app tries the code's `urls`
-in order and keeps the device token in the platform's secure storage. Forgetting the server revokes
-the device; a 401 means it was revoked from the dashboard, and the app returns
-to pairing.
+It is paired with one Bloom at a time, by the pairing link: the app's scanner
+reads it from the QR code (or the JSON payload, trying its `urls` in order),
+and `/pair` in the phone's browser hands it over as
+`bloom://pair?url=<address>&code=<code>`. Entering the address and the code
+by hand is the fallback. The device token is kept in the platform's secure
+storage. Forgetting the server revokes the device; a 401 means it was
+unpaired from the dashboard, and the app returns to pairing.
 
-Screens: pair, home (the user's enabled modules and the machine at a glance),
-a module, the paired server. A module's UI runs in a WebView behind the host
-side of `bloom/1`: `confirm()` is a native alert, `recordAudio` a native
-recorder, and `navigate(path, {host: true})` goes home for `/` and opens the
+Screens: pair, home (the modules the user's role may open, and the machine at
+a glance with `models:read`), a module, the paired server. The app asks core
+only for what `get_me`'s `permissions` allow. A module's UI runs in a WebView
+behind the host side of `bloom/1`: `confirm()` is a native alert,
+`recordAudio` a native recorder, `approveToolCall` a native sheet, and
+`navigate(path, {host: true})` goes home for `/` and opens the
 other allowed dashboard pages in the browser, which has those screens. Back
 steps through the module's routes before it leaves the module. A recording
 stops by itself at ten minutes, since it crosses the bridge in one message.
