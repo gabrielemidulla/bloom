@@ -17,6 +17,13 @@ pids=
 trap stop EXIT INT TERM
 
 cd "$repo/apps/core"
+# Everything core reads is set here, so a developer's .env changes nothing.
+export BLOOM_SECRET_KEY=e2e BLOOM_DATA_DIR="$data" \
+  BLOOM_CORE_URL=http://127.0.0.1:$port \
+  BLOOM_MODELS_URL=http://127.0.0.1:$((port + 1)) \
+  BLOOM_MODELS_TOKEN=models-secret \
+  BLOOM_WEB_DIR=../web/build/client BLOOM_SDK_JS_DIR=../../packages/ui/dist \
+  BLOOM_PUBLIC_URL= BLOOM_SETUP_TOKEN= BLOOM_LAUNCHER_SOCKET=
 uv run alembic upgrade head
 uv run uvicorn tests.fake_models:app --port $((port + 2)) \
   --log-level warning &
@@ -25,12 +32,7 @@ BLOOM_E2E_UPSTREAM=http://127.0.0.1:$((port + 2)) \
   uv run uvicorn --app-dir ../web/e2e models:app --port $((port + 1)) \
   --log-level warning &
 pids="$pids $!"
-BLOOM_SECRET_KEY=e2e BLOOM_DATA_DIR="$data" \
-  BLOOM_CORE_URL=http://127.0.0.1:$port \
-  BLOOM_MODELS_URL=http://127.0.0.1:$((port + 1)) \
-  BLOOM_MODELS_TOKEN=models-secret \
-  BLOOM_WEB_DIR=../web/build/client BLOOM_SDK_JS_DIR=../../packages/ui/dist \
-  uv run uvicorn app.main:app --port $port --log-level warning &
+uv run uvicorn app.main:app --port $port --log-level warning &
 pids="$pids $!"
 
 until curl -sf http://127.0.0.1:$port/healthz >/dev/null; do sleep 1; done
