@@ -1,0 +1,95 @@
+"""Tests of the catalog, hardware and plan endpoints, and of auth."""
+
+from fastapi import testclient
+
+from tests import conftest
+
+
+def test_requests_without_the_token_are_refused(
+    client: testclient.TestClient,
+) -> None:
+    response = client.get("/catalog", headers={"Authorization": "Bearer no"})
+
+    assert response.status_code == 401
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "unauthorized"
+
+
+def test_healthz_needs_no_token(client: testclient.TestClient) -> None:
+    response = client.get("/healthz", headers={"Authorization": ""})
+
+    assert response.json() == {"status": "ok"}
+
+
+def test_get_catalog_lists_models_and_downloads(
+    client: testclient.TestClient,
+) -> None:
+    conftest.download(client, "tiny-q4")
+
+    body = client.get("/catalog").json()
+
+    assert [m["id"] for m in body["models"]][:2] == ["tiny-chat", "big-chat"]
+    assert body["downloaded"] == ["tiny-q4"]
+    assert "chat.default" in body["roles"]
+
+
+def test_get_hardware_reports_devices(client: testclient.TestClient) -> None:
+    body = client.get("/hardware").json()
+
+    assert [d["id"] for d in body["devices"]] == ["cuda:0", "cpu"]
+    assert body["gpus"][0]["total_mb"] == 12288
+
+
+def test_plan_slots_resolves_tiers_and_explains_misses(
+    client: testclient.TestClient,
+) -> None:
+    response = client.post(
+        "/plan",
+        json={
+            "slots": [
+                {
+                    "role": "notes.writer",
+                    "capability": "chat",
+                    "tiers": [
+                        {"min_vram_gb": 24, "model": "big-chat"},
+                        {"min_vram_gb": 8, "model": "tiny-chat"},
+                    ],
+                },
+                {
+                    "role": "notes.big",
+                    "capability": "chat",
+                    "required": False,
+                    "tiers": [{"min_vram_gb": 24, "model": "big-chat"}],
+                },
+                {"role": "notes.ears", "capability": "stt"},
+            ]
+        },
+    )
+
+    body = response.json()
+    writer, big, ears = body["slots"]
+    assert writer["variant"] == "tiny-q8"
+    assert writer["device"] == "cuda:0"
+    assert writer["license"]["spdx"] == "Apache-2.0"
+    assert writer["download_bytes"] == len(
+        conftest.FILES["org/tiny-chat"]["tiny-q8.gguf"]
+    )
+    assert big["status"] == "unsatisfied"
+    assert big["reason"] == "Needs 24 GB VRAM; this machine has 12 GB."
+    assert ears["source"] == "default"
+    assert ears["variant"] == "whisper-ct2"
+    assert body["satisfied"] is True
+    assert body["download_bytes"] == writer["download_bytes"] + sum(
+        len(c) for c in conftest.FILES["org/whisper"].values()
+    )
+
+
+def test_plan_slots_rejects_unknown_fields(
+    client: testclient.TestClient,
+) -> None:
+    response = client.post(
+        "/plan", json={"slots": [{"role": "a.b", "capability": "chat", "x": 1}]}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"

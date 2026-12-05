@@ -1,0 +1,151 @@
+# Speech models, run by Bloom's speech worker (the `speech` extra).
+#
+# Whisper runs with faster-whisper (CTranslate2): int8 on the CPU, float16 on
+# CUDA. CUDA needs cuBLAS 12 and cuDNN 9; without them the load falls back to
+# the CPU. Kokoro runs with kokoro-onnx on the CPU, where it is fast enough.
+
+models:
+  - id: whisper-tiny
+    name: Whisper tiny
+    capability: stt
+    features: [multilingual]
+    license: {spdx: MIT, commercial: true}
+    description: Fastest transcription; rough on accents and noise.
+    variants:
+      - id: whisper-tiny-ct2
+        engine: speech
+        source:
+          hf_repo: Systran/faster-whisper-tiny
+          revision: d90ca5fe260221311c53c58e660288d3deb8d356
+          files:
+            - path: model.bin
+              bytes: 75538270
+              sha256: dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1
+            - path: config.json
+              bytes: 2249
+              sha256: a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8
+            - path: tokenizer.json
+              bytes: 2203239
+              sha256: fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab
+            - path: vocabulary.txt
+              bytes: 459861
+              sha256: 34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913
+        memory: {weights_mb: 75, overhead_mb: 250}
+        devices: [cpu, cuda]
+        quality: 1
+
+  - id: whisper-base
+    name: Whisper base
+    capability: stt
+    features: [multilingual]
+    license: {spdx: MIT, commercial: true}
+    description: Quick transcription for clear speech on modest machines.
+    variants:
+      - id: whisper-base-ct2
+        engine: speech
+        source:
+          hf_repo: Systran/faster-whisper-base
+          revision: ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66
+          files:
+            - path: model.bin
+              bytes: 145217532
+              sha256: d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9
+            - path: config.json
+              bytes: 2309
+              sha256: 56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a
+            - path: tokenizer.json
+              bytes: 2203239
+              sha256: fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab
+            - path: vocabulary.txt
+              bytes: 459861
+              sha256: 34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913
+        memory: {weights_mb: 142, overhead_mb: 300}
+        devices: [cpu, cuda]
+        quality: 1
+
+  - id: whisper-small
+    name: Whisper small
+    capability: stt
+    features: [multilingual]
+    license: {spdx: MIT, commercial: true}
+    description: Good accuracy at CPU speed; the default without a GPU.
+    variants:
+      - id: whisper-small-ct2
+        engine: speech
+        source:
+          hf_repo: Systran/faster-whisper-small
+          revision: 536b0662742c02347bc0e980a01041f333bce120
+          files:
+            - path: model.bin
+              bytes: 483546902
+              sha256: 3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671
+            - path: config.json
+              bytes: 2370
+              sha256: b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828
+            - path: tokenizer.json
+              bytes: 2203239
+              sha256: fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab
+            - path: vocabulary.txt
+              bytes: 459861
+              sha256: 34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913
+        memory: {weights_mb: 462, overhead_mb: 400}
+        devices: [cpu, cuda]
+        quality: 1
+
+  - id: whisper-large-v3-turbo
+    name: Whisper large-v3 turbo
+    capability: stt
+    features: [multilingual]
+    license: {spdx: MIT, commercial: true}
+    description: >-
+      Near large-v3 accuracy at several times its speed; best on a GPU.
+      Transcribes only (no translation).
+    variants:
+      - id: whisper-large-v3-turbo-ct2
+        engine: speech
+        source:
+          hf_repo: dropbox-dash/faster-whisper-large-v3-turbo
+          revision: 0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf
+          files:
+            - path: model.bin
+              bytes: 1617884929
+              sha256: e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da
+            - path: config.json
+              bytes: 2263
+              sha256: b0253ea6c0d3bea6b1e19e91a02acfd3b53f4467362efcb5a3e6b16c9b3a9b7e
+            - path: preprocessor_config.json
+              bytes: 340
+              sha256: 7ccc62c6f2765af1f3b46c00c9b5894426835a05021c8b9c01eecb6dfb542711
+            - path: tokenizer.json
+              bytes: 2710337
+              sha256: 297b13372ac43916285644fb9687add3cc62ee2a1adb60da3dc25cc94c1871fd
+            - path: vocabulary.json
+              bytes: 1068114
+              sha256: c69260f2ab26d659b7c398f9a2b2b48ed0df16c3b47d7326782fd9cba71690c1
+        memory: {weights_mb: 1543, overhead_mb: 500}
+        devices: [cuda, cpu]
+        quality: 1
+
+  - id: kokoro-82m
+    name: Kokoro 82M
+    capability: tts
+    license: {spdx: Apache-2.0, commercial: true}
+    description: >-
+      Natural speech from a tiny model, in American and British English plus
+      Spanish, French, Hindi, Italian and Portuguese voices.
+    variants:
+      - id: kokoro-82m-v1.0-onnx
+        engine: speech
+        source:
+          hf_repo: fastrtc/kokoro-onnx
+          revision: 8d07950c9b6c87ce6809e9bba7bd494336217c2a
+          files:
+            - path: kokoro-v1.0.onnx
+              bytes: 325532387
+              sha256: 7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5
+            - path: voices-v1.0.bin
+              bytes: 28214398
+              sha256: bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d
+        memory: {weights_mb: 338, overhead_mb: 400}
+        devices: [cpu]
+        quality: 1

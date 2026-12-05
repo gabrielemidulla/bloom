@@ -1,0 +1,77 @@
+[project]
+name = "bloom-models"
+version = "0.1.0"
+description = "Bloom's model manager: catalog, downloads, scheduler, engines."
+# kokoro-onnx (the `speech` extra) supports Python < 3.14 and onnxruntime has
+# no 3.15 wheels yet, so 3.13 is the newest Python where everything installs.
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi[standard]>=0.165.1",
+    "httpx>=0.29.0",
+    "nvidia-ml-py>=13.615.71",
+    "psutil>=7.2.2",
+    "pydantic-settings>=2.16.4",
+    "pyyaml>=6.0.4",
+]
+
+[project.optional-dependencies]
+# Heavy dependencies of the speech worker (faster-whisper STT, Kokoro TTS).
+speech = [
+    # faster-whisper 1.2.1 passes `metadata_errors` to av.open, which PyAV 17
+    # removed.
+    "av>=16.1,<17",
+    "faster-whisper>=1.2.1",
+    "kokoro-onnx>=0.6.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+# Google Python Style Guide: 80 character lines, 4 space indentation.
+line-length = 80
+target-version = "py313"
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F",  # pycodestyle, pyflakes
+    "I",            # import ordering
+    "N",            # naming
+    "D",            # docstrings
+    "UP",           # modern syntax
+    "B",            # common bugs
+    "SIM",          # simplifications
+    "PL",           # pylint subset
+]
+ignore = [
+    "D104",  # empty package __init__ files need no docstring
+    "D105",  # magic method docstrings are optional
+    "D107",  # __init__ is documented in the class docstring
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Test names describe the behavior; Google style needs no docstrings there.
+"tests/*" = ["D101", "D102", "D103", "D107", "PLR2004"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+# Google style: one import per line, sorted lexicographically.
+force-single-line = true
+force-sort-within-sections = true
+single-line-exclusions = ["typing", "collections.abc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff.lint.pylint]
+# Endpoints take each form field, and the scheduler each knob, as a
+# keyword argument.
+max-args = 10

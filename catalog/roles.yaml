@@ -1,0 +1,32 @@
+# How each system role picks a model when no one has bound it: the first
+# tier this machine meets, with the best variant that fits. VRAM minimums sit
+# a little under the marketed size, since cards report slightly less.
+
+roles:
+  chat.default:
+    capability: chat
+    tiers:
+      - {min_vram_gb: 23.5, model: qwen3.8-27b}
+      - {min_vram_gb: 11.5, model: gemma-4-12b}
+      - {min_vram_gb: 7.5, model: qwen3.5-9b}
+      - {min_vram_gb: 5.5, model: qwen3.5-4b}
+      - {device: cpu, min_ram_gb: 15.5, model: qwen3.5-4b}
+      - {device: cpu, model: qwen3.5-0.8b}
+
+  embed.default:
+    capability: embed
+    tiers:
+      - {min_ram_gb: 3.5, model: qwen3-embedding-0.6b}
+      - {model: nomic-embed-text-v1.5}
+
+  stt.default:
+    capability: stt
+    tiers:
+      - {min_vram_gb: 5.5, model: whisper-large-v3-turbo}
+      - {min_ram_gb: 7.5, model: whisper-small}
+      - {model: whisper-base}
+
+  tts.default:
+    capability: tts
+    tiers:
+      - {model: kokoro-82m}

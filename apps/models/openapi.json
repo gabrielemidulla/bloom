@@ -1,0 +1,3288 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Bloom model manager",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/catalog": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Get Catalog",
+        "description": "Lists every model Bloom can download, and which variants it has.",
+        "operationId": "get_catalog",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/hardware": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Get Hardware",
+        "description": "Describes this machine and the memory Bloom may use on each device.",
+        "operationId": "get_hardware",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Hardware"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/plan": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Plan Slots",
+        "description": "Resolves slots without changing anything (a dry run).\n\nSays per slot what would run, where, how much must be downloaded, and its\nlicense, or why nothing fits.",
+        "operationId": "plan_slots",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/downloads": {
+      "get": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "List Downloads",
+        "description": "Lists the downloads since the service started, newest first.",
+        "operationId": "list_downloads",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Download"
+                  },
+                  "type": "array",
+                  "title": "Response List Downloads"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Create Download",
+        "description": "Starts downloading a variant (or returns its running download).\n\nProgress arrives as `download.*` events on `GET /events`. A variant whose\nfiles are all present completes at once.",
+        "operationId": "create_download",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Download"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/downloads/{download_id}": {
+      "delete": {
+        "tags": [
+          "downloads"
+        ],
+        "summary": "Cancel Download",
+        "description": "Cancels a running download or forgets a finished one.\n\nA cancelled download keeps its partial files, so starting it again\nresumes; `POST /storage/reclaim` deletes them.",
+        "operationId": "cancel_download",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "download_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Download Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Download"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/roles": {
+      "get": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "List Roles",
+        "description": "Lists bound roles and every system role, bound or not.\n\nAn unbound system role's `plan` is what binding it would choose.",
+        "operationId": "list_roles",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RoleOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Roles"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/roles/{role}": {
+      "put": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "Put Role",
+        "description": "Binds a role to a catalog model or variant, or to an external server.\n\nRebinding an embedding role to another model needs\n`acknowledge_reindex`, because vectors from different models do not mix.",
+        "operationId": "put_role",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*\\.[a-z0-9_-]+$",
+              "title": "Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "roles"
+        ],
+        "summary": "Delete Role",
+        "description": "Unbinds a role. Its model stays downloaded until reclaimed.",
+        "operationId": "delete_role",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*\\.[a-z0-9_-]+$",
+              "title": "Role"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loaded": {
+      "get": {
+        "tags": [
+          "loaded"
+        ],
+        "summary": "List Loaded",
+        "description": "Lists loaded and loading instances with their memory.",
+        "operationId": "list_loaded",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Loaded"
+                  },
+                  "type": "array",
+                  "title": "Response List Loaded"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/loaded/{instance_id}/unload": {
+      "post": {
+        "tags": [
+          "loaded"
+        ],
+        "summary": "Unload Instance",
+        "description": "Unloads an idle instance now; it loads again on the next request.",
+        "operationId": "unload_instance",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/loaded/{instance_id}/pin": {
+      "post": {
+        "tags": [
+          "loaded"
+        ],
+        "summary": "Pin Instance",
+        "description": "Pins (or, with `{\"pinned\": false}`, unpins) an instance.\n\nA pinned instance is never unloaded automatically. Pins last until the\ninstance is unloaded.",
+        "operationId": "pin_instance",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Loaded"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/storage": {
+      "get": {
+        "tags": [
+          "storage"
+        ],
+        "summary": "Get Storage",
+        "description": "Reports disk usage per variant and what reclaiming would free.",
+        "operationId": "get_storage",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/storage/reclaim": {
+      "post": {
+        "tags": [
+          "storage"
+        ],
+        "summary": "Reclaim Storage",
+        "description": "Deletes what no role references (mark and sweep).\n\nKept: variants bound to a role or loaded, and running downloads.\nEverything else in the store goes, unfinished downloads included.",
+        "operationId": "reclaim_storage",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReclaimOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Stream Events",
+        "description": "Streams download progress, loads and unloads, and role changes.",
+        "operationId": "stream_events",
+        "responses": {
+          "200": {
+            "description": "Server-sent events, one `Event` per message.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "download.progress",
+                        "download.completed",
+                        "download.failed",
+                        "download.cancelled",
+                        "instance.loading",
+                        "instance.loaded",
+                        "instance.failed",
+                        "instance.unloaded",
+                        "instance.pinned",
+                        "role.updated",
+                        "role.deleted"
+                      ],
+                      "title": "Type"
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time",
+                      "title": "At"
+                    },
+                    "data": {
+                      "additionalProperties": true,
+                      "type": "object",
+                      "title": "Data"
+                    }
+                  },
+                  "type": "object",
+                  "required": [
+                    "type",
+                    "at",
+                    "data"
+                  ],
+                  "title": "Event",
+                  "description": "One event, sent as `event: <type>` with this object as `data`.\n\nAttributes:\n    type: What happened.\n    at: When it happened.\n    data: The download, instance or role it is about, as returned by the\n        matching endpoint."
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "tags": [
+          "inference"
+        ],
+        "summary": "List Models",
+        "description": "Lists the bound roles, which are the usable `model` values.",
+        "operationId": "list_models",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "tags": [
+          "inference"
+        ],
+        "summary": "Create Chat Completion",
+        "description": "Creates a chat completion with the role's model.",
+        "operationId": "create_chat_completion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The engine's JSON answer, or server-sent chunks when `stream` is true.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/embeddings": {
+      "post": {
+        "tags": [
+          "inference"
+        ],
+        "summary": "Create Embeddings",
+        "description": "Embeds text with the role's model.",
+        "operationId": "create_embeddings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbeddingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/audio/transcriptions": {
+      "post": {
+        "tags": [
+          "inference"
+        ],
+        "summary": "Create Transcription",
+        "description": "Transcribes audio with the role's model.",
+        "operationId": "create_transcription",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_transcription"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/audio/speech": {
+      "post": {
+        "tags": [
+          "inference"
+        ],
+        "summary": "Create Speech",
+        "description": "Speaks text with the role's model.",
+        "operationId": "create_speech",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpeechIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "audio/wav": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/pcm": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BindingOut": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "external": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "keep_alive": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Alive"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "auto"
+            ],
+            "title": "Origin"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "variant",
+          "external",
+          "dimensions",
+          "keep_alive",
+          "origin",
+          "updated_at"
+        ],
+        "title": "BindingOut",
+        "description": "A role's binding as returned by the API.\n\nAttributes:\n    model: Catalog model id (local roles).\n    variant: Catalog variant id (local roles).\n    external: Upstream server (external roles).\n    dimensions: Embedding size (embed roles).\n    keep_alive: Seconds the instance stays loaded when idle.\n    origin: `admin` or `auto`.\n    updated_at: When it last changed."
+      },
+      "Body_create_transcription": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "prompt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
+          },
+          "response_format": {
+            "type": "string",
+            "title": "Response Format",
+            "default": "json"
+          },
+          "temperature": {
+            "type": "number",
+            "title": "Temperature",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "model"
+        ],
+        "title": "Body_create_transcription"
+      },
+      "Capability": {
+        "type": "string",
+        "enum": [
+          "chat",
+          "embed",
+          "stt",
+          "tts",
+          "image"
+        ],
+        "title": "Capability",
+        "description": "What a model does. `image` is reserved and has no engine yet."
+      },
+      "CatalogOut": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "roles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RoleDefault"
+            },
+            "type": "object",
+            "title": "Roles"
+          },
+          "downloaded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Downloaded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "models",
+          "roles",
+          "downloaded"
+        ],
+        "title": "CatalogOut",
+        "description": "The catalog with what is already downloaded.\n\nAttributes:\n    models: Every catalog model.\n    roles: How each system role picks a model when unbound.\n    downloaded: Ids of variants whose files are all in the store."
+      },
+      "ChatIn": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "messages": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "stream": {
+            "type": "boolean",
+            "title": "Stream",
+            "default": false
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "model",
+          "messages"
+        ],
+        "title": "ChatIn",
+        "description": "OpenAI chat completion request; `model` is a role name.\n\nFields other than these are passed to the engine unchanged."
+      },
+      "Device": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "total_mb": {
+            "type": "integer",
+            "title": "Total Mb"
+          },
+          "budget_mb": {
+            "type": "integer",
+            "title": "Budget Mb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "total_mb",
+          "budget_mb"
+        ],
+        "title": "Device",
+        "description": "A device the scheduler places instances on.\n\nAttributes:\n    id: `cuda:<index>`, `metal` or `cpu`.\n    kind: `cuda`, `metal` or `cpu`.\n    total_mb: Total memory of the device.\n    budget_mb: What Bloom may use: free memory at start (or the admin\n        override) minus the headroom."
+      },
+      "DeviceKind": {
+        "type": "string",
+        "enum": [
+          "cuda",
+          "metal",
+          "cpu"
+        ],
+        "title": "DeviceKind",
+        "description": "Kinds of device a variant can run on."
+      },
+      "Download": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DownloadStatus"
+          },
+          "bytes_total": {
+            "type": "integer",
+            "title": "Bytes Total"
+          },
+          "bytes_done": {
+            "type": "integer",
+            "title": "Bytes Done"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "model",
+          "variant",
+          "status",
+          "bytes_total",
+          "bytes_done",
+          "started_at"
+        ],
+        "title": "Download",
+        "description": "A download of one variant.\n\nAttributes:\n    id: Download id.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    status: Lifecycle state.\n    bytes_total: Size of the variant.\n    bytes_done: Bytes stored so far, including files already present.\n    error: What went wrong, for failed downloads.\n    started_at: When it started.\n    finished_at: When it completed, failed or was cancelled."
+      },
+      "DownloadIn": {
+        "properties": {
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "variant"
+        ],
+        "title": "DownloadIn",
+        "description": "Which variant to download."
+      },
+      "DownloadStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "completed",
+          "failed",
+          "cancelled"
+        ],
+        "title": "DownloadStatus",
+        "description": "Lifecycle of a download."
+      },
+      "EmbeddingsIn": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "items": {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Input"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsIn",
+        "description": "OpenAI embeddings request; `model` is a role name."
+      },
+      "ExternalIn": {
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "maxLength": 2083,
+            "minLength": 1,
+            "format": "uri",
+            "title": "Base Url"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_url",
+          "model"
+        ],
+        "title": "ExternalIn",
+        "description": "An OpenAI-compatible server to bind a role to.\n\nAttributes:\n    base_url: Base URL up to and including `/v1`.\n    model: Model name to send upstream.\n    api_key: Bearer token, if the server needs one; never returned.\n    dimensions: Embedding size, for embed roles."
+      },
+      "ExternalOut": {
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "has_api_key": {
+            "type": "boolean",
+            "title": "Has Api Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "base_url",
+          "model",
+          "has_api_key"
+        ],
+        "title": "ExternalOut",
+        "description": "An external target, without its key."
+      },
+      "Gpu": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "total_mb": {
+            "type": "integer",
+            "title": "Total Mb"
+          },
+          "free_mb": {
+            "type": "integer",
+            "title": "Free Mb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "name",
+          "total_mb",
+          "free_mb"
+        ],
+        "title": "Gpu",
+        "description": "An NVIDIA GPU.\n\nAttributes:\n    index: NVML index, also the CUDA device index.\n    name: Product name.\n    total_mb: Total memory.\n    free_mb: Memory free when Bloom started."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Hardware": {
+        "properties": {
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "cpu_count": {
+            "type": "integer",
+            "title": "Cpu Count"
+          },
+          "ram_total_mb": {
+            "type": "integer",
+            "title": "Ram Total Mb"
+          },
+          "ram_available_mb": {
+            "type": "integer",
+            "title": "Ram Available Mb"
+          },
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/Gpu"
+            },
+            "type": "array",
+            "title": "Gpus"
+          },
+          "metal": {
+            "type": "boolean",
+            "title": "Metal"
+          },
+          "overridden": {
+            "type": "boolean",
+            "title": "Overridden"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "type": "array",
+            "title": "Devices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "platform",
+          "cpu_count",
+          "ram_total_mb",
+          "ram_available_mb",
+          "gpus",
+          "metal",
+          "overridden",
+          "devices"
+        ],
+        "title": "Hardware",
+        "description": "What this machine offers.\n\nAttributes:\n    platform: OS and architecture, e.g. `linux-x86_64`.\n    cpu_count: Logical CPUs available to this process.\n    ram_total_mb: RAM, honouring a cgroup limit.\n    ram_available_mb: RAM available when Bloom started.\n    gpus: NVIDIA GPUs.\n    metal: Whether Apple Metal is available.\n    overridden: Whether an admin override replaced detected values.\n    devices: Devices with Bloom's memory budget on each."
+      },
+      "License": {
+        "properties": {
+          "spdx": {
+            "type": "string",
+            "title": "Spdx"
+          },
+          "commercial": {
+            "type": "boolean",
+            "title": "Commercial"
+          },
+          "gated": {
+            "type": "boolean",
+            "title": "Gated",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "spdx",
+          "commercial"
+        ],
+        "title": "License",
+        "description": "License terms of a model, shown before download.\n\nAttributes:\n    spdx: SPDX identifier, or `LicenseRef-<name>` for custom licenses.\n    commercial: Whether commercial use is allowed.\n    gated: Whether the repository needs an accepted agreement and token."
+      },
+      "Loaded": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "device": {
+            "type": "string",
+            "title": "Device"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "loading",
+              "ready",
+              "stopping"
+            ],
+            "title": "State"
+          },
+          "estimate_mb": {
+            "type": "integer",
+            "title": "Estimate Mb"
+          },
+          "measured_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Mb"
+          },
+          "reserved_mb": {
+            "type": "integer",
+            "title": "Reserved Mb"
+          },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned"
+          },
+          "busy": {
+            "type": "integer",
+            "title": "Busy"
+          },
+          "keep_alive": {
+            "type": "number",
+            "title": "Keep Alive"
+          },
+          "unloads_in": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unloads In"
+          },
+          "loaded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loaded At"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "model",
+          "variant",
+          "engine",
+          "device",
+          "state",
+          "estimate_mb",
+          "measured_mb",
+          "reserved_mb",
+          "pinned",
+          "busy",
+          "keep_alive",
+          "unloads_in",
+          "loaded_at",
+          "roles"
+        ],
+        "title": "Loaded",
+        "description": "A loaded (or loading) instance.\n\nAttributes:\n    id: Instance id: the variant id, or `external-<role>`.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    engine: Engine running it.\n    device: Device it runs on.\n    state: `loading`, `ready` or `stopping`.\n    estimate_mb: Memory expected before loading.\n    measured_mb: Memory measured after loading.\n    reserved_mb: Memory held in the ledger.\n    pinned: Never unloaded automatically.\n    busy: Requests in flight.\n    keep_alive: Seconds it stays loaded when idle.\n    unloads_in: Seconds until the keep-alive unloads it, if idle.\n    loaded_at: When it became ready.\n    roles: Roles bound to it."
+      },
+      "Memory": {
+        "properties": {
+          "weights_mb": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Weights Mb"
+          },
+          "per_1k_ctx_mb": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Per 1K Ctx Mb",
+            "default": 0
+          },
+          "overhead_mb": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Overhead Mb",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "weights_mb"
+        ],
+        "title": "Memory",
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead. Measured usage\nreplaces this estimate once the variant has been loaded."
+      },
+      "Model": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features",
+            "default": []
+          },
+          "license": {
+            "$ref": "#/components/schemas/License"
+          },
+          "context_max": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Max"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/Variant"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Variants"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "capability",
+          "license",
+          "description",
+          "variants"
+        ],
+        "title": "Model",
+        "description": "A catalog entry.\n\nAttributes:\n    id: Unique model id, referenced by tiers.\n    name: Display name.\n    capability: What it does.\n    features: Optional abilities, e.g. `tools`, `json_schema`.\n    license: License terms.\n    context_max: Longest context it supports, in tokens.\n    dimensions: Embedding size; required for `embed` models.\n    description: One or two sentences for people choosing a model.\n    variants: Runnable forms, at least one."
+      },
+      "ModelEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "object": {
+            "type": "string",
+            "const": "model",
+            "title": "Object",
+            "default": "model"
+          },
+          "owned_by": {
+            "type": "string",
+            "title": "Owned By",
+            "default": "bloom"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/Capability"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "capability"
+        ],
+        "title": "ModelEntry",
+        "description": "A role in the OpenAI `GET /v1/models` shape."
+      },
+      "ModelList": {
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "list",
+            "title": "Object",
+            "default": "list"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ModelEntry"
+            },
+            "type": "array",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "ModelList",
+        "description": "OpenAI `GET /v1/models`: the bound roles."
+      },
+      "PinIn": {
+        "properties": {
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PinIn",
+        "description": "Pin or unpin an instance."
+      },
+      "PlanIn": {
+        "properties": {
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SlotIn"
+            },
+            "type": "array",
+            "title": "Slots"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slots"
+        ],
+        "title": "PlanIn",
+        "description": "Slots to resolve, e.g. those of a module about to be enabled."
+      },
+      "PlanOut": {
+        "properties": {
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SlotPlan"
+            },
+            "type": "array",
+            "title": "Slots"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "title": "Download Bytes"
+          },
+          "satisfied": {
+            "type": "boolean",
+            "title": "Satisfied"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slots",
+          "download_bytes",
+          "satisfied"
+        ],
+        "title": "PlanOut",
+        "description": "What would run, where, and what must be downloaded first.\n\nAttributes:\n    slots: One plan per slot, in request order.\n    download_bytes: Bytes to download for all of them (shared files once).\n    satisfied: Whether every required slot resolved."
+      },
+      "Problem": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "about:blank"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "integer",
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "title": "Problem",
+        "description": "An error, for people first and programs second.\n\nAttributes:\n    type: URI of the problem type; `about:blank` when the code says it.\n    title: Short summary of the problem type.\n    status: HTTP status code.\n    detail: What happened and what to do next.\n    code: Stable machine-readable code, e.g. `model_not_downloaded`.\n    errors: Field errors of a `validation_error`."
+      },
+      "ReclaimOut": {
+        "properties": {
+          "freed_bytes": {
+            "type": "integer",
+            "title": "Freed Bytes"
+          },
+          "removed_files": {
+            "type": "integer",
+            "title": "Removed Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "freed_bytes",
+          "removed_files"
+        ],
+        "title": "ReclaimOut",
+        "description": "What a reclaim freed."
+      },
+      "RoleDefault": {
+        "properties": {
+          "capability": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features",
+            "default": []
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/Tier"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Tiers"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "capability",
+          "tiers"
+        ],
+        "title": "RoleDefault",
+        "description": "How a system role picks its model when nobody has bound it."
+      },
+      "RoleIn": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "external": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capability": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Capability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "keep_alive": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Alive"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "auto"
+            ],
+            "title": "Origin",
+            "default": "admin"
+          },
+          "acknowledge_reindex": {
+            "type": "boolean",
+            "title": "Acknowledge Reindex",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RoleIn",
+        "description": "A new binding for a role.\n\nGive `variant` (a catalog variant), `model` (its best variant that fits\nthis machine is chosen), or `external` with `capability`.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    external: Upstream server instead of a local model.\n    capability: Required with `external`; derived from the catalog\n        otherwise.\n    keep_alive: Seconds the instance stays loaded when idle.\n    origin: `admin` (default) is always honoured; `auto` records a\n        resolution's choice, which re-resolves when it stops fitting.\n    acknowledge_reindex: Confirms rebinding an embedding role to another\n        model, which makes existing vectors useless."
+      },
+      "RoleOut": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "system": {
+            "type": "boolean",
+            "title": "System"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BindingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "$ref": "#/components/schemas/SlotPlan"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "capability",
+          "system",
+          "binding",
+          "plan"
+        ],
+        "title": "RoleOut",
+        "description": "A role: its binding, if any, and how it resolves on this machine.\n\nAttributes:\n    role: The role name.\n    capability: What the role is for.\n    system: Whether it is one of Bloom's system roles.\n    binding: The binding, or None for an unbound system role.\n    plan: Where it runs now, or what binding resolution suggests."
+      },
+      "SlotIn": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*\\.[a-z0-9_-]+$",
+            "title": "Role"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/Capability"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features",
+            "default": []
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/Tier"
+            },
+            "type": "array",
+            "title": "Tiers",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "capability"
+        ],
+        "title": "SlotIn",
+        "description": "A model slot to resolve, as declared by a module or a system role.\n\nAttributes:\n    role: Role name, e.g. `voice-notes.summarizer` or `chat.default`.\n    capability: What the slot needs.\n    features: Abilities the model must have.\n    required: Whether the module cannot run without it.\n    tiers: Machine classes and models, best first; when empty the slot\n        uses the system default role of its capability."
+      },
+      "SlotPlan": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unsatisfied"
+            ],
+            "title": "Status"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "binding",
+                  "tier",
+                  "default"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "external": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "downloaded": {
+            "type": "boolean",
+            "title": "Downloaded",
+            "default": false
+          },
+          "download_bytes": {
+            "type": "integer",
+            "title": "Download Bytes",
+            "default": 0
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/License"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "status",
+          "reason"
+        ],
+        "title": "SlotPlan",
+        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id.\n    external: Upstream base URL for an external role.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to download.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
+      },
+      "Source": {
+        "properties": {
+          "hf_repo": {
+            "type": "string",
+            "pattern": "^[\\w.-]+/[\\w.-]+$",
+            "title": "Hf Repo"
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$",
+            "title": "Revision"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SourceFile"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "hf_repo",
+          "revision",
+          "files"
+        ],
+        "title": "Source",
+        "description": "Where a variant's files come from: a pinned Hugging Face revision."
+      },
+      "SourceFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Bytes"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path",
+          "bytes",
+          "sha256"
+        ],
+        "title": "SourceFile",
+        "description": "One file of a variant, verified by hash after download."
+      },
+      "SpeechIn": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "input": {
+            "type": "string",
+            "title": "Input"
+          },
+          "voice": {
+            "type": "string",
+            "title": "Voice",
+            "default": "af_heart"
+          },
+          "response_format": {
+            "type": "string",
+            "enum": [
+              "wav",
+              "pcm"
+            ],
+            "title": "Response Format",
+            "default": "wav"
+          },
+          "speed": {
+            "type": "number",
+            "title": "Speed",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "model",
+          "input"
+        ],
+        "title": "SpeechIn",
+        "description": "OpenAI speech request; `model` is a role name."
+      },
+      "StorageOut": {
+        "properties": {
+          "disk_total_bytes": {
+            "type": "integer",
+            "title": "Disk Total Bytes"
+          },
+          "disk_free_bytes": {
+            "type": "integer",
+            "title": "Disk Free Bytes"
+          },
+          "used_bytes": {
+            "type": "integer",
+            "title": "Used Bytes"
+          },
+          "partial_bytes": {
+            "type": "integer",
+            "title": "Partial Bytes"
+          },
+          "reclaimable_bytes": {
+            "type": "integer",
+            "title": "Reclaimable Bytes"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/StoredVariant"
+            },
+            "type": "array",
+            "title": "Variants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "disk_total_bytes",
+          "disk_free_bytes",
+          "used_bytes",
+          "partial_bytes",
+          "reclaimable_bytes",
+          "variants"
+        ],
+        "title": "StorageOut",
+        "description": "Disk usage of the store.\n\nAttributes:\n    disk_total_bytes: Size of the disk holding the data directory.\n    disk_free_bytes: Free space on it.\n    used_bytes: Bytes in the store, partial downloads included.\n    partial_bytes: Bytes of unfinished downloads.\n    reclaimable_bytes: Bytes `POST /storage/reclaim` would free.\n    variants: Variants with files in the store."
+      },
+      "StoredVariant": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "reclaimable": {
+            "type": "boolean",
+            "title": "Reclaimable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "variant",
+          "bytes",
+          "complete",
+          "roles",
+          "reclaimable"
+        ],
+        "title": "StoredVariant",
+        "description": "A variant with files in the store.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    bytes: Bytes on disk (complete files only).\n    complete: Whether every file is present.\n    roles: Roles bound to it.\n    reclaimable: Whether `POST /storage/reclaim` would delete it."
+      },
+      "Tier": {
+        "properties": {
+          "min_vram_gb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Vram Gb"
+          },
+          "min_ram_gb": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Ram Gb"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeviceKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+            "title": "Model"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "title": "Tier",
+        "description": "A machine class and the model to use on it.\n\nAttributes:\n    min_vram_gb: Smallest total VRAM of the largest GPU.\n    min_ram_gb: Smallest total RAM.\n    device: Device kind to run on; any when unset.\n    model: Model id."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Variant": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+            "title": "Id"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "llamacpp",
+              "speech"
+            ],
+            "title": "Engine"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/Memory"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceKind"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Devices"
+          },
+          "quality": {
+            "type": "integer",
+            "title": "Quality"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "engine",
+          "source",
+          "memory",
+          "devices",
+          "quality"
+        ],
+        "title": "Variant",
+        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    id: Unique across the whole catalog.\n    engine: The engine that runs it.\n    source: Files to download.\n    memory: Memory estimate.\n    devices: Device kinds it can run on, preferred first.\n    quality: Higher is better; ranks the variants of one model."
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  }
+}

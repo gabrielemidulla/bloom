@@ -1,0 +1,49 @@
+# Embedding models. Vectors of different models do not mix: rebinding an
+# embedding role means re-embedding, so Bloom asks before it happens.
+
+models:
+  - id: qwen3-embedding-0.6b
+    name: Qwen3 Embedding 0.6B
+    capability: embed
+    license: {spdx: Apache-2.0, commercial: true}
+    context_max: 32768
+    dimensions: 1024
+    description: >-
+      Multilingual embeddings for search and memory; small enough for any
+      CPU. Prefix queries with an instruction for best retrieval.
+    variants:
+      - id: qwen3-embedding-0.6b-q8_0
+        engine: llamacpp
+        source:
+          hf_repo: Qwen/Qwen3-Embedding-0.6B-GGUF
+          revision: 370f27d7550e0def9b39c1f16d3fbaa13aa67728
+          files:
+            - path: Qwen3-Embedding-0.6B-Q8_0.gguf
+              bytes: 639150592
+              sha256: 06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439
+        memory: {weights_mb: 610, per_1k_ctx_mb: 112, overhead_mb: 400}
+        devices: [cuda, metal, cpu]
+        quality: 1
+
+  - id: nomic-embed-text-v1.5
+    name: Nomic Embed Text v1.5
+    capability: embed
+    license: {spdx: Apache-2.0, commercial: true}
+    context_max: 2048
+    dimensions: 768
+    description: >-
+      Very small English embeddings for low-memory machines. Prefix texts
+      with `search_document:` and queries with `search_query:`.
+    variants:
+      - id: nomic-embed-text-v1.5-q8_0
+        engine: llamacpp
+        source:
+          hf_repo: nomic-ai/nomic-embed-text-v1.5-GGUF
+          revision: 0188c9bf409793f810680a5a431e7b899c46104c
+          files:
+            - path: nomic-embed-text-v1.5.Q8_0.gguf
+              bytes: 146146432
+              sha256: 3e24342164b3d94991ba9692fdc0dd08e3fd7362e0aacc396a9a5c54a544c3b7
+        memory: {weights_mb: 140, per_1k_ctx_mb: 36, overhead_mb: 200}
+        devices: [cuda, metal, cpu]
+        quality: 1

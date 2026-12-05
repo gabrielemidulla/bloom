@@ -1,0 +1,224 @@
+"""Tests of the OpenAI-compatible inference endpoints."""
+
+import json
+
+from fastapi import testclient
+
+from tests import conftest
+
+_CHAT = {
+    "model": "chat.default",
+    "messages": [{"role": "user", "content": "Hi"}],
+}
+
+
+def _bind(client: testclient.TestClient, role: str, variant: str) -> None:
+    conftest.download(client, variant)
+    client.put(f"/roles/{role}", json={"variant": variant})
+
+
+def test_chat_completion_loads_on_demand(
+    client: testclient.TestClient, engine: conftest.FakeEngine
+) -> None:
+    _bind(client, "chat.default", "tiny-q4")
+
+    response = client.post("/v1/chat/completions", json=_CHAT)
+
+    assert response.status_code == 200
+    assert response.json()["model"] == "tiny-q4"
+    assert engine.spawned == [("tiny-q4", "cuda:0")]
+    loaded = client.get("/loaded").json()
+    assert [(i["id"], i["busy"], i["roles"]) for i in loaded] == [
+        ("tiny-q4", 0, ["chat.default"])
+    ]
+
+
+def test_chat_completion_streams_server_sent_events(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client, "chat.default", "tiny-q4")
+
+    with client.stream(
+        "POST", "/v1/chat/completions", json={**_CHAT, "stream": True}
+    ) as response:
+        lines = [line for line in response.iter_lines() if line]
+
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert lines[-1] == "data: [DONE]"
+    words = [
+        json.loads(line.removeprefix("data: "))["choices"][0]["delta"][
+            "content"
+        ]
+        for line in lines[:-1]
+    ]
+    assert words == ["Hel", "lo"]
+    assert client.get("/loaded").json()[0]["busy"] == 0
+
+
+def test_extra_fields_reach_the_engine(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    _bind(client, "chat.default", "tiny-q4")
+
+    client.post("/v1/chat/completions", json={**_CHAT, "temperature": 0.2})
+
+    assert json.loads(network.requests[-1].content)["temperature"] == 0.2
+
+
+def test_not_downloaded_model_is_a_problem_not_a_download(
+    client: testclient.TestClient, engine: conftest.FakeEngine
+) -> None:
+    client.put("/roles/chat.default", json={"variant": "tiny-q4"})
+
+    response = client.post("/v1/chat/completions", json=_CHAT)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "model_not_downloaded"
+    assert "POST /downloads" in response.json()["detail"]
+    assert client.get("/downloads").json() == []
+    assert engine.spawned == []
+
+
+def test_unbound_role_is_404(client: testclient.TestClient) -> None:
+    response = client.post("/v1/chat/completions", json=_CHAT)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "role_not_bound"
+
+
+def test_role_of_another_capability_is_400(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client, "chat.default", "tiny-q4")
+
+    response = client.post(
+        "/v1/embeddings", json={"model": "chat.default", "input": "x"}
+    )
+
+    assert response.json()["code"] == "capability_mismatch"
+
+
+def test_too_large_model_is_503(client: testclient.TestClient) -> None:
+    _bind(client, "notes.big", "big-q4")
+
+    response = client.post(
+        "/v1/chat/completions", json={**_CHAT, "model": "notes.big"}
+    )
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "insufficient_memory"
+
+
+def test_embeddings(client: testclient.TestClient) -> None:
+    _bind(client, "embed.default", "embedder-q8")
+
+    response = client.post(
+        "/v1/embeddings", json={"model": "embed.default", "input": ["a"]}
+    )
+
+    assert len(response.json()["data"][0]["embedding"]) == 8
+
+
+def test_transcription_forwards_the_form(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    _bind(client, "stt.default", "whisper-ct2")
+
+    response = client.post(
+        "/v1/audio/transcriptions",
+        data={"model": "stt.default", "language": "en"},
+        files={"file": ("a.wav", b"RIFF", "audio/wav")},
+    )
+
+    assert response.json()["text"] == "hello"
+    sent = network.requests[-1].content
+    assert b'name="language"' in sent
+    assert b"RIFF" in sent
+
+
+def test_speech_needs_a_tts_role(client: testclient.TestClient) -> None:
+    _bind(client, "notes.voice", "whisper-ct2")
+
+    response = client.post(
+        "/v1/audio/speech", json={"model": "notes.voice", "input": "hi"}
+    )
+
+    assert response.json()["code"] == "capability_mismatch"
+
+
+def test_speech_proxies_audio(client: testclient.TestClient) -> None:
+    client.put(
+        "/roles/notes.voice",
+        json={
+            "external": {
+                "base_url": "http://engine/whisper-ct2/v1",
+                "model": "kokoro",
+            },
+            "capability": "tts",
+        },
+    )
+
+    response = client.post(
+        "/v1/audio/speech", json={"model": "notes.voice", "input": "hi"}
+    )
+
+    assert response.headers["content-type"] == "audio/wav"
+    assert response.content.startswith(b"RIFF")
+
+
+def test_external_role_forwards_model_and_key(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    client.put(
+        "/roles/notes.cloud",
+        json={
+            "external": {
+                "base_url": "https://upstream.test/v1",
+                "model": "gpt-x",
+                "api_key": "up-key",
+            },
+            "capability": "chat",
+        },
+    )
+
+    response = client.post(
+        "/v1/chat/completions", json={**_CHAT, "model": "notes.cloud"}
+    )
+
+    assert response.json() == {"upstream_model": "gpt-x"}
+    assert network.requests[-1].headers["authorization"] == "Bearer up-key"
+
+
+def test_external_role_with_bad_key_fails_fast(
+    client: testclient.TestClient,
+) -> None:
+    client.put(
+        "/roles/notes.cloud",
+        json={
+            "external": {"base_url": "https://upstream.test/v1", "model": "m"},
+            "capability": "chat",
+        },
+    )
+
+    response = client.post(
+        "/v1/chat/completions", json={**_CHAT, "model": "notes.cloud"}
+    )
+
+    assert response.status_code == 503
+    assert "refused the API key" in response.json()["detail"]
+
+
+def test_list_models_lists_bound_roles(client: testclient.TestClient) -> None:
+    client.put("/roles/chat.default", json={"variant": "tiny-q4"})
+
+    body = client.get("/v1/models").json()
+
+    assert body["object"] == "list"
+    assert body["data"] == [
+        {
+            "id": "chat.default",
+            "object": "model",
+            "owned_by": "bloom",
+            "capability": "chat",
+        }
+    ]

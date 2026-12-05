@@ -1,0 +1,395 @@
+"""Resolution: which variant a role runs, and where, on this machine.
+
+For a slot the order is:
+
+1. an admin's binding of the role, used as is;
+2. the role's existing binding, if it still satisfies capability + features;
+3. the first tier that fits this machine, with the best-quality variant of
+   its model that fits the largest suitable device (a slot without tiers uses
+   the system default role of its capability);
+4. otherwise unsatisfied, with the reason of the closest miss.
+
+Everything here is pure: the caller passes the facts in.
+"""
+
+from collections.abc import Callable
+import dataclasses
+from typing import Literal
+
+import pydantic
+
+from app import catalog
+from app import hardware
+from app import scheduler
+from app import state
+from app import store
+
+
+class SlotIn(pydantic.BaseModel):
+    """A model slot to resolve, as declared by a module or a system role.
+
+    Attributes:
+        role: Role name, e.g. `voice-notes.summarizer` or `chat.default`.
+        capability: What the slot needs.
+        features: Abilities the model must have.
+        required: Whether the module cannot run without it.
+        tiers: Machine classes and models, best first; when empty the slot
+            uses the system default role of its capability.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    role: catalog.RoleName
+    capability: catalog.Capability
+    features: list[str] = []
+    required: bool = True
+    tiers: list[catalog.Tier] = []
+
+
+class SlotPlan(pydantic.BaseModel):
+    """How one slot resolves.
+
+    Attributes:
+        role: The slot's role.
+        status: `ok`, or `unsatisfied` when nothing fits.
+        source: `admin`, `binding`, `tier` or `default` (the system default
+            role, which the slot then shares).
+        model: Catalog model id.
+        variant: Catalog variant id.
+        external: Upstream base URL for an external role.
+        device: Device it would load on, e.g. `cuda:0` or `cpu`.
+        engine: Engine that runs it.
+        downloaded: Whether every file is already in the store.
+        download_bytes: Bytes still to download.
+        memory_mb: Expected memory use on `device`.
+        license: License of the model.
+        dimensions: Embedding size, for embed slots.
+        required: Copied from the slot.
+        reason: A sentence for people: why this choice, or why none.
+    """
+
+    role: str
+    status: Literal["ok", "unsatisfied"]
+    source: Literal["admin", "binding", "tier", "default"] | None = None
+    model: str | None = None
+    variant: str | None = None
+    external: str | None = None
+    device: str | None = None
+    engine: str | None = None
+    downloaded: bool = False
+    download_bytes: int = 0
+    memory_mb: int | None = None
+    license: catalog.License | None = None
+    dimensions: int | None = None
+    required: bool = True
+    reason: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Facts:
+    """What resolution needs to know about the world.
+
+    Attributes:
+        catalog: The catalog.
+        hardware: This machine.
+        bindings: Current role bindings.
+        context: Context size chat models run with (before model caps).
+        embed_context: Context size embedding models run with.
+        estimate: MiB a variant needs on a device kind at a context size:
+            measured usage if known, else the engine's estimate.
+        store: The blob store, for download state.
+    """
+
+    catalog: catalog.Catalog
+    hardware: hardware.Hardware
+    bindings: dict[str, state.Binding]
+    context: int
+    embed_context: int
+    estimate: Callable[[catalog.Variant, str, int], int]
+    store: store.BlobStore
+
+
+def context_for(facts: Facts, model: catalog.Model) -> int:
+    """Returns the context a model runs with: the setting, capped."""
+    if model.context_max is None:
+        return 0
+    if model.capability == catalog.Capability.EMBED:
+        return min(facts.embed_context, model.context_max)
+    return min(facts.context, model.context_max)
+
+
+def placements(
+    facts: Facts,
+    model: catalog.Model,
+    variant: catalog.Variant,
+    kind: catalog.DeviceKind | None = None,
+) -> list[scheduler.Placement]:
+    """Lists the devices a variant could load on, preferred first.
+
+    Devices of a preferred kind come first and, within a kind, the largest
+    budget first. Only devices whose budget can hold the variant are listed.
+
+    Args:
+        facts: The world.
+        model: The variant's model.
+        variant: The variant.
+        kind: Restrict to this device kind.
+
+    Returns:
+        Placements with the memory estimate on each device.
+    """
+    context = context_for(facts, model)
+    candidates = []
+    for device in facts.hardware.devices:
+        if device.kind not in variant.devices or (kind and device.kind != kind):
+            continue
+        estimate = facts.estimate(variant, device.kind, context)
+        if estimate <= device.budget_mb:
+            candidates.append((device, estimate))
+    candidates.sort(
+        key=lambda item: (
+            variant.devices.index(catalog.DeviceKind(item[0].kind)),
+            -item[0].budget_mb,
+        )
+    )
+    return [
+        scheduler.Placement(device.id, estimate)
+        for device, estimate in candidates
+    ]
+
+
+def resolve(facts: Facts, slot: SlotIn) -> SlotPlan:
+    """Resolves one slot; see the module docstring for the order."""
+    binding = facts.bindings.get(slot.role)
+    if binding is not None and binding.origin == "admin":
+        return _from_binding(facts, slot, binding, "admin")
+    if binding is not None and _satisfies(facts, binding, slot):
+        return _from_binding(facts, slot, binding, "binding")
+    if not slot.tiers:
+        return _from_default(facts, slot)
+    return _from_tiers(facts, slot, slot.tiers, "tier")
+
+
+def _from_default(facts: Facts, slot: SlotIn) -> SlotPlan:
+    default_role = f"{slot.capability}.default"
+    if slot.role != default_role:
+        binding = facts.bindings.get(default_role)
+        if binding is not None and _satisfies(facts, binding, slot):
+            plan = _from_binding(facts, slot, binding, "default")
+            plan.reason = f"Shares {default_role}. {plan.reason}"
+            return plan
+    default = facts.catalog.roles.get(default_role)
+    if default is None:
+        return _unsatisfied(
+            slot, f"No tiers given and no default for {slot.capability}."
+        )
+    source = "tier" if slot.role == default_role else "default"
+    return _from_tiers(facts, slot, default.tiers, source)
+
+
+def _from_tiers(
+    facts: Facts,
+    slot: SlotIn,
+    tiers: list[catalog.Tier],
+    source: Literal["tier", "default"],
+) -> SlotPlan:
+    reason = "No tier fits this machine."
+    for tier in tiers:
+        model = facts.catalog.models.get(tier.model)
+        if model is None:
+            reason = f"{tier.model!r} is not in the catalog."
+            continue
+        missing = _missing(model, slot)
+        if missing:
+            reason = missing
+            continue
+        shortfall = _machine_shortfall(facts.hardware, tier)
+        if shortfall:
+            reason = shortfall
+            continue
+        found = _best_fit(facts, model, tier.device)
+        if found:
+            variant, placement = found
+            why = _fits(facts, placement)
+            return _plan(facts, slot, model, variant, placement, source, why)
+        reason = _too_big(facts, model, tier.device)
+    return _unsatisfied(slot, reason)
+
+
+def _best_fit(
+    facts: Facts, model: catalog.Model, kind: catalog.DeviceKind | None
+) -> tuple[catalog.Variant, scheduler.Placement] | None:
+    """Picks the best-quality variant that fits the preferred device.
+
+    The preferred device kind is the tier's, else the first kind the model's
+    best variant prefers that this machine has (a GPU, usually). Only when no
+    variant fits a device of that kind do other kinds count.
+    """
+    variants = sorted(model.variants, key=lambda v: -v.quality)
+    if kind is None:
+        present = {device.kind for device in facts.hardware.devices}
+        kind = next((k for k in variants[0].devices if k in present), None)
+    for restrict in (kind, None):
+        for variant in variants:
+            fits = placements(facts, model, variant, restrict)
+            if fits:
+                return variant, fits[0]
+    return None
+
+
+def _fits(facts: Facts, placement: scheduler.Placement) -> str:
+    budget = next(
+        device.budget_mb
+        for device in facts.hardware.devices
+        if device.id == placement.device
+    )
+    need = _round_gb(placement.estimate_mb / 1024)
+    have = _round_gb(budget / 1024)
+    return (
+        f"Fits {placement.device}: needs {need} GB of the {have} GB "
+        "Bloom may use there."
+    )
+
+
+def _from_binding(
+    facts: Facts,
+    slot: SlotIn,
+    binding: state.Binding,
+    source: Literal["admin", "binding", "default"],
+) -> SlotPlan:
+    why = "Chosen by an admin." if source == "admin" else "Already bound."
+    if binding.external is not None:
+        return SlotPlan(
+            role=slot.role,
+            status="ok",
+            source=source,
+            external=str(binding.external.base_url),
+            engine="external",
+            downloaded=True,
+            dimensions=binding.dimensions,
+            required=slot.required,
+            reason=f"{why} Runs on {binding.external.base_url.host}.",
+        )
+    found = facts.catalog.variant(binding.variant or "")
+    if found is None:
+        return _unsatisfied(
+            slot,
+            f"Bound to {binding.variant!r}, which is no longer in the catalog.",
+        )
+    model, variant = found
+    fits = placements(facts, model, variant)
+    if fits:
+        why = f"{why} {_fits(facts, fits[0])}"
+    else:
+        plan = _plan(facts, slot, model, variant, None, source, why)
+        plan.reason = f"{why} {_too_big(facts, model, None, variant)}"
+        return plan
+    return _plan(facts, slot, model, variant, fits[0], source, why)
+
+
+def _plan(
+    facts: Facts,
+    slot: SlotIn,
+    model: catalog.Model,
+    variant: catalog.Variant,
+    placement: scheduler.Placement | None,
+    source: Literal["admin", "binding", "tier", "default"],
+    why: str,
+) -> SlotPlan:
+    missing = facts.store.missing_bytes(variant)
+    return SlotPlan(
+        role=slot.role,
+        status="ok",
+        source=source,
+        model=model.id,
+        variant=variant.id,
+        device=placement.device if placement else None,
+        engine=variant.engine,
+        downloaded=missing == 0,
+        download_bytes=missing,
+        memory_mb=placement.estimate_mb if placement else None,
+        license=model.license,
+        dimensions=model.dimensions,
+        required=slot.required,
+        reason=why,
+    )
+
+
+def _unsatisfied(slot: SlotIn, reason: str) -> SlotPlan:
+    return SlotPlan(
+        role=slot.role,
+        status="unsatisfied",
+        required=slot.required,
+        reason=reason,
+    )
+
+
+def _satisfies(facts: Facts, binding: state.Binding, slot: SlotIn) -> bool:
+    if binding.capability != slot.capability:
+        return False
+    if binding.external is not None:
+        return True
+    found = facts.catalog.variant(binding.variant or "")
+    return found is not None and not _missing(found[0], slot)
+
+
+def _missing(model: catalog.Model, slot: SlotIn) -> str | None:
+    """Says why a model cannot serve the slot, or None if it can."""
+    if model.capability != slot.capability:
+        return (
+            f"{model.name} is a {model.capability} model, not "
+            f"{slot.capability}."
+        )
+    absent = [f for f in slot.features if f not in model.features]
+    if absent:
+        return f"{model.name} lacks {', '.join(absent)}."
+    return None
+
+
+def _machine_shortfall(hw: hardware.Hardware, tier: catalog.Tier) -> str | None:
+    """Says how this machine misses a tier's minimums; None if it meets them."""
+    if tier.min_vram_gb is not None:
+        have = hw.largest_gpu_mb() / 1024
+        if have < tier.min_vram_gb:
+            return (
+                f"Needs {tier.min_vram_gb:g} GB VRAM; this machine has "
+                f"{_round_gb(have)} GB."
+            )
+    if tier.min_ram_gb is not None:
+        have = hw.ram_total_mb / 1024
+        if have < tier.min_ram_gb:
+            return (
+                f"Needs {tier.min_ram_gb:g} GB RAM; this machine has "
+                f"{_round_gb(have)} GB."
+            )
+    if tier.device is not None and not any(
+        device.kind == tier.device for device in hw.devices
+    ):
+        return f"Needs a {tier.device} device; this machine has none."
+    return None
+
+
+def _too_big(
+    facts: Facts,
+    model: catalog.Model,
+    kind: catalog.DeviceKind | None,
+    variant: catalog.Variant | None = None,
+) -> str:
+    variants = [variant] if variant else model.variants
+    context = context_for(facts, model)
+    smallest = min(v.memory.estimate_mb(context) for v in variants)
+    allowed = {k for v in variants for k in v.devices}
+    budgets = [
+        device.budget_mb
+        for device in facts.hardware.devices
+        if device.kind in allowed and (kind is None or device.kind == kind)
+    ]
+    largest = max(budgets, default=0)
+    return (
+        f"{model.name} needs {_round_gb(smallest / 1024)} GB; the largest "
+        f"device it can use has {_round_gb(largest / 1024)} GB free for models."
+    )
+
+
+def _round_gb(gb: float) -> str:
+    return f"{gb:.1f}".removesuffix(".0")

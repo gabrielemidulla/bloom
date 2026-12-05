@@ -1,0 +1,297 @@
+"""The model catalog: what can be downloaded and how to run it.
+
+The catalog is a directory of YAML files. A file may hold `models` (catalog
+entries) and `roles` (how system roles pick a model on a given machine):
+
+    models:
+      - id: qwen3.5-0.8b
+        capability: chat
+        ...
+    roles:
+      chat.default:
+        capability: chat
+        tiers: [{device: cpu, model: qwen3.5-0.8b}]
+"""
+
+import contextlib
+import enum
+import math
+import pathlib
+from typing import Annotated, Literal, Self
+
+import pydantic
+import yaml
+
+Id = Annotated[
+    str, pydantic.StringConstraints(pattern=r"^[a-z0-9][a-z0-9._-]*$")
+]
+RoleName = Annotated[
+    str, pydantic.StringConstraints(pattern=r"^[a-z][a-z0-9-]*\.[a-z0-9_-]+$")
+]
+Sha256 = Annotated[str, pydantic.StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class Capability(enum.StrEnum):
+    """What a model does. `image` is reserved and has no engine yet."""
+
+    CHAT = "chat"
+    EMBED = "embed"
+    STT = "stt"
+    TTS = "tts"
+    IMAGE = "image"
+
+
+class DeviceKind(enum.StrEnum):
+    """Kinds of device a variant can run on."""
+
+    CUDA = "cuda"
+    METAL = "metal"
+    CPU = "cpu"
+
+
+class _Strict(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(extra="forbid", frozen=True)
+
+
+class License(_Strict):
+    """License terms of a model, shown before download.
+
+    Attributes:
+        spdx: SPDX identifier, or `LicenseRef-<name>` for custom licenses.
+        commercial: Whether commercial use is allowed.
+        gated: Whether the repository needs an accepted agreement and token.
+    """
+
+    spdx: str
+    commercial: bool
+    gated: bool = False
+
+
+class SourceFile(_Strict):
+    """One file of a variant, verified by hash after download."""
+
+    path: str
+    bytes: pydantic.PositiveInt
+    sha256: Sha256
+
+    @pydantic.field_validator("path")
+    @classmethod
+    def _relative(cls, path: str) -> str:
+        if path.startswith("/") or ".." in pathlib.PurePosixPath(path).parts:
+            raise ValueError("must be a relative path inside the repository")
+        return path
+
+
+class Source(_Strict):
+    """Where a variant's files come from: a pinned Hugging Face revision."""
+
+    hf_repo: Annotated[
+        str, pydantic.StringConstraints(pattern=r"^[\w.-]+/[\w.-]+$")
+    ]
+    revision: Annotated[
+        str, pydantic.StringConstraints(pattern=r"^[0-9a-f]{40}$")
+    ]
+    files: Annotated[list[SourceFile], pydantic.Field(min_length=1)]
+
+
+class Memory(_Strict):
+    """Prior estimate of the memory a loaded variant needs, in MiB.
+
+    Total = weights + per_1k_ctx * context / 1000 + overhead. Measured usage
+    replaces this estimate once the variant has been loaded.
+    """
+
+    weights_mb: pydantic.NonNegativeInt
+    per_1k_ctx_mb: pydantic.NonNegativeFloat = 0
+    overhead_mb: pydantic.NonNegativeInt = 0
+
+    def estimate_mb(self, context: int) -> int:
+        """Returns the estimated MiB for a context of `context` tokens."""
+        kv = self.per_1k_ctx_mb * context / 1000
+        return math.ceil(self.weights_mb + kv + self.overhead_mb)
+
+
+class Variant(_Strict):
+    """One runnable form of a model (a quantization, a file format).
+
+    Attributes:
+        id: Unique across the whole catalog.
+        engine: The engine that runs it.
+        source: Files to download.
+        memory: Memory estimate.
+        devices: Device kinds it can run on, preferred first.
+        quality: Higher is better; ranks the variants of one model.
+    """
+
+    id: Id
+    engine: Literal["llamacpp", "speech"]
+    source: Source
+    memory: Memory
+    devices: Annotated[list[DeviceKind], pydantic.Field(min_length=1)]
+    quality: int
+
+    @property
+    def bytes(self) -> int:
+        """Total download size."""
+        return sum(file.bytes for file in self.source.files)
+
+
+class Model(_Strict):
+    """A catalog entry.
+
+    Attributes:
+        id: Unique model id, referenced by tiers.
+        name: Display name.
+        capability: What it does.
+        features: Optional abilities, e.g. `tools`, `json_schema`.
+        license: License terms.
+        context_max: Longest context it supports, in tokens.
+        dimensions: Embedding size; required for `embed` models.
+        description: One or two sentences for people choosing a model.
+        variants: Runnable forms, at least one.
+    """
+
+    id: Id
+    name: str
+    capability: Capability
+    features: list[str] = []
+    license: License
+    context_max: pydantic.PositiveInt | None = None
+    dimensions: pydantic.PositiveInt | None = None
+    description: str
+    variants: Annotated[list[Variant], pydantic.Field(min_length=1)]
+
+    @pydantic.model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if (self.capability == Capability.EMBED) != (
+            self.dimensions is not None
+        ):
+            raise ValueError("`dimensions` is required for embed models only")
+        if self.capability in (Capability.CHAT, Capability.EMBED) and (
+            self.context_max is None
+        ):
+            raise ValueError("`context_max` is required for chat and embed")
+        return self
+
+
+class Tier(_Strict):
+    """A machine class and the model to use on it.
+
+    Attributes:
+        min_vram_gb: Smallest total VRAM of the largest GPU.
+        min_ram_gb: Smallest total RAM.
+        device: Device kind to run on; any when unset.
+        model: Model id.
+    """
+
+    min_vram_gb: pydantic.NonNegativeFloat | None = None
+    min_ram_gb: pydantic.NonNegativeFloat | None = None
+    device: DeviceKind | None = None
+    model: Id
+
+
+class RoleDefault(_Strict):
+    """How a system role picks its model when nobody has bound it."""
+
+    capability: Capability
+    features: list[str] = []
+    tiers: Annotated[list[Tier], pydantic.Field(min_length=1)]
+
+
+class _File(_Strict):
+    models: list[Model] = []
+    roles: dict[RoleName, RoleDefault] = {}
+
+
+class CatalogError(Exception):
+    """The catalog cannot be loaded; the message names the file and field."""
+
+
+class Catalog:
+    """All catalog entries and system role defaults, indexed by id.
+
+    Attributes:
+        models: Models by id.
+        roles: System role defaults by role name.
+    """
+
+    def __init__(
+        self, models: list[Model], roles: dict[str, RoleDefault]
+    ) -> None:
+        self.models: dict[str, Model] = {}
+        self._variants: dict[str, tuple[Model, Variant]] = {}
+        for model in models:
+            if model.id in self.models:
+                raise CatalogError(f"Model id {model.id!r} is defined twice.")
+            self.models[model.id] = model
+            for variant in model.variants:
+                if variant.id in self._variants:
+                    raise CatalogError(
+                        f"Variant id {variant.id!r} is defined twice."
+                    )
+                self._variants[variant.id] = (model, variant)
+        self.roles = roles
+        for role, default in roles.items():
+            for tier in default.tiers:
+                model = self.models.get(tier.model)
+                if model is None:
+                    raise CatalogError(
+                        f"Role {role!r} names unknown model {tier.model!r}."
+                    )
+                if model.capability != default.capability:
+                    raise CatalogError(
+                        f"Role {role!r} needs {default.capability} but "
+                        f"{tier.model!r} is {model.capability}."
+                    )
+
+    def variant(self, variant_id: str) -> tuple[Model, Variant] | None:
+        """Returns the model and variant with this variant id, if any."""
+        return self._variants.get(variant_id)
+
+
+def load(directories: list[pathlib.Path]) -> Catalog:
+    """Loads and validates every `*.yaml` file of the given directories.
+
+    Missing directories are skipped, so the admin's local catalog is optional.
+
+    Args:
+        directories: Catalog directories, in order.
+
+    Returns:
+        The merged catalog.
+
+    Raises:
+        CatalogError: A file is not valid YAML, breaks the schema, or reuses
+            an id. The message says which file and which field.
+    """
+    models: list[Model] = []
+    roles: dict[str, RoleDefault] = {}
+    for directory in directories:
+        for path in sorted(directory.glob("*.yaml")):
+            try:
+                raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+                parsed = _File.model_validate(raw)
+            except yaml.YAMLError as error:
+                raise CatalogError(f"{path}: not valid YAML: {error}") from None
+            except pydantic.ValidationError as error:
+                raise CatalogError(f"{path}: {_describe(error, raw)}") from None
+            models.extend(parsed.models)
+            for role, default in parsed.roles.items():
+                if role in roles:
+                    raise CatalogError(f"{path}: role {role!r} defined twice.")
+                roles[role] = default
+    return Catalog(models, roles)
+
+
+def _describe(error: pydantic.ValidationError, raw: object) -> str:
+    """Turns a validation error into `models[qwen].variants.0.id: ...`."""
+    lines = []
+    for item in error.errors():
+        location = [str(part) for part in item["loc"]]
+        with contextlib.suppress(LookupError, TypeError):
+            # Name the model by id rather than by position when possible.
+            model_id = raw["models"][item["loc"][1]]["id"]  # type: ignore[index]
+            if location[0] == "models":
+                location[:2] = [f"models[{model_id}]"]
+        lines.append(f"{'.'.join(location)}: {item['msg']}")
+    return "; ".join(lines)

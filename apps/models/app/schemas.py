@@ -1,0 +1,301 @@
+"""Request and response bodies of the API."""
+
+import datetime
+from typing import Any, Literal, Self
+
+import pydantic
+
+from app import catalog
+from app import resolve
+
+
+class CatalogOut(pydantic.BaseModel):
+    """The catalog with what is already downloaded.
+
+    Attributes:
+        models: Every catalog model.
+        roles: How each system role picks a model when unbound.
+        downloaded: Ids of variants whose files are all in the store.
+    """
+
+    models: list[catalog.Model]
+    roles: dict[str, catalog.RoleDefault]
+    downloaded: list[str]
+
+
+class PlanIn(pydantic.BaseModel):
+    """Slots to resolve, e.g. those of a module about to be enabled."""
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    slots: list[resolve.SlotIn]
+
+
+class PlanOut(pydantic.BaseModel):
+    """What would run, where, and what must be downloaded first.
+
+    Attributes:
+        slots: One plan per slot, in request order.
+        download_bytes: Bytes to download for all of them (shared files once).
+        satisfied: Whether every required slot resolved.
+    """
+
+    slots: list[resolve.SlotPlan]
+    download_bytes: int
+    satisfied: bool
+
+
+class DownloadIn(pydantic.BaseModel):
+    """Which variant to download."""
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    variant: str
+
+
+class ExternalIn(pydantic.BaseModel):
+    """An OpenAI-compatible server to bind a role to.
+
+    Attributes:
+        base_url: Base URL up to and including `/v1`.
+        model: Model name to send upstream.
+        api_key: Bearer token, if the server needs one; never returned.
+        dimensions: Embedding size, for embed roles.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    base_url: pydantic.HttpUrl
+    model: str
+    api_key: pydantic.SecretStr | None = None
+    dimensions: pydantic.PositiveInt | None = None
+
+
+class RoleIn(pydantic.BaseModel):
+    """A new binding for a role.
+
+    Give `variant` (a catalog variant), `model` (its best variant that fits
+    this machine is chosen), or `external` with `capability`.
+
+    Attributes:
+        model: Catalog model id.
+        variant: Catalog variant id.
+        external: Upstream server instead of a local model.
+        capability: Required with `external`; derived from the catalog
+            otherwise.
+        keep_alive: Seconds the instance stays loaded when idle.
+        origin: `admin` (default) is always honoured; `auto` records a
+            resolution's choice, which re-resolves when it stops fitting.
+        acknowledge_reindex: Confirms rebinding an embedding role to another
+            model, which makes existing vectors useless.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    model: str | None = None
+    variant: str | None = None
+    external: ExternalIn | None = None
+    capability: catalog.Capability | None = None
+    keep_alive: pydantic.NonNegativeInt | None = None
+    origin: Literal["admin", "auto"] = "admin"
+    acknowledge_reindex: bool = False
+
+    @pydantic.model_validator(mode="after")
+    def _one_target(self) -> Self:
+        local = self.model is not None or self.variant is not None
+        if local == (self.external is not None):
+            raise ValueError("give `model`/`variant` or `external`, not both")
+        if self.external is not None and self.capability is None:
+            raise ValueError("`capability` is required with `external`")
+        return self
+
+
+class ExternalOut(pydantic.BaseModel):
+    """An external target, without its key."""
+
+    base_url: str
+    model: str
+    has_api_key: bool
+
+
+class BindingOut(pydantic.BaseModel):
+    """A role's binding as returned by the API.
+
+    Attributes:
+        model: Catalog model id (local roles).
+        variant: Catalog variant id (local roles).
+        external: Upstream server (external roles).
+        dimensions: Embedding size (embed roles).
+        keep_alive: Seconds the instance stays loaded when idle.
+        origin: `admin` or `auto`.
+        updated_at: When it last changed.
+    """
+
+    model: str | None
+    variant: str | None
+    external: ExternalOut | None
+    dimensions: int | None
+    keep_alive: int | None
+    origin: Literal["admin", "auto"]
+    updated_at: datetime.datetime
+
+
+class RoleOut(pydantic.BaseModel):
+    """A role: its binding, if any, and how it resolves on this machine.
+
+    Attributes:
+        role: The role name.
+        capability: What the role is for.
+        system: Whether it is one of Bloom's system roles.
+        binding: The binding, or None for an unbound system role.
+        plan: Where it runs now, or what binding resolution suggests.
+    """
+
+    role: str
+    capability: catalog.Capability
+    system: bool
+    binding: BindingOut | None
+    plan: resolve.SlotPlan
+
+
+class Loaded(pydantic.BaseModel):
+    """A loaded (or loading) instance.
+
+    Attributes:
+        id: Instance id: the variant id, or `external-<role>`.
+        model: Catalog model id.
+        variant: Catalog variant id.
+        engine: Engine running it.
+        device: Device it runs on.
+        state: `loading`, `ready` or `stopping`.
+        estimate_mb: Memory expected before loading.
+        measured_mb: Memory measured after loading.
+        reserved_mb: Memory held in the ledger.
+        pinned: Never unloaded automatically.
+        busy: Requests in flight.
+        keep_alive: Seconds it stays loaded when idle.
+        unloads_in: Seconds until the keep-alive unloads it, if idle.
+        loaded_at: When it became ready.
+        roles: Roles bound to it.
+    """
+
+    id: str
+    model: str | None
+    variant: str | None
+    engine: str
+    device: str
+    state: Literal["loading", "ready", "stopping"]
+    estimate_mb: int
+    measured_mb: int | None
+    reserved_mb: int
+    pinned: bool
+    busy: int
+    keep_alive: float
+    unloads_in: float | None
+    loaded_at: datetime.datetime | None
+    roles: list[str]
+
+
+class PinIn(pydantic.BaseModel):
+    """Pin or unpin an instance."""
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    pinned: bool = True
+
+
+class StoredVariant(pydantic.BaseModel):
+    """A variant with files in the store.
+
+    Attributes:
+        model: Catalog model id.
+        variant: Catalog variant id.
+        bytes: Bytes on disk (complete files only).
+        complete: Whether every file is present.
+        roles: Roles bound to it.
+        reclaimable: Whether `POST /storage/reclaim` would delete it.
+    """
+
+    model: str
+    variant: str
+    bytes: int
+    complete: bool
+    roles: list[str]
+    reclaimable: bool
+
+
+class StorageOut(pydantic.BaseModel):
+    """Disk usage of the store.
+
+    Attributes:
+        disk_total_bytes: Size of the disk holding the data directory.
+        disk_free_bytes: Free space on it.
+        used_bytes: Bytes in the store, partial downloads included.
+        partial_bytes: Bytes of unfinished downloads.
+        reclaimable_bytes: Bytes `POST /storage/reclaim` would free.
+        variants: Variants with files in the store.
+    """
+
+    disk_total_bytes: int
+    disk_free_bytes: int
+    used_bytes: int
+    partial_bytes: int
+    reclaimable_bytes: int
+    variants: list[StoredVariant]
+
+
+class ReclaimOut(pydantic.BaseModel):
+    """What a reclaim freed."""
+
+    freed_bytes: int
+    removed_files: int
+
+
+class ModelEntry(pydantic.BaseModel):
+    """A role in the OpenAI `GET /v1/models` shape."""
+
+    id: str
+    object: Literal["model"] = "model"
+    owned_by: str = "bloom"
+    capability: catalog.Capability
+
+
+class ModelList(pydantic.BaseModel):
+    """OpenAI `GET /v1/models`: the bound roles."""
+
+    object: Literal["list"] = "list"
+    data: list[ModelEntry]
+
+
+class ChatIn(pydantic.BaseModel):
+    """OpenAI chat completion request; `model` is a role name.
+
+    Fields other than these are passed to the engine unchanged.
+    """
+
+    model_config = pydantic.ConfigDict(extra="allow")
+
+    model: str
+    messages: list[dict[str, Any]]
+    stream: bool = False
+
+
+class EmbeddingsIn(pydantic.BaseModel):
+    """OpenAI embeddings request; `model` is a role name."""
+
+    model_config = pydantic.ConfigDict(extra="allow")
+
+    model: str
+    input: str | list[str] | list[int] | list[list[int]]
+
+
+class SpeechIn(pydantic.BaseModel):
+    """OpenAI speech request; `model` is a role name."""
+
+    model_config = pydantic.ConfigDict(extra="allow")
+
+    model: str
+    input: str
+    voice: str = "af_heart"
+    response_format: Literal["wav", "pcm"] = "wav"
+    speed: float = 1.0

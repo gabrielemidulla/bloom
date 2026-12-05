@@ -5,7 +5,7 @@ services:
   models:
     build:
       args:
-        VARIANT: cuda
+        BASE: ghcr.io/ggml-org/llama.cpp:server-cuda-b13004
     deploy:
       resources:
         reservations:

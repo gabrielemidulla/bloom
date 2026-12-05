@@ -1,0 +1,8 @@
+# The build context is the repository root; send only what the image needs.
+*
+!apps/models/pyproject.toml
+!apps/models/uv.lock
+!apps/models/.python-version
+!apps/models/app
+!catalog
+**/__pycache__

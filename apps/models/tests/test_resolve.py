@@ -1,0 +1,272 @@
+"""Tests of resolution: which variant a slot runs, where, and why."""
+
+import datetime
+import json
+import pathlib
+
+import pytest
+
+from app import catalog
+from app import hardware
+from app import resolve
+from app import state
+from app import store
+from tests import conftest
+
+
+@pytest.fixture
+def the_catalog(catalog_dir: pathlib.Path) -> catalog.Catalog:
+    return catalog.load([catalog_dir])
+
+
+def _facts(
+    the_catalog: catalog.Catalog,
+    tmp_path: pathlib.Path,
+    machine: hardware.Hardware | None = None,
+    bindings: dict[str, state.Binding] | None = None,
+) -> resolve.Facts:
+    return resolve.Facts(
+        catalog=the_catalog,
+        hardware=machine or conftest.make_hardware(),
+        bindings=bindings or {},
+        context=4096,
+        embed_context=512,
+        estimate=lambda variant, kind, context: variant.memory.estimate_mb(
+            context
+        ),
+        store=store.BlobStore(tmp_path / "data"),
+    )
+
+
+def _binding(role: str, variant: str, **extra: object) -> state.Binding:
+    model = variant.rsplit("-", 1)[0]
+    return state.Binding(
+        role=role,
+        capability=extra.pop("capability", "chat"),
+        model={"tiny": "tiny-chat", "big": "big-chat"}.get(model, model),
+        variant=variant,
+        updated_at=datetime.datetime.now(datetime.UTC),
+        **extra,
+    )
+
+
+def _slot(**fields: object) -> resolve.SlotIn:
+    return resolve.SlotIn.model_validate(
+        {"role": "mod.slot", "capability": "chat", **fields}
+    )
+
+
+def test_first_fitting_tier_wins_with_best_variant(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    slot = _slot(
+        tiers=[
+            {"min_vram_gb": 24, "model": "big-chat"},
+            {"min_vram_gb": 8, "model": "tiny-chat"},
+        ]
+    )
+
+    plan = resolve.resolve(_facts(the_catalog, tmp_path), slot)
+
+    assert (plan.status, plan.source) == ("ok", "tier")
+    assert (plan.variant, plan.device) == ("tiny-q8", "cuda:0")
+    assert plan.memory_mb == 3000
+    assert plan.reason.startswith("Fits cuda:0: needs 2.9 GB")
+
+
+def test_unsatisfied_reason_names_the_closest_miss(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    machine = conftest.make_hardware(gpu_total_mb=6144, gpu_budget_mb=5000)
+    slot = _slot(
+        tiers=[
+            {"min_vram_gb": 24, "model": "big-chat"},
+            {"min_vram_gb": 8, "model": "tiny-chat"},
+        ]
+    )
+
+    plan = resolve.resolve(_facts(the_catalog, tmp_path, machine), slot)
+
+    assert plan.status == "unsatisfied"
+    assert plan.reason == "Needs 8 GB VRAM; this machine has 6 GB."
+
+
+def test_variant_on_the_gpu_beats_a_better_one_only_on_cpu(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    machine = conftest.make_hardware(gpu_budget_mb=2000)
+
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path, machine),
+        _slot(tiers=[{"model": "tiny-chat"}]),
+    )
+
+    assert (plan.variant, plan.device) == ("tiny-q4", "cuda:0")
+
+
+def test_falls_back_to_cpu_when_no_variant_fits_the_gpu(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    machine = conftest.make_hardware(gpu_budget_mb=500)
+
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path, machine),
+        _slot(tiers=[{"model": "tiny-chat"}]),
+    )
+
+    assert (plan.variant, plan.device) == ("tiny-q8", "cpu")
+
+
+def test_tier_device_restricts_placement(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path),
+        _slot(tiers=[{"device": "cpu", "model": "tiny-chat"}]),
+    )
+
+    assert plan.device == "cpu"
+
+
+def test_cpu_only_machine_skips_gpu_tiers(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    machine = conftest.make_hardware(gpu_total_mb=0)
+
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path, machine),
+        _slot(role="chat.default"),
+    )
+
+    assert (plan.variant, plan.device) == ("tiny-q8", "cpu")
+
+
+def test_missing_feature_skips_the_tier(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path),
+        _slot(features=["json_schema"], tiers=[{"model": "tiny-chat"}]),
+    )
+
+    assert plan.status == "unsatisfied"
+    assert plan.reason == "Tiny Chat lacks json_schema."
+
+
+def test_too_big_for_every_device(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path),
+        _slot(tiers=[{"model": "big-chat"}]),
+    )
+
+    assert plan.status == "unsatisfied"
+    assert plan.reason.startswith("Big Chat needs 19.5 GB; the largest device")
+
+
+def test_admin_binding_wins_even_against_features(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    bindings = {"mod.slot": _binding("mod.slot", "tiny-q4")}
+
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path, bindings=bindings),
+        _slot(features=["json_schema"], tiers=[{"model": "big-chat"}]),
+    )
+
+    assert (plan.source, plan.variant) == ("admin", "tiny-q4")
+
+
+def test_auto_binding_is_kept_while_it_satisfies(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    bindings = {"mod.slot": _binding("mod.slot", "tiny-q4", origin="auto")}
+    facts = _facts(the_catalog, tmp_path, bindings=bindings)
+
+    kept = resolve.resolve(facts, _slot(tiers=[{"model": "tiny-chat"}]))
+    replaced = resolve.resolve(
+        facts,
+        _slot(features=["json_schema"], tiers=[{"model": "big-chat"}]),
+    )
+
+    assert (kept.source, kept.variant) == ("binding", "tiny-q4")
+    assert replaced.source is None
+    assert replaced.status == "unsatisfied"
+
+
+def test_slot_without_tiers_shares_the_default_binding(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    bindings = {"chat.default": _binding("chat.default", "tiny-q4")}
+
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path, bindings=bindings), _slot()
+    )
+
+    assert (plan.source, plan.variant) == ("default", "tiny-q4")
+    assert plan.reason.startswith("Shares chat.default.")
+
+
+def test_slot_without_tiers_uses_default_tiers_when_unbound(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    plan = resolve.resolve(_facts(the_catalog, tmp_path), _slot())
+
+    assert (plan.source, plan.variant) == ("default", "tiny-q8")
+
+
+def test_capability_without_default_is_unsatisfied(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path), _slot(capability="tts")
+    )
+
+    assert plan.status == "unsatisfied"
+    assert "no default for tts" in plan.reason
+
+
+def test_external_binding_resolves_without_download(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    binding = state.Binding(
+        role="mod.slot",
+        capability="chat",
+        external=state.External(
+            base_url="https://upstream.test/v1", model="gpt"
+        ),
+        updated_at=datetime.datetime.now(datetime.UTC),
+    )
+
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path, bindings={"mod.slot": binding}),
+        _slot(),
+    )
+
+    assert (plan.engine, plan.downloaded) == ("external", True)
+    assert plan.external == "https://upstream.test/v1"
+
+
+def test_embed_context_caps_embedding_models(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    facts = _facts(the_catalog, tmp_path)
+
+    assert resolve.context_for(facts, the_catalog.models["embedder"]) == 512
+    assert resolve.context_for(facts, the_catalog.models["tiny-chat"]) == 4096
+    assert resolve.context_for(facts, the_catalog.models["whisper"]) == 0
+
+
+def test_download_state_comes_from_the_store(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    facts = _facts(the_catalog, tmp_path)
+    content = conftest.FILES["org/tiny-chat"]["tiny-q8.gguf"]
+    _, variant = the_catalog.variant("tiny-q8")
+    facts.store.blob(variant.source.files[0].sha256).write_bytes(content)
+
+    plan = resolve.resolve(facts, _slot(tiers=[{"model": "tiny-chat"}]))
+
+    assert (plan.downloaded, plan.download_bytes) == (True, 0)
+    assert json.loads(plan.model_dump_json())["variant"] == "tiny-q8"

@@ -1,0 +1,372 @@
+"""Wires catalog, store, state, scheduler and engines into one service."""
+
+import asyncio
+from collections.abc import AsyncIterator
+import contextlib
+import datetime
+import logging
+import time
+
+import httpx
+import psutil
+
+from app import catalog as catalog_lib
+from app import config
+from app import events
+from app import hardware
+from app import problems
+from app import resolve
+from app import scheduler as sched
+from app import schemas
+from app import state
+from app import store as store_lib
+from app.engines import external
+from app.engines import llamacpp
+from app.engines import process
+from app.engines import speech
+
+_LOG = logging.getLogger(__name__)
+_REAP_INTERVAL = 5
+# External roles reserve nothing on a device without a real budget.
+_REMOTE = "remote"
+
+
+class Runtime:
+    """The service's state, built once at startup.
+
+    Args:
+        settings: Service settings.
+        catalog: The loaded catalog.
+        hw: Detected hardware.
+        engines: Engines replacing the default ones, by name.
+        transport: HTTP transport for downloads and engine requests; the
+            network when omitted.
+    """
+
+    def __init__(
+        self,
+        settings: config.Settings,
+        catalog: catalog_lib.Catalog,
+        hw: hardware.Hardware,
+        engines: dict[str, sched.Engine] | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self.settings = settings
+        self.catalog = catalog
+        self.hardware = hw
+        self.bus = events.Bus()
+        self.state = state.Store(settings.data_dir / "state.sqlite3")
+        self.store = store_lib.BlobStore(settings.data_dir)
+        self.client = httpx.AsyncClient(
+            transport=transport,
+            follow_redirects=True,
+            timeout=httpx.Timeout(10, read=None),
+        )
+        hf_token = settings.hf_token
+        self.downloader = store_lib.Downloader(
+            self.store,
+            self.client,
+            settings.hf_endpoint,
+            hf_token.get_secret_value() if hf_token else None,
+            lambda kind, download: self.bus.publish(
+                f"download.{kind}", download
+            ),
+        )
+        ports = process.Ports(settings.engine_port)
+        logs = settings.data_dir / "logs"
+        self.engines: dict[str, sched.Engine] = {
+            "llamacpp": llamacpp.LlamaCpp(settings.llama_server, ports, logs),
+            "speech": speech.Speech(ports, logs),
+            "external": external.External(self.client),
+            **(engines or {}),
+        }
+        budgets = {device.id: device.budget_mb for device in hw.devices}
+        budgets[_REMOTE] = 1 << 40
+        self.scheduler = sched.Scheduler(
+            budgets,
+            self.engines,
+            measure=self._measure,
+            on_event=self._on_instance_event,
+            queue_max=settings.queue_max,
+            queue_timeout=settings.queue_timeout,
+            load_timeout=settings.load_timeout,
+        )
+        self._loaded_at: dict[str, datetime.datetime] = {}
+        self._reaper: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        """Starts the keep-alive reaper."""
+        self._reaper = asyncio.create_task(self._reap_forever())
+
+    async def close(self) -> None:
+        """Stops downloads, the reaper and every engine."""
+        if self._reaper:
+            self._reaper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._reaper
+        await self.downloader.close()
+        await self.scheduler.shutdown()
+        await self.client.aclose()
+
+    async def _reap_forever(self) -> None:
+        while True:
+            await asyncio.sleep(_REAP_INTERVAL)
+            try:
+                await self.scheduler.reap()
+            except Exception:  # Keep reaping whatever one stop did.
+                _LOG.exception("Unloading idle instances failed")
+
+    def facts(self) -> resolve.Facts:
+        """Returns what resolution needs, as of now."""
+        return resolve.Facts(
+            catalog=self.catalog,
+            hardware=self.hardware,
+            bindings=self.state.bindings(),
+            context=self.settings.context,
+            embed_context=self.settings.embed_context,
+            estimate=self.estimate,
+            store=self.store,
+        )
+
+    def estimate(
+        self, variant: catalog_lib.Variant, kind: str, context: int
+    ) -> int:
+        """Returns measured usage if known, else the engine's estimate."""
+        measured = self.state.measured_mb(variant.id, kind, context)
+        if measured is not None:
+            return measured
+        return self.engines[variant.engine].estimate(variant, kind, context)
+
+    def binding(
+        self, role: str, capability: catalog_lib.Capability
+    ) -> state.Binding:
+        """Returns the binding of a role used for `capability`.
+
+        Raises:
+            problems.ProblemError: The role is unbound or for something else.
+        """
+        binding = self.state.binding(role)
+        if binding is None:
+            raise problems.ProblemError(
+                404,
+                "role_not_bound",
+                "Role not bound",
+                f"No model is bound to {role!r}. Bind one with "
+                f"PUT /roles/{role} (POST /plan suggests one).",
+            )
+        if binding.capability != capability:
+            raise problems.ProblemError(
+                400,
+                "capability_mismatch",
+                "Wrong kind of model",
+                f"{role!r} is a {binding.capability} role; this endpoint "
+                f"needs {capability}.",
+            )
+        return binding
+
+    def spec(self, binding: state.Binding) -> sched.LoadSpec:
+        """Builds what the scheduler loads for a binding.
+
+        Raises:
+            problems.ProblemError: The variant is unknown, not downloaded,
+                or too large for every device.
+        """
+        keep_alive = binding.keep_alive or self.settings.keep_alive
+        if binding.external is not None:
+            api_key = binding.external.api_key
+            return sched.LoadSpec(
+                key=f"external-{binding.role}",
+                engine="external",
+                placements=(sched.Placement(_REMOTE, 0),),
+                keep_alive=keep_alive,
+                config=external.Config(
+                    base_url=str(binding.external.base_url),
+                    model=binding.external.model,
+                    api_key=api_key.get_secret_value() if api_key else None,
+                ),
+            )
+        found = self.catalog.variant(binding.variant or "")
+        if found is None:
+            raise problems.ProblemError(
+                409,
+                "variant_not_in_catalog",
+                "Model removed from the catalog",
+                f"{binding.role!r} is bound to {binding.variant!r}, which is "
+                "no longer in the catalog. Bind the role again.",
+            )
+        model, variant = found
+        missing = self.store.missing_bytes(variant)
+        if missing:
+            raise problems.ProblemError(
+                409,
+                "model_not_downloaded",
+                "Model not downloaded",
+                f"{model.name} ({variant.id}) is not downloaded yet: "
+                f"{missing / 1e9:.1f} GB to go. Start it with POST /downloads "
+                f'{{"variant": "{variant.id}"}}.',
+            )
+        facts = self.facts()
+        candidates = resolve.placements(facts, model, variant)
+        if not candidates:
+            raise problems.ProblemError(
+                503,
+                "insufficient_memory",
+                "Not enough memory",
+                f"{model.name} does not fit on any device of this machine. "
+                "Bind a smaller model to the role.",
+            )
+        directory = self.store.variant_dir(variant)
+        if variant.engine == "llamacpp":
+            gguf = sorted(
+                file.path
+                for file in variant.source.files
+                if file.path.endswith(".gguf")
+            )[0]
+            engine_config = llamacpp.Config(
+                model_path=directory / gguf,
+                context=resolve.context_for(facts, model),
+                embedding=model.capability == catalog_lib.Capability.EMBED,
+            )
+        else:
+            engine_config = speech.Config(
+                task=model.capability.value, model_dir=directory
+            )
+        return sched.LoadSpec(
+            key=variant.id,
+            engine=variant.engine,
+            placements=tuple(candidates),
+            keep_alive=keep_alive,
+            config=engine_config,
+        )
+
+    @contextlib.asynccontextmanager
+    async def acquire(
+        self, spec: sched.LoadSpec
+    ) -> AsyncIterator[sched.Instance]:
+        """Holds an instance busy, turning scheduler errors into problems.
+
+        Yields:
+            The ready instance.
+        """
+        try:
+            instance = await self.scheduler.acquire(spec)
+        except sched.QueueFullError as error:
+            raise problems.ProblemError(
+                429,
+                "queue_full",
+                "Busy",
+                f"{error} Retry in {error.retry_after} s.",
+                headers={"Retry-After": str(error.retry_after)},
+            ) from None
+        except sched.InsufficientMemoryError as error:
+            raise problems.ProblemError(
+                503,
+                "insufficient_memory",
+                "Not enough memory",
+                f"{spec.key} cannot load: {error}. Unpin a model or bind a "
+                "smaller one.",
+            ) from None
+        except sched.LoadFailedError as error:
+            raise problems.ProblemError(
+                503,
+                "engine_failed",
+                "Model failed to start",
+                f"{error}. See the engine log in the data directory.",
+            ) from None
+        try:
+            yield instance
+        finally:
+            self.scheduler.release(instance)
+
+    async def _measure(self, instance: sched.Instance) -> int | None:
+        handle = instance.handle
+        if not isinstance(handle, process.ProcessHandle):
+            return None
+        index = process.gpu_index(handle.device)
+        if index is None:
+            return await asyncio.to_thread(_rss_mb, handle.process.pid)
+        own = hardware.gpu_used_mb(index, handle.process.pid)
+        if own is not None:
+            return own
+        now = hardware.gpu_used_mb(index)
+        if now is None or handle.gpu_baseline_mb is None:
+            return None
+        return max(0, now - handle.gpu_baseline_mb)
+
+    def _on_instance_event(self, kind: str, instance: sched.Instance) -> None:
+        _LOG.info(
+            "%s %s on %s (%s MiB)",
+            kind.capitalize(),
+            instance.key,
+            instance.placement.device,
+            instance.reserved_mb,
+        )
+        if kind == "loaded":
+            self._loaded_at[instance.key] = _now()
+            if instance.measured_mb is not None and instance.spec.engine != (
+                "external"
+            ):
+                self.state.record_measurement(
+                    instance.key,
+                    _kind(instance.placement.device),
+                    _context(instance.spec),
+                    instance.measured_mb,
+                )
+        self.bus.publish(f"instance.{kind}", self.view(instance))
+        if kind in ("unloaded", "failed"):
+            self._loaded_at.pop(instance.key, None)
+
+    def view(self, instance: sched.Instance) -> schemas.Loaded:
+        """Describes an instance for the API."""
+        bindings = self.state.bindings()
+        roles = sorted(
+            role
+            for role, binding in bindings.items()
+            if instance.key in (binding.variant, f"external-{role}")
+        )
+        found = self.catalog.variant(instance.key)
+        idle_for = time.monotonic() - instance.last_used
+        return schemas.Loaded(
+            id=instance.key,
+            model=found[0].id if found else None,
+            variant=found[1].id if found else None,
+            engine=instance.spec.engine,
+            device=instance.placement.device,
+            state=instance.state.value,
+            estimate_mb=instance.placement.estimate_mb,
+            measured_mb=instance.measured_mb,
+            reserved_mb=instance.reserved_mb,
+            pinned=instance.pinned,
+            busy=instance.busy,
+            keep_alive=instance.keep_alive,
+            unloads_in=None
+            if instance.pinned or instance.busy
+            else max(0.0, instance.keep_alive - idle_for),
+            loaded_at=self._loaded_at.get(instance.key),
+            roles=roles,
+        )
+
+
+def _kind(device: str) -> str:
+    return device.partition(":")[0]
+
+
+def _context(spec: sched.LoadSpec) -> int:
+    return (
+        spec.config.context if isinstance(spec.config, llamacpp.Config) else 0
+    )
+
+
+def _rss_mb(pid: int) -> int | None:
+    try:
+        parent = psutil.Process(pid)
+        rss = parent.memory_info().rss + sum(
+            child.memory_info().rss for child in parent.children(recursive=True)
+        )
+    except psutil.Error:
+        return None
+    return rss // (1024 * 1024)
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)

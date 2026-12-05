@@ -1,0 +1,146 @@
+# Chat models, one per hardware tier (see roles.yaml).
+#
+# Every file is pinned to a commit and verified by SHA-256 after download.
+# Memory is in MiB: weights = file size; per_1k_ctx = KV cache of the
+# full-attention layers at f16; overhead = CUDA context and compute buffers.
+# Measured usage replaces these priors after the first load.
+
+models:
+  - id: qwen3.5-0.8b
+    name: Qwen3.5 0.8B
+    capability: chat
+    features: [tools, json_schema, reasoning]
+    license: {spdx: Apache-2.0, commercial: true}
+    context_max: 262144
+    description: >-
+      Tiny and quick; runs on any CPU. Good for short replies, routing and
+      tagging, weak at long reasoning.
+    variants:
+      - id: qwen3.5-0.8b-q4_k_m
+        engine: llamacpp
+        source:
+          hf_repo: unsloth/Qwen3.5-0.8B-GGUF
+          revision: 6ab461498e2023f6e3c1baea90a8f0fe38ab64d0
+          files:
+            - path: Qwen3.5-0.8B-Q4_K_M.gguf
+              bytes: 532517120
+              sha256: bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517
+        memory: {weights_mb: 508, per_1k_ctx_mb: 12, overhead_mb: 700}
+        devices: [cuda, metal, cpu]
+        quality: 1
+      - id: qwen3.5-0.8b-q8_0
+        engine: llamacpp
+        source:
+          hf_repo: unsloth/Qwen3.5-0.8B-GGUF
+          revision: 6ab461498e2023f6e3c1baea90a8f0fe38ab64d0
+          files:
+            - path: Qwen3.5-0.8B-Q8_0.gguf
+              bytes: 811843840
+              sha256: 0ad885ffd4bb022fc4f0d33a3308fa108ef8613159d3b3a67e23abca056b7a6c
+        memory: {weights_mb: 775, per_1k_ctx_mb: 12, overhead_mb: 700}
+        devices: [cuda, metal, cpu]
+        quality: 2
+
+  - id: qwen3.5-4b
+    name: Qwen3.5 4B
+    capability: chat
+    features: [tools, json_schema, reasoning]
+    license: {spdx: Apache-2.0, commercial: true}
+    context_max: 262144
+    description: >-
+      Capable everyday assistant in about 4 GB: summaries, drafting, tool
+      use. Usable on a fast CPU.
+    variants:
+      - id: qwen3.5-4b-q4_k_m
+        engine: llamacpp
+        source:
+          hf_repo: unsloth/Qwen3.5-4B-GGUF
+          revision: e87f176479d0855a907a41277aca2f8ee7a09523
+          files:
+            - path: Qwen3.5-4B-Q4_K_M.gguf
+              bytes: 2740937888
+              sha256: 00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4
+        memory: {weights_mb: 2614, per_1k_ctx_mb: 32, overhead_mb: 900}
+        devices: [cuda, metal, cpu]
+        quality: 1
+
+  - id: qwen3.5-9b
+    name: Qwen3.5 9B
+    capability: chat
+    features: [tools, json_schema, reasoning]
+    license: {spdx: Apache-2.0, commercial: true}
+    context_max: 262144
+    description: >-
+      Strong general model for an 8 GB GPU: better reasoning, writing and
+      multilingual answers than the small ones.
+    variants:
+      - id: qwen3.5-9b-q4_k_m
+        engine: llamacpp
+        source:
+          hf_repo: unsloth/Qwen3.5-9B-GGUF
+          revision: 3885219b6810b007914f3a7950a8d1b469d598a5
+          files:
+            - path: Qwen3.5-9B-Q4_K_M.gguf
+              bytes: 5680522464
+              sha256: 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
+        memory: {weights_mb: 5418, per_1k_ctx_mb: 32, overhead_mb: 1000}
+        devices: [cuda, metal, cpu]
+        quality: 1
+
+  - id: gemma-4-12b
+    name: Gemma 4 12B
+    capability: chat
+    features: [tools, json_schema, reasoning]
+    license: {spdx: Apache-2.0, commercial: true}
+    context_max: 262144
+    description: >-
+      Google's mid-size Gemma 4 for 12-16 GB GPUs: careful writing, broad
+      knowledge, over 140 languages.
+    variants:
+      - id: gemma-4-12b-qat-q4_0
+        engine: llamacpp
+        source:
+          hf_repo: google/gemma-4-12B-it-qat-q4_0-gguf
+          revision: 29d097773436b69ff9feafd636ab4cf873786537
+          files:
+            - path: gemma-4-12b-it-qat-q4_0.gguf
+              bytes: 6975879296
+              sha256: 93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b
+        memory: {weights_mb: 6653, per_1k_ctx_mb: 16, overhead_mb: 1300}
+        devices: [cuda, metal, cpu]
+        quality: 1
+      - id: gemma-4-12b-q8_0
+        engine: llamacpp
+        source:
+          hf_repo: ggml-org/gemma-4-12B-it-GGUF
+          revision: 501d13dba70e3c02b1b12c78fd9e6b08ad413960
+          files:
+            - path: gemma-4-12B-it-Q8_0.gguf
+              bytes: 12669641920
+              sha256: 3730903965b3e57bcad0a387110322ce66409559c356a1ae1b61701024e5ce60
+        memory: {weights_mb: 12083, per_1k_ctx_mb: 16, overhead_mb: 1300}
+        devices: [cuda, metal, cpu]
+        quality: 2
+
+  - id: qwen3.8-27b
+    name: Qwen3.8 27B
+    capability: chat
+    features: [tools, json_schema, reasoning]
+    license: {spdx: Apache-2.0, commercial: true}
+    context_max: 262144
+    description: >-
+      The best model here, for a 24 GB GPU: strong reasoning, coding and
+      agentic tool use.
+    variants:
+      - id: qwen3.8-27b-ud-q4_k_m
+        engine: llamacpp
+        source:
+          hf_repo: unsloth/Qwen3.8-27B-GGUF
+          revision: 4af51b3542f775b0a8e4b310bfb3f17e01c306c9
+          files:
+            - path: Qwen3.8-27B-UD-Q4_K_M.gguf
+              bytes: 16564259744
+              sha256: 1bce504dfecd84153666928a41d8a66706f0158d3a317bc5196b72819d7dc529
+        memory: {weights_mb: 15797, per_1k_ctx_mb: 64, overhead_mb: 1100}
+        devices: [cuda, metal, cpu]
+        quality: 1
