@@ -211,14 +211,19 @@ engines** — never another model manager, or two things would own the VRAM.
   `external` (any OpenAI-compatible URL).
 - **Catalog** (`catalog/*.yaml`): a model has a capability, features, license
   and **variants** (engine, source repo/file/revision, sha256, size, memory
-  estimate, devices, quality). Admins can add local entries.
+  estimate, devices, quality). Admins can add local entries in
+  `<data dir>/catalog/*.yaml`.
 - **Roles**: modules never name a loaded model. System roles are
   `chat.default`, `embed.default`, `stt.default`, `tts.default`; a module slot
   is the role `<module>.<slot>`. A role is bound to a catalog variant; admins
   can rebind. Sharing a role is what shares the instance.
-- **Resolution** for a slot: admin override → an existing binding that
-  satisfies capability + features → first tier that fits, best-quality variant
-  that fits the largest single device → unsatisfied, with a reason.
+- **Resolution** for a slot: the admin's binding → the role's own automatic
+  binding while it still satisfies capability + features → the slot's first
+  tier that fits (best-quality variant that fits the largest single device);
+  a slot without tiers shares `<capability>.default` → unsatisfied, with a
+  reason. Defaults for the system roles are tiers too, in `catalog/roles.yaml`.
+- **Embeddings** are not interchangeable: an embed role records its model and
+  dimensions, and rebinding it needs an explicit `acknowledge_reindex`.
   `POST /plan` returns this as a dry run (what will run, where, download size,
   license), which is what the install dialog shows.
 - **Hardware**: NVML for GPUs, psutil + cgroup limits for RAM; admin-overridable.
@@ -244,6 +249,8 @@ API (reached by clients through core at `/api/v1/models/*` and
 | Storage | `GET /storage`, `POST /storage/reclaim` |
 
 `models` trusts its caller (core) via a shared secret, `BLOOM_MODELS_TOKEN`.
+It runs on Python 3.13, the newest version its speech dependencies support, and
+keeps its own state in SQLite so it needs nothing but a data directory.
 
 ## Dashboard (`apps/web`)
 
