@@ -107,7 +107,7 @@ def _slot_plan(
 ) -> schemas.ModuleSlotPlan:
     if found.status != "ok":
         status = "unsatisfied"
-    elif found.external is None and not found.downloaded:
+    elif not found.downloaded:
         status = "download"
     else:
         status = "ready"
@@ -121,7 +121,7 @@ def _slot_plan(
         model=found.model,
         model_name=names.get(found.model or ""),
         variant=found.variant,
-        external=found.external,
+        remote=found.remote,
         device=found.device,
         memory_mb=found.memory_mb,
         download_bytes=found.download_bytes,
@@ -162,6 +162,7 @@ async def plan(
                 capability=slot.capability,
                 features=slot.features,
                 required=slot.required,
+                local_only=slot.local_only,
                 tiers=slot.tiers,
             )
             for slot in slots
@@ -228,6 +229,7 @@ async def fetch(
             if slot.required and slot.status == "download" and slot.variant
         },
     )
+    await _drop_cloud(client, module, module_plan)
     for slot in module_plan.slots:
         if slot.status == "unsatisfied" or slot.variant is None:
             continue
@@ -251,3 +253,33 @@ async def fetch(
                 module_supervisor.download_progressed(download)
             else:
                 module_supervisor.download_finished(download)
+
+
+async def _drop_cloud(
+    client: httpx.AsyncClient,
+    module: registry.Installed,
+    module_plan: schemas.ModulePlan,
+) -> None:
+    """Unbinds cloud models from slots that became `local_only`.
+
+    Resolution ignores such a binding: a slot with a local model that fits
+    is bound to it like any other; one without stays unbound rather than
+    keep a cloud model that the model manager would refuse anyway.
+    """
+    assert module.manifest is not None
+    kept = {
+        slot.slot for slot in module.manifest.bloom.models if slot.local_only
+    }
+    stale = {
+        slot.role
+        for slot in module_plan.slots
+        if slot.slot in kept and slot.status == "unsatisfied"
+    }
+    if not stale:
+        return
+    roles = pydantic.TypeAdapter(list[manager_schemas.RoleOut]).validate_python(
+        await call(client, "GET", "/roles")
+    )
+    for found in roles:
+        if found.role in stale and found.binding and found.binding.remote:
+            await call(client, "DELETE", f"/roles/{found.role}")

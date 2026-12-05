@@ -33,7 +33,8 @@ Errors are problem documents with a `code`: `generation_not_found` (`404`),
 `generation_not_ready` (`409`, for the image of a picture still developing or
 failed), or the model service's own code. A generation that fails keeps its
 error as `{"code", "detail"}`, such as `model_not_downloaded` or
-`insufficient_memory`. Generations left unfinished when the module stops are
+`insufficient_memory`, or `generation_failed` when anything else went wrong
+(the module's log says what). Generations left unfinished when the module stops are
 drawn again when it starts.
 
 ## Tool

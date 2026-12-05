@@ -184,8 +184,11 @@ def _prepare(
     caller: Caller,
     name: str,
     body: schemas.ToolCallRequest,
+    raised: tuple[str, str] | None,
 ) -> tuple[tools.Tool, str, Any]:
     """Finds the tool and decides; records refused and invalid calls.
+
+    `raised` is the call's own risk and note, from `tools.CALL_RISKS`.
 
     Returns:
         The tool, the decision (`allow` or `ask`) and, for a connector tool,
@@ -203,6 +206,7 @@ def _prepare(
         "run_id": body.run_id,
         "tool": name,
         "args_redacted": tools.redact(body.args),
+        "note": raised[1] if raised else None,
     }
     if tool is None:
         # A tool the user's role does not reach is listed nowhere, so it is
@@ -216,6 +220,8 @@ def _prepare(
             error="No such tool for this user.",
         )
         raise tools.not_found(name)
+    if raised:
+        tool = dataclasses.replace(tool, risk=raised[0])
     decision, code = tools.decide(
         granted,
         tool,
@@ -309,8 +315,10 @@ async def submit(
     Raises:
         problems.ApiError: No such tool, refused, or invalid arguments.
     """
+    call_risk = tools.CALL_RISKS.get(name)
+    raised = await call_risk(app, body.args) if call_risk else None
     tool, decision, access = await concurrency.run_in_threadpool(
-        _prepare, app, session, caller, name, body
+        _prepare, app, session, caller, name, body, raised
     )
     record = {
         "user_id": caller.user.id,
@@ -318,6 +326,7 @@ async def submit(
         "run_id": body.run_id,
         "tool": name,
         "args_redacted": tools.redact(body.args),
+        "note": raised[1] if raised else None,
         "risk": tool.risk,
         "decision": decision,
     }
@@ -588,6 +597,61 @@ async def deny_tool_call(
     )
     view = tools.view(call, tool)
     _publish(request.app, "tool.approval_resolved", view, user_session.user_id)
+    return view
+
+
+def _withdraw(
+    session: orm.Session, call_id: uuid.UUID, caller: Caller
+) -> models.ToolCall:
+    """Takes a call its agent asked for out of the user's queue.
+
+    Raises:
+        problems.ApiError: Not the agent's, or no longer waiting.
+    """
+    call = session.scalar(
+        sqlalchemy.select(models.ToolCall)
+        .where(models.ToolCall.id == call_id)
+        .with_for_update()
+    )
+    if call is None or call.user_id != caller.user.id or not caller.agent:
+        raise problems.ApiError(
+            http.HTTPStatus.NOT_FOUND,
+            "tool_call_not_found",
+            "There is no such tool call of yours.",
+        )
+    if call.actor != caller.actor or call.outcome != "awaiting_approval":
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT,
+            "not_awaiting_approval",
+            f"This call is {call.outcome}, so it cannot be taken back.",
+        )
+    call.outcome, call.args = "denied", None
+    call.error = "The assistant stopped before you answered."
+    session.commit()
+    return call
+
+
+@router.post("/tools/calls/{call_id}/withdraw")
+async def withdraw_tool_call(
+    call_id: uuid.UUID,
+    request: fastapi.Request,
+    caller: ToolCaller,
+    session: deps.DbSession,
+) -> schemas.ToolCall:
+    """Takes back a call you asked the user to approve; it never runs.
+
+    For an agent whose run stopped: a module with a delegation, or an
+    access token, on its own calls that still wait. It ends `denied`, and
+    the user is no longer asked.
+    """
+    call = await concurrency.run_in_threadpool(
+        _withdraw, session, call_id, caller
+    )
+    tool = await concurrency.run_in_threadpool(
+        tools.find, request.app, session, caller.user, call.tool
+    )
+    view = tools.view(call, tool)
+    _publish(request.app, "tool.approval_resolved", view, caller.user.id)
     return view
 
 

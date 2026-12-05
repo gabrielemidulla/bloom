@@ -123,7 +123,7 @@ export function EntrySheet({
               </Advanced>
             </div>
           </div>
-          <dl className="divide-y border-y text-[0.8125rem]">
+          <dl className="divide-y border-y text-caption">
             <Fact label="Result">
               <ResultMark entry={entry} />
             </Fact>
@@ -186,7 +186,7 @@ export function EntrySheet({
               {showRaw ? (
                 <Json value={entry.args} what="Arguments" />
               ) : args.length > 0 ? (
-                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[0.8125rem]">
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-caption">
                   {args.map(([name, value]) => (
                     <div key={name} className="contents">
                       <dt className="text-muted-foreground">
@@ -199,9 +199,7 @@ export function EntrySheet({
                   ))}
                 </dl>
               ) : (
-                <p className="text-[0.8125rem] text-muted-foreground">
-                  Nothing.
-                </p>
+                <p className="text-caption text-muted-foreground">Nothing.</p>
               )}
             </section>
           )}

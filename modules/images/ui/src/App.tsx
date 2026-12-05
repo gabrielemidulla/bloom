@@ -40,6 +40,8 @@ function ShapeMark({aspect}: {aspect: Aspect}) {
   );
 }
 
+const SHAPES = Object.keys(ASPECTS) as Aspect[];
+
 interface Draft {
   prompt: string;
   aspect: Aspect;
@@ -87,6 +89,9 @@ function Composer({
         placeholder="Describe a picture: a subject, a place, a style, the light…"
         onChange={event => onChange({...draft, prompt: event.target.value})}
         onKeyDown={event => {
+          // Enter mid-composition picks a character in an IME; it does not
+          // send.
+          if (event.nativeEvent.isComposing) return;
           if (event.key === 'Enter' && !event.shiftKey) {
             event.preventDefault();
             if (ready) onSubmit();
@@ -99,15 +104,35 @@ function Composer({
           role="radiogroup"
           aria-label="Shape"
           className="flex flex-wrap gap-1"
+          onKeyDown={event => {
+            // One tab stop; the arrows move the choice, as radios do.
+            const step = {
+              ArrowRight: 1,
+              ArrowDown: 1,
+              ArrowLeft: -1,
+              ArrowUp: -1,
+            }[event.key];
+            if (!step) return;
+            event.preventDefault();
+            const index = SHAPES.indexOf(draft.aspect);
+            const aspect =
+              SHAPES[(index + step + SHAPES.length) % SHAPES.length];
+            onChange({...draft, aspect});
+            event.currentTarget
+              .querySelector<HTMLElement>(`[data-aspect="${aspect}"]`)
+              ?.focus();
+          }}
         >
-          {(Object.keys(ASPECTS) as Aspect[]).map(aspect => (
+          {SHAPES.map(aspect => (
             <button
               key={aspect}
               type="button"
               role="radio"
+              data-aspect={aspect}
               aria-checked={draft.aspect === aspect}
+              tabIndex={draft.aspect === aspect ? 0 : -1}
               onClick={() => onChange({...draft, aspect})}
-              className="flex h-8 items-center gap-1.5 rounded-full px-3 text-[0.8125rem] max-sm:px-2.5 text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground aria-checked:bg-secondary aria-checked:text-foreground"
+              className="flex h-8 items-center gap-1.5 rounded-full px-3 text-caption max-sm:px-2.5 text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground aria-checked:bg-secondary aria-checked:text-foreground"
             >
               <ShapeMark aspect={aspect} />
               {ASPECTS[aspect].label}

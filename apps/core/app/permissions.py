@@ -59,7 +59,8 @@ CATALOG = (
     Permission(
         "models:manage",
         "Manage models",
-        "Download and delete models, bind roles, unload and pin instances.",
+        "Download and delete models, bind roles, unload and pin instances, "
+        "and add, change and remove cloud providers.",
     ),
     Permission(
         "models:choose",

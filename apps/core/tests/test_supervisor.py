@@ -61,7 +61,6 @@ def _supervisor(
         tier=schemas.SandboxTier.UNSANDBOXED,
         landlock_abi=0,
         unconfined_network=False,
-        third_party_allowed=True,
         warnings=[],
     )
     modules = supervisor.Supervisor(

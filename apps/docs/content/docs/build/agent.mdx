@@ -10,7 +10,7 @@ A module with the `tools` permission can call [tools](/concepts/tools) for the p
 permissions = ["models", "tools"]
 ```
 
-Core then adds a delegation to each request it forwards; `user.delegation` carries it and the SDK sends it for you. Call tools only while serving that request: the delegation lasts 15 minutes from its last use and ends when the person signs out.
+Core then adds a delegation to each request it forwards; `user.delegation` carries it and the SDK sends it for you. The delegation lasts 15 minutes from its last use, and each tool call or approval wait uses it; it ends when the person signs out. A run may go on after its request has answered (see [Runs that outlive the request](#runs-that-outlive-the-request)) as long as it uses the delegation within those 15 minutes; past them, calls fail with `delegation_invalid` until the person comes back.
 
 ## The agent loop
 
@@ -41,16 +41,17 @@ async def ask(body: Question, user: bloom_sdk.User):
         yield event
 ```
 
-`run(messages, user, run_id=None)` takes the conversation without the system prompt, OpenAI-style, and yields events:
+`run(messages, user, run_id=None, steer=None)` takes the conversation without the system prompt, OpenAI-style, and yields events:
 
 | Event | Fields | Means |
 | --- | --- | --- |
 | `delta` | `text` | The next piece of the answer. |
 | `tool_call` | `id`, `name`, `title`, `args`, `risk` | The model calls a tool. `title` and `risk` are core's. |
 | `approval_required` | `id`, `expires_at` | That call waits for the person. Show it from `GET /api/v1/tools/calls/{id}`, never from what the model wrote, and let them approve or deny it. |
-| `tool_result` | `id`, `status`, `summary` | How it ended: `ok`, `denied`, `expired` or `error`, and the start of the result (a list too long to show whole gives each entry's name, title or id only). |
+| `reasoning` | `text` | The next piece of what a reasoning model thinks before it answers. |
+| `tool_result` | `id`, `status`, `summary`, `content`, `preview` | How it ended: `ok`, `denied`, `expired` or `error`; the start of the result for people (a list too long to show whole gives each entry's name, title or id only); and `content`, what the model was told, to keep with the conversation. Your module records `stopped` for a call its run left. |
 | `done` | `message` | The final answer, whole. |
-| `error` | `code`, `detail` | The run failed, for example `model_not_downloaded`, or `invalid_tool_arguments` after the model's one chance to fix them. `tools_unavailable` is only a notice: the model cannot call tools, and the run goes on as plain chat. |
+| `error` | `code`, `detail` | The run failed, for example `model_not_downloaded`, or `invalid_tool_arguments` after the model's one chance to fix them. `delegation_invalid` (`agent.DELEGATION_INVALID`): the person's delegation ran out; ask them to continue. `tools_unavailable` is only a notice: the model cannot call tools, and the run goes on as plain chat. |
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -60,6 +61,16 @@ async def ask(body: Question, user: bloom_sdk.User):
 | `thinking` | `None` | Whether a reasoning model may think first; `None` leaves it to the model. |
 
 The loop is made for small local models: few tools at a time, one call at a time, results cut to 4,000 characters, and a step cap. The slot's model needs the `tools` feature, as every catalog chat model has; see [Using models](/build/using-models). The first-party Assistant, `modules/chat`, is a complete example that also saves the calls with its conversations.
+
+## Runs that outlive the request
+
+A reply that takes minutes should not end when a tab closes. Run the agent in a task the module owns, save its events as they come, and let pages read them; the first-party Assistant (`modules/chat`) does exactly this, and is the example to copy:
+
+- **Own the run.** Start it with `asyncio.create_task` from the endpoint, answer `202` at once, and wrap the run in [`app.busy()`](/build/python-sdk#long-work) so the module is not stopped as idle. Keep the newest `user` a request brings (`user.delegation` renews with it).
+- **Log, then show.** Save each event, in order, with a sequence number, and serve them as server-sent events after a given number, then live. A page that reconnects asks for what follows the last one it has.
+- **Steer.** Pass `steer`, an async function the loop awaits before each step. Return `agent.Steering(messages=[...], user=...)` with what the person said meanwhile: the model reads it at that step boundary, and an answer it was about to end with goes on to read it.
+- **Stop.** Cancel the task. The model's stream ends at once; a tool call core has started is let finish and reported; one waiting for approval is withdrawn (`POST /api/v1/tools/calls/{id}/withdraw`), so nobody approves a call no run waits for. If your module's process stops first, core denies its waiting calls itself.
+- **Survive restarts.** A run in memory ends with the process. When the module starts, mark the runs it left as interrupted, and let the person continue from the log.
 
 ## Calling tools by hand
 
@@ -75,6 +86,7 @@ if call.status == "awaiting_approval":
 | `app.tools.search(user, q="", limit=20)` | A `ToolList` of the tools the person lets the module call, best match first. `.as_openai()` gives them in the OpenAI `tools` format, with `.` in names replaced by `_` (`tools.openai_name`). |
 | `app.tools.call(user, name, args, run_id=None)` | A `Call`: `ok` with its `result`, `error`, or `awaiting_approval`. Pass the same `run_id` for every call of one run: once a connector's result has entered a run, its later writes always ask. |
 | `app.tools.wait(user, call)` | The call once it is no longer waiting. |
+| `app.tools.withdraw(user, call_id)` | Takes back a call that waits for approval, as `denied`: the run that asked for it no longer waits. |
 
 A refused call raises `BloomError` with `status` 403 and `code` [`permission_denied`](/reference/errors#permission_denied), [`agent_not_allowed`](/reference/errors#agent_not_allowed) or [`agent_denied`](/reference/errors#agent_denied); a tool the person cannot reach, 404 [`tool_not_found`](/reference/errors#tool_not_found); bad arguments, 422 [`invalid_arguments`](/reference/errors#invalid_arguments). Without a delegation the SDK raises `delegation_missing` before calling core.
 

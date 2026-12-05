@@ -30,14 +30,14 @@ def list_roles(rt: deps.Runtime) -> list[schemas.RoleOut]:
     """
     bindings = rt.state.bindings()
     names = sorted(set(bindings) | set(rt.catalog.roles))
-    return [_role_out(rt, name, bindings.get(name)) for name in names]
+    return [role_out(rt, name, bindings.get(name)) for name in names]
 
 
 @router.put("/{role}", responses=problems.responses(400, 404, 409))
 async def put_role(
     role: _Role, body: schemas.RoleIn, rt: deps.Runtime
 ) -> schemas.RoleOut:
-    """Binds a role to a catalog model or variant, or to an external server.
+    """Binds a role to a catalog model or variant, or a provider's model.
 
     Rebinding an embedding role to another model needs
     `acknowledge_reindex`, because vectors from different models do not mix.
@@ -47,7 +47,7 @@ async def put_role(
     if existing is not None:
         _check_rebind(existing, binding, body.acknowledge_reindex)
     rt.state.put_binding(binding)
-    out = _role_out(rt, role, binding)
+    out = role_out(rt, role, binding)
     rt.bus.publish("role.updated", out)
     return out
 
@@ -64,7 +64,7 @@ async def delete_role(role: _Role, rt: deps.Runtime) -> None:
         raise problems.ProblemError(
             404, "role_not_found", "Unknown role", f"{role!r} is not bound."
         )
-    rt.bus.publish("role.deleted", _role_out(rt, role, None, existing))
+    rt.bus.publish("role.deleted", role_out(rt, role, None, existing))
 
 
 def _binding(
@@ -72,27 +72,28 @@ def _binding(
 ) -> state.Binding:
     """Turns a request into a binding, choosing a variant if needed."""
     now = datetime.datetime.now(datetime.UTC)
-    if body.external is not None:
-        capability = body.capability
-        if capability == catalog.Capability.EMBED and not (
-            body.external.dimensions
-        ):
+    remote = rt.remote_models().get(body.variant or "")
+    if body.variant and ":" in body.variant:
+        if remote is None:
+            raise problems.ProblemError(
+                404,
+                "variant_not_found",
+                "Unknown model",
+                f"No provider offers {body.variant!r}; see GET /providers.",
+            )
+        if body.origin != "admin":
             raise problems.ProblemError(
                 400,
-                "dimensions_required",
-                "Embedding size required",
-                "Give `external.dimensions` for an embedding role.",
+                "remote_needs_admin",
+                "Chosen by people only",
+                "A provider's model answers outside this machine, so only "
+                "an admin's choice binds one: send `origin: admin`.",
             )
-        _check_role_capability(rt, role, capability)
+        _check_role_capability(rt, role, catalog.Capability.CHAT)
         return state.Binding(
             role=role,
-            capability=capability,
-            external=state.External(
-                base_url=body.external.base_url,
-                model=body.external.model,
-                api_key=body.external.api_key,
-            ),
-            dimensions=body.external.dimensions,
+            capability=catalog.Capability.CHAT,
+            variant=body.variant,
             keep_alive=body.keep_alive,
             origin=body.origin,
             updated_at=now,
@@ -195,18 +196,23 @@ def _check_rebind(
 
 def _vector_space(binding: state.Binding) -> tuple[str, int | None]:
     """Identifies the embedding space: same model, same vectors."""
-    if binding.external is not None:
-        target = f"{binding.external.base_url}#{binding.external.model}"
-        return target, binding.dimensions
     return binding.model or "", binding.dimensions
 
 
-def _role_out(
+def role_out(
     rt: runtime.Runtime,
     role: str,
     binding: state.Binding | None,
     previous: state.Binding | None = None,
 ) -> schemas.RoleOut:
+    """Describes a role: its binding, if any, and how it resolves.
+
+    Args:
+        rt: The runtime.
+        role: The role name.
+        binding: Its binding, or None if it has none.
+        previous: The binding it just lost, which says its capability.
+    """
     default = rt.catalog.roles.get(role)
     described = binding or previous
     if described is not None:
@@ -231,23 +237,18 @@ def _role_out(
         role=role,
         capability=capability,
         system=default is not None,
-        binding=_binding_out(binding) if binding else None,
+        binding=_binding_out(rt, binding) if binding else None,
         plan=plan,
     )
 
 
-def _binding_out(binding: state.Binding) -> schemas.BindingOut:
-    external = None
-    if binding.external is not None:
-        external = schemas.ExternalOut(
-            base_url=str(binding.external.base_url),
-            model=binding.external.model,
-            has_api_key=binding.external.api_key is not None,
-        )
+def _binding_out(
+    rt: runtime.Runtime, binding: state.Binding
+) -> schemas.BindingOut:
     return schemas.BindingOut(
         model=binding.model,
         variant=binding.variant,
-        external=external,
+        remote=rt.remote_models().get(binding.variant),
         dimensions=binding.dimensions,
         keep_alive=binding.keep_alive,
         origin=binding.origin,

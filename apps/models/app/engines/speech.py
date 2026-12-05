@@ -33,7 +33,14 @@ class Speech:
     Args:
         ports: Port allocator.
         log_dir: Where each instance's log goes.
+
+    Attributes:
+        host_ram_mb: System RAM an instance on a GPU also holds: Python,
+            CTranslate2 or ONNX Runtime and their CUDA libraries. Not
+            measured yet; on the safe side.
     """
+
+    host_ram_mb = 1024
 
     def __init__(self, ports: process.Ports, log_dir: pathlib.Path) -> None:
         self._ports = ports

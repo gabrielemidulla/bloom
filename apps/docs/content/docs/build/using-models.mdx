@@ -74,12 +74,27 @@ Tiers are tried in order, best first. A tier fits when:
 
 For each slot, the model manager takes the first rule that applies:
 
-1. **An admin's binding** of the role, used as is.
+1. **An admin's binding** of the role, used as is. It may be a [cloud model](/concepts/cloud-models), unless the slot is `local_only`.
 2. **The role's existing binding**, if it still satisfies the capability and features.
 3. **The first tier that fits.** A slot without tiers uses the tiers of `<capability>.default`, from `catalog/roles.yaml`, or shares that role if an admin has bound it.
 4. **Otherwise the slot is unsatisfied**, with the reason of the closest miss.
 
 The `source` field of a plan says which rule applied: `admin`, `binding`, `tier` or `default`.
+
+Resolution never picks a cloud model by itself: only an admin's binding of your slot's own role sends what you send it out of this machine.
+
+## Keeping a slot local
+
+If your module holds data people share, or did not choose to send anywhere, say that its slot must stay on this machine:
+
+```toml
+[[tool.bloom.models]]
+slot = "assistant"
+capability = "chat"
+local_only = true
+```
+
+A `local_only` slot is never bound to a cloud model: core refuses such a binding with [`slot_local_only`](/reference/errors#slot_local_only), and the plan ignores one. Leave it out, or `false`, and an admin may choose a cloud model for the slot. Your module's UI should then say so: see [Choosing a model](/build/module-ui#choosing-a-model).
 
 When you enable a module, Bloom binds each slot's role to the variant it chose (unless the role is already bound), so the choice stays stable. An admin can rebind a role to a different model later; the module keeps calling the same slot.
 
@@ -123,6 +138,7 @@ Before enabling, Bloom dry-runs resolution. Installing a module returns the plan
 | `slots[].source` | Why this model: `admin`, `binding`, `tier` or `default`. |
 | `slots[].device` | Where it would load, such as `cuda:0` or `cpu`. |
 | `slots[].shared_with` | Other roles bound to the same variant. |
+| `slots[].remote` | The [cloud model](/concepts/cloud-models) that answers, or null: with its `provider`, `provider_name`, `host`, `model` and `name`, among others. What the slot is sent then leaves this machine. |
 | `slots[].reason` | A sentence for people. |
 
 ## What happens on a weak machine

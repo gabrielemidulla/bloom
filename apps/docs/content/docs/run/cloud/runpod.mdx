@@ -1,0 +1,63 @@
+---
+title: Runpod
+description: Run an open model on a rented GPU at Runpod, with its vLLM worker, and use it for a role.
+---
+
+Runpod rents GPUs. Two ways suit Bloom: a **Serverless** endpoint, which scales to zero and bills only while it works, and a **Pod**, a GPU machine you start and stop yourself. Both run vLLM and connect as a provider of kind `openai_compatible`.
+
+## Serverless
+
+1. In the Runpod console, create a Serverless endpoint from the **vLLM** worker.
+2. Set its environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `MODEL_NAME` | The Hugging Face repo, such as `Qwen/Qwen3-8B`. Required. |
+| `MAX_MODEL_LEN` | The context length. Give it at least `32768`: the assistant's conversations, with tools, are long. Lower means less GPU memory. |
+| `ENABLE_AUTO_TOOL_CHOICE` | `true`, for `tools`. Only for models that can call tools. |
+| `TOOL_CALL_PARSER` | The parser for the model's tool-call format, such as `hermes` for Qwen. Required for most tool-calling models. |
+| `REASONING_PARSER` | The parser for a reasoning model. Leave it unset otherwise. |
+| `HF_TOKEN` | Only for a gated or private model, as a secret. |
+
+3. Create a Runpod API key in the console's settings.
+4. In Bloom, add a provider:
+
+| Field | Value |
+| --- | --- |
+| Kind | `openai_compatible` |
+| Base URL | `https://api.runpod.ai/v2/<ENDPOINT_ID>/openai/v1` |
+| Key | Your Runpod API key. |
+
+The model id is `MODEL_NAME`, or `OPENAI_SERVED_MODEL_NAME_OVERRIDE` if you set it. Switch on `tools` if you set the tool variables, and `reasoning` for a reasoning model.
+
+### Things to know
+
+- **Cold starts.** With no worker running, the first request starts one and loads the model, which can take minutes. Bloom may answer [`provider_unreachable`](/reference/errors#provider_unreachable) meanwhile; try again. FlashBoot, on by default for endpoints made in the console, makes later starts faster.
+- **Idle timeout.** A worker stops this long after its last request: 5 seconds by default in the console, 10 through the REST API. Raise it to keep a conversation warm, at the price of paying for the idle seconds.
+- **Active workers** never stop, so they never cold-start, and bill continuously, with or without requests.
+- **Max workers** caps how many run at once, and so what you can spend at once.
+- **`max_tokens`** defaults to 16 on the worker. Bloom's chat sends its own; a module of yours that calls the slot should too.
+
+## A Pod
+
+A Pod is simpler to reason about: it runs, and bills, until you stop it.
+
+1. Start a Pod with a GPU and a vLLM image, exposing port 8000 over HTTP.
+2. Start vLLM with a key, since Runpod's proxy has no authentication of its own:
+
+   ```sh
+   vllm serve Qwen/Qwen3-8B --api-key <a long random key> \
+     --enable-auto-tool-choice --tool-call-parser hermes
+   ```
+
+3. In Bloom, add a provider of kind `openai_compatible` with the base URL `https://<POD_ID>-8000.proxy.runpod.net/v1` and that key.
+
+The key guards vLLM's `/v1` routes only; its other routes, such as `/health`, stay open to anyone with the address.
+
+Runpod's proxy gives up after 100 seconds with a `524`, Cloudflare's limit. A streamed answer starts arriving at once; one that is not streamed fails when the model takes longer than that.
+
+## Next
+
+- [Modal](/run/cloud/modal)
+- [Your own server](/run/cloud/own-server)
+- [Cloud models](/concepts/cloud-models)

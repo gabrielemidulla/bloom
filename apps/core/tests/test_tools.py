@@ -5,8 +5,12 @@ them as an agent would, for the user whose request it serves, through its
 `/tools` routes.
 """
 
-from collections.abc import Iterator
+import asyncio
+from collections.abc import Callable, Coroutine, Iterator
 import datetime
+import json
+import time
+from typing import Any
 import uuid
 
 import httpx
@@ -16,7 +20,9 @@ from sqlalchemy import orm
 
 from app import db
 from app import delegations
+from app import main
 from app import models
+from app import supervisor
 from app import tools
 from tests import conftest
 
@@ -376,3 +382,126 @@ def test_core_only_paths_of_a_module_are_not_proxied(
 
     assert response.status_code == httpx.codes.NOT_FOUND
     assert response.json()["code"] == "route_not_found"
+
+
+def _status(client: httpx.Client) -> str:
+    return client.get("/api/v1/modules/probe").json()["status"]
+
+
+def _on_core[T](coroutine: Coroutine[Any, Any, T]) -> T:
+    """Runs a coroutine on core's event loop, which serves in a thread."""
+    loop = main.app.state.broker._loop
+    return asyncio.run_coroutine_threadsafe(coroutine, loop).result(10)
+
+
+def _probe_record() -> Any:
+    return main.app.state.supervisor._record("probe")
+
+
+def _until(condition: Callable[[], bool], what: str) -> None:
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline, f"never {what}"
+        time.sleep(0.01)
+
+
+def test_a_module_waiting_for_an_approval_stays_up_and_goes_on(
+    member: httpx.Client, admin: httpx.Client
+) -> None:
+    call = _agent(member, "probe.remember", text="milk")
+    waited = conftest.DATA_DIR / "module-data" / "probe" / "waited.json"
+    waited.unlink(missing_ok=True)
+    record = _probe_record()
+
+    started = member.post(f"{_PROBE}/wait/{call['id']}")
+    _until(lambda: record.calls > 0, "waiting on core")
+    # Long past its idle timeout: only its wait on core keeps it up.
+    record.last_activity -= 60
+    _on_core(main.app.state.supervisor.stop_idle())
+    still_up = _status(admin)
+    approved = member.post(f"/api/v1/tools/calls/{call['id']}/approve")
+    conftest.wait_for(admin, "idle")
+
+    assert started.status_code == httpx.codes.ACCEPTED
+    assert still_up == "running"
+    assert approved.json()["status"] == "ok"
+    assert json.loads(waited.read_text())["status"] == "ok"
+
+
+def test_a_module_working_unattended_is_stopped_after_a_while(
+    admin: httpx.Client,
+) -> None:
+    module_supervisor = main.app.state.supervisor
+    record = _probe_record()
+
+    admin.post(f"{_PROBE}/busy")
+    _until(lambda: record.calls > 0, "busy")
+    record.last_activity -= 60
+    _on_core(module_supervisor.stop_idle())
+    working = _status(admin)
+    # Nobody has used it for longer than it may work unattended.
+    record.last_request -= supervisor.UNATTENDED.total_seconds() + 60
+    _on_core(module_supervisor.stop_idle())
+    stopped = _status(admin)
+
+    assert working == "running"
+    assert stopped == "idle"
+
+
+def test_tool_calls_do_not_keep_a_module_up_unattended(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    record = _probe_record()
+    admin.post(f"{_PROBE}/busy")
+    _until(lambda: record.calls > 0, "busy")
+    record.last_request -= 60
+    unattended_since = record.last_request
+
+    called = member.post(
+        "/api/v1/tools/probe.whisper/calls", json={"args": {"text": "hi"}}
+    )
+    last_request = record.last_request
+    _on_core(main.app.state.supervisor.stop("probe"))
+
+    assert called.json()["status"] == "ok"
+    # Only a person's own requests to it put off `UNATTENDED`.
+    assert last_request == unattended_since
+
+
+def test_calls_a_stopped_module_left_waiting_are_denied(
+    member: httpx.Client,
+) -> None:
+    call = _agent(member, "probe.remember", text="milk")
+
+    _on_core(main.app.state.supervisor.stop("probe"))
+    _until(
+        lambda: (
+            member.get(f"/api/v1/tools/calls/{call['id']}").json()["status"]
+            == "denied"
+        ),
+        "denied",
+    )
+    approved = member.post(f"/api/v1/tools/calls/{call['id']}/approve")
+
+    assert call["status"] == "awaiting_approval"
+    assert approved.json()["code"] == "not_awaiting_approval"
+
+
+def test_a_module_takes_back_a_call_its_run_no_longer_needs(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    call = _agent(member, "probe.remember", text="milk")
+    other = _agent(admin, "probe.remember", text="eggs")
+
+    by_user = member.post(f"/api/v1/tools/calls/{call['id']}/withdraw")
+    not_theirs = member.post(f"{_PROBE}/withdraw/{other['id']}").json()
+    withdrawn = member.post(f"{_PROBE}/withdraw/{call['id']}").json()
+    again = member.post(f"{_PROBE}/withdraw/{call['id']}").json()
+    approved = member.post(f"/api/v1/tools/calls/{call['id']}/approve")
+
+    assert by_user.json()["code"] == "tool_call_not_found"
+    assert not_theirs == {"code": "tool_call_not_found", "status": 404}
+    assert withdrawn["status"] == "denied"
+    assert withdrawn["error"] == "The assistant stopped before you answered."
+    assert again == {"code": "not_awaiting_approval", "status": 409}
+    assert approved.json()["code"] == "not_awaiting_approval"

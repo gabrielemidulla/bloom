@@ -11,10 +11,11 @@ use an OpenAI client with base URL `/api/v1/inference/v1`.
 
 import http
 import json
-from typing import Annotated
+from typing import Annotated, Any
 
 import fastapi
 from fastapi import concurrency
+import pydantic
 
 from app import deps
 from app import forwarding
@@ -22,6 +23,9 @@ from app import manager_schemas as ms
 from app import model_manager
 from app import models
 from app import problems
+from app import registry
+from app import schemas
+from app import tools
 from app.api.v1 import module_api
 
 router = fastapi.APIRouter()
@@ -100,19 +104,92 @@ async def models_list_roles(
 
 
 @models_router.put("/roles/{role}", openapi_extra=deps.tool("write"))
-async def models_put_role(
+async def models_put_role(  # noqa: PLR0913 (two permissions to check)
     role: str,
     body: ms.RoleIn,
     _: Manager,
     # Last, so that it is the permission documented and named for the tool.
     __: Chooser,
     client: deps.ModelsClient,
+    module_registry: deps.Registry,
+    request: fastapi.Request,
+    user_session: deps.CurrentSession,
 ) -> ms.RoleOut:
-    """Binds a role to a model, a variant or an external server.
+    """Binds a role to a model, a variant or a cloud provider's model.
 
-    Needs `models:choose` as well as `models:manage`.
+    Needs `models:choose` as well as `models:manage`. A module slot that
+    is `local_only` is never bound to a cloud provider's model. Binding a
+    cloud model for someone, as a tool, always asks them first; an access
+    token can do it only that way.
     """
+    if body.variant and ":" in body.variant:
+        if (
+            user_session.kind == "token"
+            and deps.ACTING_SESSION not in request.scope
+        ):
+            raise problems.ApiError(
+                http.HTTPStatus.FORBIDDEN,
+                "token_not_allowed",
+                "An access token binds a cloud model only through the tool "
+                "core.models_put_role, which asks you first: what the role "
+                "is sent would leave this machine. Or choose it in Bloom.",
+            )
+        name = _local_only(module_registry, role)
+        if name is not None:
+            raise problems.ApiError(
+                http.HTTPStatus.CONFLICT,
+                "slot_local_only",
+                f"{name} keeps what it sends this model on this machine "
+                "(its slot is local_only), so it cannot use a cloud model. "
+                "Choose a downloaded model.",
+            )
     return await model_manager.call(client, "PUT", f"/roles/{role}", body)
+
+
+async def _cloud_risk(
+    app: fastapi.FastAPI, args: dict[str, Any]
+) -> tuple[str, str] | None:
+    """Makes binding a role to a cloud model always ask the person first.
+
+    What the role is sent then leaves this machine and is paid for by the
+    provider's account, which is the person's to agree to, whatever their
+    grant to the assistant.
+    """
+    variant = args.get("variant")
+    if not isinstance(variant, str) or ":" not in variant:
+        return None
+    provider_id, _colon, model = variant.partition(":")
+    where = "a cloud provider"
+    try:
+        found = ms.ProviderOut.model_validate(
+            await model_manager.call(
+                app.state.models_client, "GET", f"/providers/{provider_id}"
+            )
+        )
+        where = f"{found.name} ({found.host})"
+    except (problems.ApiError, pydantic.ValidationError):
+        pass
+    return (
+        "destructive",
+        f"It binds {args.get('role')} to {model}, a cloud model: what "
+        f"{args.get('role')} is sent then goes to {where}, outside this "
+        "machine, and is paid for by that account.",
+    )
+
+
+tools.CALL_RISKS["core.models_put_role"] = _cloud_risk
+
+
+def _local_only(module_registry: registry.Registry, role: str) -> str | None:
+    """Returns the module's name if a role is one of its `local_only` slots."""
+    module_id, _dot, slot = role.partition(".")
+    module = module_registry.get(module_id)
+    if module is None or module.manifest is None:
+        return None
+    declared = module.manifest.bloom.models
+    if any(s.slot == slot and s.local_only for s in declared):
+        return module.manifest.bloom.name
+    return None
 
 
 @models_router.delete(
@@ -188,20 +265,155 @@ async def models_delete_stored_variant(
     return await model_manager.call(client, "DELETE", f"/storage/{variant_id}")
 
 
+@models_router.get("/providers", openapi_extra=deps.tool("read"))
+async def models_list_providers(
+    _: Reader, client: deps.ModelsClient
+) -> list[ms.ProviderOut]:
+    """Lists cloud providers and the models they offer, without keys."""
+    return await model_manager.call(client, "GET", "/providers")
+
+
+@models_router.post("/providers", status_code=http.HTTPStatus.CREATED)
+async def models_create_provider(
+    body: ms.ProviderIn, _: Manager, client: deps.ModelsClient
+) -> ms.ProviderCheck:
+    """Adds a cloud provider once it answers with its models.
+
+    Nothing is saved if it cannot be reached or refuses the key. It offers
+    no model until some are chosen.
+    """
+    return await model_manager.call(client, "POST", "/providers", body)
+
+
+@models_router.get("/providers/{provider_id}")
+async def models_get_provider(
+    provider_id: str, _: Reader, client: deps.ModelsClient
+) -> ms.ProviderOut:
+    """Returns a cloud provider and the models it offers."""
+    return await model_manager.call(client, "GET", f"/providers/{provider_id}")
+
+
+@models_router.patch("/providers/{provider_id}")
+async def models_update_provider(
+    provider_id: str,
+    body: ms.ProviderUpdate,
+    _: Manager,
+    client: deps.ModelsClient,
+) -> ms.ProviderOut:
+    """Renames a provider, or changes its URL or key once they work."""
+    return await model_manager.call(
+        client, "PATCH", f"/providers/{provider_id}", body
+    )
+
+
+@models_router.delete(
+    "/providers/{provider_id}",
+    status_code=http.HTTPStatus.NO_CONTENT,
+    openapi_extra=deps.tool("destructive"),
+)
+async def models_delete_provider(
+    provider_id: str,
+    _: Manager,
+    client: deps.ModelsClient,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+) -> None:
+    """Removes a cloud provider and its key.
+
+    Roles bound to its models go back at once to Bloom's choice of a local
+    model: an enabled module's slots as when it was enabled, downloading
+    what they lack; a system role only if its model is downloaded.
+    """
+    roles = pydantic.TypeAdapter(list[ms.RoleOut]).validate_python(
+        await model_manager.call(client, "GET", "/roles")
+    )
+    await model_manager.call(client, "DELETE", f"/providers/{provider_id}")
+    owners = {
+        found.role.partition(".")[0]
+        for found in roles
+        if not found.system
+        and found.binding
+        and found.binding.remote
+        and found.binding.remote.provider == provider_id
+    }
+    for module_id in sorted(owners):
+        module = module_registry.get(module_id)
+        status, _reason = module_supervisor.status(module_id)
+        if (
+            module is None
+            or module.manifest is None
+            or status
+            in (
+                schemas.ModuleStatus.DISABLED,
+                schemas.ModuleStatus.BLOCKED,
+            )
+        ):
+            continue
+        plan = await model_manager.plan(client, module.manifest)
+        if plan.can_enable:
+            await model_manager.fetch(client, module_supervisor, module, plan)
+
+
+@models_router.post("/providers/{provider_id}/test")
+async def models_test_provider(
+    provider_id: str, _: Manager, client: deps.ModelsClient
+) -> ms.ProviderCheck:
+    """Asks a provider for its models, which also tests its key."""
+    return await model_manager.call(
+        client, "POST", f"/providers/{provider_id}/test"
+    )
+
+
+@models_router.put(
+    "/providers/{provider_id}/models", openapi_extra=deps.tool("write")
+)
+async def models_set_provider_models(
+    provider_id: str,
+    body: ms.ProviderModelsIn,
+    _: Manager,
+    client: deps.ModelsClient,
+) -> ms.ProviderOut:
+    """Chooses which of a provider's models roles may be bound to."""
+    return await model_manager.call(
+        client, "PUT", f"/providers/{provider_id}/models", body
+    )
+
+
 router.include_router(models_router)
+
+
+async def _user_body(
+    request: fastapi.Request,
+) -> tuple[dict[str, object], str]:
+    """Reads a person's request, which names its role as `model`.
+
+    Returns:
+        Keyword arguments for `httpx.AsyncClient.build_request`, and the
+        role, or "" for an upload: only chat, sent as JSON, reaches a
+        cloud model.
+    """
+    if request.headers.get("content-type", "").startswith("multipart/"):
+        return {"content": request.stream()}, ""
+    content = await request.body()
+    try:
+        payload = json.loads(content)
+    except ValueError:
+        payload = None
+    role = payload.get("model") if isinstance(payload, dict) else None
+    return {"content": content}, role if isinstance(role, str) else ""
 
 
 async def _module_body(
     request: fastapi.Request, module_id: str, slots: set[str]
-) -> dict[str, object]:
+) -> tuple[dict[str, object], str]:
     """Rewrites a module's request so that `model` names its role.
 
     A module names its slots, e.g. `"writer"`; the model manager knows the
     role, `"<module>.writer"`.
 
     Returns:
-        Keyword arguments for `httpx.AsyncClient.build_request`: the new
-        body, as JSON or multipart.
+        Keyword arguments for `httpx.AsyncClient.build_request` (the new
+        body, as JSON or multipart), and the role.
 
     Raises:
         problems.ApiError: The body names no slot the module declared.
@@ -250,7 +462,7 @@ async def _module_body(
             "[[tool.bloom.models]].",
         )
     fields["model"] = model_manager.role(module_id, slot)
-    return body
+    return body, fields["model"]
 
 
 @router.api_route(
@@ -280,13 +492,16 @@ async def inference_gateway(
         if user_session is None:
             raise deps.not_signed_in()
         headers = forwarding.request_headers(request)
-        body: dict[str, object] = {"content": request.stream()}
+        body, role = await _user_body(request)
     else:
         module_api.require_permission(module_registry, module_id, "models")
         module = module_registry.get(module_id)
         assert module is not None and module.manifest is not None
         slots = {slot.slot for slot in module.manifest.bloom.models}
-        body = await _module_body(request, module_id, slots)
+        body, role = await _module_body(request, module_id, slots)
+    # The model manager refuses a cloud model for the roles named here.
+    if role and _local_only(module_registry, role) is not None:
+        headers["x-bloom-local-only"] = role
     upstream = models_client.build_request(
         request.method,
         f"/v1/{path}",

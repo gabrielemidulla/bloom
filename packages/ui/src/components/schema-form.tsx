@@ -156,7 +156,7 @@ function SchemaForm({
           <div className="space-y-1.5">
             <Label htmlFor={key}>{label}</Label>
             {property.description && (
-              <p className="text-[0.8125rem] text-muted-foreground">
+              <p className="text-caption text-muted-foreground">
                 {property.description}
               </p>
             )}

@@ -3,7 +3,8 @@
 A request loads its role's instance on demand, holds it busy while the
 engine answers, and passes the engine's answer through unchanged, including
 server-sent event streams. A role whose model is not downloaded yields a
-`model_not_downloaded` problem; nothing is downloaded implicitly.
+`model_not_downloaded` problem; nothing is downloaded implicitly. A role
+bound to a provider's model is answered by the provider (see `providers`).
 """
 
 from collections.abc import AsyncIterator
@@ -16,15 +17,16 @@ from typing import Annotated, Any
 import fastapi
 from fastapi import responses
 import httpx
+from starlette import background
 
 from app import catalog
 from app import problems
+from app import providers
 from app import runtime
 from app import scheduler
 from app import schemas
+from app import state
 from app.api import deps
-from app.engines import external
-from app.engines import process
 from app.engines import sdcpp
 
 router = fastapi.APIRouter(prefix="/v1", tags=["inference"])
@@ -60,17 +62,42 @@ def list_models(rt: deps.Runtime) -> schemas.ModelList:
     responses=_JSON_OR_STREAM,
 )
 async def create_chat_completion(
-    body: schemas.ChatIn, rt: deps.Runtime
+    body: schemas.ChatIn,
+    rt: deps.Runtime,
+    local_only: Annotated[
+        str,
+        fastapi.Header(
+            alias="X-Bloom-Local-Only",
+            description="Roles whose data stays on this machine, separated "
+            "by commas; core names the request's role when it is a "
+            "`local_only` module slot.",
+        ),
+    ] = "",
 ) -> responses.Response:
     """Creates a chat completion with the role's model.
 
     A request with `tools` is refused with `tools_unsupported` if the
-    role's catalog model lacks the `tools` feature, rather than letting a
-    model that cannot call tools make something up. An external engine is
-    trusted to know what it supports.
+    role's model lacks the `tools` feature, rather than letting a model
+    that cannot call tools make something up. A provider's model gets only
+    the fields its kind allows, and a stream ends with the usage the
+    provider reports; one that fails midway ends with an `error` event and
+    no `[DONE]`. A role named in `X-Bloom-Local-Only` is never answered by
+    a provider (`slot_local_only`).
     """
-    if (body.model_extra or {}).get("tools"):
-        _ensure_tools(rt, body.model)
+    tools = bool((body.model_extra or {}).get("tools"))
+    binding = rt.binding(body.model, catalog.Capability.CHAT)
+    if binding.remote:
+        if body.model in {r.strip() for r in local_only.split(",")}:
+            raise problems.ProblemError(
+                409,
+                "slot_local_only",
+                "Kept on this machine",
+                f"{body.model!r} is bound to a cloud model, but what it is "
+                "sent stays on this machine. Bind a downloaded model to it.",
+            )
+        return await _remote(rt, binding, body, tools)
+    if tools:
+        _ensure_tools(rt, body.model, binding)
     return await _forward(
         rt,
         body.model,
@@ -193,14 +220,6 @@ async def create_image(
     streamed request that goes away cancels its job.
     """
     binding = rt.binding(body.model, catalog.Capability.IMAGE)
-    if binding.external is not None:
-        return await _forward(
-            rt,
-            body.model,
-            catalog.Capability.IMAGE,
-            "/images/generations",
-            body.model_dump(exclude_none=True),
-        )
     spec = rt.spec(binding)
     model, _ = rt.catalog.variant(spec.key) or (None, None)
     assert model is not None and model.image is not None
@@ -232,7 +251,7 @@ async def create_image(
                 images = event["images"]
     except (sdcpp.GenerationError, httpx.HTTPError) as error:
         await stack.aclose()
-        raise await _image_error(rt, instance, error) from None
+        raise _image_error(instance, error) from None
     finally:
         await stack.aclose()
     out = schemas.ImagesOut(
@@ -276,7 +295,7 @@ async def _image_events(  # noqa: PLR0913 (one stream's every part)
                 )
     except (sdcpp.GenerationError, httpx.HTTPError) as error:
         await stack.aclose()
-        problem = await _image_error(rt, instance, error)
+        problem = _image_error(instance, error)
         yield _sse(
             {
                 "type": "error",
@@ -292,8 +311,8 @@ def _sse(event: dict[str, Any]) -> bytes:
     return f"data: {json.dumps(event)}\n\n".encode()
 
 
-async def _image_error(
-    rt: runtime.Runtime, instance: scheduler.Instance, error: Exception
+def _image_error(
+    instance: scheduler.Instance, error: Exception
 ) -> problems.ProblemError:
     if isinstance(error, sdcpp.GenerationError):
         return problems.ProblemError(
@@ -303,21 +322,130 @@ async def _image_error(
             f"{instance.key} could not make the picture: {error}. Try "
             "another prompt or size.",
         )
-    await _drop_if_dead(rt, instance)
     return _engine_error(instance.key, error)
 
 
-def _ensure_tools(rt: runtime.Runtime, role: str) -> None:
-    binding = rt.binding(role, catalog.Capability.CHAT)
-    found = rt.catalog.variant(binding.variant or "")
-    if binding.external is None and found and "tools" not in found[0].features:
+def _ensure_tools(
+    rt: runtime.Runtime, role: str, binding: state.Binding
+) -> None:
+    found = rt.catalog.variant(binding.variant)
+    if found is not None:
+        _need_tools(role, found[0].name, found[0].features)
+
+
+def _need_tools(role: str, name: str, features: list[str]) -> None:
+    if "tools" not in features:
         raise problems.ProblemError(
             400,
             "tools_unsupported",
             "Model cannot call tools",
-            f"{found[0].name}, bound to {role!r}, cannot call tools. Ask "
-            "without tools, or bind a model with the tools feature.",
+            f"{name}, bound to {role!r}, cannot call tools. Ask without "
+            "tools, or bind a model with the tools feature.",
         )
+
+
+async def _remote(
+    rt: runtime.Runtime,
+    binding: state.Binding,
+    body: schemas.ChatIn,
+    tools: bool,
+) -> responses.Response:
+    """Sends a chat completion to the provider of the role's model."""
+    provider_id, model_id = binding.remote or ("", "")
+    provider = rt.state.provider(provider_id)
+    model = (
+        next((m for m in provider.models if m.model == model_id), None)
+        if provider
+        else None
+    )
+    if provider is None or model is None:
+        raise problems.ProblemError(
+            409,
+            "remote_model_gone",
+            "Model no longer offered",
+            f"{body.model!r} is bound to {binding.variant!r}, which its "
+            "provider no longer offers. Bind the role again.",
+        )
+    if tools:
+        _need_tools(body.model, model.name, model.features)
+    await providers.check_base_url(provider.base_url)
+    api_key = rt.api_key(provider)
+    payload = providers.prepare(
+        provider.kind,
+        model,
+        body.model_dump(exclude={"model", "thinking"}),
+        body.thinking,
+    )
+    request = rt.client.build_request(
+        "POST",
+        f"{provider.base_url}/chat/completions",
+        json=payload,
+        headers=providers.headers(provider.kind, api_key),
+        timeout=providers.TIMEOUT,
+    )
+    try:
+        reply = await rt.client.send(
+            request, stream=True, follow_redirects=False
+        )
+    except httpx.HTTPError as error:
+        problem = providers.unreachable(provider, error)
+        providers.record(rt.state, provider, problem)
+        raise problem from None
+    if not reply.is_success:
+        content = await reply.aread()
+        await reply.aclose()
+        problem = providers.refusal(provider, reply, content, api_key)
+        providers.record(rt.state, provider, problem)
+        if problem.problem.code == "provider_rate_limited":
+            retry = reply.headers.get("retry-after")
+            problem.headers = {"Retry-After": retry} if retry else None
+        raise problem
+    if provider.status != "ok":
+        providers.record(rt.state, provider, None)
+    media_type = reply.headers.get("content-type", "application/json")
+    if media_type.startswith("text/event-stream"):
+        return responses.StreamingResponse(
+            _remote_events(provider, reply),
+            media_type=media_type,
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            # Runs also when the client leaves midway, which cancels the
+            # events without closing them.
+            background=background.BackgroundTask(reply.aclose),
+        )
+    try:
+        content = await reply.aread()
+    except httpx.HTTPError as error:
+        raise providers.unreachable(provider, error) from None
+    finally:
+        await reply.aclose()
+    with contextlib.suppress(ValueError, AttributeError):
+        content = json.dumps(providers.normalize(json.loads(content))).encode()
+    return responses.Response(content, media_type=media_type)
+
+
+async def _remote_events(
+    provider: state.Provider, reply: httpx.Response
+) -> AsyncIterator[bytes]:
+    """Passes a provider's stream on; a failure midway ends it as one.
+
+    Headers are sent by then, so the failure is the last event, an
+    `error` as providers send them, with no `[DONE]` after it: a client
+    never mistakes a cut-off answer for a finished one.
+    """
+    try:
+        async for line in reply.aiter_lines():
+            yield providers.normalize_line(line.encode()) + b"\n"
+    except httpx.HTTPError:
+        event = {
+            "error": {
+                "code": "provider_unreachable",
+                "message": f"{provider.name} stopped answering midway; the "
+                "answer is incomplete. Try again.",
+            }
+        }
+        yield f"\ndata: {json.dumps(event)}\n\n".encode()
+    finally:
+        await reply.aclose()
 
 
 async def _forward(
@@ -343,26 +471,16 @@ async def _forward(
     stack = contextlib.AsyncExitStack()
     instance = await stack.enter_async_context(rt.acquire(spec))
     try:
-        handle = instance.handle
-        headers = {}
-        if isinstance(handle, external.RemoteHandle):
-            for fields in (payload, form):
-                if fields is not None:
-                    fields["model"] = handle.model
-            if handle.api_key:
-                headers["Authorization"] = f"Bearer {handle.api_key}"
         request = rt.client.build_request(
             "POST",
-            f"{handle.base_url}{path}",
+            f"{instance.handle.base_url}{path}",
             json=payload,
             data=form,
             files=files,
-            headers=headers,
         )
         reply = await rt.client.send(request, stream=True)
     except httpx.HTTPError as error:
         await stack.aclose()
-        await _drop_if_dead(rt, instance)
         raise _engine_error(spec.key, error) from None
     except BaseException:
         await stack.aclose()
@@ -392,8 +510,7 @@ def _set_thinking(engine: str, payload: dict[str, Any], thinking: bool) -> None:
 
     llama-server hands `chat_template_kwargs` to the model's chat template,
     and the templates of reasoning models (Qwen 3 and later, among others)
-    read `enable_thinking`; other templates ignore it. OpenAI-compatible
-    servers share no such field, so an external role does not get one.
+    read `enable_thinking`; other templates ignore it.
     """
     if engine == "llamacpp":
         payload["chat_template_kwargs"] = {
@@ -413,18 +530,6 @@ async def _relay(
         pass
     finally:
         await stack.aclose()
-
-
-async def _drop_if_dead(
-    rt: runtime.Runtime, instance: scheduler.Instance
-) -> None:
-    """Forgets an instance whose process died, so the next request reloads."""
-    handle = instance.handle
-    if isinstance(handle, process.ProcessHandle) and (
-        handle.process.returncode is not None
-    ):
-        with contextlib.suppress(scheduler.SchedulerError):
-            await rt.scheduler.unload(instance.key)
 
 
 def _engine_error(key: str, error: Exception) -> problems.ProblemError:

@@ -479,15 +479,12 @@ class SandboxInfo(pydantic.BaseModel):
         landlock_abi: The kernel's Landlock version; 0 without Landlock.
         unconfined_network: Whether modules that ask for the network run
             although it cannot be confined (BLOOM_ALLOW_UNCONFINED_NETWORK).
-        third_party_allowed: Whether modules other than first-party ones
-            may be installed.
         warnings: What this means, for people; show them to admins.
     """
 
     tier: SandboxTier
     landlock_abi: int
     unconfined_network: bool
-    third_party_allowed: bool
     warnings: list[str]
 
 
@@ -597,7 +594,8 @@ class ModuleSlotPlan(pydantic.BaseModel):
         model: Catalog model id, if a local model serves it.
         model_name: Display name of that model.
         variant: Catalog variant id (quantization, format).
-        external: Upstream base URL, if an external server serves it.
+        remote: The cloud provider's model, if one answers: what the
+            module sends it leaves this machine.
         device: Where it would load, e.g. `cuda:0` or `cpu`.
         memory_mb: Expected memory use there.
         download_bytes: Bytes still to download.
@@ -616,7 +614,7 @@ class ModuleSlotPlan(pydantic.BaseModel):
     model: str | None
     model_name: str | None
     variant: str | None
-    external: str | None
+    remote: manager_schemas.Remote | None
     device: str | None
     memory_mb: int | None
     download_bytes: int

@@ -1,4 +1,5 @@
 import {expect, request, test as base} from '@playwright/test';
+import type {Page} from '@playwright/test';
 
 /** What a project's person sees; see the `simple` and `advanced` projects. */
 export type Mode = 'simple' | 'advanced';
@@ -54,10 +55,18 @@ export const test = base.extend<
         data: {mode: projectMode},
       });
       expect(set.ok()).toBe(true);
+      // A new Bloom starts with the Assistant off.
+      const chat = await (await person.get('/api/v1/modules/chat')).json();
+      if (chat.status === 'disabled') {
+        const enabled = await person.post('/api/v1/modules/chat/enable', {
+          timeout: 120_000,
+        });
+        expect(enabled.ok()).toBe(true);
+      }
       await person.dispose();
       await use({email, password: PASSWORD});
     },
-    {scope: 'worker'},
+    {scope: 'worker', timeout: 180_000},
   ],
   mode: async ({projectMode}, use) => use(projectMode),
   page: async ({page, account}, use) => {
@@ -68,5 +77,61 @@ export const test = base.extend<
     await use(page);
   },
 });
+
+/**
+ * Opens Home once it knows whether a chat model is ready, and returns its
+ * composer. Skips the test when no chat model is: a real one, or a stand-in
+ * behind BLOOM_MODELS_URL.
+ */
+export async function askBloom(page: Page) {
+  await page.goto('/');
+  const ask = page.getByRole('textbox', {name: 'Ask Bloom'});
+  await expect(ask).toBeVisible();
+  await expect(page.locator('[aria-busy]', {has: ask})).toHaveAttribute(
+    'aria-busy',
+    'false',
+  );
+  test.skip(
+    await page.getByText('Bloom needs a chat model.').isVisible(),
+    'No chat model is ready on this Bloom.',
+  );
+  return ask;
+}
+
+// No provider is ever called: what the model manager would answer is
+// served to the page instead.
+const REMOTE = {
+  provider: 'openai',
+  provider_name: 'OpenAI',
+  kind: 'openai',
+  model: 'gpt-5',
+  name: 'GPT-5',
+  host: 'api.openai.com',
+  logo: 'openai',
+  features: ['tools'],
+};
+
+/**
+ * Answers the role list as if `chat.default` and the Assistant's own role
+ * were bound to GPT-5: a cloud default is never shared with a module.
+ */
+export async function bindChatToCloud(page: Page) {
+  await page.route('**/api/v1/models/roles', async route => {
+    const response = await route.fetch();
+    const roles: Array<{role: string; plan: Record<string, unknown>}> =
+      await response.json();
+    const fallback = roles.find(role => role.role === 'chat.default')!;
+    if (!roles.some(role => role.role === 'chat.assistant')) {
+      roles.push({...fallback, role: 'chat.assistant'});
+    }
+    for (const role of roles) {
+      if (role.role === 'chat.default' || role.role === 'chat.assistant') {
+        role.plan = {...role.plan, model: null, variant: 'openai:gpt-5'};
+        role.plan.remote = REMOTE;
+      }
+    }
+    await route.fulfill({response, json: roles});
+  });
+}
 
 export {expect};

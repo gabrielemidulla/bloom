@@ -30,6 +30,7 @@ import {
   AllChatsDialog,
   CHAT,
   RenameInput,
+  StatusPill,
   useChatActions,
 } from '~/components/chats';
 import {ModuleIcon} from '~/components/module-icon';
@@ -38,6 +39,7 @@ import {CommandPalette} from '~/components/shell/command-palette';
 import {
   ActionsSlotContext,
   CrumbsContext,
+  useWaitingCount,
   type Crumb,
 } from '~/components/shell/crumbs';
 import {MANAGE, Sidebar} from '~/components/shell/sidebar';
@@ -77,7 +79,7 @@ function Title({crumbs}: {crumbs: Crumb[]}) {
   return (
     <nav
       aria-label="Breadcrumb"
-      className="flex min-w-0 items-center gap-1.5 text-[0.9375rem]"
+      className="flex min-w-0 items-center gap-1.5 text-body"
     >
       {crumbs.map((crumb, index) => {
         const last = index === crumbs.length - 1;
@@ -122,6 +124,8 @@ function ChatBar({pathname}: {pathname: string}) {
   const actions = useChatActions();
   const [renaming, setRenaming] = useState(false);
   const [renamed, setRenamed] = useState<{id: string; title: string}>();
+  // Rename from the menu waits for the menu to give the focus back.
+  const renameFromMenu = useRef(false);
   const id = /^\/m\/chat\/c\/([\w-]+)/.exec(pathname)?.[1];
   useEffect(() => setRenaming(false), [id]);
   if (!id) return <div className="flex-1" />;
@@ -138,12 +142,14 @@ function ChatBar({pathname}: {pathname: string}) {
         {renaming ? (
           <RenameInput
             initial={title}
-            className="h-8 max-w-md text-[0.9375rem] font-medium"
+            className="h-8 max-w-md text-body font-medium"
             onDone={next => {
               setRenaming(false);
               if (!next) return;
               setRenamed({id, title: next});
-              void actions.rename(item, next);
+              void actions.rename(item, next).then(done => {
+                if (!done) setRenamed(undefined);
+              });
             }}
           />
         ) : (
@@ -152,13 +158,14 @@ function ChatBar({pathname}: {pathname: string}) {
               type="button"
               title="Rename"
               onClick={() => setRenaming(true)}
-              className="block max-w-full truncate rounded-sm px-1.5 py-1 text-left text-[0.9375rem] font-medium transition-colors hover:bg-accent"
+              className="block max-w-full truncate rounded-sm px-1.5 py-1 text-left text-body font-medium transition-colors hover:bg-accent"
             >
               {title}
             </button>
           </h1>
         )}
       </div>
+      <StatusPill status={stage?.status ?? null} />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -170,8 +177,20 @@ function ChatBar({pathname}: {pathname: string}) {
             <EllipsisIcon />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={() => setRenaming(true)}>
+        <DropdownMenuContent
+          align="end"
+          onCloseAutoFocus={event => {
+            if (!renameFromMenu.current) return;
+            renameFromMenu.current = false;
+            event.preventDefault();
+            setRenaming(true);
+          }}
+        >
+          <DropdownMenuItem
+            onSelect={() => {
+              renameFromMenu.current = true;
+            }}
+          >
             <PencilIcon />
             Rename
           </DropdownMenuItem>
@@ -207,6 +226,10 @@ function Shell() {
   const {pathname} = useLocation();
   const main = useRef<HTMLElement>(null);
   useServerEvents();
+  const recents = useModuleItems(CHAT, {limit: 8});
+  useWaitingCount(
+    recents.data?.items.filter(item => item.state === 'needs_you').length ?? 0,
+  );
 
   useEffect(() => {
     localStorage.setItem(COLLAPSED_KEY, String(collapsed));

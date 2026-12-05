@@ -69,6 +69,14 @@
   /* Type */
   --font-text: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --font-code: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', monospace;
+  /* Sizes between Tailwind's steps (`text-xs` 12 px to `text-2xl` 24 px) */
+  --type-tiny: 0.625rem; /* initials, keys */
+  --type-caption: 0.8125rem; /* second lines, chips, notes */
+  --type-label: 0.84375rem; /* navigation rows, tables */
+  --type-body: 0.9375rem; /* what people type, a bar's title */
+  --type-lead: 1.0625rem; /* a reply's small headings */
+  --type-title: 1.75rem; /* a page's title */
+  --type-display: 2rem; /* Home's greeting */
 }
 
 .dark {

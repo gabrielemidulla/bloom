@@ -1,0 +1,138 @@
+---
+title: Cloud models
+description: Let an admin bind a role to a model that answers outside this machine, and know exactly what leaves it.
+---
+
+Bloom runs its models on your machine. A **cloud model** is the exception: a chat model that answers somewhere else, at OpenAI, Google, OpenRouter or Anthropic, or on a server of your own, such as vLLM on Runpod or Ollama on another computer. It is useful when your machine is too small for a model you need, or when you want a frontier model for one job.
+
+Nothing uses a cloud model until an admin binds a role to it. Bloom never chooses one by itself.
+
+## Providers
+
+A **provider** is an OpenAI-compatible chat API and its key. Each has a kind:
+
+| Kind | What it is | Base URL |
+| --- | --- | --- |
+| `openai` | OpenAI. | `https://api.openai.com/v1` |
+| `gemini` | Google's Gemini API, through its OpenAI compatibility. | `https://generativelanguage.googleapis.com/v1beta/openai` |
+| `openrouter` | OpenRouter, which routes to many model makers. | `https://openrouter.ai/api/v1` |
+| `anthropic` | Claude, through Anthropic's OpenAI SDK compatibility. | `https://api.anthropic.com/v1` |
+| `openai_compatible` | Any other server: vLLM, llama.cpp's `llama-server`, Ollama, on Runpod, Modal or a box of your own. | Yours, up to and including `/v1`. |
+
+Claude goes through Anthropic's OpenAI compatibility layer for now. Anthropic itself does not call that layer production-ready: it returns no thinking text and does no prompt caching. A native adapter comes later.
+
+Bloom saves a provider only once it answers. **Connect** asks it for its model list (`GET /models`) with the key; OpenRouter's list is public, so its key is checked at `GET /key` first. If either fails, nothing is saved and Bloom says why.
+
+Only `openai_compatible` takes a base URL; the other kinds have their own. It must use `https://`, except for an address on this machine or a private network, such as an Ollama on your LAN, where plain `http://` is allowed. Such a provider is marked `private`, and the dashboard warns that its traffic is not encrypted. Link-local, cloud metadata, multicast and reserved addresses are never allowed. Bloom resolves the name and checks the address again at every request, and never follows a provider's redirect: point the base URL at the final address.
+
+Changing a provider's base URL needs its key again in the same change ([`provider_key_required`](/reference/errors#provider_key_required)): a saved key is only ever sent to the address it was entered for.
+
+The guides under [Cloud models](/run/cloud) walk through each provider.
+
+## Exposing models
+
+A provider offers no model until an admin **exposes** some: Bloom lists everything the provider has, and you choose which ones roles may use. Each exposed model carries its **features**, the same ones a [slot](/build/using-models) asks for:
+
+| Feature | Meaning |
+| --- | --- |
+| `tools` | It can call tools. |
+| `reasoning` | It can think before it answers, and Bloom may turn that on or off. |
+| `vision` | It reads images. |
+| `json_schema` | It can answer in a given JSON schema. |
+
+Bloom cannot ask most providers what a model can do, so it starts with conservative defaults you can change: `tools` for OpenAI, Gemini and Claude, nothing for your own server, and OpenRouter's own list for OpenRouter. Switch a feature on only when the model really has it: Bloom does not check what you set, and a request that uses a feature the model lacks fails at the provider.
+
+A cloud model is the variant `<provider>:<model>`, such as `openai:gpt-5-mini`. It is chat only, has no engine, takes no memory on this machine and never shows as loaded.
+
+## Binding a role
+
+Bind a role to a cloud model in **Models › Assignments**, like any other variant, or with the API:
+
+```json
+PUT /api/v1/models/roles/notes.summarizer
+{"variant": "openai:gpt-5-mini"}
+```
+
+This needs `models:choose` and `models:manage`, and the binding's `origin` must be `admin` (the default); `auto` is refused with [`remote_needs_admin`](/reference/errors#remote_needs_admin). Before it binds, the dashboard says which modules will start sending data to which provider, and asks you to confirm.
+
+The assistant, or any client with an access token, binds a cloud model only by calling the tool `core.models_put_role`, and that call always waits for your approval, whatever you let the assistant do: the approval names the provider and its host. An access token that sends the `PUT` itself is refused with [`token_not_allowed`](/reference/errors#token_not_allowed).
+
+Removing a provider unbinds every role bound to its models, and binds each again at once to Bloom's local choice: a system role such as `chat.default` gets the local model its tiers pick if that model is downloaded (nothing is downloaded unasked, so otherwise it stays unbound until you assign one), and an enabled module's slots are planned again as when it was enabled, downloading what they lack. A model cannot be un-exposed while a role is bound to it ([`remote_model_in_use`](/reference/errors#remote_model_in_use)).
+
+## Why Bloom never picks one
+
+[Resolution](/concepts/models-and-roles#how-a-slot-resolves) never chooses a cloud model:
+
+- No tier names one, and no automatic binding is ever a cloud model.
+- A slot without tiers normally shares `<capability>.default`. If an admin bound `chat.default` to a cloud model, such a slot does not share it: it gets a local model from the default tiers instead.
+
+So a module's data leaves this machine only when an admin bound **that module's own role** to a cloud model. Binding `chat.default` to one does not quietly send every module's prompts out.
+
+## Slots that stay local
+
+A module that holds data people share, or did not choose to send anywhere, can mark a slot `local_only` in its [manifest](/build/manifest#toolbloommodels):
+
+```toml
+[[tool.bloom.models]]
+slot = "assistant"
+capability = "chat"
+local_only = true
+```
+
+Such a slot is never sent to a cloud model. Core refuses the binding with [`slot_local_only`](/reference/errors#slot_local_only), and marks every request for the slot so that the model manager refuses to send it to a provider even if a binding exists anyway. A slot that becomes `local_only` in a module's update loses its cloud model when the module is next enabled: the plan picks a local model, or leaves the slot unbound if none fits.
+
+## What leaves this machine
+
+For a role bound to a cloud model, each request sends the provider:
+
+- **The messages**: the whole conversation the module sends, system prompt included.
+- **Attachments inside those messages**: images, and the text of files the module puts in a message.
+- **Tool definitions and tool results**: the tools the model may call, and what each call returned, which the assistant feeds back into the conversation.
+- The sampling settings listed below.
+
+Roles that are not bound to a cloud model send nothing. Other modules, embeddings, speech and pictures stay local.
+
+Bloom forwards only an allow-list of request fields: `messages`, `stream`, `tools`, `tool_choice`, `parallel_tool_calls`, `temperature`, `top_p`, `max_tokens`, `max_completion_tokens`, `stop`, `seed`, `response_format`, `presence_penalty` and `frequency_penalty`, plus `top_k`, `min_p` and `repeat_penalty` for your own server. Anything else a caller sends is dropped: never `store`, `user`, `metadata`, OpenRouter's `plugins`, or a provider's web search, so nothing turns on a provider's own tools or storage.
+
+A few things are set for you:
+
+- Bloom's `thinking` switch becomes each kind's own control, for models with the `reasoning` feature. See [Thinking](/reference/model-manager-api#thinking).
+- OpenAI gets `max_completion_tokens` instead of the deprecated `max_tokens`.
+- OpenRouter gets `provider.data_collection: "deny"`, so it routes only to providers that do not collect your data.
+- A streamed answer always asks for usage, so its last chunk carries the token counts.
+- Reasoning text comes back as `reasoning_content`, as from a local model.
+
+What the provider does with what it receives is up to its own terms. Read them.
+
+## Who sees it
+
+Wherever a cloud model is bound, the dashboard says **Leaves this machine**, with a cloud icon and the provider: in **Models › Overview** under Ready, in **Assignments**, in a module's Models section and in the chat. This shows in both [Simple and Advanced](/concepts/modes): consent is never Advanced-only. Adding providers and assigning models are Advanced controls.
+
+A module's UI learns it through the bridge: `slotModels` gives each model a `remote` with the provider's name and host, and the module must say so too. See [Choosing a model](/build/module-ui#choosing-a-model).
+
+## The key
+
+- The key is encrypted with AES-GCM, under a key derived from `BLOOM_SECRET_KEY`. Compose passes it to the model manager as `BLOOM_MODELS_SECRET_KEY`.
+- It is never returned, only whether one is set (`has_key`), never logged, and cut out of any error message a provider echoes back.
+- The encryption protects a backup or a copied database, not a compromised host: whoever controls the machine controls `.env` too.
+- If `BLOOM_SECRET_KEY` changes, saved keys cannot be read ([`provider_key_unreadable`](/reference/errors#provider_key_unreadable)): enter them again. See [Backups](/run/backups).
+
+- The key is bound to the provider and its base URL: it cannot be decrypted for another address.
+
+When a provider refuses the key during a request (`401`), Bloom marks the provider `key_rejected` and the dashboard asks for a new key. A `403` is [`provider_refused`](/reference/errors#provider_refused): the key works but may not do that.
+
+A streamed answer that breaks off midway ends with an `error` event, never as a finished answer; the [Python SDK](/build/python-sdk) raises `BloomError` for it.
+
+## Cost and limits
+
+- **The provider bills you**, per token or, on your own server, per second the GPU runs. Bloom sets no spending limit: set one at the provider.
+- **Everyone uses the same account.** Any signed-in person whose request reaches a role bound to a cloud model, for example by chatting with a module that uses it, spends that provider account. Bloom has no per-person quota.
+- Every streamed answer asks for usage, so what a request cost in tokens is in its last chunk.
+- A provider that limits you answers [`provider_rate_limited`](/reference/errors#provider_rate_limited) (`429`), with its `Retry-After` passed through. Running out of credit often looks the same.
+- A server that scales to zero, on Runpod Serverless or Modal, can take tens of seconds to minutes to answer the first request.
+
+## Next
+
+- [Add a cloud model](/run/cloud)
+- [Models and roles](/concepts/models-and-roles)
+- [Security and trust](/concepts/security)

@@ -1,0 +1,39 @@
+---
+title: OpenRouter
+description: Use models from many makers for a role, through OpenRouter.
+---
+
+OpenRouter routes one API to models from many makers, each served by one or more providers.
+
+## The key
+
+Create a key at [openrouter.ai/keys](https://openrouter.ai/keys). OpenRouter bills from credits you buy in advance.
+
+## Connect
+
+| Field | Value |
+| --- | --- |
+| Kind | `openrouter` |
+| Base URL | `https://openrouter.ai/api/v1`, set for you. |
+| Key | Your OpenRouter key. |
+
+OpenRouter lists its models to anyone, so **Connect** checks the key first, at `GET /key`.
+
+## Models and features
+
+Ids are `<maker>/<model>`, so a variant reads like `openrouter:openai/gpt-5.2`. OpenRouter says what each model supports, so Bloom fills in `tools`, `reasoning`, `vision` and `json_schema` from its list, and the context length. Check them anyway.
+
+With `reasoning`, Bloom sends `reasoning.enabled`, true or false, with Bloom's thinking switch.
+
+## What Bloom sends
+
+Besides the [allow-listed fields](/concepts/cloud-models#what-leaves-this-machine), every request carries `provider.data_collection: "deny"`, so OpenRouter routes it only to providers that do not collect your data. OpenRouter's `plugins`, such as web search, are never sent.
+
+## Free models
+
+Models with a `:free` suffix cost nothing, with limits: 20 requests a minute, and 50 a day until you have bought 10 credits, 1,000 a day after. Past them, Bloom answers [`provider_rate_limited`](/reference/errors#provider_rate_limited).
+
+## Next
+
+- [Add a cloud model](/run/cloud)
+- [Cloud models](/concepts/cloud-models)

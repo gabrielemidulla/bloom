@@ -21,7 +21,7 @@ export default function AuthLayout() {
             <Outlet />
           </div>
         </main>
-        <p className="px-(--space-page) pb-8 text-[0.8125rem] text-muted-foreground lg:px-12">
+        <p className="px-(--space-page) pb-8 text-caption text-muted-foreground lg:px-12">
           Your models, your data, your hardware.
         </p>
       </div>

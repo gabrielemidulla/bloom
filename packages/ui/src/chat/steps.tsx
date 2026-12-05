@@ -18,10 +18,10 @@ import {humanise, Spinner} from '../components/form';
 import {Advanced, useAdvanced} from '../mode';
 
 /** How risky a tool is, as core describes it. */
-export type ToolRisk = 'read' | 'write' | 'destructive';
+type ToolRisk = 'read' | 'write' | 'destructive';
 
 /** Where a tool call is. */
-export type ToolCallStatus =
+type ToolCallStatus =
   | 'running'
   | 'awaiting_approval'
   | 'ok'
@@ -51,42 +51,6 @@ export interface ToolCallView {
 
 const RISK_ICONS = {read: EyeIcon, write: PencilIcon, destructive: Trash2Icon};
 
-// Verbs whose past tense or -ing form a rule cannot make.
-const PAST: Record<string, string> = {
-  begin: 'began',
-  build: 'built',
-  do: 'did',
-  draw: 'drew',
-  find: 'found',
-  get: 'got',
-  give: 'gave',
-  keep: 'kept',
-  make: 'made',
-  plan: 'planned',
-  put: 'put',
-  read: 'read',
-  run: 'ran',
-  say: 'said',
-  see: 'saw',
-  send: 'sent',
-  set: 'set',
-  stop: 'stopped',
-  take: 'took',
-  tell: 'told',
-  think: 'thought',
-  write: 'wrote',
-};
-const GERUND: Record<string, string> = {
-  begin: 'beginning',
-  get: 'getting',
-  plan: 'planning',
-  put: 'putting',
-  run: 'running',
-  see: 'seeing',
-  set: 'setting',
-  stop: 'stopping',
-};
-
 /** "List Modules", as a tool's generated title reads, → "List modules". */
 function sentenceCase(title: string): string[] {
   const words = title.trim().split(/\s+/);
@@ -96,29 +60,11 @@ function sentenceCase(title: string): string[] {
     : words;
 }
 
-function inflect(verb: string, form: 'past' | 'gerund'): string {
-  const lower = verb.toLowerCase();
-  const known = (form === 'past' ? PAST : GERUND)[lower];
-  let made: string;
-  if (known) made = known;
-  else if (form === 'past') {
-    made = lower.endsWith('e')
-      ? `${lower}d`
-      : /[^aeiou]y$/.test(lower)
-        ? `${lower.slice(0, -1)}ied`
-        : `${lower}ed`;
-  } else {
-    made = /[^e]e$/.test(lower) ? `${lower.slice(0, -1)}ing` : `${lower}ing`;
-  }
-  return made.charAt(0).toUpperCase() + made.slice(1);
-}
-
-/** "Create Note" → "Created note" (done) or "Creating note…" (running). */
-export function stepSentence(title: string, running: boolean): string {
-  const [verb, ...rest] = sentenceCase(title);
-  const sentence = [inflect(verb, running ? 'gerund' : 'past'), ...rest];
-  return sentence.join(' ') + (running ? '…' : '');
-}
+/**
+ * "List Modules" → "List modules": core's title as it is, in sentence case.
+ * The step's icon says whether it is running or done.
+ */
+const stepTitle = (title: string) => sentenceCase(title).join(' ');
 
 /** "Create Note" → "create note", for "Bloom wants to …". */
 export function stepIntent(title: string): string {
@@ -146,13 +92,15 @@ function parsed(summary: string): unknown {
   }
 }
 
+/** The names a list cut short (not JSON any more) still holds. */
+const namesIn = (summary: string) =>
+  [...summary.matchAll(/"(?:name|title)": ?"([^"]+)"/g)].map(match => match[1]);
+
 /**
  * A tool's result in a few words: "3 modules: Assistant, Hello, Voice" for
  * "List Modules", "3 items: …" when the title names no plural.
  */
-function stepBrief(title: string, summary: string | undefined): string {
-  if (!summary) return '';
-  const data = parsed(summary);
+function stepBrief(title: string, summary: string, data: unknown): string {
   if (Array.isArray(data)) {
     if (!data.length) return 'None';
     const names = data
@@ -172,13 +120,8 @@ function stepBrief(title: string, summary: string | undefined): string {
   }
   // A list cut short still names its first entries.
   if (data === undefined && summary.startsWith('[')) {
-    const names = [...summary.matchAll(/"(?:name|title)": ?"([^"]+)"/g)];
-    return names.length
-      ? `${names
-          .slice(0, 3)
-          .map(match => match[1])
-          .join(', ')}, …`
-      : '';
+    const names = namesIn(summary);
+    return names.length ? `${names.slice(0, 3).join(', ')}, …` : '';
   }
   // Records read better in the details.
   if (data !== undefined || summary.startsWith('{')) return '';
@@ -214,11 +157,13 @@ const SCALAR_FIELD =
  * names, a record as its fields. A result cut short still gives what it
  * holds. Raw JSON is in Advanced.
  */
-function readResult(summary: string): {
+function readResult(
+  summary: string,
+  data: unknown,
+): {
   fields?: Array<[string, unknown]>;
   text?: string;
 } {
-  const data = parsed(summary);
   if (Array.isArray(data)) {
     const names = data.map(entry =>
       entry && typeof entry === 'object'
@@ -235,10 +180,7 @@ function readResult(summary: string): {
     };
   }
   if (data !== undefined) return {text: readable(data)};
-  if (summary.startsWith('[')) {
-    const names = [...summary.matchAll(/"(?:name|title)": ?"([^"]+)"/g)];
-    return {text: names.map(match => match[1]).join('\n')};
-  }
+  if (summary.startsWith('[')) return {text: namesIn(summary).join('\n')};
   if (summary.startsWith('{')) {
     return {
       fields: [...summary.matchAll(SCALAR_FIELD)].map(([, key, value]) => [
@@ -283,16 +225,15 @@ function Raw({call, data}: {call: ToolCallView; data: unknown}) {
   );
 }
 
-function Details({call}: {call: ToolCallView}) {
+function Details({call, data}: {call: ToolCallView; data: unknown}) {
   const [raw, setRaw] = useState(false);
   const advanced = useAdvanced();
   // Raw stays open only while Advanced is on.
   const showRaw = raw && advanced;
   const args = Object.entries(call.args ?? {});
-  const data = call.summary ? parsed(call.summary) : undefined;
-  const {fields, text} = call.summary ? readResult(call.summary) : {};
+  const {fields, text} = call.summary ? readResult(call.summary, data) : {};
   return (
-    <div className="mt-1 mb-2 ml-7 flex flex-col gap-3 text-[0.8125rem] motion-enter">
+    <div className="mt-1 mb-2 ml-7 flex flex-col gap-3 text-caption motion-enter">
       <Advanced>
         <div className="flex items-center gap-3">
           {call.name && (
@@ -337,7 +278,7 @@ function Details({call}: {call: ToolCallView}) {
  * it. Clicking it shows what it used and what came of it; in Advanced also
  * the tool's id and the raw JSON.
  */
-export function StepRow({
+function StepRow({
   call,
   onOpen,
   onAskAgain,
@@ -356,7 +297,8 @@ export function StepRow({
   const Icon = RISK_ICONS[call.risk] ?? EyeIcon;
   const image = call.preview?.image;
   const href = call.preview?.href;
-  const brief = stepBrief(call.title, call.summary);
+  const data = call.summary ? parsed(call.summary) : undefined;
+  const brief = call.summary ? stepBrief(call.title, call.summary, data) : '';
   return (
     <div className="motion-enter">
       <div className="flex items-center gap-2">
@@ -374,7 +316,7 @@ export function StepRow({
               className="size-4 shrink-0 text-muted-foreground"
             />
           )}
-          <span className="shrink-0">{stepSentence(call.title, running)}</span>
+          <span className="shrink-0">{stepTitle(call.title)}</span>
           {brief && !failed && (
             <span className="min-w-0 truncate text-muted-foreground">
               {brief}
@@ -383,7 +325,7 @@ export function StepRow({
           {ended && (
             <span
               className={cn(
-                'ml-auto flex shrink-0 items-center gap-1.5 text-[0.8125rem] [&>svg]:size-3.5',
+                'ml-auto flex shrink-0 items-center gap-1.5 text-caption [&>svg]:size-3.5',
                 ended.className,
               )}
             >
@@ -399,11 +341,11 @@ export function StepRow({
         )}
       </div>
       {failed && call.summary && !open && (
-        <p className="ml-7 line-clamp-2 text-[0.8125rem] text-muted-foreground">
+        <p className="ml-7 line-clamp-2 text-caption text-muted-foreground">
           {call.summary}
         </p>
       )}
-      {open && <Details call={call} />}
+      {open && <Details call={call} data={data} />}
       {image && (
         <div className="mt-1 mb-2 ml-7 w-full max-w-72 overflow-hidden rounded-md border bg-muted">
           {href && onOpen ? (
@@ -482,7 +424,7 @@ export function Steps({
           <span className="shrink-0">{finished.length} steps</span>
           {fold && (
             <span className="min-w-0 truncate text-muted-foreground">
-              {stepSentence(last.title, false)}
+              {stepTitle(last.title)}
             </span>
           )}
         </button>
@@ -520,13 +462,10 @@ export function useExpiry(expiresAt: string | null | undefined): string | null {
  */
 export function ApprovalRequest({
   call,
-  agent = 'Bloom',
   onReview,
   reviewing = false,
 }: {
   call: ToolCallView;
-  /** Who asks. */
-  agent?: string;
   onReview?: () => void;
   reviewing?: boolean;
 }) {
@@ -537,10 +476,10 @@ export function ApprovalRequest({
         <ShieldQuestionIcon className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-[0.9375rem] font-medium">
-          {agent} wants to {stepIntent(call.title)}
+        <p className="text-body font-medium">
+          Bloom wants to {stepIntent(call.title)}
         </p>
-        <p className="text-[0.8125rem] text-muted-foreground">
+        <p className="text-caption text-muted-foreground">
           Waiting for you{expiry && ` · ${expiry}`}
         </p>
       </div>

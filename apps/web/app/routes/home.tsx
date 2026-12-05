@@ -16,17 +16,19 @@ import {
   RotateCwIcon,
   UserPlusIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
-import {Link, useNavigate, useSearchParams} from 'react-router';
+import {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {Link, useLocation, useNavigate} from 'react-router';
 
 import {
   Advanced,
+  LeavesMachine,
   Art,
   BloomIcon,
   Button,
   cn,
   Skeleton,
   useAdvanced,
+  useConfirm,
 } from '@bloom/ui';
 import {
   Composer,
@@ -48,7 +50,10 @@ import {
   ModuleTile,
 } from '~/components/module-bits';
 import {useChatStage} from '~/components/shell/chat-stage';
-import {slotModelsOf} from '~/components/slot-models';
+import {confirmCloud} from '~/components/models/cloud-consent';
+import {progressOf, sizeOf} from '~/components/models/parts';
+import {chatBuildToGet} from '~/components/models/recommend';
+import {slotModelsOf} from '~/components/models/slot-choices';
 import {useCrumbs} from '~/components/shell/crumbs';
 import {
   useBindRole,
@@ -60,6 +65,7 @@ import {
   useHardware,
   useLoaded,
   useModules,
+  useProviders,
   useRoles,
   useStartDownload,
   useStorage,
@@ -180,13 +186,22 @@ function prompts(
 function useChatModels() {
   const roles = useRoles().data;
   const catalog = useCatalog().data;
+  const providers = useProviders().data ?? [];
+  const slot = useModules()
+    .data?.find(module => module.id === CHAT)
+    ?.models.find(item => item.slot === 'assistant');
   const manage = useCan('models:manage');
   const choose = useCan('models:choose');
   return roles && catalog
     ? slotModelsOf(
         catalog,
         roles,
-        {role: `${CHAT}.assistant`, capability: 'chat'},
+        providers,
+        {
+          role: `${CHAT}.assistant`,
+          capability: 'chat',
+          local_only: slot?.local_only,
+        },
         manage && choose,
       )
     : undefined;
@@ -241,9 +256,15 @@ function Blocker({
 function useHasChatModel(): boolean | undefined {
   const me = useCurrentUser();
   const catalog = useCatalog();
+  const roles = useRoles();
   // Without `models:read` nobody can say; the Assistant says when it asks.
   if (!can(me, 'models:read')) return true;
-  return catalog.data?.models.some(
+  if (!roles.data || !catalog.data) return undefined;
+  // A cloud model bound to a chat role needs no download.
+  if (roles.data.some(role => role.capability === 'chat' && role.plan.remote)) {
+    return true;
+  }
+  return catalog.data.models.some(
     model =>
       model.capability === 'chat' &&
       model.variants.some(variant => variant.downloaded),
@@ -252,11 +273,13 @@ function useHasChatModel(): boolean | undefined {
 
 /**
  * Said where you would type while no chat model is downloaded. Simple
- * offers the one that fits this machine best; Advanced also lets you choose.
+ * offers the one Bloom recommends for this machine; Advanced also lets you
+ * choose.
  */
 function NoChatModel() {
   const me = useCurrentUser();
   const catalog = useCatalog().data;
+  const hardware = useHardware().data;
   const downloads = useDownloads().data;
   const start = useStartDownload();
   const icon = <BoxesIcon className="size-4 shrink-0 text-muted-foreground" />;
@@ -268,29 +291,20 @@ function NoChatModel() {
       </>
     );
   }
-  const chat = catalog?.models.filter(model => model.capability === 'chat');
-  const best = chat
-    ?.flatMap(model => model.variants)
-    .filter(variant => variant.fit.kind !== 'none')
-    .sort(
-      (a, b) =>
-        Number(b.fit.kind === 'gpu') - Number(a.fit.kind === 'gpu') ||
-        b.quality - a.quality,
-    )[0];
+  const best = catalog && chatBuildToGet(catalog, hardware);
   const downloading = downloads?.find(
     download =>
       download.status === 'running' &&
-      chat?.some(model => model.id === download.model),
+      catalog?.models.some(
+        model => model.capability === 'chat' && model.id === download.model,
+      ),
   );
   return (
     <>
       {icon}
       <span className="flex-1">
         {downloading
-          ? `Getting a chat model · ${Math.floor(
-              (100 * downloading.bytes_done) /
-                Math.max(downloading.bytes_total, 1),
-            )}%`
+          ? `Getting a chat model · ${Math.floor(100 * progressOf(downloading))}%`
           : 'Bloom needs a chat model.'}
       </span>
       {best && !downloading && (
@@ -299,10 +313,7 @@ function NoChatModel() {
           disabled={start.isPending}
           onClick={() => start.mutate(best.id)}
         >
-          Download ·{' '}
-          {formatBytes(
-            best.source.files.reduce((sum, file) => sum + file.bytes, 0),
-          )}
+          Download · {formatBytes(sizeOf(best))}
         </Button>
       )}
       <Advanced>
@@ -383,7 +394,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
 
   if (hardware.isError) {
     return (
-      <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-[0.8125rem] text-muted-foreground">
+      <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-caption text-muted-foreground">
         <CircleAlertIcon className="size-3.5 text-destructive" />
         The model manager isn’t responding.
         <Button
@@ -509,10 +520,7 @@ function JumpBackIn({
 }) {
   return (
     <section aria-labelledby="jump-back-in" className={className}>
-      <h3
-        id="jump-back-in"
-        className="mb-3 text-[0.8125rem] text-muted-foreground"
-      >
+      <h3 id="jump-back-in" className="mb-3 text-caption text-muted-foreground">
         Jump back in
       </h3>
       <ul className="flex gap-3 overflow-x-auto max-sm:-mx-(--space-page) max-sm:px-(--space-page) max-sm:[scrollbar-width:none]">
@@ -532,7 +540,7 @@ function JumpBackIn({
                   className="absolute bottom-2 left-2 size-8 rounded-lg bg-background/85 backdrop-blur-sm [&>svg]:size-4"
                 />
               </ModuleArt>
-              <span className="truncate px-0.5 text-[0.8125rem] font-medium">
+              <span className="truncate px-0.5 text-caption font-medium">
                 {module.name}
               </span>
             </Link>
@@ -555,19 +563,38 @@ function ComposerTools({
   const navigate = useNavigate();
   const models = useChatModels();
   const bind = useBindRole();
+  const confirm = useConfirm();
+  const remote = models?.current?.remote;
+
+  async function choose(variant: string) {
+    const cloud = models?.choices.find(m => m.variant === variant)?.remote;
+    if (
+      cloud &&
+      !(await confirmCloud(confirm, {...cloud, modules: ['Assistant']}))
+    ) {
+      return;
+    }
+    bind.mutate({role: `${CHAT}.assistant`, variant});
+  }
+
   return (
     <>
       {models && (
         <Advanced>
           <ModelChip
             models={models}
-            caption="Bloom’s model, for everyone"
-            onChange={variant =>
-              bind.mutate({role: `${CHAT}.assistant`, variant})
-            }
+            onChange={variant => void choose(variant)}
             onManage={() => void navigate('/models', {viewTransition: true})}
           />
         </Advanced>
+      )}
+      {/* Consent is never Advanced-only: both modes say where it goes. */}
+      {remote && (
+        <LeavesMachine
+          provider={remote.provider}
+          host={remote.host}
+          className="px-1"
+        />
       )}
       {models?.current?.features.includes('reasoning') && (
         <ThinkToggle on={thinking} onChange={onThinking} />
@@ -579,111 +606,17 @@ function ComposerTools({
   );
 }
 
-/** How long Home waits for the chat's page before it says so. */
-const START_TIMEOUT_MS = 8000;
+/** Resolves once the next frame is painted. */
+const nextPaint = () =>
+  new Promise(resolve =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve)),
+  );
 
-/** The handoff's moments: the frame shows, then the composer has landed. */
-const REVEAL_AT_MS = 100;
-const LANDED_AT_MS = 250;
-
-type Phase =
-  | {kind: 'idle'}
-  | {kind: 'travel'; text: string; thinking: boolean; since: number}
-  | {kind: 'stuck'; text: string};
-
-/**
- * Hands a sent message to the chat's page, which takes over in place: the
- * composer travels to the dock while Home fades, the page fades in with the
- * message, and the URL follows once it has (see SPEC: Home → chat).
- */
-function useHandoff(
-  phase: Phase,
-  setPhase: (phase: Phase) => void,
-  /** Resolves once the composer is on its way, or has nowhere to go. */
-  departure: () => Promise<unknown>,
-  /** Resolves once the composer has stopped moving. */
-  arrival: () => Promise<unknown>,
-) {
-  const stage = useChatStage();
-  const navigate = useNavigate();
-  const latest = useRef(stage);
-  latest.current = stage;
-  const ready = stage?.ready ?? false;
-  const started = useRef(false);
-
-  useEffect(() => {
-    if (phase.kind !== 'travel') return;
-    started.current = false;
-    const timer = setTimeout(
-      () => setPhase({kind: 'stuck', text: phase.text}),
-      START_TIMEOUT_MS,
-    );
-    return () => clearTimeout(timer);
-  }, [phase, setPhase]);
-
-  useEffect(() => {
-    if (phase.kind !== 'travel' || !ready || started.current) return;
-    started.current = true;
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const at = (ms: number) => (reduced ? 0 : ms);
-    let landed = false;
-    let path: string | undefined;
-    let live = true;
-    const finish = () => {
-      if (!live || !landed || !path) return;
-      live = false;
-      // The page shows its composer under this one, which then goes: they
-      // are in the same place, so nothing moves.
-      latest.current?.focusComposer();
-      requestAnimationFrame(() =>
-        requestAnimationFrame(
-          () => void navigate(`/m/${CHAT}${path}`, {replace: true}),
-        ),
-      );
-    };
-    // The page's work would hold up the travel's first frame (it shares
-    // this thread): it starts once the composer is on its way.
-    const handOver = () =>
-      void latest.current
-        ?.compose({
-          text: phase.text,
-          attachmentIds: [],
-          agentId: null,
-          thinking: phase.thinking,
-        })
-        .then(composed => {
-          path = composed;
-          finish();
-        });
-    const handedOver = departure().then(() => live && handOver());
-    // Late (the page was not ready at send), it carries on from there.
-    const late = Date.now() - phase.since;
-    // Shown once it shows the message too.
-    const reveal = setTimeout(
-      () =>
-        void handedOver.then(() =>
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => live && latest.current?.reveal()),
-          ),
-        ),
-      at(Math.max(0, REVEAL_AT_MS - late)),
-    );
-    // No sooner than the spec's moment, and never mid-flight: a busy main
-    // thread can start the travel late.
-    const land = setTimeout(
-      () =>
-        void arrival().then(() => {
-          landed = true;
-          finish();
-        }),
-      at(Math.max(0, LANDED_AT_MS - late)),
-    );
-    return () => {
-      live = false;
-      clearTimeout(reveal);
-      clearTimeout(land);
-    };
-  }, [phase, ready, navigate, departure, arrival]);
+/** Why a sent message did not start a chat, said by the composer. */
+interface Failure {
+  title: string;
+  message: string;
+  text: string;
 }
 
 export default function Home() {
@@ -692,35 +625,23 @@ export default function Home() {
   const modules = useModules();
   const stage = useChatStage();
   const hasChatModel = useHasChatModel();
-  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [draft, setDraft] = useState('');
   const [thinking, setThinking] = useState(false);
-  const [phase, setPhase] = useState<Phase>({kind: 'idle'});
+  const [away, setAway] = useState(false);
+  const [failure, setFailure] = useState<Failure | null>(null);
   const [offset, setOffset] = useState(0);
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const phone = usePhoneWidth(root);
-  const arrival = useCallback(
-    () =>
-      Promise.allSettled(
-        box.current?.getAnimations().map(animation => animation.finished) ?? [],
-      ),
-    [],
-  );
-  const departure = useCallback(
-    () =>
-      new Promise(resolve =>
-        requestAnimationFrame(() =>
-          Promise.allSettled(
-            box.current?.getAnimations().map(animation => animation.ready) ??
-              [],
-          ).then(resolve),
-        ),
-      ),
-    [],
-  );
-  useHandoff(phase, setPhase, departure, arrival);
-
   const assistant = modules.data?.find(module => module.id === CHAT);
   const usable = (id: string) => {
     const module = modules.data?.find(module => module.id === id);
@@ -736,26 +657,72 @@ export default function Home() {
         isUsable(module) &&
         (advanced || !module.advanced),
     ) ?? [];
-  const away = phase.kind !== 'idle';
 
-  const send = (text: string) => {
-    if (away) return;
+  /**
+   * Hands a sent message to the chat's page, which takes over in place: the
+   * composer travels to the dock while Home fades, the page fades in with
+   * the message, and the URL follows once it has (see SPEC: Home → chat).
+   * When no chat starts, Home stays, with the message back in the composer.
+   */
+  async function send(text: string) {
+    if (away || !stage) return;
     setDraft('');
-    setPhase({kind: 'travel', text, thinking, since: Date.now()});
-  };
+    setFailure(null);
+    setAway(true);
+    let started = false;
+    try {
+      await stage.started();
+      started = true;
+      // The page's work would hold up the travel's first frame (it shares
+      // this thread): it starts once the composer is on its way.
+      await new Promise(requestAnimationFrame);
+      await Promise.allSettled(
+        box.current?.getAnimations().map(animation => animation.ready) ?? [],
+      );
+      const path = await stage.compose({
+        text,
+        attachmentIds: [],
+        agentId: null,
+        thinking,
+      });
+      if (!shown.current) return;
+      stage.reveal();
+      await Promise.allSettled(
+        box.current?.getAnimations().map(animation => animation.finished) ?? [],
+      );
+      if (!shown.current) return;
+      // The page shows its composer under this one, which then goes: they
+      // are in the same place, so nothing moves.
+      stage.focusComposer();
+      await nextPaint();
+      void navigate(`/m/${CHAT}${path}`, {replace: true});
+    } catch (error) {
+      if (!shown.current) return;
+      setAway(false);
+      setDraft(text);
+      setFailure({
+        title: started
+          ? 'Your message wasn’t sent'
+          : 'The assistant didn’t start',
+        message: error instanceof Error ? error.message : String(error),
+        text,
+      });
+    }
+  }
 
-  // A question asked elsewhere (⌘K) arrives as `?prompt=` and is sent.
-  const prompt = params.get('prompt');
+  // A question asked elsewhere (⌘K) arrives in the location's state, which
+  // a link from outside Bloom cannot set, and is sent.
+  const prompt = (location.state as {prompt?: unknown} | null)?.prompt;
   useEffect(() => {
-    if (!prompt || !ready || hasChatModel === false) return;
-    setParams({}, {replace: true});
-    send(prompt);
+    if (typeof prompt !== 'string' || !ready || hasChatModel === false) return;
+    void navigate('/', {replace: true});
+    void send(prompt);
   }, [prompt, ready, hasChatModel]);
 
   // The composer docks where the chat's page has its own, measured once
   // per send from where it stands then.
   useLayoutEffect(() => {
-    if (phase.kind === 'idle') return setOffset(0);
+    if (!away) return setOffset(0);
     if (phone || !box.current) return;
     const area = stage?.area ?? document.body;
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
@@ -764,44 +731,41 @@ export default function Home() {
       area.getBoundingClientRect().top + area.clientTop + area.clientHeight;
     const bottom = inner - parseFloat(DOCK.inset) * rem;
     setOffset(bottom - box.current.getBoundingClientRect().bottom);
-  }, [phase.kind]);
+  }, [away]);
 
   const fade = cn(
     'transition-opacity duration-(--duration-fast) ease-out',
     away && 'pointer-events-none opacity-0',
   );
 
+  const refusal = failure && (
+    <ErrorState
+      title={failure.title}
+      error={new Error(failure.message)}
+      onRetry={() => void send(draft.trim() || failure.text)}
+    />
+  );
+
   const composer = modules.isPending ? (
     <Skeleton className="h-36 rounded-(--radius-composer)" />
   ) : (
-    <div className="flex flex-col gap-3">
+    // Busy until Bloom knows whether there is a chat model to answer.
+    <div aria-busy={hasChatModel === undefined} className="flex flex-col gap-3">
       {!away && <AssistantState assistant={assistant} />}
+      {!phone && refusal}
       <div
         ref={box}
         className="relative z-30 transition-transform duration-(--duration-slow) ease-out"
         style={{transform: offset ? `translateY(${offset}px)` : undefined}}
       >
-        {phase.kind === 'travel' && !stage?.ready && (
+        {away && !stage?.ready && (
           <ThinkingMark className="absolute bottom-full mb-4 left-4.5" />
-        )}
-        {phase.kind === 'stuck' && (
-          <ErrorState
-            className="absolute bottom-full mb-3 w-full"
-            title="The assistant didn’t start"
-            error={
-              new Error('Its page did not answer. It may still be starting.')
-            }
-            onRetry={() => {
-              setDraft(phase.text);
-              setPhase({kind: 'idle'});
-            }}
-          />
         )}
         <Composer
           label="Ask Bloom"
           value={draft}
           onValueChange={setDraft}
-          onSend={send}
+          onSend={text => void send(text)}
           lines={away ? 1 : 3}
           working={away}
           disabled={!ready || hasChatModel === false}
@@ -842,7 +806,7 @@ export default function Home() {
         <li key={prompt.label} className="max-sm:shrink-0">
           <button
             type="button"
-            onClick={() => send(prompt.prompt)}
+            onClick={() => void send(prompt.prompt)}
             className="flex h-11 w-full items-center gap-2.5 rounded-full border bg-background/70 px-4 text-left text-muted-foreground backdrop-blur-sm transition-colors hover:border-foreground/20 hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0"
           >
             <prompt.icon />
@@ -882,7 +846,7 @@ export default function Home() {
             )}
           >
             <BloomIcon className="size-10" />
-            <h2 className="text-[2rem] leading-tight font-semibold tracking-tight max-md:text-2xl">
+            <h2 className="text-display leading-tight font-semibold tracking-tight max-md:text-2xl">
               {greeting()}, {me.name.split(' ')[0]}
             </h2>
           </div>
@@ -899,6 +863,8 @@ export default function Home() {
 
           <div className="flex flex-col gap-4 max-md:mt-auto">
             {!phone && composer}
+            {/* The docked composer would cover it as it grew. */}
+            {phone && refusal}
             {suggestions}
           </div>
 

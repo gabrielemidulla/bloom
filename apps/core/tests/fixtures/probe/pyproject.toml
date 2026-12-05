@@ -27,3 +27,4 @@ capability = "chat"
 slot = "ears"
 capability = "stt"
 required = false
+local_only = true

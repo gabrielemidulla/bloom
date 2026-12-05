@@ -146,7 +146,7 @@ function answer(server: keyof typeof SERVERS, rpc: Rpc): unknown {
   return {};
 }
 
-/** Starts the server; resolves once it listens. */
+/** Starts the server on `port` (0: any free one); resolves once it listens. */
 export function startFakeMcp(port: number): Promise<http.Server> {
   const server = http.createServer((request, response) => {
     const match = /^\/([a-z]+)\/mcp\/?$/.exec(request.url ?? '');
@@ -180,9 +180,10 @@ export function startFakeMcp(port: number): Promise<http.Server> {
       );
     });
   });
-  return new Promise(resolve =>
-    server.listen(port, '127.0.0.1', () => resolve(server)),
-  );
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve(server));
+  });
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {

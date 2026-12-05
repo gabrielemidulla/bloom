@@ -10,9 +10,14 @@ const ADMIN = {
 
 test('sets up or signs in, then lists the modules', async ({page}) => {
   await page.goto('/');
-  await page.waitForURL(/\/(setup|login)$/);
+  // A fresh instance passes by /login on its way to /setup: the page says
+  // which it is once it has settled.
+  const setup = page.getByRole('button', {name: 'Create account'});
+  await expect(
+    setup.or(page.getByRole('button', {name: 'Sign in'})),
+  ).toBeVisible();
 
-  if (page.url().endsWith('/setup')) {
+  if (await setup.isVisible()) {
     await page.getByLabel('Name').fill(ADMIN.name);
     await page.getByLabel('Email').fill(ADMIN.email);
     await page.getByLabel('Password', {exact: true}).fill(ADMIN.password);

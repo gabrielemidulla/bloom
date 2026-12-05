@@ -1,4 +1,10 @@
-import {BracesIcon, BrainIcon, LanguagesIcon, WrenchIcon} from 'lucide-react';
+import {
+  BracesIcon,
+  BrainIcon,
+  EyeIcon,
+  LanguagesIcon,
+  WrenchIcon,
+} from 'lucide-react';
 
 import {cn} from '../cn';
 import {Tooltip} from './tooltip';
@@ -8,6 +14,7 @@ const FEATURES: Record<
   string,
   {label: string; icon: React.ComponentType<{className?: string}>}
 > = {
+  vision: {label: 'Reads images', icon: EyeIcon},
   tools: {label: 'Uses tools', icon: WrenchIcon},
   reasoning: {label: 'Reasons step by step', icon: BrainIcon},
   json_schema: {label: 'Structured output', icon: BracesIcon},

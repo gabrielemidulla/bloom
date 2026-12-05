@@ -1,3 +1,5 @@
+import {CloudIcon} from 'lucide-react';
+
 import {cn} from '../cn';
 
 // The files are the owners' marks, unaltered (sources in the docs). A mark
@@ -61,6 +63,10 @@ const LOGOS = {
     label: 'Mistral AI',
     light: new URL('../logos/mistral.svg', import.meta.url).href,
   },
+  modal: {
+    label: 'Modal',
+    light: new URL('../logos/modal.svg', import.meta.url).href,
+  },
   nomic: {
     label: 'Nomic',
     light: new URL('../logos/nomic-light.svg', import.meta.url).href,
@@ -75,9 +81,19 @@ const LOGOS = {
     light: new URL('../logos/openai-light.svg', import.meta.url).href,
     dark: new URL('../logos/openai-dark.svg', import.meta.url).href,
   },
+  openrouter: {
+    label: 'OpenRouter',
+    light: new URL('../logos/openrouter-light.svg', import.meta.url).href,
+    dark: new URL('../logos/openrouter-dark.svg', import.meta.url).href,
+  },
   qwen: {
     label: 'Qwen',
     light: new URL('../logos/qwen.svg', import.meta.url).href,
+  },
+  runpod: {
+    label: 'Runpod',
+    light: new URL('../logos/runpod-light.svg', import.meta.url).href,
+    dark: new URL('../logos/runpod-dark.svg', import.meta.url).href,
   },
   stability: {
     label: 'Stability AI',
@@ -152,7 +168,10 @@ const brandLabel = (name: BrandName): string => LOGOS[name].label;
 
 /** What `MakerLogo` needs of a catalog model. */
 interface LogoModel {
-  /** A `BrandName`; anything else shows Hugging Face's. */
+  /**
+   * A `BrandName`; `cloud` is a neutral mark for a cloud provider whose
+   * logo may not be shown; anything else shows Hugging Face's.
+   */
   logo?: string;
   maker?: {name: string} | null;
 }
@@ -181,6 +200,25 @@ function MakerLogo({
   size?: 28 | 40 | 48;
   className?: string;
 }) {
+  const frame = cn(
+    'inline-flex shrink-0 items-center justify-center',
+    variant === 'bare'
+      ? 'size-4'
+      : cn('rounded-(--radius-item) bg-muted', PLATES[size]),
+    className,
+  );
+  if (model.logo === 'cloud') {
+    return (
+      <span
+        data-brand="cloud"
+        role="img"
+        aria-label={model.maker?.name ?? 'Cloud provider'}
+        className={cn(frame, 'text-muted-foreground')}
+      >
+        <CloudIcon className="size-full" />
+      </span>
+    );
+  }
   const name: BrandName =
     model.logo && model.logo in LOGOS
       ? (model.logo as BrandName)
@@ -195,16 +233,7 @@ function MakerLogo({
         ? label
         : `${label}, by ${maker}`;
   return (
-    <span
-      data-brand={name}
-      className={cn(
-        'inline-flex shrink-0 items-center justify-center',
-        variant === 'bare'
-          ? 'size-4'
-          : cn('rounded-(--radius-item) bg-muted', PLATES[size]),
-        className,
-      )}
-    >
+    <span data-brand={name} className={frame}>
       <LogoImage name={name} alt={alt} />
     </span>
   );

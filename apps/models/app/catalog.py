@@ -117,8 +117,10 @@ class Source(_Strict):
 class Memory(_Strict):
     """Prior estimate of the memory a loaded variant needs, in MiB.
 
-    Total = weights + per_1k_ctx * context / 1000 + overhead. Measured usage
-    replaces this estimate once the variant has been loaded.
+    Total = weights + per_1k_ctx * context / 1000 + overhead: what a
+    request at the native size holds at its peak. What llama-server holds
+    after a load replaces it on the next, within bounds; other engines'
+    memory after a load is less than a request needs, so they keep it.
     """
 
     weights_mb: pydantic.NonNegativeInt

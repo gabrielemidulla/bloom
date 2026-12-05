@@ -28,6 +28,16 @@ export type HostFeature = 'recordAudio' | 'approveToolCall' | 'models';
 /** How a person answered a tool call that needed their approval. */
 export type ToolCallDecision = 'approved' | 'denied' | 'expired';
 
+/**
+ * What the page's work is doing, for the host's top bar: `working` since
+ * `since` (an ISO time), `queued` for a turn, `stopping`, waiting on the
+ * person (`needs_you`), or just `done` or `stopped`.
+ */
+export interface PageStatus {
+  state: 'working' | 'queued' | 'stopping' | 'needs_you' | 'done' | 'stopped';
+  since?: string;
+}
+
 /** A catalog model as a model chip shows it. */
 export interface SlotModel {
   /** The catalog variant, which `setSlotModel` takes. */
@@ -38,13 +48,22 @@ export interface SlotModel {
   maker: {name: string} | null;
   /** E.g. `tools`, `reasoning`. */
   features: string[];
+  /**
+   * The cloud provider that answers, when the model is not on this
+   * machine: what the module sends it leaves this machine, which its UI
+   * must say, in either mode. Absent from hosts older than this field.
+   */
+  remote?: {provider: string; host: string} | null;
 }
 
 /** The model behind one of the module's slots, and what it could be. */
 export interface SlotModels {
   /** What answers now; null when nothing fits. */
   current: SlotModel | null;
-  /** Downloaded models that fit and serve the slot; empty without leave. */
+  /**
+   * Downloaded models that fit and serve the slot, and cloud models an
+   * admin offered; empty without leave.
+   */
   choices: SlotModel[];
   /** Whether the person may change it (`models:manage`). */
   canChange: boolean;
@@ -165,12 +184,21 @@ export type ModuleEvent =
    */
   | {type: 'navigate'; path: string; replace?: boolean; host?: boolean}
   | {type: 'setTitle'; title: string}
+  /** What the page's work is doing; null when it has none. */
+  | {type: 'setStatus'; status: PageStatus | null}
   | {type: 'toast'; message: string; kind?: ToastKind}
   /**
-   * The page has shown a message handed over with `compose` and is now at
-   * `path`, its own route: the host may take its composer away.
+   * The page has shown a message handed over with `compose`, and sent it,
+   * and is now at `path`, its own route: the host may take its composer
+   * away.
    */
-  | {type: 'composed'; path: string};
+  | {type: 'composed'; path: string}
+  /**
+   * The page could not start with a message handed over with `compose`
+   * (the chat was not made, or the message was refused); `message` says
+   * why, for the person. The host keeps its composer and the message.
+   */
+  | {type: 'composeFailed'; message: string};
 
 export type ModuleMessage = Envelope & (ModuleRequest | ModuleEvent);
 
@@ -189,7 +217,10 @@ export type HostMessage = Envelope &
     | {type: 'mode'; mode: Mode}
     /** The host's location changed (back, forward, a link). */
     | {type: 'route'; path: string}
-    /** Send this as the first message; answer with `composed`. */
+    /**
+     * Send this as the first message; answer with `composed`, or with
+     * `composeFailed`.
+     */
     | ({type: 'compose'} & Compose)
     /** The host's composer is gone: focus the page's own. */
     | {type: 'focusComposer'}

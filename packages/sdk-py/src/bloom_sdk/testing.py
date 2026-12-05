@@ -25,8 +25,9 @@ Fake tools with `FakeCore.tool`, and a model that calls one with
 Run tests from the module's directory, where its `migrations/` are.
 """
 
+import asyncio
 import base64
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 import datetime
 import http
 import json
@@ -44,7 +45,7 @@ from bloom_sdk import db as db_lib
 from bloom_sdk import tools as tools_lib
 from bloom_sdk import users
 
-Handler = Callable[[httpx.Request], httpx.Response]
+Handler = Callable[[httpx.Request], httpx.Response | Awaitable[httpx.Response]]
 
 USER = users.UserInfo(
     id="00000000-0000-0000-0000-000000000001",
@@ -65,6 +66,7 @@ class FakeCore:
         settings: What `app.settings()` returns, as JSON; empty means the
             defaults. `app.save_settings` updates it.
         tool_calls: Every call of a fake tool: `name`, `args`, `run_id`.
+        withdrawn: The ids of the calls the module took back.
     """
 
     def __init__(self, app: app_lib.Module, data_dir: pathlib.Path) -> None:
@@ -77,6 +79,7 @@ class FakeCore:
         self.requests: list[httpx.Request] = []
         self.settings: dict[str, object] = {}
         self.tool_calls: list[dict[str, Any]] = []
+        self.withdrawn: list[str] = []
         self._routes: dict[tuple[str, str], Handler] = {}
         self._tools: dict[str, tools_lib.Tool] = {}
         self.app = app
@@ -87,6 +90,7 @@ class FakeCore:
         self.on("GET", "/module/settings", lambda _: _json(self.settings))
         self.on("PUT", "/module/settings", self._save_settings)
         self.on("GET", "/tools", self._search_tools)
+        self.on("POST", "/module/busy", _hold)
         self.on(
             "POST",
             "/module/items/changed",
@@ -100,7 +104,8 @@ class FakeCore:
             method: The HTTP method, e.g. `"POST"`.
             path: The path under core's `/api/v1`, e.g.
                 `"/inference/v1/chat/completions"`.
-            handler: Gets the request, returns the response.
+            handler: Gets the request, returns the response; it may be
+                async, e.g. to answer slowly.
         """
         self._routes[(method, path)] = handler
 
@@ -113,7 +118,8 @@ class FakeCore:
         title: str = "",
         description: str = "",
         input_schema: dict[str, Any] | None = None,
-        approval: Literal["approved", "denied", "expired"] | None = None,
+        approval: Literal["approved", "denied", "expired", "pending"]
+        | None = None,
         refuse: str | None = None,
     ) -> None:
         """Fakes a tool, as `app.tools` and agents see it.
@@ -129,7 +135,8 @@ class FakeCore:
                 Arguments that do not fit are refused with
                 `invalid_arguments`, as core does.
             approval: Make each call wait for the user, who then approves,
-                denies, or lets it expire.
+                denies, or lets it expire; or, `pending`, never answers
+                until the module withdraws it.
             refuse: Refuse every call with this code and 403, e.g.
                 `permission_denied`.
         """
@@ -178,8 +185,21 @@ class FakeCore:
                 if approval == "approved"
                 else {"status": approval, "error": f"It was {approval}."}
             )
+
+            async def wait(_: httpx.Request) -> httpx.Response:
+                if approval != "pending":
+                    return _json(ended)
+                # As core holds a `wait`, briefly.
+                await asyncio.sleep(0.05)
+                if record["id"] in self.withdrawn:
+                    return _json(record | {"status": "denied"})
+                return _json(record | {"status": "awaiting_approval"})
+
+            self.on("GET", f"/tools/calls/{record['id']}", wait)
             self.on(
-                "GET", f"/tools/calls/{record['id']}", lambda _: _json(ended)
+                "POST",
+                f"/tools/calls/{record['id']}/withdraw",
+                lambda _: self._withdraw(record),
             )
             expires = datetime.datetime.now(datetime.UTC).isoformat()
             return httpx.Response(
@@ -189,6 +209,19 @@ class FakeCore:
             )
 
         self.on("POST", f"/tools/{name}/calls", call)
+
+    def _withdraw(self, record: dict[str, Any]) -> httpx.Response:
+        if record["id"] in self.withdrawn:
+            return problem(
+                http.HTTPStatus.CONFLICT,
+                "not_awaiting_approval",
+                "This call is denied, so it cannot be taken back.",
+            )
+        self.withdrawn.append(record["id"])
+        return _json(
+            record
+            | {"status": "denied", "error": "The assistant took it back."}
+        )
 
     def _search_tools(self, request: httpx.Request) -> httpx.Response:
         words = re.findall(
@@ -225,7 +258,9 @@ class FakeCore:
         )
         return testclient.TestClient(self.app, headers=headers(user))
 
-    def _handle(self, request: httpx.Request) -> httpx.Response:
+    def _handle(
+        self, request: httpx.Request
+    ) -> httpx.Response | Awaitable[httpx.Response]:
         self.requests.append(request)
         path = request.url.path.removeprefix("/api/v1")
         handler = self._routes.get((request.method, path))
@@ -245,6 +280,12 @@ class FakeCore:
 
 class ToolError(Exception):
     """Raised by a fake tool's result function: the call ends in `error`."""
+
+
+async def _hold(_: httpx.Request) -> httpx.Response:
+    """Holds `app.busy()`'s call open, as core does, until it is ended."""
+    await asyncio.Event().wait()
+    return httpx.Response(http.HTTPStatus.NO_CONTENT)
 
 
 def _run(result: Any, args: dict[str, Any]) -> dict[str, Any]:

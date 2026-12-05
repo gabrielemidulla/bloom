@@ -39,14 +39,9 @@ import {
   VariantAction,
   type VariantState,
 } from '~/components/models/parts';
+import {FIT_RANK, recommendedFor} from '~/components/models/recommend';
 import {useCan, useCatalog, useHardware, useStorage} from '~/data/queries';
-import type {
-  Capability,
-  Catalog,
-  CatalogModel,
-  CatalogVariant,
-  Hardware,
-} from '~/data/types';
+import type {Capability, CatalogModel, CatalogVariant} from '~/data/types';
 import {formatBytes} from '~/lib/format';
 
 const ORDER: Capability[] = ['chat', 'embed', 'stt', 'tts', 'image'];
@@ -74,40 +69,9 @@ function pick(
   return [...model.variants].sort((a, b) => rank(b) - rank(a))[0];
 }
 
-const FIT_RANK = {gpu: 2, cpu: 1, none: 0};
-
 /** A model's best fit here: 2 on a GPU, 1 on the CPU, 0 not at all. */
 const fitRank = (model: CatalogModel) =>
   Math.max(...model.variants.map(v => FIT_RANK[v.fit.kind]));
-
-/**
- * The model each default role's first fitting tier names: what Bloom
- * suggests for this machine, whatever an admin has bound since.
- */
-function recommendedFor(catalog: Catalog, hw: Hardware | undefined) {
-  const gb = (mb: number) => mb / 1024;
-  const vram = Math.max(0, ...(hw?.gpus ?? []).map(gpu => gb(gpu.total_mb)));
-  const picks = Object.values(catalog.roles).flatMap(role => {
-    const tier = role.tiers.find(tier => {
-      const model = catalog.models.find(m => m.id === tier.model);
-      return (
-        model &&
-        hw &&
-        vram >= (tier.min_vram_gb ?? 0) &&
-        gb(hw.ram_total_mb) >= (tier.min_ram_gb ?? 0) &&
-        (!tier.device || hw.devices.some(d => d.kind === tier.device)) &&
-        model.variants.some(
-          v =>
-            v.fit.kind !== 'none' &&
-            (!tier.device ||
-              (tier.device === 'cpu') === (v.fit.kind === 'cpu')),
-        )
-      );
-    });
-    return tier ? [tier.model] : [];
-  });
-  return new Set(picks);
-}
 
 /** "262K context". */
 const context = (tokens: number) =>
@@ -131,7 +95,7 @@ function Chip({
       aria-pressed={on}
       onClick={onClick}
       className={cn(
-        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-[0.8125rem] whitespace-nowrap text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground [&_svg]:size-3.5',
+        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-caption whitespace-nowrap text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground [&_svg]:size-3.5',
         on &&
           'border-transparent bg-primary text-primary-foreground hover:text-primary-foreground',
       )}
@@ -169,10 +133,10 @@ function Builds({
                 </span>
               )}
             </span>
-            <span className="text-[0.8125rem] text-muted-foreground tabular-nums sm:text-right">
+            <span className="text-caption text-muted-foreground tabular-nums sm:text-right">
               {formatBytes(sizeOf(variant))}
             </span>
-            <span className="text-[0.8125rem] text-muted-foreground tabular-nums max-sm:hidden">
+            <span className="text-caption text-muted-foreground tabular-nums max-sm:hidden">
               {typeof variant.fit.memory_mb === 'number' &&
                 `needs ${Number((variant.fit.memory_mb / 1024).toFixed(1))} GB`}
             </span>
@@ -204,7 +168,7 @@ function Expanded({
   const repo = shown.source.hf_repo;
   return (
     <div className="space-y-4 pt-4 pb-2 motion-enter sm:pl-14">
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[0.8125rem] text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0">
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-caption text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0">
         <span className="flex items-center gap-1.5">
           <ScaleIcon />
           {license.spdx} ·{' '}
@@ -238,7 +202,7 @@ function Expanded({
         </a>
       </p>
       {license.gated && (
-        <p className="text-[0.8125rem] text-muted-foreground">
+        <p className="text-caption text-muted-foreground">
           Accept its licence on Hugging Face before downloading.
         </p>
       )}
@@ -303,9 +267,7 @@ function ModelRow({
         <MakerLogo model={model} />
         <div className="min-w-0">
           <p className="flex items-center gap-2">
-            <span className="truncate text-[0.9375rem] font-medium">
-              {model.name}
-            </span>
+            <span className="truncate text-body font-medium">{model.name}</span>
             {recommended && (
               <Badge variant="secondary" className="text-muted-foreground">
                 <SparklesIcon />
@@ -313,7 +275,7 @@ function ModelRow({
               </Badge>
             )}
           </p>
-          <p className="truncate text-[0.84375rem] text-muted-foreground">
+          <p className="truncate text-label text-muted-foreground">
             {model.maker?.name ?? 'Hugging Face'}
             <span className="max-sm:hidden"> · {model.description}</span>
           </p>
@@ -406,7 +368,7 @@ export function LibraryTab() {
     );
   }
   const {models} = catalog.data;
-  const recommended = recommendedFor(catalog.data, hardware);
+  const recommended = new Set(recommendedFor(catalog.data, hardware).values());
   const words = query.trim().toLowerCase();
   const matches = (model: CatalogModel, withFit: boolean) =>
     (!kind || model.capability === kind) &&

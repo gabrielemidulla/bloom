@@ -1,4 +1,4 @@
-import {Advanced, Art, Button, cn, useAdvanced} from '@bloom/ui';
+import {Advanced, Art, Button, cn, LeavesMachine, useAdvanced} from '@bloom/ui';
 import {
   ApprovalRequest,
   Composer,
@@ -7,128 +7,46 @@ import {
   ErrorRow,
   Markdown,
   Message,
+  ModelChip,
+  NewDivider,
   ReasoningRow,
   Steps,
   StoppedRow,
-  ModelChip,
   ThinkingMark,
   ThinkToggle,
   Thread,
   usePhoneWidth,
-  type ToolCallView,
 } from '@bloom/ui/chat';
-import {BloomBridgeError, type SlotModels} from '@bloom/ui/bridge';
+import {
+  BloomBridgeError,
+  type PageStatus,
+  type SlotModels,
+} from '@bloom/ui/bridge';
 import {EmptyState, Notice} from '@bloom/ui/page';
 import {useApi, useBloom, useRoute} from '@bloom/ui/react';
 import {MessageSquareOffIcon, PencilIcon, RefreshCwIcon} from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 
 import {
+  continueReply,
   createConversation,
   getConversation,
-  listMessages,
+  markRead,
+  sendMessage,
   stopReply,
-  type Message as Saved,
+  type Entry,
 } from './api';
 import {client} from './api/client.gen';
-import {CONNECTION_LOST, explain, type Problem} from './problems';
-import {readEvents, type StreamEvent} from './stream';
-
-/** A turn of the thread: saved, or the reply being written. */
-interface Turn {
-  key: string;
-  role: 'user' | 'assistant';
-  content: string;
-  stopped: boolean;
-  tools: ToolCallView[];
-  reasoning: string;
-  thoughtSeconds: number | null;
-  /** When the reply started, while it is written. */
-  since?: number;
-}
-
-/** Why the last question got no answer, and how to ask it again. */
-interface Failure {
-  problem: Problem;
-  question: string;
-  /** The exchange was saved (with what was written), so asking again replaces it. */
-  saved: boolean;
-}
-
-const turnOf = (message: Saved): Turn => ({
-  key: String(message.id),
-  role: message.role,
-  content: message.content,
-  stopped: message.stopped,
-  tools: message.tools ?? [],
-  reasoning: message.reasoning ?? '',
-  thoughtSeconds: message.thought_seconds ?? null,
-});
-
-const asked = (content: string): Turn => ({
-  key: `asked-${Date.now()}`,
-  role: 'user',
-  content,
-  stopped: false,
-  tools: [],
-  reasoning: '',
-  thoughtSeconds: null,
-});
-
-/** Applies an event of the reply stream to the reply being written. */
-function apply(reply: Turn, event: StreamEvent): Turn {
-  const update = (id: string, change: Partial<ToolCallView>) => ({
-    ...reply,
-    tools: reply.tools.map(call =>
-      call.id === id ? {...call, ...change} : call,
-    ),
-  });
-  switch (event.type) {
-    case 'reasoning':
-      return {...reply, reasoning: reply.reasoning + event.text};
-    case 'delta': {
-      // The thinking is over once the answer starts.
-      const thought =
-        reply.reasoning && reply.thoughtSeconds === null
-          ? Math.max(1, Math.round((Date.now() - reply.since!) / 1000))
-          : reply.thoughtSeconds;
-      return {
-        ...reply,
-        content: reply.content + event.text,
-        thoughtSeconds: thought,
-      };
-    }
-    case 'tool_call':
-      return {
-        ...reply,
-        tools: [
-          ...reply.tools,
-          {
-            id: event.id,
-            name: event.name,
-            title: event.title,
-            risk: event.risk,
-            args: event.args,
-            status: 'running',
-          },
-        ],
-      };
-    case 'approval_required':
-      return update(event.id, {
-        status: 'awaiting_approval',
-        expiresAt: event.expires_at,
-      });
-    case 'tool_result':
-      return update(event.id, {
-        status: event.status,
-        summary: event.summary,
-        preview: event.preview,
-      });
-    default:
-      return reply;
-  }
-}
+import {explain, type Problem} from './problems';
+import {readEntries} from './stream';
+import {
+  ACTIVE,
+  firstNews,
+  fold,
+  type AssistantTurn,
+  type RunState,
+} from './thread';
 
 function conversationOf(route: string): string | undefined {
   return /^\/c\/([\w-]+)/.exec(route)?.[1];
@@ -145,18 +63,81 @@ const SLOT = 'assistant';
 /** A new chat's title is its first line, this long at most. */
 const TITLE_CHARS = 40;
 
-/** Where the last turn of `role` is, or -1. */
-function lastOf(turns: Turn[], role: Turn['role']): number {
-  for (let index = turns.length - 1; index >= 0; index--) {
-    if (turns[index].role === role) return index;
-  }
-  return -1;
-}
+/** How long to wait before reconnecting to the events, at first and at most. */
+const RECONNECT_MS = 500;
+const RECONNECT_MAX_MS = 10_000;
+
+/** A message that could not reach the server is sent again this often. */
+const SEND_TRIES = 4;
+
+/** What the assistant is called in this chat: no other agents yet. */
+const AGENT = 'Bloom';
+
+const QUEUED: Record<string, string> = {
+  yours: 'Waiting for your other chat to finish',
+  busy: `Waiting its turn: ${AGENT} is answering someone else`,
+};
 
 const nextPaint = () =>
   new Promise(resolve =>
     requestAnimationFrame(() => requestAnimationFrame(resolve)),
   );
+
+/** Whether a request failed because the chat was deleted meanwhile. */
+const wasDeleted = (error: unknown) =>
+  (error as Problem | undefined)?.code === 'conversation_not_found';
+
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Resolves once the page is on screen. */
+const shown = () =>
+  new Promise<void>(resolve => {
+    if (document.visibilityState === 'visible') return resolve();
+    const onChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      document.removeEventListener('visibilitychange', onChange);
+      resolve();
+    };
+    document.addEventListener('visibilitychange', onChange);
+  });
+
+/** Where the last item that `test` holds for is, or -1. */
+function lastIndex<T>(items: T[], test: (item: T) => boolean): number {
+  for (let index = items.length - 1; index >= 0; index--) {
+    if (test(items[index])) return index;
+  }
+  return -1;
+}
+
+/** A message on its way to the server, shown until its event arrives. */
+interface Sending {
+  id: string;
+  text: string;
+  conversation: string | undefined;
+}
+
+/** What the host's top bar says about a run. */
+function statusOf(run: RunState | null, stopping: boolean): PageStatus | null {
+  if (!run || !ACTIVE.has(run.state)) return null;
+  if (stopping) return {state: 'stopping'};
+  if (run.state === 'waiting') return {state: 'needs_you'};
+  if (run.state === 'queued') return {state: 'queued'};
+  return {state: 'working', since: run.since};
+}
+
+/** Why a run stopped, as its last turn says it. */
+function stoppedRow(run: RunState): {message: string; needsYou: boolean} {
+  if (run.reason === 'authority') {
+    return {message: `${AGENT} needs you to continue`, needsYou: true};
+  }
+  if (run.reason === 'interrupted') {
+    return {
+      message: `${AGENT} was interrupted before it finished`,
+      needsYou: true,
+    };
+  }
+  return {message: 'Stopped', needsYou: false};
+}
 
 export function App() {
   const bloom = useBloom();
@@ -165,29 +146,38 @@ export function App() {
   const current = conversationOf(route);
   const handoff = isHandoff(route);
   const phone = usePhoneWidth(document.documentElement);
-  const [turns, setTurns] = useState<Turn[]>([]);
-  const [replying, setReplying] = useState(false);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const [noTools, setNoTools] = useState(false);
+  const advanced = useAdvanced();
+  // The conversation's saved events, and the pieces of text being written.
+  const [saved, setSaved] = useState<Entry[]>([]);
+  const [pieces, setPieces] = useState<Entry[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [newFrom, setNewFrom] = useState<number | null>(null);
+  const [sending, setSending] = useState<Sending[]>([]);
+  const [stopping, setStopping] = useState(false);
   const [gone, setGone] = useState(false);
-  const [title, setTitle] = useState('');
+  const [named, setNamed] = useState('');
   const [draft, setDraft] = useState('');
   const [editing, setEditing] = useState(false);
   const [thinking, setThinking] = useState<boolean | null>(null);
   // While Home's composer travels to the dock, this one waits unseen there:
   // one composer is on screen at a time.
   const [handedOver, setHandedOver] = useState(false);
+  // The chat made for a handed-over message, until the host shows it; kept
+  // when the message is refused, so trying again makes no second chat.
+  const [made, setMade] = useState<string>();
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [models, setModels] = useState<SlotModels>();
   const composer = useRef<HTMLTextAreaElement>(null);
-  // The conversation a reply streams into, whose turns are already here.
-  const streaming = useRef<string | null>(null);
-  // Bumped when the page shows another conversation: a reply still
-  // streaming for the last one must not write into this one.
-  const view = useRef(0);
-  // A message typed while the reply was written, sent once it stops.
-  const queued = useRef<string | null>(null);
   const reviewed = useRef(new Set<string>());
+  // The last saved event here, and the last the server knows was read.
+  const last = useRef(0);
+  const read = useRef(0);
+
+  const {turns, queued, run, title} = useMemo(
+    () => fold(saved, pieces),
+    [saved, pieces],
+  );
+  const active = run !== null && ACTIVE.has(run.state);
 
   // Read again as the page changes: Home's chip may have changed the model.
   useEffect(() => {
@@ -199,40 +189,153 @@ export function App() {
     if (!current && !handoff) bloom.navigate('/', {host: true});
   }, [bloom, current, handoff]);
 
+  // The conversation's events: first those saved, then each as it happens.
+  // A dropped stream resumes after the last saved event; a hidden page lets
+  // go of it until it is shown again.
   useEffect(() => {
-    if (current && current === streaming.current) return;
-    view.current += 1;
-    streaming.current = null;
-    queued.current = null;
-    setTurns([]);
-    setFailure(null);
-    setReplying(false);
-    setNoTools(false);
+    last.current = 0;
+    read.current = 0;
+    setSaved([]);
+    setPieces([]);
+    setLoaded(false);
+    setNewFrom(null);
+    setStopping(false);
     setGone(false);
-    setTitle('');
+    setNamed('');
     setEditing(false);
     setDraft('');
     setHandedOver(false);
+    setMade(undefined);
     if (!current) return;
-    const mine = view.current;
-    Promise.all([
-      getConversation({conversation_id: current}),
-      listMessages({conversation_id: current}),
-    ]).then(
-      ([conversation, messages]) => {
-        if (view.current !== mine) return;
-        setTitle(conversation.title);
-        setTurns(messages.map(turnOf));
-      },
-      (problem: Problem) => {
-        if (view.current !== mine) return;
-        if (problem?.status === 404) setGone(true);
+    let left = false;
+    let reading: AbortController | undefined;
+    let until = Infinity;
+
+    const receive = (entry: Entry) => {
+      if (entry.partial) {
+        if (entry.seq > last.current) setPieces(all => [...all, entry]);
+        return;
+      }
+      if (entry.seq <= last.current) return;
+      last.current = entry.seq;
+      setSaved(all => [...all, entry]);
+      setPieces(all => all.filter(piece => piece.seq > entry.seq));
+      if (entry.seq >= until) setLoaded(true);
+    };
+
+    async function follow(id: string) {
+      try {
+        const conversation = await getConversation({conversation_id: id});
+        if (left) return;
+        setNamed(conversation.title);
+        read.current = conversation.read_seq ?? 0;
+        until = conversation.last_seq ?? 0;
+        if (until === 0) setLoaded(true);
+      } catch (error) {
+        if (left) return;
+        if ((error as Problem | undefined)?.status === 404) setGone(true);
         else bloom.toast('Could not load this chat. Try again.', 'error');
-      },
-    );
+        return;
+      }
+      let wait = RECONNECT_MS;
+      while (!left) {
+        await shown();
+        if (left) return;
+        reading = new AbortController();
+        try {
+          const response = await bloom.fetch(
+            `/conversations/${id}/events?after=${last.current}`,
+            {signal: reading.signal, headers: {Accept: 'text/event-stream'}},
+          );
+          if (response.status === 404) {
+            setGone(true);
+            return;
+          }
+          if (response.ok) {
+            for await (const entry of readEntries(response)) {
+              wait = RECONNECT_MS;
+              receive(entry);
+            }
+          }
+        } catch {
+          // Dropped, or let go of: it reconnects below.
+        }
+        if (left) return;
+        setPieces([]);
+        if (document.visibilityState === 'visible') {
+          await sleep(wait);
+          wait = Math.min(wait * 2, RECONNECT_MAX_MS);
+        }
+      }
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') reading?.abort();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    void follow(current);
+    return () => {
+      left = true;
+      reading?.abort();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [bloom, current]);
 
-  useEffect(() => bloom.setTitle(title), [bloom, title]);
+  // Where the person left a chat that went on: placed once, on opening.
+  useEffect(() => {
+    if (!loaded || read.current === 0) return;
+    const seq = firstNews(saved, read.current);
+    if (seq === null) return;
+    setNewFrom(seq);
+    requestAnimationFrame(() =>
+      document
+        .querySelector('[role="separator"]')
+        ?.scrollIntoView({block: 'center'}),
+    );
+    // Only the events loaded on opening count.
+  }, [loaded]);
+
+  // What is on screen has been seen.
+  const lastSaved = saved.at(-1)?.seq ?? 0;
+  useEffect(() => {
+    if (!current || !loaded) return;
+    const see = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (last.current <= read.current) return;
+      read.current = last.current;
+      markRead({conversation_id: current, read: {seq: last.current}}).catch(
+        () => undefined,
+      );
+    };
+    see();
+    document.addEventListener('visibilitychange', see);
+    return () => document.removeEventListener('visibilitychange', see);
+  }, [current, loaded, lastSaved]);
+
+  const shownTitle = title ?? named;
+  useEffect(() => bloom.setTitle(shownTitle), [bloom, shownTitle]);
+
+  // Tells the host's top bar what the run does; once loaded, a run that
+  // ends while on screen says how.
+  const wasActive = useRef(false);
+  const ending = useRef<PageStatus | null>(null);
+  useEffect(() => {
+    if (!loaded) return bloom.setStatus(null);
+    if (!active) setStopping(false);
+    // Kept until the next run, so later renders do not take it back.
+    if (active) ending.current = null;
+    else if (wasActive.current && run) {
+      if (run.state === 'done') ending.current = {state: 'done'};
+      else if (run.state === 'stopped' && run.reason === 'person') {
+        ending.current = {state: 'stopped'};
+      } else if (run.state === 'stopped') {
+        ending.current = {state: 'needs_you'};
+      }
+    }
+    wasActive.current = active;
+    bloom.setStatus(statusOf(run, stopping) ?? ending.current);
+  }, [bloom, loaded, run, active, stopping]);
+  useEffect(() => () => bloom.setStatus(null), [bloom]);
 
   useEffect(
     () =>
@@ -258,10 +361,18 @@ export function App() {
     [bloom],
   );
 
+  const lastAssistant = lastIndex(turns, turn => turn.kind === 'assistant');
+  const lastUser = lastIndex(turns, turn => turn.kind === 'user');
+  const lastTurn = turns[lastAssistant] as AssistantTurn | undefined;
+  const lastQuestion =
+    lastUser >= 0 && turns[lastUser].kind === 'user'
+      ? turns[lastUser].text
+      : undefined;
+
   // The host's dialog opens once by itself while the chat is on screen.
-  const waiting = turns
-    .at(-1)
-    ?.tools.find(call => call.status === 'awaiting_approval');
+  const waiting = active
+    ? lastTurn?.tools.find(call => call.status === 'awaiting_approval')
+    : undefined;
   useEffect(() => {
     if (!waiting || reviewed.current.has(waiting.id)) return;
     if (document.visibilityState !== 'visible') return;
@@ -270,110 +381,87 @@ export function App() {
   }, [waiting?.id]);
 
   async function send(
-    question: string,
+    text: string,
     options: {
       replaceLast?: boolean;
       thinking?: boolean;
       handedOver?: boolean;
     } = {},
   ) {
-    const mine = view.current;
-    const here = () => view.current === mine;
-    const reply: Turn = {
-      ...asked(''),
-      key: 'reply',
-      role: 'assistant',
-      since: Date.now(),
-    };
-    setTurns(all => {
-      let kept = all;
-      if (options.replaceLast) {
-        const last = lastOf(all, 'user');
-        kept = last < 0 ? all : all.slice(0, last);
-      }
-      return [...kept, asked(question), reply];
-    });
-    setFailure(null);
+    const id = crypto.randomUUID();
+    let conversation = current ?? made;
     setEditing(false);
-    setReplying(true);
-    const setReply = (change: (reply: Turn) => Turn) =>
-      here() &&
-      setTurns(all =>
-        all.at(-1)?.key === 'reply'
-          ? [...all.slice(0, -1), change(all.at(-1)!)]
-          : all,
-      );
-    let saved = false;
-    let ended = false;
-    let id = current;
+    setSending(all => [...all, {id, text, conversation}]);
+    const forget = () => setSending(all => all.filter(one => one.id !== id));
     try {
-      if (!id) {
+      if (!conversation) {
         // As the server names it until the model does.
-        const line = question.split('\n')[0];
-        setTitle(
+        const line = text.split('\n')[0];
+        setNamed(
           line.length <= TITLE_CHARS
             ? line
             : `${line.slice(0, TITLE_CHARS - 1).trimEnd()}…`,
         );
-        id = (await createConversation()).id;
-        streaming.current = id;
-        // The host takes its composer away once the question is on screen.
-        await nextPaint();
-        if (options.handedOver) bloom.composed(`/c/${id}`);
-        else bloom.navigate(`/c/${id}`, {replace: true});
+        const created = (await createConversation()).id;
+        conversation = created;
+        setMade(created);
+        setSending(all =>
+          all.map(one =>
+            one.id === id ? {...one, conversation: created} : one,
+          ),
+        );
       }
-      streaming.current = id;
-      const response = await bloom.fetch(`/conversations/${id}/messages`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({
-          content: question,
-          thinking: options.thinking ?? thinking ?? undefined,
-          replace_last: options.replaceLast ?? false,
-        }),
-      });
-      if (!response.ok) {
-        throw (await response.json().catch(() => ({}))) as Problem;
-      }
-      for await (const event of readEvents(response)) {
-        if (!here()) continue;
-        if (event.type === 'done') {
-          saved = ended = true;
-          const message = event.message;
-          setReply(reply => (message ? turnOf(message) : reply));
-          if (message?.reasoning) setThinking(value => value ?? true);
-        } else if (event.type === 'title') {
-          setTitle(event.title);
-        } else if (event.type === 'error') {
-          if (event.code === 'tools_unavailable') {
-            setNoTools(true);
-          } else {
-            ended = true;
-            setFailure({problem: event, question, saved});
-          }
-        } else {
-          setReply(reply => apply(reply, event));
+      for (let tries = 1; ; tries++) {
+        try {
+          await sendMessage({
+            conversation_id: conversation,
+            'Idempotency-Key': id,
+            messageIn: {
+              content: text,
+              thinking: options.thinking ?? thinking ?? undefined,
+              replace_last: options.replaceLast ?? false,
+            },
+          });
+          break;
+        } catch (error) {
+          // Not sent, or not heard back: sent again, it is saved once.
+          if (!(error instanceof TypeError) || tries === SEND_TRIES)
+            throw error;
+          await sleep(RECONNECT_MS * 2 ** tries);
         }
       }
-      if (!ended && here()) {
-        setFailure({problem: {code: CONNECTION_LOST}, question, saved});
+      if (!current) {
+        // The host takes its composer away once the question is on screen.
+        await nextPaint();
+        if (options.handedOver) bloom.composed(`/c/${conversation}`);
+        else bloom.navigate(`/c/${conversation}`, {replace: true});
       }
     } catch (error) {
-      if (here()) {
-        const problem =
-          error instanceof TypeError ? {code: CONNECTION_LOST} : error;
-        setFailure({problem: problem as Problem, question, saved});
+      forget();
+      setHandedOver(false);
+      if (wasDeleted(error)) {
+        // Deleted elsewhere (another tab, All chats): this page leaves it.
+        if (current) {
+          setGone(true);
+          return bloom.toast(
+            'This chat was deleted, so your message wasn’t sent.',
+            'error',
+          );
+        }
+        setMade(undefined);
       }
-    } finally {
-      if (here()) {
-        setReplying(false);
-        streaming.current = null;
-        // Nothing was saved: the reply goes, the question stays to ask again.
-        if (!saved) setTurns(all => all.filter(turn => turn.key !== 'reply'));
-        const next = queued.current;
-        queued.current = null;
-        if (next) void send(next);
-      }
+      const problem = error as Problem | undefined;
+      const message =
+        problem?.code === 'too_many_waiting' &&
+        typeof problem.detail === 'string'
+          ? problem.detail
+          : error instanceof TypeError
+            ? 'Could not send your message: the connection was lost. Try again.'
+            : 'Could not send your message. Try again.';
+      // The host still has the message, and says why where it is.
+      if (options.handedOver) return bloom.composeFailed(message);
+      if (!options.replaceLast) setDraft(value => value || text);
+      bloom.toast(message, 'error');
     }
   }
 
@@ -381,10 +469,32 @@ export function App() {
 
   async function stop() {
     if (!current) return;
+    setStopping(true);
     try {
       await stopReply({conversation_id: current});
-    } catch {
+    } catch (error) {
+      setStopping(false);
+      if (wasDeleted(error)) return setGone(true);
       bloom.toast('Could not stop the reply. Try again.', 'error');
+    }
+  }
+
+  async function carryOn() {
+    if (!current) return;
+    try {
+      await continueReply({conversation_id: current});
+    } catch (error) {
+      if (wasDeleted(error)) {
+        setGone(true);
+        return bloom.toast('This chat was deleted.', 'error');
+      }
+      const problem = error as Problem | undefined;
+      bloom.toast(
+        typeof problem?.detail === 'string'
+          ? problem.detail
+          : 'Could not continue. Try again.',
+        'error',
+      );
     }
   }
 
@@ -403,32 +513,13 @@ export function App() {
     }
   }
 
-  function retry() {
-    if (!failure) return;
-    if (!failure.saved) {
-      // The question was never saved: it is asked anew, not twice.
-      setTurns(all => all.slice(0, -1));
-    }
-    void send(failure.question, {replaceLast: failure.saved});
-  }
-
   function submit(text: string) {
     setDraft('');
-    if (replying) {
-      queued.current = text;
-      void stop();
-    } else {
-      void send(text);
-    }
+    void send(text);
   }
 
   const copyRefused = () =>
     bloom.toast('Copying is not allowed here.', 'error');
-  const lastUser = lastOf(turns, 'user');
-  const lastAssistant = lastOf(turns, 'assistant');
-  const lastQuestion = turns[lastUser]?.content;
-  const explained = failure && explain(failure.problem);
-  const advanced = useAdvanced();
 
   if (gone) {
     return (
@@ -446,11 +537,32 @@ export function App() {
     );
   }
 
+  // Sent messages show at once; their events take their place.
+  const arrived = new Set([
+    ...turns.map(turn => turn.key),
+    ...queued.map(message => message.id),
+  ]);
+  // A handed-over chat is the same thread before and after the host shows
+  // it: it is not drawn again.
+  const shownChat = current ?? made;
+  const outgoing = sending.filter(
+    one => one.conversation === shownChat && !arrived.has(one.id),
+  );
+  // The turn the person left the chat at, when it went on without them.
+  const newAt =
+    newFrom === null ? -1 : lastIndex(turns, turn => turn.seq <= newFrom);
+  const working = active && run.state !== 'queued';
+  const openTurn =
+    lastTurn && !lastTurn.ended && lastAssistant === turns.length - 1;
+  const waitingFor =
+    run?.state === 'queued' ? QUEUED[run.reason ?? 'busy'] : undefined;
+
   return (
     <div className="flex h-dvh flex-col bg-background">
       <Thread
-        key={current ?? 'new'}
+        key={shownChat ?? 'new'}
         phone={phone}
+        busy={active}
         horizon={<Art scene="home" className="size-full" />}
         composer={
           <Composer
@@ -460,12 +572,12 @@ export function App() {
             textareaRef={composer}
             className={cn(handedOver && 'opacity-0')}
             placeholder={
-              replying ? 'Tell Bloom what to change' : 'Reply to Bloom'
+              active ? `Tell ${AGENT} what to change` : `Reply to ${AGENT}`
             }
-            working={replying}
+            working={active}
             onStop={() => void stop()}
             onEditLast={
-              lastQuestion !== undefined && !replying
+              lastQuestion !== undefined && !active
                 ? () => setEditing(true)
                 : undefined
             }
@@ -475,13 +587,34 @@ export function App() {
                   <Advanced>
                     <ModelChip
                       models={models}
-                      caption="Bloom’s model, for everyone"
                       onChange={variant =>
-                        void bloom.setSlotModel?.(SLOT, variant).then(setModels)
+                        void bloom
+                          .setSlotModel?.(SLOT, variant)
+                          .then(setModels, (error: unknown) => {
+                            // Kept the model it had: nothing to say.
+                            if (
+                              error instanceof BloomBridgeError &&
+                              error.code === 'cancelled'
+                            ) {
+                              return;
+                            }
+                            bloom.toast(
+                              'Could not change the model. Try again.',
+                              'error',
+                            );
+                          })
                       }
                       onManage={() => bloom.navigate('/models', {host: true})}
                     />
                   </Advanced>
+                )}
+                {/* Consent is never Advanced-only: both modes say it. */}
+                {models?.current?.remote && (
+                  <LeavesMachine
+                    provider={models.current.remote.provider}
+                    host={models.current.remote.host}
+                    className="px-1"
+                  />
                 )}
                 {thinking !== null && (
                   <ThinkToggle on={thinking} onChange={setThinking} />
@@ -492,26 +625,29 @@ export function App() {
         }
       >
         {turns.map((turn, index) => {
-          if (turn.role === 'user') {
+          const divider = index === newAt && <NewDivider key="new" />;
+          if (turn.kind === 'user') {
             if (editing && index === lastUser) {
-              return (
+              return [
+                divider,
                 <EditMessage
                   key={turn.key}
-                  initial={turn.content}
+                  initial={turn.text}
                   onCancel={() => setEditing(false)}
                   onSend={text => void send(text, {replaceLast: true})}
-                />
-              );
+                />,
+              ];
             }
-            return (
+            return [
+              divider,
               <Message
                 key={turn.key}
                 role="user"
                 last={index === lastUser}
                 actions={
                   <>
-                    <CopyButton text={turn.content} onError={copyRefused} />
-                    {index === lastUser && !replying && (
+                    <CopyButton text={turn.text} onError={copyRefused} />
+                    {index === lastUser && !active && (
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -526,44 +662,45 @@ export function App() {
                   </>
                 }
               >
-                {turn.content}
-              </Message>
-            );
+                {turn.text}
+              </Message>,
+            ];
           }
-          const live = turn.key === 'reply';
+          const isLast = index === lastAssistant;
+          const live = isLast && active && !turn.ended;
           const waits = turn.tools.some(
             call => call.status === 'awaiting_approval',
           );
           const running = turn.tools.some(call => call.status === 'running');
-          return (
+          const explained = turn.error && explain(turn.error);
+          const ended = turn.ended;
+          return [
+            divider,
             <Message
               key={turn.key}
               role="assistant"
-              last={index === lastAssistant}
+              last={isLast}
               actions={
                 !live &&
-                (turn.content || (index === lastAssistant && !failure)) && (
+                (turn.content || (isLast && turn.done)) && (
                   <>
                     {turn.content && (
                       <CopyButton text={turn.content} onError={copyRefused} />
                     )}
-                    {index === lastAssistant &&
-                      lastQuestion &&
-                      !replying &&
-                      !failure && (
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label="Try again"
-                          title="Try again"
-                          className="text-muted-foreground hover:text-foreground"
-                          onClick={() =>
-                            void send(lastQuestion, {replaceLast: true})
-                          }
-                        >
-                          <RefreshCwIcon />
-                        </Button>
-                      )}
+                    {isLast && lastQuestion && !active && turn.done && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label="Try again"
+                        title="Try again"
+                        className="text-muted-foreground hover:text-foreground"
+                        onClick={() =>
+                          void send(lastQuestion, {replaceLast: true})
+                        }
+                      >
+                        <RefreshCwIcon />
+                      </Button>
+                    )}
                   </>
                 )
               }
@@ -580,7 +717,7 @@ export function App() {
                 limit={phone ? 1 : 3}
                 onOpen={href => bloom.navigate(href, {host: true})}
                 onAskAgain={
-                  lastQuestion
+                  lastQuestion && !active
                     ? () => void send(lastQuestion, {replaceLast: true})
                     : undefined
                 }
@@ -600,68 +737,98 @@ export function App() {
               {turn.content && <Markdown text={turn.content} />}
               {live && !running && (
                 <ThinkingMark
-                  since={turn.since}
+                  since={Date.parse(run.since)}
                   label={!turn.content && !turn.reasoning && !turn.tools.length}
                   paused={waits}
                 />
               )}
-              {/* A failed turn says why under it, in the error row. */}
-              {turn.stopped &&
-                index === lastAssistant &&
-                !replying &&
-                !failure && (
-                  <StoppedRow onContinue={() => void send('Continue')} />
-                )}
-            </Message>
-          );
-        })}
-        {noTools && (
-          <li>
-            <Advanced
-              fallback={
-                <Notice title="Bloom can only chat right now, not act.">
-                  {bloom.user.role === 'admin' && (
+              {turn.noTools && isLast && (
+                <Advanced
+                  fallback={
+                    <Notice title="Bloom can only chat right now, not act.">
+                      {bloom.user.role === 'admin' && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() =>
+                            bloom.navigate('/models', {host: true})
+                          }
+                        >
+                          Open Models
+                        </Button>
+                      )}
+                    </Notice>
+                  }
+                >
+                  <Notice title="This model can't use tools, so Bloom is only chatting.">
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => bloom.navigate('/models', {host: true})}
+                      onClick={() =>
+                        bloom.navigate('/models?tab=assignments', {host: true})
+                      }
                     >
-                      Open Models
+                      Choose another
                     </Button>
-                  )}
-                </Notice>
-              }
-            >
-              <Notice title="This model can't use tools, so Bloom is only chatting.">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() =>
-                    bloom.navigate('/models?tab=assignments', {host: true})
+                  </Notice>
+                </Advanced>
+              )}
+              {explained && (
+                <ErrorRow
+                  message={explained.message}
+                  detail={advanced ? turn.error?.code : undefined}
+                  action={
+                    !isLast || active
+                      ? undefined
+                      : explained.action === 'models'
+                        ? 'Open Models'
+                        : 'Try again'
                   }
-                >
-                  Choose another
-                </Button>
-              </Notice>
-            </Advanced>
-          </li>
-        )}
-        {explained && (
-          <li>
-            <ErrorRow
-              message={explained.message}
-              detail={advanced ? failure.problem.code : undefined}
-              action={
-                explained.action === 'models' ? 'Open Models' : 'Try again'
-              }
-              onAction={
-                explained.action === 'models'
-                  ? () => bloom.navigate('/models', {host: true})
-                  : retry
-              }
+                  onAction={
+                    explained.action === 'models'
+                      ? () => bloom.navigate('/models', {host: true})
+                      : () => void carryOn()
+                  }
+                />
+              )}
+              {ended?.state === 'stopped' && (
+                <StoppedRow
+                  {...stoppedRow(ended)}
+                  onContinue={
+                    isLast && !active ? () => void carryOn() : undefined
+                  }
+                />
+              )}
+            </Message>,
+          ];
+        })}
+        {active && !openTurn && (
+          <Message key="working" role="assistant">
+            <ThinkingMark
+              since={Date.parse(run.since)}
+              paused={!working}
+              status={waitingFor}
             />
-          </li>
+          </Message>
         )}
+        {queued.map(message => (
+          <Message
+            key={message.id}
+            role="user"
+            note={
+              active
+                ? `${AGENT} will read this after the current step`
+                : `${AGENT} will read this when it goes on`
+            }
+          >
+            {message.text}
+          </Message>
+        ))}
+        {outgoing.map(one => (
+          <Message key={one.id} role="user">
+            {one.text}
+          </Message>
+        ))}
       </Thread>
     </div>
   );

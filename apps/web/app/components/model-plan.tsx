@@ -1,6 +1,14 @@
 import {CheckIcon, DownloadIcon, MinusIcon, XIcon} from 'lucide-react';
 
-import {Advanced, Badge, cn, MakerLogo, Tooltip, useAdvanced} from '@bloom/ui';
+import {
+  Advanced,
+  Badge,
+  cn,
+  LeavesMachine,
+  MakerLogo,
+  Tooltip,
+  useAdvanced,
+} from '@bloom/ui';
 import {capability} from '~/components/capability';
 import {useCatalog} from '~/data/queries';
 import type {ModelPlan, PlanSlot} from '~/data/types';
@@ -56,7 +64,14 @@ function SlotRow({slot}: {slot: PlanSlot}) {
   const advanced = useAdvanced();
   const {label, icon: Icon} = capability(slot.capability);
   const satisfied = slot.status !== 'unsatisfied';
-  const model = useCatalog().data?.models.find(item => item.id === slot.model);
+  const local = useCatalog().data?.models.find(item => item.id === slot.model);
+  const model = slot.remote
+    ? {
+        name: slot.remote.name,
+        logo: slot.remote.logo,
+        maker: {name: slot.remote.provider_name},
+      }
+    : local;
   const facts = !satisfied
     ? [slot.reason]
     : advanced
@@ -96,7 +111,7 @@ function SlotRow({slot}: {slot: PlanSlot}) {
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">
           {satisfied
-            ? (slot.model_name ?? slot.model ?? slot.external)
+            ? (slot.remote?.name ?? slot.model_name ?? slot.model)
             : 'No model fits this machine'}
           <Advanced
             fallback={
@@ -113,14 +128,21 @@ function SlotRow({slot}: {slot: PlanSlot}) {
             </span>
           </Advanced>
         </p>
-        <p
-          className={cn(
-            'text-[0.8125rem] break-words text-muted-foreground',
-            !satisfied && 'text-destructive',
-          )}
-        >
-          {facts.join(' · ')}
-        </p>
+        {satisfied && slot.remote ? (
+          <LeavesMachine
+            provider={slot.remote.provider_name}
+            host={slot.remote.host}
+          />
+        ) : (
+          <p
+            className={cn(
+              'text-caption break-words text-muted-foreground',
+              !satisfied && 'text-destructive',
+            )}
+          >
+            {facts.join(' · ')}
+          </p>
+        )}
       </div>
       <SlotStatus slot={slot} />
     </li>
@@ -158,7 +180,7 @@ function ModelPlanView({
       )}
       <p
         className={cn(
-          'flex flex-wrap justify-between gap-x-6 gap-y-1 text-[0.8125rem]',
+          'flex flex-wrap justify-between gap-x-6 gap-y-1 text-caption',
           slots && 'border-t pt-3.5',
         )}
       >

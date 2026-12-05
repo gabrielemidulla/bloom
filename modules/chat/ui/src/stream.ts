@@ -1,32 +1,13 @@
-import type {
-  ApprovalRequired,
-  Delta,
-  Done,
-  Error as Failure,
-  Reasoning,
-  Titled,
-  ToolCall,
-  ToolResult,
-} from './api';
+import type {Entry} from './api';
 
-/** The schema's events, whose `type` the server always sends. */
-type Sent<T extends {type?: string}> = T & {type: NonNullable<T['type']>};
+/** An event of a conversation's log, as `stream_events` sends it. */
+export type ThreadEvent = Entry['event'];
 
-/** What the reply stream sends, as `send_message` documents it. */
-export type StreamEvent =
-  | Sent<Reasoning>
-  | Sent<Delta>
-  | Sent<ToolCall>
-  | Sent<ApprovalRequired>
-  | Sent<ToolResult>
-  | Sent<Done>
-  | Sent<Titled>
-  | Sent<Failure>;
-
-/** Reads the server-sent events of a response, as their JSON data. */
-export async function* readEvents(
-  response: Response,
-): AsyncGenerator<StreamEvent> {
+/**
+ * Reads the server-sent events of a conversation's stream, as entries.
+ * Ends when the stream does; the caller resumes after its last saved one.
+ */
+export async function* readEntries(response: Response): AsyncGenerator<Entry> {
   const reader = response
     .body!.pipeThrough(new TextDecoderStream())
     .getReader();
@@ -44,7 +25,7 @@ export async function* readEvents(
         .map(line => line.slice(5).trimStart())
         .join('\n');
       buffer = buffer.slice(end + 2);
-      if (data) yield JSON.parse(data) as StreamEvent;
+      if (data) yield JSON.parse(data) as Entry;
     }
   }
 }

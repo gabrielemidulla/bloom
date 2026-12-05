@@ -107,7 +107,7 @@ function PairDialog({
               />
             </div>
             <CopyField value={pairing.data.url} what="Link" />
-            <p className="flex items-center justify-center gap-1.5 text-[0.8125rem] text-muted-foreground tabular-nums">
+            <p className="flex items-center justify-center gap-1.5 text-caption text-muted-foreground tabular-nums">
               <TimerIcon className="size-3.5" />
               Works once · expires in {minutes}:{seconds}
             </p>
@@ -167,7 +167,7 @@ export function Devices() {
                   <IconTile icon={SmartphoneIcon} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{device.name}</p>
-                    <p className="truncate text-[0.8125rem] text-muted-foreground">
+                    <p className="truncate text-caption text-muted-foreground">
                       Paired {formatDate(device.created_at)}
                       {device.last_used_at &&
                         ` · Used ${formatRelative(device.last_used_at)}`}

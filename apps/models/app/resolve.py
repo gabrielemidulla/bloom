@@ -2,12 +2,18 @@
 
 For a slot the order is:
 
-1. an admin's binding of the role, used as is;
-2. the role's existing binding, if it still satisfies capability + features;
+1. an admin's binding of the role, used as is (a provider's model only if
+   the slot is not `local_only`);
+2. the role's existing binding, if it still satisfies capability + features
+   and is a catalog variant;
 3. the first tier that fits this machine, with the best-quality variant of
    its model that fits the largest suitable device (a slot without tiers uses
    the system default role of its capability);
 4. otherwise unsatisfied, with the reason of the closest miss.
+
+A provider's model answers outside this machine, so only an admin's binding
+of that very role uses one: resolution never picks one, and a slot never
+shares a default role bound to one.
 
 Everything here is pure: the caller passes the facts in.
 """
@@ -20,6 +26,7 @@ import pydantic
 
 from app import catalog
 from app import hardware
+from app import providers
 from app import scheduler
 from app import state
 from app import store
@@ -33,6 +40,8 @@ class SlotIn(pydantic.BaseModel):
         capability: What the slot needs.
         features: Abilities the model must have.
         required: Whether the module cannot run without it.
+        local_only: Whether its data must stay on this machine, so that it
+            is never served by a provider's model.
         tiers: Machine classes and models, best first; when empty the slot
             uses the system default role of its capability.
     """
@@ -43,6 +52,7 @@ class SlotIn(pydantic.BaseModel):
     capability: catalog.Capability
     features: list[str] = []
     required: bool = True
+    local_only: bool = False
     tiers: list[catalog.Tier] = []
 
 
@@ -55,10 +65,11 @@ class SlotPlan(pydantic.BaseModel):
         source: `admin`, `binding`, `tier` or `default` (the system default
             role, which the slot then shares).
         model: Catalog model id.
-        variant: Catalog variant id.
-        external: Upstream base URL for an external role.
+        variant: Catalog variant id, or `<provider>:<model>`.
+        remote: The provider's model, when one answers: what is sent
+            leaves this machine.
         device: Device it would load on, e.g. `cuda:0` or `cpu`.
-        engine: Engine that runs it.
+        engine: Engine that runs it; none for a provider's model.
         downloaded: Whether every file is already in the store.
         download_bytes: Bytes still to fetch; parts already on disk do not
             count.
@@ -74,7 +85,7 @@ class SlotPlan(pydantic.BaseModel):
     source: Literal["admin", "binding", "tier", "default"] | None = None
     model: str | None = None
     variant: str | None = None
-    external: str | None = None
+    remote: providers.Remote | None = None
     device: str | None = None
     engine: str | None = None
     downloaded: bool = False
@@ -99,6 +110,7 @@ class Facts:
         estimate: MiB a variant needs on a device kind at a context size:
             measured usage if known, else the engine's estimate.
         store: The blob store, for download state.
+        remote: Providers' models by variant id.
     """
 
     catalog: catalog.Catalog
@@ -108,6 +120,9 @@ class Facts:
     embed_context: int
     estimate: Callable[[catalog.Variant, str, int], int]
     store: store.BlobStore
+    remote: dict[str, providers.Remote] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 def context_for(facts: Facts, model: catalog.Model) -> int:
@@ -244,6 +259,8 @@ def _gpu_name(hw: hardware.Hardware, device: hardware.Device) -> str:
 def resolve(facts: Facts, slot: SlotIn) -> SlotPlan:
     """Resolves one slot; see the module docstring for the order."""
     binding = facts.bindings.get(slot.role)
+    if binding is not None and binding.remote and slot.local_only:
+        binding = None
     if binding is not None and binding.origin == "admin":
         return _from_binding(facts, slot, binding, "admin")
     if binding is not None and _satisfies(facts, binding, slot):
@@ -344,19 +361,26 @@ def _from_binding(
     source: Literal["admin", "binding", "default"],
 ) -> SlotPlan:
     why = "Chosen by an admin." if source == "admin" else "Already bound."
-    if binding.external is not None:
+    if binding.remote:
+        remote = facts.remote.get(binding.variant)
+        if remote is None:
+            return _unsatisfied(
+                slot,
+                f"Bound to {binding.variant!r}, which its provider no longer "
+                "offers. Bind the role again.",
+            )
         return SlotPlan(
             role=slot.role,
             status="ok",
             source=source,
-            external=str(binding.external.base_url),
-            engine="external",
+            variant=binding.variant,
+            remote=remote,
             downloaded=True,
-            dimensions=binding.dimensions,
             required=slot.required,
-            reason=f"{why} Runs on {binding.external.base_url.host}.",
+            reason=f"{why} Answered by {remote.provider_name} "
+            f"({remote.host}): what it is sent leaves this machine.",
         )
-    found = facts.catalog.variant(binding.variant or "")
+    found = facts.catalog.variant(binding.variant)
     if found is None:
         return _unsatisfied(
             slot,
@@ -411,11 +435,9 @@ def _unsatisfied(slot: SlotIn, reason: str) -> SlotPlan:
 
 
 def _satisfies(facts: Facts, binding: state.Binding, slot: SlotIn) -> bool:
-    if binding.capability != slot.capability:
+    if binding.capability != slot.capability or binding.remote:
         return False
-    if binding.external is not None:
-        return True
-    found = facts.catalog.variant(binding.variant or "")
+    found = facts.catalog.variant(binding.variant)
     return found is not None and not _missing(found[0], slot)
 
 

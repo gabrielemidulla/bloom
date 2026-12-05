@@ -7,7 +7,9 @@ launcher (users, ownership, limits) is proven in `sandbox_tests`.
 
 import ast
 import json
+import os
 import pathlib
+import stat
 import subprocess
 import sys
 import textwrap
@@ -223,6 +225,47 @@ def test_launcher_manages_its_areas(path: str) -> None:
 def test_launcher_refuses_paths_outside_its_areas(path: str) -> None:
     with pytest.raises(ValueError, match="path|outside"):
         launcher.check_area(path, "/data")
+
+
+def test_a_module_cannot_turn_its_directory_into_a_link_to_chmod(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept, wanted = 0o755, 0o700
+    victim = tmp_path / "victim"
+    victim.mkdir(mode=kept)
+    path = tmp_path / ".tmp"
+
+    def swap(name: str, uid: int, gid: int) -> None:
+        # As one of the module's processes, still running, may do meanwhile.
+        del name, uid, gid
+        path.rename(tmp_path / "moved")
+        path.symlink_to(victim)
+
+    monkeypatch.setattr(launcher, "_chown_tree", swap)
+    launcher._prepare(
+        {
+            "uid": os.getuid(),
+            "dirs": [{"path": str(path), "mode": wanted, "core_group": True}],
+        },
+        core_gid=os.getgid() + 1,
+    )
+
+    assert stat.S_IMODE(victim.stat().st_mode) == kept
+    assert stat.S_IMODE((tmp_path / "moved").stat().st_mode) == wanted
+
+
+def test_a_writable_path_that_is_a_link_is_not_granted(
+    tmp_path: pathlib.Path,
+) -> None:
+    (tmp_path / "target").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "target")
+    policy = {"read": [], "write": [str(tmp_path / "link")]}
+
+    opened = launcher.open_paths(policy, abi=1)
+    for fd, _ in opened:
+        os.close(fd)
+
+    assert opened == []
 
 
 def test_policy_is_described_for_the_log() -> None:

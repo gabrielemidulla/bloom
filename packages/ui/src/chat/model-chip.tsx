@@ -1,4 +1,4 @@
-import {ChevronDownIcon} from 'lucide-react';
+import {ChevronDownIcon, CloudIcon} from 'lucide-react';
 
 import type {SlotModels} from '../bridge/protocol';
 import {cn} from '../cn';
@@ -16,21 +16,19 @@ import {
 import {ModelFeatures} from '../components/model-features';
 
 const CHIP =
-  'inline-flex h-9 min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-[0.8125rem] text-muted-foreground';
+  'inline-flex h-9 min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-caption text-muted-foreground';
 
 /**
  * The composer's model: its mark and name. With leave to change it, a menu
- * of the downloaded models that fit; without, a quiet label.
+ * of the downloaded models that fit and the cloud models offered, which
+ * are marked; without, a quiet label.
  */
 export function ModelChip({
   models,
-  caption,
   onChange,
   onManage,
 }: {
   models: SlotModels;
-  /** Above the list: whom a change affects. */
-  caption?: string;
   onChange: (variant: string) => void;
   /** "Manage models": the dashboard's Models page. */
   onManage: () => void;
@@ -47,6 +45,7 @@ export function ModelChip({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
+        aria-label={`Model: ${current.name}`}
         className={cn(
           CHIP,
           'transition-colors duration-(--duration-fast) outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground',
@@ -60,7 +59,8 @@ export function ModelChip({
         align="start"
         className="w-80 max-w-[calc(100vw-2rem)] rounded-(--radius-card)"
       >
-        {caption && <DropdownMenuLabel>{caption}</DropdownMenuLabel>}
+        {/* A slot's model is bound for everyone who uses the module. */}
+        <DropdownMenuLabel>Bloom’s model, for everyone</DropdownMenuLabel>
         <DropdownMenuRadioGroup
           value={current.variant}
           onValueChange={onChange}
@@ -73,6 +73,13 @@ export function ModelChip({
             >
               <MakerLogo model={model} size={28} />
               <span className="min-w-0 flex-1 truncate">{model.name}</span>
+              {model.remote && (
+                <CloudIcon
+                  role="img"
+                  aria-label={`Leaves this machine · ${model.remote.provider}`}
+                  className="size-3.5 shrink-0 text-muted-foreground"
+                />
+              )}
               <ModelFeatures
                 features={model.features.filter(
                   name => name === 'tools' || name === 'reasoning',

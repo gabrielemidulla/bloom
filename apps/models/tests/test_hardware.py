@@ -1,7 +1,9 @@
 """Tests of hardware detection, overrides and cgroup limits."""
 
 import pathlib
+import types
 
+import psutil
 import pynvml
 import pytest
 
@@ -38,22 +40,114 @@ def test_without_nvml_only_the_cpu_is_a_device() -> None:
     assert 0 < machine.devices[0].budget_mb <= machine.ram_available_mb
 
 
-@pytest.mark.usefixtures("two_gpus")
-def test_budgets_keep_headroom() -> None:
-    machine = hardware.detect(ram_mb=10000)
+@pytest.fixture
+def ram(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hardware, "_ram_mb", lambda: (32000, 20000))
 
+
+@pytest.mark.usefixtures("two_gpus", "ram")
+def test_budgets_keep_a_fixed_reserve() -> None:
+    machine = hardware.detect()
+
+    # A GPU's budget is sized for the empty card, whatever other programs
+    # held on it at start; RAM's by what was available.
     budgets = {d.id: d.budget_mb for d in machine.devices}
-    assert budgets == {"cuda:0": 9000, "cuda:1": 18000, "cpu": 9000}
+    assert budgets == {"cuda:0": 11488, "cuda:1": 23488, "cpu": 18976}
     assert machine.largest_gpu_mb() == 24000
-    assert machine.overridden is True
+    assert machine.overridden is False
 
 
-@pytest.mark.usefixtures("two_gpus")
-def test_gpu_override_sets_budgets_and_hides_gpus_past_the_list() -> None:
-    machine = hardware.detect(gpu_mb=[2000])
+@pytest.mark.usefixtures("two_gpus", "ram")
+def test_overrides_cap_budgets_and_hide_gpus_past_the_list() -> None:
+    small = hardware.detect(ram_mb=10000, gpu_mb=[2000])
+    large = hardware.detect(ram_mb=99000, gpu_mb=[99000])
 
-    gpus = [(d.id, d.budget_mb) for d in machine.devices if d.kind == "cuda"]
-    assert gpus == [("cuda:0", 1800)]
+    assert [(d.id, d.budget_mb) for d in small.devices] == [
+        ("cuda:0", 2000),
+        ("cpu", 10000),
+    ]
+    assert [(d.id, d.budget_mb) for d in large.devices] == [
+        ("cuda:0", 11488),
+        ("cpu", 18976),
+    ]
+    assert small.overridden is True
+
+
+def _nvml(
+    monkeypatch: pytest.MonkeyPatch, processes: list[tuple[int, int]]
+) -> None:
+    mib = 1024 * 1024
+    monkeypatch.setattr(pynvml, "nvmlInit", lambda: None)
+    monkeypatch.setattr(pynvml, "nvmlShutdown", lambda: None)
+    monkeypatch.setattr(pynvml, "nvmlDeviceGetHandleByIndex", lambda i: i)
+    monkeypatch.setattr(
+        pynvml,
+        "nvmlDeviceGetMemoryInfo",
+        lambda h: types.SimpleNamespace(total=12288 * mib, used=5000 * mib),
+    )
+    monkeypatch.setattr(
+        pynvml,
+        "nvmlDeviceGetComputeRunningProcesses",
+        lambda h: [
+            types.SimpleNamespace(pid=pid, usedGpuMemory=mb * mib)
+            for pid, mb in processes
+        ],
+    )
+
+
+def test_gpu_usage_attributes_memory_to_our_processes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _nvml(monkeypatch, [(10, 3000), (11, 1000), (99, 1000)])
+
+    usage = hardware.usage("cuda:0", [10, 11, 12])
+
+    # 12 has not created its CUDA context yet: it holds nothing there.
+    assert usage == hardware.Usage(
+        total_mb=12288, used_mb=5000, held_mb={10: 3000, 11: 1000}
+    )
+
+
+def test_gpu_usage_cannot_tell_ours_when_nvml_lists_none_of_our_pids(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _nvml(monkeypatch, [(4321, 3000)])
+
+    usage = hardware.usage("cuda:0", [10])
+
+    assert usage.held_mb is None
+    assert hardware.usage("cuda:0", []).held_mb == {}
+
+
+@pytest.mark.usefixtures("no_nvml")
+def test_unreadable_gpu_has_no_usage() -> None:
+    assert hardware.usage("cuda:0") is None
+
+
+@pytest.mark.usefixtures("ram")
+def test_ram_usage_counts_our_private_memory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mib = 1024 * 1024
+
+    class Process:
+        def __init__(self, pid: int) -> None:
+            self.pid = pid
+
+        def memory_info(self) -> types.SimpleNamespace:
+            return types.SimpleNamespace(rss=3000 * mib, shared=1000 * mib)
+
+        def children(self, recursive: bool) -> list:
+            del recursive  # Unused.
+            return [Process(self.pid + 1)] if self.pid == 10 else []
+
+    monkeypatch.setattr(psutil, "Process", Process)
+
+    usage = hardware.usage("cpu", [10])
+
+    assert usage == hardware.Usage(
+        total_mb=32000, used_mb=12000, held_mb={10: 4000}
+    )
 
 
 def test_cgroup_v2_limit(tmp_path: pathlib.Path) -> None:
@@ -61,6 +155,18 @@ def test_cgroup_v2_limit(tmp_path: pathlib.Path) -> None:
     (tmp_path / "memory.current").write_text("1073741824\n")
 
     assert hardware._cgroup_memory(tmp_path) == (2147483648, 1073741824)
+
+
+def test_cgroup_usage_leaves_out_inactive_page_cache(
+    tmp_path: pathlib.Path,
+) -> None:
+    (tmp_path / "memory.max").write_text("2147483648\n")
+    (tmp_path / "memory.current").write_text("1073741824\n")
+    (tmp_path / "memory.stat").write_text(
+        "anon 100\nfile 900000000\ninactive_file 800000000\n"
+    )
+
+    assert hardware._cgroup_memory(tmp_path) == (2147483648, 273741824)
 
 
 def test_cgroup_v2_unlimited(tmp_path: pathlib.Path) -> None:
@@ -76,11 +182,12 @@ def test_cgroup_v1_limit_and_its_unlimited_value(
     v1.mkdir()
     (v1 / "memory.limit_in_bytes").write_text(str(1 << 30))
     (v1 / "memory.usage_in_bytes").write_text("100")
+    (v1 / "memory.stat").write_text("cache 90\ntotal_inactive_file 40\n")
 
     limited = hardware._cgroup_memory(tmp_path)
     (v1 / "memory.limit_in_bytes").write_text(str(1 << 62))
 
-    assert limited == (1 << 30, 100)
+    assert limited == (1 << 30, 60)
     assert hardware._cgroup_memory(tmp_path) == (None, None)
 
 

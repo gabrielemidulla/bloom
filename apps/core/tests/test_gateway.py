@@ -174,5 +174,4 @@ def test_system_info(member: httpx.Client) -> None:
     }
     # Tests run core outside its container, where nothing is enforced.
     assert sandbox["tier"] == "unsandboxed"
-    assert sandbox["third_party_allowed"]
     assert "Unsandboxed: development" in " ".join(sandbox["warnings"])

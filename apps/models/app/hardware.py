@@ -4,7 +4,9 @@ Every probe degrades instead of failing: no NVIDIA driver means no GPUs, an
 unreadable cgroup means the host's RAM.
 """
 
+from collections.abc import Collection
 import contextlib
+import dataclasses
 import logging
 import os
 import pathlib
@@ -17,8 +19,29 @@ import pynvml
 
 _LOG = logging.getLogger(__name__)
 _MIB = 1024 * 1024
-# Bloom keeps this share of each device free for spikes and other programs.
-HEADROOM = 0.10
+# Kept free on each GPU for its driver, spikes and other programs: absolute,
+# since a CUDA context costs the same on a small card as on a large one.
+GPU_RESERVE_MB = 512
+# Kept free in RAM for the operating system and this service.
+RAM_RESERVE_MB = 1024
+
+
+@dataclasses.dataclass(frozen=True)
+class Usage:
+    """What a device holds now, in MiB.
+
+    Attributes:
+        total_mb: Size of the device.
+        used_mb: In use by every program.
+        held_mb: What each of the processes asked about holds, by PID; one
+            the driver does not list holds nothing yet. None when the
+            driver lists none of them, as where it cannot attribute memory
+            to processes.
+    """
+
+    total_mb: int
+    used_mb: int
+    held_mb: dict[int, int] | None
 
 
 class Gpu(pydantic.BaseModel):
@@ -44,8 +67,11 @@ class Device(pydantic.BaseModel):
         id: `cuda:<index>`, `metal` or `cpu`.
         kind: `cuda`, `metal` or `cpu`.
         total_mb: Total memory of the device.
-        budget_mb: What Bloom may use: free memory at start (or the admin
-            override) minus the headroom.
+        budget_mb: What Bloom may use there, at most the admin's cap: a
+            GPU's size minus the fixed reserve, since what other programs
+            hold on a GPU comes and goes; RAM available at start minus the
+            reserve. Resolution sizes models by it; the scheduler re-reads
+            the device before every load instead.
     """
 
     id: str
@@ -95,9 +121,9 @@ def detect(
     """Probes the machine.
 
     Args:
-        ram_mb: Admin override of the RAM Bloom may use.
-        gpu_mb: Admin override of the memory Bloom may use per GPU; GPUs past
-            the end of the list are hidden.
+        ram_mb: Admin cap on the RAM Bloom may use.
+        gpu_mb: Admin cap on the memory Bloom may use per GPU; GPUs past the
+            end of the list are hidden.
 
     Returns:
         The detected hardware with per-device budgets.
@@ -106,23 +132,27 @@ def detect(
     machine = platform.machine().lower()
     ram_total, ram_available = _ram_mb()
     gpus = _nvidia_gpus()
-    metal = system == "darwin" and machine == "arm64"
+    metal = _has_metal()
     devices: list[Device] = []
     for position, gpu in enumerate(gpus):
-        free = gpu.free_mb
+        # Sized for the empty card: a program that happens to hold memory
+        # at start must not fix a smaller model, or the CPU, for good.
+        budget = gpu.total_mb - GPU_RESERVE_MB
         if gpu_mb is not None:
             if position >= len(gpu_mb):
                 continue
-            free = gpu_mb[position]
+            budget = min(budget, gpu_mb[position])
         devices.append(
             Device(
                 id=f"cuda:{gpu.index}",
                 kind="cuda",
                 total_mb=gpu.total_mb,
-                budget_mb=_with_headroom(free),
+                budget_mb=max(0, budget),
             )
         )
-    ram_free = ram_mb if ram_mb is not None else ram_available
+    ram_free = ram_available - RAM_RESERVE_MB
+    if ram_mb is not None:
+        ram_free = min(ram_free, ram_mb)
     if metal:
         # Unified memory: Metal and the CPU share RAM. macOS lets the GPU
         # wire about three quarters of it, so that is Metal's share.
@@ -132,7 +162,7 @@ def detect(
                 id="metal",
                 kind="metal",
                 total_mb=ram_total,
-                budget_mb=_with_headroom(metal_mb),
+                budget_mb=max(0, metal_mb - GPU_RESERVE_MB),
             )
         )
         ram_free -= metal_mb
@@ -141,7 +171,7 @@ def detect(
             id="cpu",
             kind="cpu",
             total_mb=ram_total,
-            budget_mb=_with_headroom(ram_free),
+            budget_mb=max(0, ram_free),
         )
     )
     return Hardware(
@@ -157,10 +187,6 @@ def detect(
         overridden=ram_mb is not None or gpu_mb is not None,
         devices=devices,
     )
-
-
-def _with_headroom(free_mb: int) -> int:
-    return max(0, int(free_mb * (1 - HEADROOM)))
 
 
 def _cpu_name(
@@ -205,29 +231,50 @@ def _ram_mb() -> tuple[int, int]:
 def _cgroup_memory(
     root: pathlib.Path = pathlib.Path("/sys/fs/cgroup"),
 ) -> tuple[int | None, int | None]:
-    """Returns the cgroup memory limit and usage in bytes, if limited."""
+    """Returns the cgroup memory limit and usage in bytes, if limited.
+
+    The usage leaves out inactive page cache, such as model files read
+    once: the kernel reclaims it before it lets the cgroup run out.
+    """
     candidates = [
-        (root / "memory.max", root / "memory.current"),  # cgroup v2
+        # cgroup v2, then v1.
+        (root, "memory.max", "memory.current", "inactive_file"),
         (
-            root / "memory" / "memory.limit_in_bytes",  # cgroup v1
-            root / "memory" / "memory.usage_in_bytes",
+            root / "memory",
+            "memory.limit_in_bytes",
+            "memory.usage_in_bytes",
+            "total_inactive_file",
         ),
     ]
-    for limit_path, usage_path in candidates:
+    for directory, limit_name, usage_name, inactive in candidates:
         try:
-            raw = limit_path.read_text().strip()
+            raw = (directory / limit_name).read_text().strip()
         except OSError:
             continue
         if raw == "max" or not raw.isdigit():
             return None, None
         try:
-            usage = int(usage_path.read_text().strip())
+            usage = int((directory / usage_name).read_text().strip())
         except (OSError, ValueError):
             usage = None
+        else:
+            usage = max(0, usage - _stat(directory / "memory.stat", inactive))
         # cgroup v1 reports "unlimited" as a huge number.
         limit = int(raw)
         return (limit, usage) if limit < 1 << 60 else (None, None)
     return None, None
+
+
+def _stat(path: pathlib.Path, key: str) -> int:
+    """Returns one counter of a cgroup's `memory.stat`, 0 if absent."""
+    try:
+        for line in path.read_text().splitlines():
+            name, _, value = line.partition(" ")
+            if name == key and value.strip().isdigit():
+                return int(value)
+    except OSError:
+        pass
+    return 0
 
 
 def _nvidia_gpus() -> list[Gpu]:
@@ -259,33 +306,81 @@ def _nvidia_gpus() -> list[Gpu]:
         _shutdown()
 
 
-def gpu_used_mb(index: int, pid: int | None = None) -> int | None:
-    """Measures GPU memory in use, for the usage feedback after a load.
+def usage(device: str, pids: Collection[int] = ()) -> Usage | None:
+    """Reads what a device holds now; cheap enough to call before each load.
 
     Args:
-        index: NVML index of the GPU.
-        pid: If given, only memory used by this process (None when NVML cannot
-            see it, e.g. inside a container's PID namespace).
+        device: `cuda:<index>`, `metal` or `cpu`.
+        pids: Processes whose share to report: Bloom's engines there.
 
     Returns:
-        MiB in use, or None if it cannot be measured.
+        The usage, or None if the device cannot be read.
     """
+    kind, _, index = device.partition(":")
+    if kind == "cuda":
+        return _gpu_usage(int(index), pids)
+    total, available = _ram_mb()
+    metal_share = total * 3 // 4 if _has_metal() else 0
+    if kind == "metal":
+        # Unified memory, and no Mac to test a live reading on: Metal keeps
+        # its fixed share of RAM.
+        return Usage(total_mb=metal_share, used_mb=0, held_mb={})
+    return Usage(
+        total_mb=total - metal_share,
+        used_mb=total - available,
+        held_mb={pid: _private_rss_mb(pid) for pid in pids},
+    )
+
+
+def _has_metal() -> bool:
+    return (
+        platform.system().lower() == "darwin"
+        and platform.machine().lower() == "arm64"
+    )
+
+
+def _private_rss_mb(pid: int) -> int:
+    """Returns the RAM a process and its children hold themselves.
+
+    Shared pages (a model file mapped from the page cache) are left out:
+    the kernel counts them as available, so they are nobody's to reserve.
+    """
+    total = 0
+    try:
+        parent = psutil.Process(pid)
+        for each in [parent, *parent.children(recursive=True)]:
+            info = each.memory_info()
+            total += info.rss - getattr(info, "shared", 0)
+    except psutil.Error:
+        pass
+    return total // _MIB
+
+
+def _gpu_usage(index: int, pids: Collection[int]) -> Usage | None:
     try:
         pynvml.nvmlInit()
-    except pynvml.NVMLError:
+    except pynvml.NVMLError as error:
+        _LOG.warning("Cannot read cuda:%s: %s", index, error)
         return None
     try:
         handle = pynvml.nvmlDeviceGetHandleByIndex(index)
-        if pid is None:
-            return pynvml.nvmlDeviceGetMemoryInfo(handle).used // _MIB
-        for process in pynvml.nvmlDeviceGetComputeRunningProcesses(handle):
-            if process.pid == pid and process.usedGpuMemory:
-                return process.usedGpuMemory // _MIB
-        return None
-    except pynvml.NVMLError:
+        memory = pynvml.nvmlDeviceGetMemoryInfo(handle)
+        held = {
+            process.pid: process.usedGpuMemory
+            for process in pynvml.nvmlDeviceGetComputeRunningProcesses(handle)
+            if process.usedGpuMemory is not None
+        }
+    except pynvml.NVMLError as error:
+        _LOG.warning("Cannot read cuda:%s: %s", index, error)
         return None
     finally:
         _shutdown()
+    ours = {pid: held[pid] // _MIB for pid in pids if pid in held}
+    return Usage(
+        total_mb=memory.total // _MIB,
+        used_mb=memory.used // _MIB,
+        held_mb=ours if ours or not pids else None,
+    )
 
 
 def _shutdown() -> None:

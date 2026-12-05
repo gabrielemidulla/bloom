@@ -106,7 +106,7 @@ export function StorageTab() {
                   ] as const
                 ).map(([label, bytes]) => (
                   <div key={label} className="space-y-1">
-                    <dt className="text-[0.8125rem] text-muted-foreground">
+                    <dt className="text-caption text-muted-foreground">
                       {label}
                     </dt>
                     <dd className="text-2xl font-semibold tracking-tight tabular-nums">
@@ -116,7 +116,7 @@ export function StorageTab() {
                 ))}
               </dl>
               {data.reclaimable_bytes < WORTH_FREEING ? (
-                <span className="text-[0.8125rem] text-muted-foreground">
+                <span className="text-caption text-muted-foreground">
                   Nothing to free
                 </span>
               ) : (
@@ -175,7 +175,7 @@ export function StorageTab() {
                             {name}
                           </p>
                           {!item.complete && variant && (
-                            <p className="flex flex-wrap items-center gap-x-2 text-[0.8125rem] text-muted-foreground tabular-nums">
+                            <p className="flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground tabular-nums">
                               <Badge variant="secondary">Partial</Badge>
                               {formatBytes(item.bytes)} of{' '}
                               {formatBytes(sizeOf(variant))}
@@ -200,7 +200,7 @@ export function StorageTab() {
                           {item.roles.length > 0 ? (
                             <UsedBy roles={item.roles} />
                           ) : (
-                            <span className="text-[0.8125rem] text-muted-foreground">
+                            <span className="text-caption text-muted-foreground">
                               Not in use
                             </span>
                           )}

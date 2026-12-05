@@ -26,7 +26,6 @@ import pathlib
 import shutil
 import signal
 import socket
-import time
 from typing import Any
 
 from app import egress
@@ -87,7 +86,8 @@ _INDEX_VARIABLES = (
     "UV_EXTRA_INDEX_URL",
     "UV_INDEX",
 )
-# How long core waits for the sandbox service when it starts.
+# How long core waits for the sandbox service when it starts, before it
+# stops and is restarted.
 _CONNECT_TIMEOUT = 30.0
 _PERMISSIONS = {
     "models": "use AI models through Bloom",
@@ -335,8 +335,8 @@ class Process:
 class Sandbox:
     """Runs processes as core's own user, enforcing nothing.
 
-    Used where the launcher is missing: in development and tests, and in a
-    container forced to run without root.
+    Used outside the stack, in development and tests, where core runs
+    without a sandbox service.
 
     Attributes:
         info: What this machine enforces.
@@ -422,14 +422,9 @@ class _Client:
         self._channel.setblocking(False)
         self._next = 0
         self._replies: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        # Exits of running processes, by pid: pids are reused.
         self._exits: dict[int, asyncio.Future[int]] = {}
         asyncio.get_running_loop().add_reader(channel.fileno(), self._receive)
-
-    def exited(self, pid: int) -> asyncio.Future[int]:
-        """Returns the future of a process's exit status."""
-        if pid not in self._exits:
-            self._exits[pid] = asyncio.get_running_loop().create_future()
-        return self._exits[pid]
 
     def _receive(self) -> None:
         while True:
@@ -458,10 +453,16 @@ class _Client:
                 if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
                     message["ok"]["fd"] = array.array("i", payload[:4])[0]
             if message.get("event") == "exit":
-                future = self.exited(message["pid"])
-                if not future.done():
+                future = self._exits.pop(message["pid"], None)
+                if future is not None:
                     future.set_result(message["code"])
                 continue
+            started = message.get("ok")
+            if isinstance(started, dict) and "pid" in started:
+                # A spawn's exit is awaited from here on: the next message
+                # may be that exit.
+                future = asyncio.get_running_loop().create_future()
+                started["exited"] = self._exits[started["pid"]] = future
             reply = self._replies.pop(message.get("id"), None)
             if reply is not None and not reply.done():
                 reply.set_result(message)
@@ -484,13 +485,17 @@ class _Client:
         reply = asyncio.get_running_loop().create_future()
         self._replies[self._next] = reply
         data = json.dumps({"op": op, "id": self._next, **fields}).encode()
-        if fd is None:
-            self._channel.send(data)
-        else:
-            rights = array.array("i", [fd])
-            self._channel.sendmsg(
-                [data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)]
-            )
+        try:
+            if fd is None:
+                self._channel.send(data)
+            else:
+                rights = array.array("i", [fd])
+                self._channel.sendmsg(
+                    [data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)]
+                )
+        except BaseException:
+            del self._replies[self._next]
+            raise
         message = await reply
         if "error" in message:
             raise SandboxError(message["error"])
@@ -575,8 +580,7 @@ class Confined(Sandbox):
             lambda: asyncio.StreamReaderProtocol(stdout),
             os.fdopen(read_end, "rb", buffering=0),
         )
-        pid = started["pid"]
-        exited = self._client.exited(pid)
+        pid, exited = started["pid"], started["exited"]
 
         def done(_: asyncio.Future[int]) -> None:
             if token:
@@ -639,26 +643,18 @@ def _info(
         tier=tier,
         landlock_abi=abi,
         unconfined_network=lower and allow_unconfined,
-        third_party_allowed=tier != Tier.UNSANDBOXED or reason is None,
         warnings=warnings,
     )
 
 
 async def _connect(path: str) -> socket.socket:
-    """Connects to the launcher, waiting for the sandbox service to start.
-
-    Raises:
-        OSError: It did not answer in time.
-    """
-    deadline = time.monotonic() + _CONNECT_TIMEOUT
+    """Connects to the launcher, waiting for the sandbox service to start."""
     while True:
         channel = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
         try:
             channel.connect(path)
         except OSError:
             channel.close()
-            if time.monotonic() > deadline:
-                raise
             await asyncio.sleep(0.5)
         else:
             return channel
@@ -677,6 +673,11 @@ async def start(
 
     Returns:
         The sandbox modules run in.
+
+    Raises:
+        SandboxError: Core runs with a sandbox service that does not answer.
+            Core stops rather than run modules unconfined; Compose restarts
+            it.
     """
     if not launcher_socket:
         info = _info(Tier.UNSANDBOXED, 0, None, allow_unconfined_network)
@@ -686,19 +687,17 @@ async def start(
         )
         return Sandbox(info)
     try:
-        channel = await _connect(launcher_socket)
-    except OSError as e:
-        reason = (
-            f"Core cannot reach the sandbox service ({e}), so modules "
-            "cannot get users of their own and run unsandboxed. Only "
-            "first-party modules may run. Start the `sandbox` service of "
-            "compose.yaml, as root."
-        )
-        return Sandbox(
-            _info(Tier.UNSANDBOXED, 0, reason, allow_unconfined_network)
-        )
-    client = _Client(channel)
-    probe = await client.call("probe")
+        async with asyncio.timeout(_CONNECT_TIMEOUT):
+            client = _Client(await _connect(launcher_socket))
+            probe = await client.call("probe")
+    except TimeoutError:
+        raise SandboxError(
+            f"Core cannot reach the sandbox service at {launcher_socket}, "
+            f"which did not answer in {_CONNECT_TIMEOUT:.0f} s, so it stops "
+            "rather than run modules without their sandbox. Start the "
+            "`sandbox` service of compose.yaml, as root (without `user:`); "
+            "core starts again once it answers."
+        ) from None
     tier, abi = Tier(probe["tier"]), probe["landlock_abi"]
     reasons = []
     if not probe["isolated"]:

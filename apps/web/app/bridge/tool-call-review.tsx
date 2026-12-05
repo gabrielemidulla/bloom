@@ -141,7 +141,7 @@ export function useToolCallReview(moduleName: string) {
           {call && <RiskMark risk={call.risk} showLabel />}
           {args.length > 0 && (
             <details className="group rounded-xl bg-muted">
-              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-[0.8125rem] text-muted-foreground [&::-webkit-details-marker]:hidden">
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-caption text-muted-foreground [&::-webkit-details-marker]:hidden">
                 <ChevronRightIcon className="size-3.5 transition-transform group-open:rotate-90" />
                 What it used
                 <Advanced>
@@ -169,7 +169,7 @@ export function useToolCallReview(moduleName: string) {
         </div>
         <DialogFooter className="sm:items-center">
           {expiry && (
-            <p className="text-[0.8125rem] text-muted-foreground max-sm:text-center sm:mr-auto">
+            <p className="text-caption text-muted-foreground max-sm:text-center sm:mr-auto">
               {expiry.charAt(0).toUpperCase() + expiry.slice(1)}
             </p>
           )}

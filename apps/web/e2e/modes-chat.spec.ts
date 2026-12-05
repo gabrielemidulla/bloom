@@ -1,4 +1,5 @@
-import {expect, test} from './fixtures.ts';
+import type {ModulePlan} from '../app/api/generated/types.gen.ts';
+import {askBloom, bindChatToCloud, expect, test} from './fixtures.ts';
 
 // Needs a chat model that answers with tool calls: a real one, or the
 // stand-in behind BLOOM_MODELS_URL, which runs steps when asked to.
@@ -7,13 +8,7 @@ test('a step names its tool and offers Raw in Advanced only', async ({
   page,
   mode: viewing,
 }) => {
-  await page.goto('/');
-  const ask = page.getByRole('textbox', {name: 'Ask Bloom'});
-  await expect(ask).toBeVisible();
-  test.skip(
-    await page.getByText('Bloom needs a chat model.').isVisible(),
-    'No chat model is ready on this Bloom.',
-  );
+  const ask = await askBloom(page);
 
   await ask.fill('Run some steps: what runs on Bloom?');
   await ask.press('Enter');
@@ -38,4 +33,93 @@ test('a step names its tool and offers Raw in Advanced only', async ({
   await expect(chat.getByText('core.get_system_info')).toHaveCount(shown);
   // Either way, what the step found reads as words.
   await expect(chat.getByText('Models reachable')).toBeVisible();
+});
+
+test('a chat on a cloud model says so in both modes', async ({page, mode}) => {
+  await bindChatToCloud(page);
+  // The choices, as the model manager would list a connected provider's.
+  await page.route('**/api/v1/models/providers', route =>
+    route.fulfill({
+      json: [
+        {
+          id: 'openai',
+          name: 'OpenAI',
+          kind: 'openai',
+          host: 'api.openai.com',
+          logo: 'openai',
+          key_hint: 'sk-…abcd',
+          models: [
+            {
+              model: 'gpt-5',
+              name: 'GPT-5',
+              variant: 'openai:gpt-5',
+              features: ['tools'],
+              context: 400_000,
+              exposed: true,
+              roles: [],
+            },
+          ],
+          used_by: [],
+        },
+      ],
+    }),
+  );
+  const api = '/api/modules/chat/conversations';
+  const {id} = await (await page.request.post(api)).json();
+  await page.request.post(`${api}/${id}/messages`, {data: {content: 'Hi'}});
+  await page.goto(`/m/chat/c/${id}`);
+  const chat = page.frameLocator('iframe[title="Module"]');
+
+  // Consent is never Advanced-only.
+  await expect(chat.getByText('Leaves this machine · OpenAI')).toBeVisible();
+  const chip = chat.getByRole('button', {name: 'Model: GPT-5'});
+  if (mode === 'simple') return await expect(chip).toHaveCount(0);
+  await chip.click();
+  await expect(
+    chat.getByRole('menuitemradio', {name: /GPT-5.*Leaves this machine/}),
+  ).toBeVisible();
+});
+
+test('a module that picks its model by itself asks first', async ({page}) => {
+  const plan: ModulePlan = await (
+    await page.request.get('/api/v1/modules/chat/plan')
+  ).json();
+  const variant = plan.slots.find(slot => slot.slot === 'assistant')?.variant;
+  test.skip(!variant, 'The chat has no model on this Bloom.');
+  await page.goto('/');
+  // Once the chat's page is up, behind Home, and has its bridge.
+  await expect(
+    page
+      .frameLocator('iframe[title="Module"]')
+      .getByRole('textbox', {name: 'Message'}),
+  ).toBeAttached();
+  const frame = await page
+    .locator('iframe[title="Module"]')
+    .elementHandle()
+    .then(handle => handle!.contentFrame());
+  // Long after any click or key, as a page would on load. Playwright's
+  // own calls into a page count as gestures, so none run meanwhile.
+  await frame!.evaluate(
+    variant =>
+      setTimeout(
+        () =>
+          window.parent.postMessage(
+            {
+              protocol: 'bloom/1',
+              type: 'setSlotModel',
+              id: 1e6,
+              slot: 'assistant',
+              variant,
+            },
+            location.origin,
+          ),
+        6_000,
+      ),
+    variant,
+  );
+  await page.waitForTimeout(8_000);
+  const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog'));
+  await expect(dialog.getByText(/^Assistant wants to use/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
 });

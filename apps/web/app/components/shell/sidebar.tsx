@@ -188,7 +188,7 @@ function RecentRow({item, onNavigate}: {item: Item; onNavigate?: () => void}) {
         <div className="flex h-8 items-center pr-1 pl-8.5">
           <RenameInput
             initial={item.title}
-            className="text-[0.84375rem]"
+            className="text-label"
             onDone={title => {
               setRenaming(false);
               if (title) void actions.rename(item, title);
@@ -202,7 +202,7 @@ function RecentRow({item, onNavigate}: {item: Item; onNavigate?: () => void}) {
           onClick={onNavigate}
           className={({isActive}) =>
             cn(
-              'flex h-8 items-center rounded-md pr-8 pl-10 text-[0.84375rem] text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground',
+              'flex h-8 items-center rounded-md pr-8 pl-10 text-label text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground',
               isActive && 'bg-accent font-medium text-foreground',
             )
           }
@@ -360,7 +360,7 @@ function Sidebar({
           {!collapsed && (
             <>
               <span className="flex-1 text-left">Search</span>
-              <kbd className="rounded-sm border bg-background px-1.5 font-sans pointer-coarse:hidden text-[0.6875rem] text-muted-foreground">
+              <kbd className="rounded-sm border bg-background px-1.5 font-sans pointer-coarse:hidden text-tiny text-muted-foreground">
                 {isMac() ? '⌘K' : 'Ctrl K'}
               </kbd>
             </>

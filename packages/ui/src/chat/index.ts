@@ -13,18 +13,15 @@ export {ModelChip} from './model-chip';
 export {
   ApprovalRequest,
   stepIntent,
-  StepRow,
   Steps,
-  stepSentence,
   useExpiry,
-  type ToolCallStatus,
   type ToolCallView,
-  type ToolRisk,
 } from './steps';
 export {
   EditMessage,
   ErrorRow,
   Message,
+  NewDivider,
   ReasoningRow,
   StoppedRow,
   ThinkingMark,

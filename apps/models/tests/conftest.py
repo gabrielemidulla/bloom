@@ -292,21 +292,47 @@ def make_hardware(
 @dataclasses.dataclass
 class FakeHandle:
     base_url: str
+    pid: int = 0
+    exited: bool = False
+
+
+def quiet_usage(
+    machine: hardware.Hardware,
+) -> scheduler.ReadUsage:
+    """Returns device readings with nothing else running: budgets apply."""
+    reserves = {"cpu": hardware.RAM_RESERVE_MB}
+
+    def usage(device: str, pids: object) -> hardware.Usage | None:
+        del pids  # Unused.
+        for each in machine.devices:
+            if each.id == device:
+                reserve = reserves.get(device, hardware.GPU_RESERVE_MB)
+                return hardware.Usage(
+                    total_mb=each.budget_mb + reserve, used_mb=0, held_mb={}
+                )
+        return None
+
+    return usage
 
 
 class FakeEngine:
     """Pretends to start servers at `http://engine/<key>/v1`.
 
     Attributes:
+        host_ram_mb: RAM an instance on a GPU holds; none.
         spawned: Key and device of every start.
+        placements: Placement of every start.
         stopped: Key of every stop.
         generations: Arguments of every `generate`.
         failure: When set, `generate` fails with it.
         gate: When set, `generate` waits for it before finishing.
     """
 
+    host_ram_mb = 0
+
     def __init__(self) -> None:
         self.spawned: list[tuple[str, str]] = []
+        self.placements: list[scheduler.Placement] = []
         self.stopped: list[str] = []
         self.generations: list[dict] = []
         self.failure: str | None = None
@@ -322,6 +348,7 @@ class FakeEngine:
         self, spec: scheduler.LoadSpec, placement: scheduler.Placement
     ) -> FakeHandle:
         self.spawned.append((spec.key, placement.device))
+        self.placements.append(placement)
         return FakeHandle(f"http://engine/{spec.key}/v1")
 
     async def health(self, handle: FakeHandle) -> bool:
@@ -363,6 +390,7 @@ class FakeNetwork:
         self.gated: set[str] = set()
         self.gate: asyncio.Event | None = None
         self.requests: list[httpx.Request] = []
+        self.cloud = FakeCloud()
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.host == "huggingface.test":
@@ -370,6 +398,8 @@ class FakeNetwork:
         self.requests.append(request)
         if request.url.host == "upstream.test":
             return self._upstream(request)
+        if request.url.host == "down.test":
+            raise httpx.ConnectError("no route to host")
         return self._engine(request)
 
     async def _hf(self, request: httpx.Request) -> httpx.Response:
@@ -423,12 +453,141 @@ class FakeNetwork:
         return httpx.Response(200, json=replies[endpoint])
 
     def _upstream(self, request: httpx.Request) -> httpx.Response:
-        if request.headers.get("authorization") != "Bearer up-key":
-            return httpx.Response(401)
-        if request.url.path == "/v1/models":
-            return httpx.Response(200, json={"data": []})
+        return self.cloud(request)
+
+
+UPSTREAM_KEY = "sk-up-key-0123456789"
+
+
+class _Stream(httpx.AsyncByteStream):
+    """A response body sent in pieces, which may fail or be dropped."""
+
+    def __init__(self, pieces: list[bytes], fail: Exception | None) -> None:
+        self._pieces = pieces
+        self._fail = fail
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for piece in self._pieces:
+            yield piece
+        if self._fail is not None:
+            raise self._fail
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+class FakeCloud:
+    """An OpenAI-compatible provider at `upstream.test`, not always kind.
+
+    Attributes:
+        models: The model ids it lists.
+        key: The key it wants; None takes requests without one.
+        failure: A status every chat completion answers with, if set.
+        headers: Headers of that failure.
+        redirect: Where every request is redirected to (307), if set.
+        down: Whether it cannot be reached at all.
+        slow: Whether it takes too long to answer.
+        cut: Stream chunks sent before the connection drops, if set.
+        error_event: An `error` event it sends midway through a stream.
+        streams: The streamed bodies it sent, to see which were closed.
+    """
+
+    def __init__(self) -> None:
+        self.models = ["gpt-x", "models/gem-y"]
+        self.key: str | None = UPSTREAM_KEY
+        self.failure: int | None = None
+        self.headers: dict[str, str] = {}
+        self.redirect: str | None = None
+        self.down = False
+        self.slow = False
+        self.cut: int | None = None
+        self.error_event: dict | None = None
+        self.streams: list[_Stream] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if self.down:
+            raise httpx.ConnectError("connection refused")
+        if self.slow:
+            raise httpx.ReadTimeout("no answer")
+        if self.redirect:
+            return httpx.Response(307, headers={"location": self.redirect})
+        sent = request.headers.get("authorization")
+        if self.key is not None and sent != f"Bearer {self.key}":
+            # Some providers quote the key they refuse.
+            return httpx.Response(
+                401,
+                json={"error": {"message": f"Incorrect API key: {sent}"}},
+            )
+        path = request.url.path
+        if path.endswith("/models"):
+            return httpx.Response(
+                200, json={"data": [{"id": model} for model in self.models]}
+            )
+        if path.endswith("/key"):
+            return httpx.Response(200, json={"data": {"label": "test"}})
+        return self._chat(request)
+
+    def _chat(self, request: httpx.Request) -> httpx.Response:
+        if self.failure:
+            return httpx.Response(
+                self.failure,
+                json={"error": {"message": f"No ({UPSTREAM_KEY})"}},
+                headers=self.headers,
+            )
         body = json.loads(request.content)
-        return httpx.Response(200, json={"upstream_model": body["model"]})
+        if body["model"] not in [
+            m.removeprefix("models/") for m in self.models
+        ]:
+            return httpx.Response(
+                404, json={"error": {"message": "The model does not exist"}}
+            )
+        usage = {"prompt_tokens": 7, "completion_tokens": 2, "total_tokens": 9}
+        if not body.get("stream"):
+            message: dict = {"role": "assistant", "content": "Hello"}
+            message["reasoning"] = "Thought."
+            if body.get("tools"):
+                message["tool_calls"] = [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": "f", "arguments": "{}"},
+                    }
+                ]
+            return httpx.Response(
+                200,
+                json={
+                    "model": body["model"],
+                    "choices": [{"index": 0, "message": message}],
+                    "usage": usage,
+                },
+            )
+        return self._stream(body, usage)
+
+    def _stream(self, body: dict, usage: dict) -> httpx.Response:
+        chunks: list[dict] = [
+            {"choices": [{"index": 0, "delta": {"reasoning": "Thought."}}]},
+            {"choices": [{"index": 0, "delta": {"content": "Hel"}}]},
+            {"choices": [{"index": 0, "delta": {"content": "lo"}}]},
+        ]
+        if self.error_event is not None:
+            chunks.insert(2, self.error_event)
+        if (body.get("stream_options") or {}).get("include_usage"):
+            chunks.append({"choices": [], "usage": usage})
+        events = [f"data: {json.dumps(c)}\n\n".encode() for c in chunks]
+        fail = None
+        if self.cut is not None:
+            events, fail = events[: self.cut], httpx.ReadError("reset")
+        else:
+            events.append(b"data: [DONE]\n\n")
+        # Pieces that split events, and lines, anywhere.
+        whole = b"".join(events)
+        pieces = [whole[i : i + 7] for i in range(0, len(whole), 7)]
+        stream = _Stream(pieces, fail)
+        self.streams.append(stream)
+        return httpx.Response(
+            200, stream=stream, headers={"content-type": "text/event-stream"}
+        )
 
 
 @pytest.fixture
@@ -474,6 +633,7 @@ def client(
     monkeypatch.setenv("BLOOM_MODELS_DATA_DIR", str(data_dir))
     monkeypatch.setenv("BLOOM_MODELS_CATALOG_DIR", str(catalog_dir))
     monkeypatch.setenv("BLOOM_MODELS_HF_ENDPOINT", HF)
+    monkeypatch.setenv("BLOOM_MODELS_SECRET_KEY", "test-secret")
     config.get_settings.cache_clear()
 
     def make_runtime(settings: config.Settings) -> runtime.Runtime:
@@ -483,6 +643,7 @@ def client(
             machine,
             engines={"llamacpp": engine, "speech": engine, "sdcpp": engine},
             transport=httpx.MockTransport(network),
+            usage=quiet_usage(machine),
         )
 
     app = main.create_app(make_runtime)

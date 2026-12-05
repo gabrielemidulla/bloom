@@ -1,4 +1,5 @@
 import {
+  CloudIcon,
   GaugeIcon,
   HardDriveIcon,
   LibraryIcon,
@@ -11,10 +12,11 @@ import {PartOfAdvanced} from '~/components/mode';
 import {AssignmentsTab} from '~/components/models/assignments';
 import {LibraryTab} from '~/components/models/library';
 import {OverviewTab} from '~/components/models/overview';
+import {ProvidersTab} from '~/components/models/providers';
 import {StorageTab} from '~/components/models/storage';
 import {useCrumbs} from '~/components/shell/crumbs';
 
-const TABS = ['overview', 'library', 'assignments', 'storage'];
+const TABS = ['overview', 'library', 'assignments', 'providers', 'storage'];
 
 export default function Models() {
   useCrumbs({label: 'Models'});
@@ -46,6 +48,10 @@ export default function Models() {
               <WaypointsIcon />
               Assignments
             </TabsTrigger>
+            <TabsTrigger value="providers">
+              <CloudIcon />
+              Providers
+            </TabsTrigger>
           </Advanced>
           <TabsTrigger value="storage">
             <HardDriveIcon />
@@ -64,6 +70,11 @@ export default function Models() {
           {/* Simple lets Bloom assign; a shared link says where this lives. */}
           <Advanced fallback={<PartOfAdvanced />}>
             <AssignmentsTab />
+          </Advanced>
+        </TabsContent>
+        <TabsContent value="providers">
+          <Advanced fallback={<PartOfAdvanced />}>
+            <ProvidersTab />
           </Advanced>
         </TabsContent>
         <TabsContent value="storage">

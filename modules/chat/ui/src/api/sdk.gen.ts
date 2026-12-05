@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateConversationResponses, GetConversationErrors, GetConversationResponses, ListMessagesErrors, ListMessagesResponses, MessageIn, SendMessageErrors, SendMessageResponses, StopReplyErrors, StopReplyResponses } from './types.gen';
+import type { ContinueReplyErrors, ContinueReplyResponses, CreateConversationResponses, GetConversationErrors, GetConversationResponses, MarkReadErrors, MarkReadResponses, MessageIn, Read, SendMessageErrors, SendMessageResponses, StopReplyErrors, StopReplyResponses, StreamEventsErrors, StreamEventsResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -35,7 +35,7 @@ export const createConversation = <ThrowOnError extends boolean = true>(options?
 /**
  * Get Conversation
  *
- * Returns one of the user's conversations.
+ * Returns one of the user's conversations, with where its run is.
  */
 export const getConversation = <ThrowOnError extends boolean = true>(parameters: {
     conversation_id: string;
@@ -50,17 +50,30 @@ export const getConversation = <ThrowOnError extends boolean = true>(parameters:
 };
 
 /**
- * List Messages
+ * Stream Events
  *
- * Lists a conversation's messages, oldest first, with their tools.
+ * Streams a conversation's events, as server-sent events.
+ *
+ * First those after `after` (or the `Last-Event-ID` header; all without
+ * either), then each as it happens, until the client leaves. Each saved
+ * event has its `seq` as its id. While the assistant writes, `partial`
+ * pieces of text come at once; the saved event with the same `seq`
+ * replaces them, so a client that reconnects drops pieces it has after
+ * its last saved event and asks for what follows that.
  */
-export const listMessages = <ThrowOnError extends boolean = true>(parameters: {
+export const streamEvents = <ThrowOnError extends boolean = true>(parameters: {
+    'Last-Event-ID'?: string | null;
     conversation_id: string;
-}, options?: Options<never, ThrowOnError>): RequestResult<ListMessagesResponses, ListMessagesErrors, ThrowOnError, 'data'> => {
-    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'conversation_id' }] }]);
-    return (options?.client ?? client).get<ListMessagesResponses, ListMessagesErrors, ThrowOnError, 'data'>({
+    after?: number | null;
+}, options?: Options<never, ThrowOnError, unknown>): Promise<ServerSentEventsResult<StreamEventsResponses>> => {
+    const params = buildClientParams([parameters], [{ args: [
+                { in: 'headers', key: 'Last-Event-ID' },
+                { in: 'path', key: 'conversation_id' },
+                { in: 'query', key: 'after' }
+            ] }]);
+    return (options?.client ?? client).sse.get<StreamEventsResponses, StreamEventsErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
-        url: '/conversations/{conversation_id}/messages',
+        url: '/conversations/{conversation_id}/events',
         ...options,
         ...params
     });
@@ -69,24 +82,27 @@ export const listMessages = <ThrowOnError extends boolean = true>(parameters: {
 /**
  * Send Message
  *
- * Sends a message and streams the reply as server-sent events.
+ * Sends a message; the assistant answers in the conversation's events.
  *
- * The events are `reasoning` while a reasoning model thinks and `delta`s
- * of the reply as it is written; `tool_call`, `approval_required` and
- * `tool_result` as the assistant calls tools; then `done` once the
- * exchange is saved, then `title` if this named the conversation. An
- * `error` says the model failed: if it neither wrote a word nor called a
- * tool, nothing is saved. An empty answer is such an error, with code
- * `empty_answer`. An `error` with code `tools_unavailable` is only a
- * notice: the reply goes on without tools. Closing the stream stops the
- * reply.
+ * While the assistant works the message is queued: it reads it after its
+ * current step, and answers it in the same run. Otherwise a run starts,
+ * or waits for its turn (`queued`): one per person, two in all. Sent
+ * again with the same `Idempotency-Key`, a message is saved once, and the
+ * answer is the same. 429 `too_many_waiting` if the user's chats already
+ * wait for turns; 409 `already_answering` for `replace_last` while the
+ * assistant works.
  */
 export const sendMessage = <ThrowOnError extends boolean = true>(parameters: {
+    'Idempotency-Key'?: string | null;
     conversation_id: string;
     messageIn: MessageIn;
-}, options?: Options<never, ThrowOnError, unknown>): Promise<ServerSentEventsResult<SendMessageResponses>> => {
-    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'conversation_id' }, { key: 'messageIn', map: 'body' }] }]);
-    return (options?.client ?? client).sse.post<SendMessageResponses, SendMessageErrors, ThrowOnError, 'data'>({
+}, options?: Options<never, ThrowOnError>): RequestResult<SendMessageResponses, SendMessageErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [
+                { in: 'headers', key: 'Idempotency-Key' },
+                { in: 'path', key: 'conversation_id' },
+                { key: 'messageIn', map: 'body' }
+            ] }]);
+    return (options?.client ?? client).post<SendMessageResponses, SendMessageErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
         url: '/conversations/{conversation_id}/messages',
         ...options,
@@ -100,9 +116,35 @@ export const sendMessage = <ThrowOnError extends boolean = true>(parameters: {
 };
 
 /**
+ * Continue Reply
+ *
+ * Lets the assistant go on where its last run ended.
+ *
+ * After it was stopped, interrupted, or failed: it starts from the
+ * conversation's events, its unfinished answer and the tools it called
+ * included. Nothing happens while it works. 409 `nothing_to_continue` in
+ * a conversation without a message.
+ */
+export const continueReply = <ThrowOnError extends boolean = true>(parameters: {
+    conversation_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ContinueReplyResponses, ContinueReplyErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'conversation_id' }] }]);
+    return (options?.client ?? client).post<ContinueReplyResponses, ContinueReplyErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/conversations/{conversation_id}/continue',
+        ...options,
+        ...params
+    });
+};
+
+/**
  * Stop Reply
  *
- * Stops the reply being written; what was written so far is kept.
+ * Stops the assistant; what it wrote and did so far is kept.
+ *
+ * A tool call core has started is let finish first; one waiting for the
+ * user's approval is taken back. The run's `state` event says when it
+ * has stopped.
  */
 export const stopReply = <ThrowOnError extends boolean = true>(parameters: {
     conversation_id: string;
@@ -113,5 +155,30 @@ export const stopReply = <ThrowOnError extends boolean = true>(parameters: {
         url: '/conversations/{conversation_id}/stop',
         ...options,
         ...params
+    });
+};
+
+/**
+ * Mark Read
+ *
+ * Records that the user has seen the conversation up to an event.
+ *
+ * A conversation with events they have not seen is listed as `unread`.
+ */
+export const markRead = <ThrowOnError extends boolean = true>(parameters: {
+    conversation_id: string;
+    read: Read;
+}, options?: Options<never, ThrowOnError>): RequestResult<MarkReadResponses, MarkReadErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'conversation_id' }, { key: 'read', map: 'body' }] }]);
+    return (options?.client ?? client).post<MarkReadResponses, MarkReadErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/conversations/{conversation_id}/read',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
     });
 };

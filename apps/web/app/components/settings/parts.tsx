@@ -72,7 +72,7 @@ export function CopyField({
     >
       <code
         aria-label={what}
-        className="min-w-0 flex-1 truncate font-mono text-[0.8125rem] select-all"
+        className="min-w-0 flex-1 truncate font-mono text-caption select-all"
       >
         {value}
       </code>

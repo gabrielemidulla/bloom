@@ -1,0 +1,81 @@
+---
+title: Add a cloud model
+description: Connect a provider, choose its models, and bind a role to one.
+---
+
+A cloud model answers outside this machine. Read [Cloud models](/concepts/cloud-models) first: it says what leaves, and why Bloom never picks one by itself.
+
+## What you need
+
+- An admin, or a role with `models:manage` and `models:choose`.
+- **Advanced** mode: **Models › Providers** and **Assignments** are part of [Advanced](/concepts/modes).
+- An account and an API key at the provider, or a server of your own that speaks the OpenAI chat API.
+
+## 1. Connect the provider
+
+1. Open **Models › Providers** and add one.
+2. Pick the kind. For your own server (`openai_compatible`), give the base URL up to and including the API version, such as `https://example.com/v1`.
+3. Paste the API key.
+4. **Connect**. Bloom asks the provider for its models with the key, and saves it only if that works. If not, it says why: a refused key, an address that does not answer, an answer that is not a model list.
+
+The key is stored encrypted and never shown again. To change it, or the URL of your own server, edit the provider: the new one is kept only once the provider answers with it.
+
+## 2. Choose its models
+
+Bloom lists every model the provider offers. Choose the ones roles may use, and check their features: `tools`, `reasoning`, `vision`, `json_schema`. The defaults are conservative; switch a feature on only when the model has it. Each provider's guide says what to switch on.
+
+## 3. Bind a role
+
+In **Models › Assignments**, choose the cloud model for a role. Bloom says which modules will start sending data to which provider, and binds only once you confirm. From then on, the role shows **Leaves this machine** everywhere it appears, in both modes.
+
+A slot marked `local_only` in its module's manifest cannot be bound to a cloud model.
+
+## With the API
+
+The same steps through [core's API](/reference/core-api#models), signed in as an admin:
+
+```sh
+curl -b cookies.txt -H 'content-type: application/json' \
+  -d '{"kind": "openai", "api_key": "sk-…"}' \
+  http://localhost:4100/api/v1/models/providers
+```
+
+It answers `201` with the `provider` and `available`, every model it offers. `kind` is `openai`, `gemini`, `openrouter`, `anthropic` or `openai_compatible`; `base_url` is required for the last, and `name` is optional. Then expose models, replacing the list:
+
+```sh
+curl -b cookies.txt -X PUT -H 'content-type: application/json' \
+  -d '{"models": [{"model": "gpt-5-mini", "features": ["tools"]}]}' \
+  http://localhost:4100/api/v1/models/providers/openai/models
+```
+
+And bind a role to `<provider>:<model>`:
+
+```sh
+curl -b cookies.txt -X PUT -H 'content-type: application/json' \
+  -d '{"variant": "openai:gpt-5-mini"}' \
+  http://localhost:4100/api/v1/models/roles/notes.summarizer
+```
+
+`POST /api/v1/models/providers/{id}/test` checks the provider again, `PATCH` renames it or changes its URL or key, and `DELETE` removes it and unbinds its roles. The provider's id is made from its name, such as `openai` or `my-vllm`.
+
+## When it fails
+
+| Code | What to do |
+| --- | --- |
+| [`provider_key_rejected`](/reference/errors#provider_key_rejected) | The provider refused the key. Enter a valid one. |
+| [`provider_unreachable`](/reference/errors#provider_unreachable) | Check the base URL and this machine's internet connection. A server that starts from zero may need a minute. |
+| [`provider_unexpected`](/reference/errors#provider_unexpected) | The address answered, but not with a model list. The base URL usually lacks `/v1`. |
+| [`provider_url_invalid`](/reference/errors#provider_url_invalid) | Use `https://`; plain `http://` only on this machine or a private network. |
+| [`provider_rate_limited`](/reference/errors#provider_rate_limited) | The provider is limiting you, or the account is out of credit. |
+
+Every code is in [Errors](/reference/errors#cloud-providers).
+
+## Guides
+
+- [OpenAI](/run/cloud/openai)
+- [Gemini](/run/cloud/gemini)
+- [Claude](/run/cloud/claude)
+- [OpenRouter](/run/cloud/openrouter)
+- [Your own server](/run/cloud/own-server): Ollama, llama.cpp or vLLM on another computer
+- [Runpod](/run/cloud/runpod)
+- [Modal](/run/cloud/modal)

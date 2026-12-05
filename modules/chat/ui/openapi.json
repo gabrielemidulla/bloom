@@ -27,7 +27,7 @@
     "/conversations/{conversation_id}": {
       "get": {
         "summary": "Get Conversation",
-        "description": "Returns one of the user's conversations.",
+        "description": "Returns one of the user's conversations, with where its run is.",
         "operationId": "get_conversation",
         "parameters": [
           {
@@ -64,11 +64,11 @@
         }
       }
     },
-    "/conversations/{conversation_id}/messages": {
+    "/conversations/{conversation_id}/events": {
       "get": {
-        "summary": "List Messages",
-        "description": "Lists a conversation's messages, oldest first, with their tools.",
-        "operationId": "list_messages",
+        "summary": "Stream Events",
+        "description": "Streams a conversation's events, as server-sent events.\n\nFirst those after `after` (or the `Last-Event-ID` header; all without\neither), then each as it happens, until the client leaves. Each saved\nevent has its `seq` as its id. While the assistant writes, `partial`\npieces of text come at once; the saved event with the same `seq`\nreplaces them, so a client that reconnects drops pieces it has after\nits last saved event and asks for what follows that.",
+        "operationId": "stream_events",
         "parameters": [
           {
             "name": "conversation_id",
@@ -77,61 +77,42 @@
             "schema": {
               "type": "string",
               "title": "Conversation Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/Message"
-                  },
-                  "title": "Response List Messages"
-                }
-              }
             }
           },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "summary": "Send Message",
-        "description": "Sends a message and streams the reply as server-sent events.\n\nThe events are `reasoning` while a reasoning model thinks and `delta`s\nof the reply as it is written; `tool_call`, `approval_required` and\n`tool_result` as the assistant calls tools; then `done` once the\nexchange is saved, then `title` if this named the conversation. An\n`error` says the model failed: if it neither wrote a word nor called a\ntool, nothing is saved. An empty answer is such an error, with code\n`empty_answer`. An `error` with code `tools_unavailable` is only a\nnotice: the reply goes on without tools. Closing the stream stops the\nreply.",
-        "operationId": "send_message",
-        "parameters": [
           {
-            "name": "conversation_id",
-            "in": "path",
-            "required": true,
+            "name": "after",
+            "in": "query",
+            "required": false,
             "schema": {
-              "type": "string",
-              "title": "Conversation Id"
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MessageIn"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -144,46 +125,7 @@
                       "type": "string",
                       "contentMediaType": "application/json",
                       "contentSchema": {
-                        "oneOf": [
-                          {
-                            "$ref": "#/components/schemas/Delta"
-                          },
-                          {
-                            "$ref": "#/components/schemas/Reasoning"
-                          },
-                          {
-                            "$ref": "#/components/schemas/ToolCall"
-                          },
-                          {
-                            "$ref": "#/components/schemas/ApprovalRequired"
-                          },
-                          {
-                            "$ref": "#/components/schemas/ToolResult"
-                          },
-                          {
-                            "$ref": "#/components/schemas/Done"
-                          },
-                          {
-                            "$ref": "#/components/schemas/Titled"
-                          },
-                          {
-                            "$ref": "#/components/schemas/Error"
-                          }
-                        ],
-                        "discriminator": {
-                          "propertyName": "type",
-                          "mapping": {
-                            "delta": "#/components/schemas/Delta",
-                            "reasoning": "#/components/schemas/Reasoning",
-                            "tool_call": "#/components/schemas/ToolCall",
-                            "approval_required": "#/components/schemas/ApprovalRequired",
-                            "tool_result": "#/components/schemas/ToolResult",
-                            "done": "#/components/schemas/Done",
-                            "title": "#/components/schemas/Titled",
-                            "error": "#/components/schemas/Error"
-                          }
-                        },
-                        "title": "Streamitem Send Message"
+                        "$ref": "#/components/schemas/Entry"
                       }
                     },
                     "event": {
@@ -217,10 +159,115 @@
         }
       }
     },
+    "/conversations/{conversation_id}/messages": {
+      "post": {
+        "summary": "Send Message",
+        "description": "Sends a message; the assistant answers in the conversation's events.\n\nWhile the assistant works the message is queued: it reads it after its\ncurrent step, and answers it in the same run. Otherwise a run starts,\nor waits for its turn (`queued`): one per person, two in all. Sent\nagain with the same `Idempotency-Key`, a message is saved once, and the\nanswer is the same. 429 `too_many_waiting` if the user's chats already\nwait for turns; 409 `already_answering` for `replace_last` while the\nassistant works.",
+        "operationId": "send_message",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sent"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/conversations/{conversation_id}/continue": {
+      "post": {
+        "summary": "Continue Reply",
+        "description": "Lets the assistant go on where its last run ended.\n\nAfter it was stopped, interrupted, or failed: it starts from the\nconversation's events, its unfinished answer and the tools it called\nincluded. Nothing happens while it works. 409 `nothing_to_continue` in\na conversation without a message.",
+        "operationId": "continue_reply",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/conversations/{conversation_id}/stop": {
       "post": {
         "summary": "Stop Reply",
-        "description": "Stops the reply being written; what was written so far is kept.",
+        "description": "Stops the assistant; what it wrote and did so far is kept.\n\nA tool call core has started is let finish first; one waiting for the\nuser's approval is taken back. The run's `state` event says when it\nhas stopped.",
         "operationId": "stop_reply",
         "parameters": [
           {
@@ -233,6 +280,49 @@
             }
           }
         ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/conversations/{conversation_id}/read": {
+      "post": {
+        "summary": "Mark Read",
+        "description": "Records that the user has seen the conversation up to an event.\n\nA conversation with events they have not seen is listed as `unread`.",
+        "operationId": "mark_read",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Read"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -305,6 +395,58 @@
             "type": "string",
             "format": "date-time",
             "title": "Updated At"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "queued",
+                  "working",
+                  "waiting",
+                  "done",
+                  "stopped",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "person",
+                  "interrupted",
+                  "authority"
+                ]
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "yours",
+                  "busy"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "read_seq": {
+            "type": "integer",
+            "title": "Read Seq",
+            "default": 0
+          },
+          "last_seq": {
+            "type": "integer",
+            "title": "Last Seq",
+            "default": 0
           }
         },
         "type": "object",
@@ -315,7 +457,7 @@
           "updated_at"
         ],
         "title": "Conversation",
-        "description": "A conversation of the signed-in user.\n\nAttributes:\n    id: Its id.\n    title: Its title: the start of its first question until the model\n        or its user names it; empty before its first message.\n    created_at: When it was started.\n    updated_at: When it last had a message."
+        "description": "A conversation of the signed-in user.\n\nAttributes:\n    id: Its id.\n    title: Its title: the start of its first question until the model\n        or its user names it; empty before its first message.\n    created_at: When it was started.\n    updated_at: When its last run started or ended.\n    state: Where its last run is: `queued` (waiting for a turn),\n        `working`, `waiting` (for the user's approval), `done`,\n        `stopped` or `failed`; None before the first.\n    reason: Why it was stopped or queued; see `RunState`.\n    read_seq: The last event its user has seen.\n    last_seq: Its last event."
       },
       "Delta": {
         "properties": {
@@ -346,14 +488,8 @@
             "default": "done"
           },
           "message": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Message"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "string",
+            "title": "Message"
           }
         },
         "type": "object",
@@ -361,7 +497,91 @@
           "message"
         ],
         "title": "Done",
-        "description": "The exchange is saved; `message` is None if no word was written."
+        "description": "The run ended with an answer.\n\nAttributes:\n    message: The whole text of the final answer."
+      },
+      "Entry": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "partial": {
+            "type": "boolean",
+            "title": "Partial",
+            "default": false
+          },
+          "event": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UserMessage"
+              },
+              {
+                "$ref": "#/components/schemas/Queued"
+              },
+              {
+                "$ref": "#/components/schemas/Rewind"
+              },
+              {
+                "$ref": "#/components/schemas/RunState"
+              },
+              {
+                "$ref": "#/components/schemas/Titled"
+              },
+              {
+                "$ref": "#/components/schemas/Delta"
+              },
+              {
+                "$ref": "#/components/schemas/Reasoning"
+              },
+              {
+                "$ref": "#/components/schemas/ToolCall"
+              },
+              {
+                "$ref": "#/components/schemas/ApprovalRequired"
+              },
+              {
+                "$ref": "#/components/schemas/ToolResult"
+              },
+              {
+                "$ref": "#/components/schemas/Done"
+              },
+              {
+                "$ref": "#/components/schemas/Error"
+              }
+            ],
+            "title": "Event",
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "approval_required": "#/components/schemas/ApprovalRequired",
+                "delta": "#/components/schemas/Delta",
+                "done": "#/components/schemas/Done",
+                "error": "#/components/schemas/Error",
+                "message": "#/components/schemas/UserMessage",
+                "queued": "#/components/schemas/Queued",
+                "reasoning": "#/components/schemas/Reasoning",
+                "rewind": "#/components/schemas/Rewind",
+                "state": "#/components/schemas/RunState",
+                "title": "#/components/schemas/Titled",
+                "tool_call": "#/components/schemas/ToolCall",
+                "tool_result": "#/components/schemas/ToolResult"
+              }
+            }
+          }
+        },
+        "type": "object",
+        "required": [
+          "seq",
+          "at",
+          "event"
+        ],
+        "title": "Entry",
+        "description": "An event of a conversation's log.\n\nAttributes:\n    seq: Its place in the log, from 1.\n    at: When it happened.\n    partial: A piece of a `delta` or `reasoning` not saved yet: the\n        saved event with the same `seq` replaces the pieces.\n    event: What happened."
       },
       "Error": {
         "properties": {
@@ -401,69 +621,6 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
-      "Message": {
-        "properties": {
-          "id": {
-            "type": "integer",
-            "title": "Id"
-          },
-          "role": {
-            "type": "string",
-            "enum": [
-              "user",
-              "assistant"
-            ],
-            "title": "Role"
-          },
-          "content": {
-            "type": "string",
-            "title": "Content"
-          },
-          "stopped": {
-            "type": "boolean",
-            "title": "Stopped"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "tools": {
-            "items": {
-              "$ref": "#/components/schemas/ToolStep"
-            },
-            "type": "array",
-            "title": "Tools",
-            "default": []
-          },
-          "reasoning": {
-            "type": "string",
-            "title": "Reasoning",
-            "default": ""
-          },
-          "thought_seconds": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Thought Seconds"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "role",
-          "content",
-          "stopped",
-          "created_at"
-        ],
-        "title": "Message",
-        "description": "A message of a conversation.\n\nAttributes:\n    id: Its id; later messages have larger ids.\n    role: Who wrote it.\n    content: Its text, Markdown for the assistant.\n    stopped: Whether the reply was stopped before it was complete.\n    created_at: When it was saved.\n    tools: The tools the assistant called for it, in order.\n    reasoning: What a reasoning model thought before answering.\n    thought_seconds: How long it thought, if it did."
-      },
       "MessageIn": {
         "properties": {
           "content": {
@@ -494,7 +651,7 @@
           "content"
         ],
         "title": "MessageIn",
-        "description": "What the user says.\n\nAttributes:\n    content: The message.\n    thinking: Whether a reasoning model may think first; the admin's\n        setting if omitted.\n    replace_last: Ask this instead of the last question: its exchange\n        is replaced once the reply is saved. Editing the last question\n        and asking it again both do this."
+        "description": "What the user says.\n\nAttributes:\n    content: The message.\n    thinking: Whether a reasoning model may think first; the admin's\n        setting if omitted.\n    replace_last: Ask this instead of the last question, which goes\n        with everything after it. Editing the last question and asking\n        it again both do this; not while the assistant works."
       },
       "Preview": {
         "properties": {
@@ -525,6 +682,46 @@
         "title": "Preview",
         "description": "Something for people to see that a tool made, e.g. a picture.\n\nAttributes:\n    image: A PNG, JPEG or WebP data URL of at most `PREVIEW_BYTES`.\n    href: A dashboard path that opens what it shows, e.g.\n        `/m/images/g/<id>`."
       },
+      "Queued": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "queued",
+            "title": "Type",
+            "default": "queued"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "Queued",
+        "description": "A message the user sent while the assistant worked: it reads it next.\n\nAttributes:\n    id: Its id, as in the `message` event once it is read.\n    text: What they said."
+      },
+      "Read": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seq"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seq"
+        ],
+        "title": "Read",
+        "description": "How far the user has seen a conversation.\n\nAttributes:\n    seq: The last event they have seen."
+      },
       "Reasoning": {
         "properties": {
           "type": {
@@ -544,6 +741,101 @@
         ],
         "title": "Reasoning",
         "description": "A piece of a reasoning model's thinking, before or between answers.\n\nPeople may read it; it is not the answer, and it is never given back\nto the model."
+      },
+      "Rewind": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "rewind",
+            "title": "Type",
+            "default": "rewind"
+          },
+          "to": {
+            "type": "integer",
+            "title": "To"
+          }
+        },
+        "type": "object",
+        "required": [
+          "to"
+        ],
+        "title": "Rewind",
+        "description": "The events from `to` on are taken back.\n\nThe last question was asked again, or edited.\n\nAttributes:\n    to: The first event taken back."
+      },
+      "RunState": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "state",
+            "title": "Type",
+            "default": "state"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "working",
+              "waiting",
+              "done",
+              "stopped",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "person",
+                  "interrupted",
+                  "authority"
+                ]
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "yours",
+                  "busy"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "RunState",
+        "description": "Where the conversation's run is.\n\nAttributes:\n    state: `queued` (waiting for a turn), `working`, `waiting` (for\n        the user's approval), `done`, `stopped` or `failed` (the\n        `error` before it says why).\n    reason: Why it is `stopped`: `person` (its user stopped it),\n        `interrupted` (the module stopped while it worked) or\n        `authority` (its permission to act for the user ran out); or\n        why it is `queued`: `yours` (another of the user's chats\n        works) or `busy` (other people's chats do)."
+      },
+      "Sent": {
+        "properties": {
+          "message_id": {
+            "type": "string",
+            "title": "Message Id"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "queued": {
+            "type": "boolean",
+            "title": "Queued"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "seq",
+          "queued"
+        ],
+        "title": "Sent",
+        "description": "A message was saved.\n\nAttributes:\n    message_id: Its id: the idempotency key, if one was sent.\n    seq: Its event.\n    queued: The assistant was working: it reads the message after its\n        current step."
       },
       "Titled": {
         "properties": {
@@ -629,13 +921,19 @@
               "ok",
               "denied",
               "expired",
-              "error"
+              "error",
+              "stopped"
             ],
             "title": "Status"
           },
           "summary": {
             "type": "string",
             "title": "Summary"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "default": ""
           },
           "preview": {
             "anyOf": [
@@ -655,74 +953,43 @@
           "summary"
         ],
         "title": "ToolResult",
-        "description": "How a tool call ended.\n\nAttributes:\n    id: The call's id, as in its `tool_call`.\n    status: `ok`, `denied` (refused, or the user said no), `expired`\n        (nobody approved it in time) or `error`.\n    summary: The start of its result or error, for people.\n    preview: What the result's `preview` shows, never given to the\n        model."
+        "description": "How a tool call ended.\n\nAttributes:\n    id: The call's id, as in its `tool_call`.\n    status: `ok`, `denied` (refused, or the user said no), `expired`\n        (nobody approved it in time) or `error`. The agent never sends\n        `stopped`; a module records it for a call its run left when\n        it stopped.\n    summary: The start of its result or error, for people.\n    content: What the model was told of it: the result, cut to\n        `RESULT_CHARS`, or why there is none.\n    preview: What the result's `preview` shows, never given to the\n        model."
       },
-      "ToolStep": {
+      "UserMessage": {
         "properties": {
+          "type": {
+            "type": "string",
+            "const": "message",
+            "title": "Type",
+            "default": "message"
+          },
           "id": {
             "type": "string",
             "title": "Id"
           },
-          "name": {
+          "text": {
             "type": "string",
-            "title": "Name"
+            "title": "Text"
           },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "args": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Args"
-          },
-          "risk": {
-            "type": "string",
-            "enum": [
-              "read",
-              "write",
-              "destructive"
-            ],
-            "title": "Risk"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "ok",
-              "denied",
-              "expired",
-              "error",
-              "stopped"
-            ],
-            "title": "Status"
-          },
-          "summary": {
-            "type": "string",
-            "title": "Summary"
-          },
-          "preview": {
+          "thinking": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Preview"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Thinking"
           }
         },
         "type": "object",
         "required": [
           "id",
-          "name",
-          "title",
-          "args",
-          "risk",
-          "status",
-          "summary"
+          "text"
         ],
-        "title": "ToolStep",
-        "description": "A tool the assistant called while writing a reply.\n\nAttributes:\n    id: Core's id of the call.\n    name: The tool's name.\n    title: The tool's title.\n    args: Its arguments, with secret-looking values redacted.\n    risk: `read`, `write` or `destructive`.\n    status: How it ended; `stopped` if the reply was stopped first.\n    summary: The start of its result or error.\n    preview: What it made for people to see, e.g. a picture."
+        "title": "UserMessage",
+        "description": "A message of the user, read by the assistant at this point.\n\nAttributes:\n    id: Its id; a `queued` event with the same id came first if it was\n        sent while the assistant worked.\n    text: What they said.\n    thinking: Whether a reasoning model may think first."
       },
       "ValidationError": {
         "properties": {

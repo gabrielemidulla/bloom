@@ -1,3 +1,4 @@
+import type {AddressInfo} from 'node:net';
 import * as url from 'node:url';
 
 import {request, type Page} from '@playwright/test';
@@ -5,13 +6,13 @@ import {request, type Page} from '@playwright/test';
 import {startFakeMcp} from './fake-mcp.ts';
 import {expect, test} from './fixtures.ts';
 
-// Core connects to it, so it must run where core runs: on this machine.
-const MCP_PORT = Number(process.env.E2E_MCP_PORT ?? 4139);
-const MCP = `http://127.0.0.1:${MCP_PORT}`;
-
+// Core connects to it, so it must run where core runs: on this machine, on
+// E2E_MCP_PORT or any free port.
 let mcp: Awaited<ReturnType<typeof startFakeMcp>>;
+let mcpUrl = '';
 test.beforeAll(async () => {
-  mcp = await startFakeMcp(MCP_PORT);
+  mcp = await startFakeMcp(Number(process.env.E2E_MCP_PORT ?? 0));
+  mcpUrl = `http://127.0.0.1:${(mcp.address() as AddressInfo).port}`;
 });
 test.afterAll(() => {
   mcp.close();
@@ -55,7 +56,7 @@ test('creates a role and gives it to someone', async ({page, baseURL}) => {
 test('adds a connector and marks what it reads', async ({page}) => {
   const name = `notes-${Date.now()}`;
   await page.goto('/connectors?add=1');
-  await page.getByLabel('Address').fill(`${MCP}/notes/mcp`);
+  await page.getByLabel('Address').fill(`${mcpUrl}/notes/mcp`);
   await page.getByLabel('Name').fill(name);
   await page.getByRole('button', {name: 'Connect', exact: true}).click();
   await expect(page.getByText(/^Found \d+ tools?$/)).toBeVisible();
@@ -99,7 +100,7 @@ async function enableAsker(page: Page) {
 async function addNotes(page: Page): Promise<string> {
   const name = `inbox-${Date.now()}`;
   const added = await page.request.post('/api/v1/connectors', {
-    data: {name, url: `${MCP}/notes/mcp`},
+    data: {name, url: `${mcpUrl}/notes/mcp`},
   });
   expect(added.ok()).toBe(true);
   return name;

@@ -27,6 +27,8 @@ A module's tools are read when it starts, so a module appears in the list once i
 
 A connector's tools are `write` unless the connector's owner marks them read.
 
+A call can be riskier than its tool. Binding a role to a [cloud model](/concepts/cloud-models) with `core.models_put_role` is `destructive`, so it always waits for your approval, whatever your grant, and the approval says which provider and host the role's data would go to.
+
 ## Calling a tool
 
 ```sh

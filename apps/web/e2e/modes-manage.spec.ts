@@ -1,16 +1,19 @@
+import type {AddressInfo} from 'node:net';
+
 import type {Page} from '@playwright/test';
 
 import {startFakeMcp} from './fake-mcp.ts';
 import {expect, test} from './fixtures.ts';
 
-// Core connects to it, so it must run where core runs: on this machine.
-const MCP_PORT = Number(process.env.E2E_MODES_MCP_PORT ?? 4121);
-const MCP = `http://127.0.0.1:${MCP_PORT}`;
-const HOST = `127.0.0.1:${MCP_PORT}`;
-
+// Core connects to it, so it must run where core runs: on this machine, on
+// E2E_MODES_MCP_PORT or any free port.
 let mcp: Awaited<ReturnType<typeof startFakeMcp>>;
+let host = '';
+let mcpUrl = '';
 test.beforeAll(async () => {
-  mcp = await startFakeMcp(MCP_PORT);
+  mcp = await startFakeMcp(Number(process.env.E2E_MODES_MCP_PORT ?? 0));
+  host = `127.0.0.1:${(mcp.address() as AddressInfo).port}`;
+  mcpUrl = `http://${host}`;
 });
 test.afterAll(() => {
   mcp.close();
@@ -20,7 +23,7 @@ test.afterAll(() => {
 async function addNotes(page: Page): Promise<{id: string; name: string}> {
   const name = `modes-${Date.now()}`;
   const added = await page.request.post('/api/v1/connectors', {
-    data: {name, url: `${MCP}/notes/mcp`, shared: false},
+    data: {name, url: `${mcpUrl}/notes/mcp`, shared: false},
   });
   expect(added.ok()).toBe(true);
   return {id: (await added.json()).id, name};
@@ -36,12 +39,12 @@ test('a connector names its address and tools in Advanced only', async ({
   await page.goto('/connectors');
   const row = page.getByRole('listitem').filter({hasText: name});
   await expect(row.getByRole('link', {name})).toBeVisible();
-  await expect(row.getByText(HOST)).toHaveCount(shown);
+  await expect(row.getByText(host)).toHaveCount(shown);
   await expect(row.getByText('4 tools · 4 write')).toHaveCount(shown);
 
   await page.goto(`/connectors/${id}`);
   await expect(page.getByText('Search notes')).toBeVisible();
-  await expect(page.getByText(`${MCP}/notes/mcp`)).toHaveCount(shown);
+  await expect(page.getByText(`${mcpUrl}/notes/mcp`)).toHaveCount(shown);
   await expect(page.getByText('search_notes', {exact: true})).toHaveCount(
     shown,
   );
@@ -58,7 +61,7 @@ test('adding a connector says what went wrong in either mode', async ({
   await expect(page.getByText(/stored encrypted/i)).toBeVisible();
   await expect(page.getByText(/Sent as a Bearer token/)).toHaveCount(shown);
 
-  await page.getByLabel('Address').fill(`${MCP}/nowhere/mcp`);
+  await page.getByLabel('Address').fill(`${mcpUrl}/nowhere/mcp`);
   await page.getByLabel('Name').fill(`nowhere-${Date.now()}`);
   await page.getByRole('button', {name: 'Connect', exact: true}).click();
   const alert = page.getByRole('alert');

@@ -80,7 +80,7 @@ export function ResultMark({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 text-[0.8125rem] whitespace-nowrap [&_svg]:size-4 [&_svg]:stroke-[1.75]',
+        'inline-flex items-center gap-1.5 text-caption whitespace-nowrap [&_svg]:size-4 [&_svg]:stroke-[1.75]',
         result.tone === 'muted' && 'text-muted-foreground',
         result.tone === 'destructive' && 'text-destructive',
       )}
@@ -124,7 +124,7 @@ export function Via({
 }) {
   const via = viaOf(actor);
   return (
-    <span className="inline-flex min-w-0 items-center gap-2 text-[0.8125rem]">
+    <span className="inline-flex min-w-0 items-center gap-2 text-caption">
       {via.brand ? (
         <BrandLogo name={via.brand} size={20} />
       ) : via.bloom ? (

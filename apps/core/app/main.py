@@ -16,10 +16,12 @@ import pydantic
 import sqlalchemy
 from sqlalchemy import orm
 from starlette import routing
+from starlette import types
 
 from app import config
 from app import cors
 from app import db
+from app import deps
 from app import events
 from app import manager_schemas
 from app import manifest
@@ -134,6 +136,25 @@ async def _forward_model_events(
         await asyncio.sleep(_RECONNECT_SECONDS)
 
 
+async def _deny_waiting(broker: events.Broker, module_id: str) -> None:
+    """Denies the calls a module that stopped left waiting for approval."""
+
+    def deny() -> list[models.ToolCall]:
+        with orm.Session(db.get_engine(), expire_on_commit=False) as session:
+            return tools.deny_waiting(session, module_id)
+
+    for call in await concurrency.run_in_threadpool(deny):
+        if call.user_id is None:  # Only people's calls wait for approval.
+            continue
+        broker.publish(
+            schemas.Event(
+                type="tool.approval_resolved",
+                data=tools.view(call, None).model_dump(mode="json"),
+            ),
+            user_id=call.user_id,
+        )
+
+
 @contextlib.asynccontextmanager
 async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
     """Starts the services of core and stops them, and modules, at the end.
@@ -161,6 +182,11 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
         reason: str | None,
         download: schemas.ModuleDownload | None,
     ) -> None:
+        if status not in (
+            schemas.ModuleStatus.RUNNING,
+            schemas.ModuleStatus.STARTING,
+        ):
+            module_supervisor.spawn(_deny_waiting(broker, module_id))
         broker.publish(
             schemas.Event(
                 type="module.state",
@@ -258,6 +284,34 @@ async def _resume(
     await module_supervisor.start_if_always_on(module)
 
 
+class _ModuleCalls:
+    """ASGI middleware: a module's calls to core keep it from idling.
+
+    Counted until the response ends, so a call that waits, e.g. for a
+    model's answer or a person's approval, keeps the module up.
+    """
+
+    def __init__(self, app: types.ASGIApp) -> None:
+        """Wraps an app."""
+        self._app = app
+
+    async def __call__(
+        self, scope: types.Scope, receive: types.Receive, send: types.Send
+    ) -> None:
+        """Serves a request, counting it if a module makes it."""
+        module_supervisor = getattr(scope["app"].state, "supervisor", None)
+        module_id = (
+            deps.calling_module(fastapi.Request(scope), module_supervisor)
+            if scope["type"] == "http" and module_supervisor is not None
+            else None
+        )
+        if module_id is None:
+            await self._app(scope, receive, send)
+            return
+        with module_supervisor.calling(module_id):
+            await self._app(scope, receive, send)
+
+
 def create_app() -> fastapi.FastAPI:
     """Builds the FastAPI application.
 
@@ -279,6 +333,7 @@ def create_app() -> fastapi.FastAPI:
     )
     problems.install(app)
     app.add_middleware(cors.ModuleCors)
+    app.add_middleware(_ModuleCalls)
     for router in (
         identity.router,
         people.router,

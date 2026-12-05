@@ -19,7 +19,11 @@ Setting: `greeting` (default `Hello`), said before the person's name. Endpoints,
 
 ## Assistant
 
-Module id `chat`. Talk with the model running on this machine, which can [use tools](/concepts/agent) for you: look up the installed modules, the models, the hardware, or act on Bloom, always within what you may do and what you let it do. Writes wait for your approval. Each person has their own conversations, kept in the module's SQLite database, with the tools each reply called. Replies stream in as they are written, can be stopped half way, and are saved when they end. If the model answers nothing, the Assistant says so, saves nothing and offers to try again. If the bound model cannot call tools, it says so once and answers without them. A new conversation is titled by the model after its first question, in a few words, or with the start of that question if the model offers nothing fit.
+Module id `chat`. Talk with the model running on this machine, which can [use tools](/concepts/agent) for you: look up the installed modules, the models, the hardware, or act on Bloom, always within what you may do and what you let it do. Writes wait for your approval. Each person has their own conversations, kept in the module's SQLite database as a log of everything that happened in them.
+
+A reply keeps going when you close the tab, and every device shows it from that log, live. A message you send while the Assistant works is read after its current step and answered in the same reply; Stop ends the reply where it is, and Continue goes on from there. If the module restarts mid-reply, the chat says it was interrupted and offers Continue. One reply works at a time per person and two in all, since one GPU answers them in turn; later ones wait their turn, and a person may have three waiting. In the sidebar a chat shows when it works, needs you, failed, or has news you have not seen. If the bound model cannot call tools, it says so once and answers without them. A new conversation is titled by the model after its first question, in a few words, or with the start of that question if the model offers nothing fit.
+
+An unattended reply acts for you with your delegation, which lasts 15 minutes from its last use: each tool call and each wait for your approval renews it, as does opening the chat. A reply that goes longer without one (a single very long answer, a long wait for its turn), or whose person signed out, stops at its next tool call and says "Bloom needs you to continue".
 
 | Slot | Capability | Used for |
 | --- | --- | --- |
@@ -30,7 +34,35 @@ Module id `chat`. Talk with the model running on this machine, which can [use to
 | `system_prompt` | A short helpful-assistant prompt | Sent before every conversation. |
 | `thinking` | `false` | Lets reasoning models think before they answer. Slower. Titles are always written without thinking. |
 
-Its API and the events of its reply stream are in `modules/chat/README.md`.
+### Its API
+
+All paths are under `/api/modules/chat` and act for the signed-in person only. Errors are problem documents with a `code`.
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `POST` | `/conversations` | Starts an empty conversation. `201`. It is listed once its first message is sent; one still empty a day later is deleted. |
+| `GET` | `/conversations/{id}` | The conversation: `title`, `state` and `reason` of its last run, `read_seq` and `last_seq`. |
+| `GET` | `/conversations/{id}/events?after=` | Its events as server-sent events: those after `after` (or the `Last-Event-ID` header), then each as it happens. |
+| `POST` | `/conversations/{id}/messages` | `{"content", "thinking"?, "replace_last"?}`. `202` with `{"message_id", "seq", "queued"}` at once; the answer comes as events. With an `Idempotency-Key` header, sending again saves nothing new. `429 too_many_waiting` with three chats waiting; `409 already_answering` for `replace_last` while it works. |
+| `POST` | `/conversations/{id}/continue` | Goes on after a stop, an interruption or a failure. `202`; `409 nothing_to_continue` before any message. |
+| `POST` | `/conversations/{id}/stop` | Stops the reply; what it wrote and did is kept. `204`. |
+| `POST` | `/conversations/{id}/read` | `{"seq"}`: the person has seen the conversation up to that event. `204`. |
+
+Each event is `{"seq", "at", "partial", "event"}`, its SSE id is its `seq`, and `event.type` is one of:
+
+| Type | Fields | Means |
+| --- | --- | --- |
+| `message` | `id`, `text`, `thinking` | A message, as the Assistant reads it. |
+| `queued` | `id`, `text` | A message sent while it worked; a `message` with the same `id` follows when it reads it. |
+| `rewind` | `to` | The events from `to` on are taken back: the last question was edited or asked again. |
+| `state` | `state`, `reason` | The run is `queued` (`reason` `yours` or `busy`), `working`, `waiting` for an approval, `done`, `stopped` (`person`, `interrupted`, or `authority`: its delegation ran out) or `failed`. |
+| `reasoning`, `delta` | `text` | What it thought, and wrote. |
+| `tool_call`, `approval_required`, `tool_result` | as in [Build an agent](/build/agent#the-agent-loop) | Its tool calls. |
+| `done` | `message` | The answer ended. |
+| `error` | `code`, `detail` | Why it failed, such as `model_not_downloaded` or `empty_answer`; `tools_unavailable` is a notice only. |
+| `title` | `title` | The model named the conversation. |
+
+While text is written, `partial` entries bring each piece at once, with the `seq` the saved event will have; the saved event replaces them. A reader that reconnects drops pieces after its last saved event and asks for what follows it.
 
 ## Voice
 

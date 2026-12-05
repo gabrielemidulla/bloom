@@ -167,7 +167,7 @@ export function PictureTile({
           />
         )}
       </button>
-      <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-(--overlay) to-transparent px-3.5 pt-10 pb-3 text-[0.8125rem] leading-snug text-(--on-art) opacity-0 transition-opacity duration-(--duration-base) ease-out group-focus-within:opacity-100 group-hover:opacity-100 max-md:hidden">
+      <figcaption className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-(--overlay) to-transparent px-3.5 pt-10 pb-3 text-caption leading-snug text-(--on-art) opacity-0 transition-opacity duration-(--duration-base) ease-out group-focus-within:opacity-100 group-hover:opacity-100 max-md:hidden">
         <span className="line-clamp-2">{generation.prompt}</span>
       </figcaption>
       <div className="absolute top-2.5 right-2.5 flex gap-1.5 opacity-0 transition-opacity duration-(--duration-base) ease-out group-focus-within:opacity-100 group-hover:opacity-100 max-md:hidden">
@@ -216,18 +216,18 @@ export function DevelopingTile({generation}: {generation: Generation}) {
       />
       <div className="relative flex flex-col gap-3">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="flex items-center gap-2 text-[0.8125rem] font-medium">
+          <span className="flex items-center gap-2 text-caption font-medium">
             <Spinner className="size-3.5" />
             {percent ? 'Developing' : 'Starting'}
           </span>
           <Advanced>
-            <span className="font-mono text-[0.8125rem] text-muted-foreground tabular-nums">
+            <span className="font-mono text-caption text-muted-foreground tabular-nums">
               {percent}%
             </span>
           </Advanced>
         </div>
         <Progress value={generation.progress} label="Progress" />
-        <figcaption className="line-clamp-2 text-[0.8125rem] text-muted-foreground">
+        <figcaption className="line-clamp-2 text-caption text-muted-foreground">
           {generation.prompt}
         </figcaption>
       </div>
@@ -254,7 +254,7 @@ export function FailedTile({
       <div className="flex flex-col gap-1.5">
         <TriangleAlertIcon className="mb-1 size-4 text-destructive" />
         <p className="font-medium">{title}</p>
-        <p className="text-[0.8125rem] text-muted-foreground">{hint}</p>
+        <p className="text-caption text-muted-foreground">{hint}</p>
         <Advanced>
           {generation.error?.code && (
             <p className="font-mono text-xs text-muted-foreground">
@@ -384,7 +384,7 @@ export function Viewer({
                 <Trash2Icon />
               </Button>
             </div>
-            <dl className="divide-y text-[0.8125rem]">
+            <dl className="divide-y text-caption">
               <Detail label="Shape">{ASPECTS[ready.aspect].label}</Detail>
               <Detail label="Made">
                 {new Date(ready.created_at).toLocaleString(bloom.locale, {

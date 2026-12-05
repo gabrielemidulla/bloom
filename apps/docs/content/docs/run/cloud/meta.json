@@ -1,0 +1,13 @@
+{
+  "title": "Cloud models",
+  "pages": [
+    "index",
+    "openai",
+    "gemini",
+    "claude",
+    "openrouter",
+    "own-server",
+    "runpod",
+    "modal"
+  ]
+}

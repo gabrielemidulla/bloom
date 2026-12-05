@@ -52,7 +52,6 @@ def test_tier_matches_the_kernel(info: dict) -> None:
     expected = "full" if abi >= _FULL_ABI else "filesystem" if abi else "uid"
 
     assert info["tier"] == expected
-    assert info["third_party_allowed"]
 
 
 def test_hostile_module_is_refused_where_network_cannot_be_confined(
@@ -297,11 +296,20 @@ def test_first_party_modules_work_sandboxed(admin: httpx.Client) -> None:
 
     greeting = admin.get("/api/modules/hello/hello").json()
     poem = admin.post("/api/modules/hello/poem", json={"topic": "walls"})
-    conversation = admin.post("/api/modules/chat/conversations", json={})
-    reply = admin.post(
-        f"/api/modules/chat/conversations/{conversation.json()['id']}/messages",
-        json={"content": "Hello"},
-    )
+    made = admin.post("/api/modules/chat/conversations", json={}).json()
+    chat = f"/api/modules/chat/conversations/{made['id']}"
+    sent = admin.post(f"{chat}/messages", json={"content": "Hello"})
+    for _ in range(60):
+        if admin.get(chat).json()["state"] in ("done", "stopped", "failed"):
+            break
+        time.sleep(0.5)
+    # The reply runs in the module; its log streams until the client leaves.
+    reply = ""
+    with admin.stream("GET", f"{chat}/events") as events:
+        for line in events.iter_lines():
+            reply += line
+            if '"state":"done"' in line:
+                break
     note = admin.post(
         "/api/modules/voice/notes",
         content=recording.getvalue(),
@@ -316,7 +324,8 @@ def test_first_party_modules_work_sandboxed(admin: httpx.Client) -> None:
 
     assert greeting == {"message": "Hello, Ada!"}
     assert poem.json() == {"text": "model=hello.writer"}
-    assert '"type":"done"' in reply.text
-    assert "model=chat.assistant" in reply.text
+    assert sent.status_code == httpx.codes.ACCEPTED
+    assert '"type":"done"' in reply
+    assert "model=chat.assistant" in reply
     assert note["summary"] == "model=voice.summarizer"
     assert audio.content == recording.getvalue()

@@ -22,6 +22,7 @@ import {
   type ModuleEvent,
   type ModuleMessage,
   type ModuleRequest,
+  type PageStatus,
   type Platform,
   type RequestResults,
   type SlotModels,
@@ -37,6 +38,7 @@ export type {
   ConfirmOptions,
   Mode,
   Platform,
+  PageStatus,
   SlotModel,
   SlotModels,
   Theme,
@@ -121,15 +123,26 @@ export interface Bloom {
    */
   setTitle(title: string): void;
   /**
+   * Says what the page's work is doing (see `PageStatus`), which the host
+   * may show next to the title; null when there is none.
+   */
+  setStatus(status: PageStatus | null): void;
+  /**
    * Called with a first message the host hands over (see `Compose`); the
-   * page shows it, sends it, then calls `composed`.
+   * page shows it, sends it, then calls `composed`, or `composeFailed`.
    */
   onCompose(listener: (compose: Compose) => void): Unsubscribe;
   /**
-   * Says a composed message is shown, at the page's new `path`. The host
-   * then shows that route without telling the page again.
+   * Says a composed message is shown and sent, at the page's new `path`.
+   * The host then shows that route without telling the page again.
    */
   composed(path: string): void;
+  /**
+   * Says a composed message could not be sent, and why, for the person.
+   * The host keeps the message, so trying again must not start a second
+   * chat.
+   */
+  composeFailed(message: string): void;
   /** Called when the host asks the page to focus its composer. */
   onFocusComposer(listener: () => void): Unsubscribe;
   /**
@@ -360,12 +373,14 @@ async function open(): Promise<Bloom> {
     toast: (message, kind) => send({type: 'toast', message, kind}),
     confirm: options => request<'confirm'>({type: 'confirm', options}),
     setTitle: title => send({type: 'setTitle', title}),
+    setStatus: status => send({type: 'setStatus', status}),
     onCompose: composeListeners.add,
     composed(path) {
       state.route = path;
       routeListeners.emit(path);
       send({type: 'composed', path});
     },
+    composeFailed: message => send({type: 'composeFailed', message}),
     onFocusComposer: focusListeners.add,
     recordAudio: state.features?.includes('recordAudio')
       ? () => request<'recordAudio'>({type: 'recordAudio'})

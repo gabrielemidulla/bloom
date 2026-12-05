@@ -11,6 +11,7 @@ import {
 import {
   Advanced,
   Button,
+  LeavesMachine,
   MakerLogo,
   Progress,
   Skeleton,
@@ -37,11 +38,12 @@ import {
   useDownloads,
   useHardware,
   useLoaded,
+  useModules,
   usePinModel,
   useRoles,
   useUnloadModel,
 } from '~/data/queries';
-import type {Catalog, LoadedModel} from '~/data/types';
+import type {Catalog, LoadedModel, Remote} from '~/data/types';
 import {formatMemory} from '~/lib/format';
 
 const TILE =
@@ -90,7 +92,7 @@ function Meter({
         <div className="min-w-0">
           <p className="truncate font-medium">{title}</p>
           <Advanced>
-            <p className="truncate text-[0.8125rem] text-muted-foreground">
+            <p className="truncate text-caption text-muted-foreground">
               {detail}
             </p>
           </Advanced>
@@ -233,6 +235,7 @@ function ReadyRow({
   model,
   build,
   instance,
+  remote,
 }: {
   label: string;
   icon: React.ComponentType;
@@ -240,6 +243,8 @@ function ReadyRow({
   /** The build it runs, when it has more than one: "Sharper · 8-bit". */
   build?: string;
   instance?: LoadedModel;
+  /** The cloud provider that answers instead of this machine. */
+  remote?: Remote | null;
 }) {
   const manage = useCan('models:manage');
   return (
@@ -249,7 +254,7 @@ function ReadyRow({
       </span>
       <div className="min-w-0 flex-1 basis-48">
         <p className="font-medium">{label}</p>
-        <p className="flex min-w-0 items-center gap-2 text-[0.8125rem] text-muted-foreground">
+        <p className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
           <MakerLogo model={model} variant="bare" />
           <span className="truncate">
             {model.name}
@@ -257,27 +262,37 @@ function ReadyRow({
           </span>
         </p>
       </div>
-      <Advanced
-        fallback={
-          <span className="text-[0.8125rem] text-muted-foreground">
-            {instance && instance.busy > 0 ? 'In use' : 'Ready'}
+      {remote ? (
+        <LeavesMachine
+          provider={remote.provider_name}
+          host={remote.host}
+          className="max-sm:w-full max-sm:pl-14"
+        />
+      ) : (
+        <Advanced
+          fallback={
+            <span className="text-caption text-muted-foreground">
+              {instance && instance.busy > 0 ? 'In use' : 'Ready'}
+            </span>
+          }
+        >
+          <span className="flex items-center gap-3 text-caption text-muted-foreground tabular-nums max-sm:w-full max-sm:justify-between max-sm:pl-14">
+            {instance ? (
+              <>
+                <span className="flex items-center gap-2">
+                  {instance.state !== 'ready' && (
+                    <Spinner className="size-3.5" />
+                  )}
+                  {loadedText(instance)}
+                </span>
+                {manage && <LoadedControls instance={instance} />}
+              </>
+            ) : (
+              'Loads on first use'
+            )}
           </span>
-        }
-      >
-        <span className="flex items-center gap-3 text-[0.8125rem] text-muted-foreground tabular-nums max-sm:w-full max-sm:justify-between max-sm:pl-14">
-          {instance ? (
-            <>
-              <span className="flex items-center gap-2">
-                {instance.state !== 'ready' && <Spinner className="size-3.5" />}
-                {loadedText(instance)}
-              </span>
-              {manage && <LoadedControls instance={instance} />}
-            </>
-          ) : (
-            'Loads on first use'
-          )}
-        </span>
-      </Advanced>
+        </Advanced>
+      )}
     </li>
   );
 }
@@ -286,6 +301,7 @@ function ReadySection() {
   const roles = useRoles();
   const loaded = useLoaded().data ?? [];
   const catalog = useCatalog().data;
+  const modules = useModules().data ?? [];
   return (
     <section>
       <SectionLabel icon={<CircleCheckIcon />}>Ready</SectionLabel>
@@ -300,7 +316,32 @@ function ReadySection() {
             },
             build: buildOf(catalog, role.plan.variant),
             instance: loaded.find(item => item.id === role.plan.variant),
+            remote: null,
           }));
+          // Every role a cloud model answers: what it is sent leaves.
+          const remote = list.flatMap(role => {
+            const answer = role.plan.remote;
+            if (!answer) return [];
+            const owner = modules.find(
+              module => module.id === role.role.split('.')[0],
+            );
+            const {label, icon} = capability(role.capability);
+            return [
+              {
+                key: role.role,
+                label: role.system ? label : (owner?.name ?? role.role),
+                icon,
+                model: {
+                  name: answer.name,
+                  logo: answer.logo,
+                  maker: {name: answer.provider_name},
+                },
+                build: undefined,
+                instance: undefined,
+                remote: answer,
+              },
+            ];
+          });
           // Loaded for a module's own role: shown too, or it holds memory
           // unseen.
           const others = loaded
@@ -313,9 +354,10 @@ function ReadySection() {
                 model: model ?? {name: item.id},
                 build: buildOf(catalog, item.id),
                 instance: item,
+                remote: null,
               };
             });
-          const all = [...rows, ...others];
+          const all = [...remote, ...rows, ...others];
           return all.length === 0 ? (
             <EmptyState
               icon={<CircleCheckIcon />}
@@ -332,6 +374,7 @@ function ReadySection() {
                   model={row.model}
                   build={row.build}
                   instance={row.instance}
+                  remote={row.remote}
                 />
               ))}
             </ul>
@@ -371,7 +414,7 @@ function DownloadingSection() {
                 {advanced ? variantName(model, variant) : model.name}
               </p>
               <Advanced>
-                <p className="truncate text-[0.8125rem] text-muted-foreground tabular-nums">
+                <p className="truncate text-caption text-muted-foreground tabular-nums">
                   {pace(download)}
                 </p>
               </Advanced>

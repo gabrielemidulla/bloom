@@ -1,0 +1,51 @@
+---
+title: Modal
+description: Serve an open model with vLLM on Modal, protect it, and use it for a role.
+---
+
+Modal runs your Python on GPUs it starts on demand and stops when idle, and bills for the time they run. Its [vLLM example](https://modal.com/docs/examples/vllm_inference) serves an OpenAI-compatible API you can connect as a provider of kind `openai_compatible`.
+
+## Deploy the example
+
+1. Install Modal's client and sign in, as its docs say.
+2. Save the example as `vllm_inference.py` and change it as below.
+3. Deploy it:
+
+   ```sh
+   modal deploy vllm_inference.py
+   ```
+
+   The URL of the server is printed when it deploys, such as `https://<workspace>--example-vllm-inference-server.us-east.modal.direct`.
+
+The example serves its model under the name `llm`, with tool calling and the model's reasoning parser on, and stops the GPU after 15 minutes without requests (`scaledown_window`).
+
+## Protect it first
+
+The example sets `unauthenticated=True` on its `@app.server(...)` decorator, which makes the endpoint public: anyone with the URL can use your GPU. **Remove that line.** Modal servers require authentication by default, with a **proxy token**:
+
+1. Create a proxy token in Modal's dashboard, under Settings, Proxy Auth Tokens (or with `modal workspace proxy-tokens`). It has an id (`wk-…`) and a secret (`ws-…`).
+2. The key Bloom sends is the two joined by a dot: `<TOKEN_ID>.<TOKEN_SECRET>`. Modal accepts it as `Authorization: Bearer`, the scheme OpenAI clients use.
+
+Alternatively, add vLLM's own `--api-key` to the example's `vllm serve` command and use that key.
+
+## Connect
+
+| Field | Value |
+| --- | --- |
+| Kind | `openai_compatible` |
+| Base URL | The printed URL, followed by `/v1`. |
+| Key | `<TOKEN_ID>.<TOKEN_SECRET>`, or vLLM's key. |
+
+The model id is `llm`. Switch on `tools` and `reasoning` if the model and its parsers support them, as the example's do.
+
+## Things to know
+
+- **Cold starts.** After the scale-down window, the next request starts a GPU and loads the model: tens of seconds to a few minutes, less once vLLM's compilation is cached. While it scales up, Modal may answer `503`, which Bloom reports as [`provider_error`](/reference/errors#provider_error); try again.
+- **Connecting** asks the server for its models, so the first **Connect** may wait for a cold start too.
+- **Cost.** You pay while a GPU runs, the scale-down window included. A shorter window costs less and cold-starts more often.
+
+## Next
+
+- [Runpod](/run/cloud/runpod)
+- [Your own server](/run/cloud/own-server)
+- [Cloud models](/concepts/cloud-models)

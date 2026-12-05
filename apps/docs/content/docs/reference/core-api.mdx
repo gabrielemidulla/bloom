@@ -164,6 +164,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/module/settings` | Module token | Returns the calling module's stored settings. |
 | `PUT` | `/api/v1/module/settings` | Module token | Replaces the calling module's settings; the module validates them. |
+| `POST` | `/api/v1/module/busy` | Module token | Keeps the calling module running while it holds this call open. |
 | `POST` | `/api/v1/module/events` | Module token | Pushes an event from the calling module to dashboards. |
 | `POST` | `/api/v1/module/items/changed` | Module token | Tells dashboards that the calling module's items changed. |
 
@@ -178,7 +179,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `POST` | `/api/v1/models/downloads` | `models:manage`; tool, write | Starts downloading a variant; progress arrives as events. |
 | `DELETE` | `/api/v1/models/downloads/{download_id}` | `models:manage`; tool, write | Cancels a download. |
 | `GET` | `/api/v1/models/roles` | `models:read`; tool, read | Lists bound roles and every system role, bound or not. |
-| `PUT` | `/api/v1/models/roles/{role}` | `models:choose`; tool, write | Binds a role to a model, a variant or an external server. |
+| `PUT` | `/api/v1/models/roles/{role}` | `models:choose`; tool, write | Binds a role to a model, a variant or a cloud provider's model. |
 | `DELETE` | `/api/v1/models/roles/{role}` | `models:manage`; tool, write | Unbinds a role, so Bloom chooses its model again. |
 | `GET` | `/api/v1/models/loaded` | `models:read`; tool, read | Lists loaded and loading instances. |
 | `POST` | `/api/v1/models/loaded/{instance_id}/unload` | `models:manage`; tool, write | Unloads an instance now. |
@@ -186,6 +187,13 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `GET` | `/api/v1/models/storage` | `models:read`; tool, read | Returns the disk usage of the model store. |
 | `POST` | `/api/v1/models/storage/reclaim` | `models:manage`; tool, destructive | Deletes variants no role uses, and partial downloads. |
 | `DELETE` | `/api/v1/models/storage/{variant_id}` | `models:manage`; tool, destructive | Deletes one downloaded or partial model, unless a role uses it. |
+| `GET` | `/api/v1/models/providers` | `models:read`; tool, read | Lists cloud providers and the models they offer, without keys. |
+| `POST` | `/api/v1/models/providers` | `models:manage` | Adds a cloud provider once it answers with its models. |
+| `GET` | `/api/v1/models/providers/{provider_id}` | `models:read` | Returns a cloud provider and the models it offers. |
+| `PATCH` | `/api/v1/models/providers/{provider_id}` | `models:manage` | Renames a provider, or changes its URL or key once they work. |
+| `DELETE` | `/api/v1/models/providers/{provider_id}` | `models:manage`; tool, destructive | Removes a cloud provider and its key. |
+| `POST` | `/api/v1/models/providers/{provider_id}/test` | `models:manage` | Asks a provider for its models, which also tests its key. |
+| `PUT` | `/api/v1/models/providers/{provider_id}/models` | `models:manage`; tool, write | Chooses which of a provider's models roles may be bound to. |
 
 ### Tools, approvals and audit
 
@@ -196,6 +204,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `GET` | `/api/v1/tools/calls/{call_id}` | Signed in, or a module for its user | Returns a call of yours; with `wait`, once it is no longer waiting. |
 | `POST` | `/api/v1/tools/calls/{call_id}/approve` | Signed in, no access token | Approves a call the assistant asked you for, and runs it. |
 | `POST` | `/api/v1/tools/calls/{call_id}/deny` | Signed in, no access token | Denies a call the assistant asked you for; it never runs. |
+| `POST` | `/api/v1/tools/calls/{call_id}/withdraw` | A module for its user, or an access token | Takes back a call you asked the user to approve; it never runs. |
 | `GET` | `/api/v1/audit` | Signed in | Lists tool calls, newest first, refused ones included. |
 | `GET` | `/api/v1/agent/grants` | Signed in | Returns how you let the assistant use your permissions. |
 | `PUT` | `/api/v1/agent/grants` | Signed in, no access token | Replaces how you let the assistant use your permissions. |

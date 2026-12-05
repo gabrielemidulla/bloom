@@ -121,7 +121,7 @@ function Capture({onNote}: {onNote: (note: Note) => void}) {
           </Button>
         </div>
       )}
-      <p className="mt-3 text-[0.8125rem] leading-relaxed text-muted-foreground">
+      <p className="mt-3 text-caption leading-relaxed text-muted-foreground">
         {bloom.recordAudio
           ? 'Speak a thought, a meeting or a list. Voice writes it down and sums it up, on this machine.'
           : 'Choose a recording, such as a voice memo. Voice writes it down and sums it up, on this machine.'}
@@ -172,18 +172,18 @@ function NoteList({notes, current}: {notes: Note[]; current?: string}) {
                 </time>
               </span>
               {processing(note) ? (
-                <span className="flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+                <span className="flex items-center gap-1.5 text-caption text-muted-foreground">
                   <Spinner className="size-3" />
                   {note.status === 'transcribing'
                     ? 'Transcribing…'
                     : 'Summarizing…'}
                 </span>
               ) : failed ? (
-                <span className="text-[0.8125rem] text-destructive">
+                <span className="text-caption text-destructive">
                   {explain(note.error)[0]}
                 </span>
               ) : (
-                <span className="line-clamp-2 text-[0.8125rem] text-muted-foreground">
+                <span className="line-clamp-2 text-caption text-muted-foreground">
                   {note.summary}
                 </span>
               )}

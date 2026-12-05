@@ -22,6 +22,7 @@ const FOLLOW_PX = 64;
 export function Thread({
   composer,
   phone,
+  busy = false,
   horizon,
   className,
   children,
@@ -29,6 +30,11 @@ export function Thread({
   composer: React.ReactNode;
   /** Lay it out for a phone: the content area is that narrow. */
   phone: boolean;
+  /**
+   * A reply is being written: screen readers wait for it to be done rather
+   * than read each piece.
+   */
+  busy?: boolean;
   /** Art at the top of the thread, which scrolls away with it. */
   horizon?: React.ReactNode;
   className?: string;
@@ -81,6 +87,7 @@ export function Thread({
         <ol
           ref={content}
           aria-live="polite"
+          aria-busy={busy}
           className={cn(
             'relative mx-auto flex flex-col gap-6',
             phone ? 'px-4' : 'px-6',
@@ -138,18 +145,22 @@ export function Thread({
 
 /**
  * One turn. The person's words sit in a bubble with `actions` (copy, edit)
- * under it on hover; the assistant's are the page's text, with `actions`
- * under them: always on the last turn, on hover on the others.
+ * under it on hover, or a `note` that stays; the assistant's are the page's
+ * text, with `actions` under them: always on the last turn, on hover on the
+ * others.
  */
 export function Message({
   role,
   actions,
+  note,
   last = false,
   className,
   children,
 }: {
   role: 'user' | 'assistant';
   actions?: React.ReactNode;
+  /** Under a person's bubble, shown: what happens to it next. */
+  note?: React.ReactNode;
   /** The last of its role: its actions show without hovering. */
   last?: boolean;
   className?: string;
@@ -165,10 +176,13 @@ export function Message({
           className,
         )}
       >
-        <div className="max-w-[80%] rounded-xl bg-secondary px-4 py-2.5 text-[0.9375rem] leading-[1.55] break-words whitespace-pre-wrap text-secondary-foreground max-sm:max-w-[88%]">
+        <div className="max-w-[80%] rounded-xl bg-secondary px-4 py-2.5 text-body leading-[1.55] break-words whitespace-pre-wrap text-secondary-foreground max-sm:max-w-[88%]">
           {children}
         </div>
-        {actions && (
+        {note && (
+          <p className="text-xs text-muted-foreground motion-enter">{note}</p>
+        )}
+        {actions && !note && (
           <div
             className={cn(
               '-mr-1.5 flex items-center',
@@ -217,18 +231,21 @@ const SAY_SECONDS_AFTER = 3;
 /**
  * The Bloom mark, breathing while the assistant thinks: with "Thinking"
  * before the first word, alone under the words while it writes. Still,
- * while it waits for the person.
+ * while it waits for the person, or with a `status` it waits on.
  */
 export function ThinkingMark({
   since,
   label = true,
   paused = false,
+  status,
   className,
 }: {
   /** When the turn started, in milliseconds since the epoch. */
   since?: number;
   label?: boolean;
   paused?: boolean;
+  /** Said in place of "Thinking", e.g. what it waits for. */
+  status?: string;
   className?: string;
 }) {
   const [start] = useState(() => since ?? Date.now());
@@ -247,10 +264,15 @@ export function ThinkingMark({
           !paused && 'animate-breathe motion-reduce:animate-none',
         )}
       />
-      {label ? (
+      {status ? (
+        <span>{status}</span>
+      ) : label ? (
         <span>
           Thinking
-          {seconds >= SAY_SECONDS_AFTER && ` · ${seconds}s`}
+          {/* Read once, not every second. */}
+          {seconds >= SAY_SECONDS_AFTER && (
+            <span aria-hidden>{` · ${seconds}s`}</span>
+          )}
         </span>
       ) : (
         <span className="sr-only">Writing</span>
@@ -279,7 +301,7 @@ export function ReasoningRow({
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(value => !value)}
-        className="-ml-0.5 flex items-center gap-1.5 text-[0.84375rem] text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground"
+        className="-ml-0.5 flex items-center gap-1.5 text-label text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground"
       >
         <ChevronRightIcon
           className={cn(
@@ -329,18 +351,54 @@ export function ErrorRow({
   );
 }
 
-/** A turn the person stopped, which they may let carry on. */
-export function StoppedRow({onContinue}: {onContinue?: () => void}) {
+/**
+ * A turn that stopped before it was done, which the person may let carry
+ * on: they stopped it, or it stopped without them and `needsYou`.
+ */
+export function StoppedRow({
+  message = 'Stopped',
+  needsYou = false,
+  onContinue,
+}: {
+  message?: string;
+  needsYou?: boolean;
+  onContinue?: () => void;
+}) {
   return (
-    <div className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
-      <SquareIcon className="size-3 fill-current" />
-      Stopped
+    <div
+      role={needsYou ? 'status' : undefined}
+      className={cn(
+        'flex items-center gap-2 text-caption motion-enter',
+        needsYou ? 'text-foreground' : 'text-muted-foreground',
+      )}
+    >
+      {needsYou ? (
+        <span className="mx-0.75 size-1.5 rounded-full bg-warning" />
+      ) : (
+        <SquareIcon className="size-3 fill-current" />
+      )}
+      <span>{message}</span>
       {onContinue && (
         <Button variant="ghost" size="sm" onClick={onContinue}>
           Continue
         </Button>
       )}
     </div>
+  );
+}
+
+/** Where the person left a chat that went on without them. */
+export function NewDivider() {
+  return (
+    <li
+      role="separator"
+      aria-label="New since you left"
+      className="flex items-center gap-3 text-xs text-muted-foreground"
+    >
+      <span className="h-px flex-1 bg-border" />
+      New
+      <span className="h-px flex-1 bg-border" />
+    </li>
   );
 }
 
@@ -381,7 +439,7 @@ export function EditMessage({
             send();
           }
         }}
-        className="block max-h-[40dvh] w-full resize-none bg-transparent px-4 pt-3 text-[0.9375rem] leading-6 outline-none field-sizing-content"
+        className="block max-h-[40dvh] w-full resize-none bg-transparent px-4 pt-3 text-body leading-6 outline-none field-sizing-content"
       />
       <div className="flex justify-end gap-2 p-2.5">
         <Button variant="ghost" size="sm" onClick={onCancel}>

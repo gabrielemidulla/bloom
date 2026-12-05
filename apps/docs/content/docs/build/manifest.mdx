@@ -41,6 +41,7 @@ slot = "summarizer"             # code says models.chat("summarizer", ...)
 capability = "chat"             # chat | embed | stt | tts | image
 features = ["json_schema"]      # optional
 required = true
+local_only = false              # true: never bound to a cloud model
 tiers = [                       # first that fits this machine wins
   { min_vram_gb = 24, model = "qwen3.8-27b" },
   { min_vram_gb = 8,  model = "qwen3.5-9b" },
@@ -72,7 +73,7 @@ capability = "stt"              # no tiers: use the system default for stt
 | `icon` | no | `"box"` | A [lucide](https://lucide.dev/icons) icon name. |
 | `entrypoint` | yes | | The ASGI app, built with `bloom_sdk.Module`, as `module:attribute`, such as `main:app` or `pkg.api:app`. |
 | `permissions` | no | `[]` | What the module may do, shown to the admin at install. `models` lets it call model slots; `events` lets it publish events; `tools` lets it [call tools](/build/agent) for the user whose request it serves, within that user's permissions and [agent grants](/concepts/agent). Any other value is an error. Offering tools with [`@app.tool`](/build/tools) needs no permission. |
-| `idle_timeout` | no | `600` | Seconds without a request before the process stops. `0` keeps it always on: it starts as soon as it is enabled and its models are downloaded, and when core starts. Must not be negative. |
+| `idle_timeout` | no | `600` | Seconds without a request before the process stops; work held up with [`app.busy()`](/build/python-sdk#long-work) delays that, by an hour at most. `0` keeps it always on: it starts as soon as it is enabled and its models are downloaded, and when core starts. Must not be negative. |
 
 ## `[tool.bloom.sandbox]`
 
@@ -108,6 +109,7 @@ One table per model slot. See [Using models](/build/using-models) for how slots 
 | `capability` | yes | | One of `chat`, `embed`, `stt`, `tts`, `image`. |
 | `features` | no | `[]` | Features the model must support, such as `json_schema`. |
 | `required` | no | `true` | Whether the module is blocked when this slot cannot be served. |
+| `local_only` | no | `false` | Whether what the slot is sent must stay on this machine. If `true`, the slot is never bound to a [cloud model](/concepts/cloud-models): core refuses such a binding with [`slot_local_only`](/reference/errors#slot_local_only), and resolution ignores one. Set it when the module holds data people share, or did not choose to send anywhere. Must be `true` or `false`. |
 | `tiers` | no | `[]` | A list of choices, best first; the first that fits this machine wins. Without tiers, the system default for the capability is used. |
 
 ### Tiers

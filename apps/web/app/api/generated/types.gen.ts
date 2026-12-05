@@ -253,7 +253,7 @@ export type BindingOut = {
      * Variant
      */
     variant: string | null;
-    external: ExternalOut | null;
+    remote: Remote | null;
     /**
      * Dimensions
      */
@@ -631,56 +631,6 @@ export type Event = {
     data: {
         [key: string]: unknown;
     };
-};
-
-/**
- * ExternalIn
- *
- * An OpenAI-compatible server to bind a role to.
- *
- * Attributes:
- * base_url: Base URL up to and including `/v1`.
- * model: Model name to send upstream.
- * api_key: Bearer token, if the server needs one; never returned.
- * dimensions: Embedding size, for embed roles.
- */
-export type ExternalIn = {
-    /**
-     * Base Url
-     */
-    base_url: string;
-    /**
-     * Model
-     */
-    model: string;
-    /**
-     * Api Key
-     */
-    api_key?: string | null;
-    /**
-     * Dimensions
-     */
-    dimensions?: number | null;
-};
-
-/**
- * ExternalOut
- *
- * An external target, without its key.
- */
-export type ExternalOut = {
-    /**
-     * Base Url
-     */
-    base_url: string;
-    /**
-     * Model
-     */
-    model: string;
-    /**
-     * Has Api Key
-     */
-    has_api_key: boolean;
 };
 
 /**
@@ -1257,6 +1207,10 @@ export type Model = {
  * capability: What the model must do.
  * features: What else it must support, e.g. `json_schema`.
  * required: Whether the module is blocked without it.
+ * local_only: Whether what it is sent must stay on this machine: the
+ * slot is then never bound to a cloud provider's model. Set it
+ * when the module holds data people share or did not choose to
+ * send anywhere.
  * tiers: Preferred models, best first; none means the system default.
  */
 export type ModelSlot = {
@@ -1276,6 +1230,10 @@ export type ModelSlot = {
      * Required
      */
     required?: boolean;
+    /**
+     * Local Only
+     */
+    local_only?: boolean;
     /**
      * Tiers
      */
@@ -1663,7 +1621,8 @@ export type ModuleSettings = {
  * model: Catalog model id, if a local model serves it.
  * model_name: Display name of that model.
  * variant: Catalog variant id (quantization, format).
- * external: Upstream base URL, if an external server serves it.
+ * remote: The cloud provider's model, if one answers: what the
+ * module sends it leaves this machine.
  * device: Where it would load, e.g. `cuda:0` or `cpu`.
  * memory_mb: Expected memory use there.
  * download_bytes: Bytes still to download.
@@ -1709,10 +1668,7 @@ export type ModuleSlotPlan = {
      * Variant
      */
     variant: string | null;
-    /**
-     * External
-     */
-    external: string | null;
+    remote: Remote | null;
     /**
      * Device
      */
@@ -1967,6 +1923,158 @@ export type ProfileUpdate = {
 };
 
 /**
+ * ProviderCheck
+ *
+ * A provider after a test: it, and every model it lists now.
+ */
+export type ProviderCheck = {
+    provider: ProviderOut;
+    /**
+     * Available
+     */
+    available: Array<RemoteModelOut>;
+};
+
+/**
+ * ProviderIn
+ *
+ * A cloud provider to add; it is tested before it is saved.
+ *
+ * Attributes:
+ * kind: What kind of API it is.
+ * name: Its name for people; the kind's name when unset.
+ * base_url: Up to and including the API version; required for
+ * `openai_compatible`. `https`, except on this machine or a private
+ * network.
+ * api_key: Sent as a bearer token; never returned.
+ */
+export type ProviderIn = {
+    /**
+     * Kind
+     */
+    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible';
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Base Url
+     */
+    base_url?: string | null;
+    /**
+     * Api Key
+     */
+    api_key?: string | null;
+};
+
+/**
+ * ProviderModelsIn
+ *
+ * The models a provider offers to roles, replacing the list.
+ */
+export type ProviderModelsIn = {
+    /**
+     * Models
+     */
+    models: Array<RemoteModelIn>;
+};
+
+/**
+ * ProviderOut
+ *
+ * A cloud provider, without its key.
+ *
+ * Attributes:
+ * id: Stable id; the prefix of its models' variant ids.
+ * kind: What kind of API it is.
+ * name: Its name for people.
+ * base_url: Where requests go.
+ * host: The base URL's host.
+ * logo: A `BrandLogo` name, or `cloud` for a neutral mark.
+ * has_key: Whether it has an API key.
+ * private: Whether the URL is on this machine or a private network.
+ * status: `ok`, `key_rejected` or `unreachable`, as last learnt.
+ * status_detail: The provider's own words for a failure.
+ * checked_at: When the status was learnt.
+ * models: The models it offers to roles.
+ */
+export type ProviderOut = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible';
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Base Url
+     */
+    base_url: string;
+    /**
+     * Host
+     */
+    host: string;
+    /**
+     * Logo
+     */
+    logo: string;
+    /**
+     * Has Key
+     */
+    has_key: boolean;
+    /**
+     * Private
+     */
+    private: boolean;
+    /**
+     * Status
+     */
+    status: 'ok' | 'key_rejected' | 'unreachable';
+    /**
+     * Status Detail
+     */
+    status_detail: string | null;
+    /**
+     * Checked At
+     */
+    checked_at: string | null;
+    /**
+     * Models
+     */
+    models: Array<RemoteModelOut>;
+};
+
+/**
+ * ProviderUpdate
+ *
+ * Changes to a provider; a new URL or key is tested before it is kept.
+ *
+ * Attributes:
+ * name: Its name for people.
+ * base_url: A new base URL (`openai_compatible` only).
+ * api_key: A new key; an empty one removes it.
+ */
+export type ProviderUpdate = {
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Base Url
+     */
+    base_url?: string | null;
+    /**
+     * Api Key
+     */
+    api_key?: string | null;
+};
+
+/**
  * ReclaimOut
  *
  * What a reclaim freed.
@@ -1980,6 +2088,132 @@ export type ReclaimOut = {
      * Removed Files
      */
     removed_files: number;
+};
+
+/**
+ * Remote
+ *
+ * A cloud provider's model: what it is sent leaves this machine.
+ *
+ * Attributes:
+ * provider: The provider's id.
+ * provider_name: Its name for people.
+ * kind: Its kind.
+ * model: The provider's id for the model.
+ * name: The model's name for people.
+ * host: Where requests go.
+ * logo: A `BrandLogo` name, or `cloud` for a neutral mark.
+ * features: Its declared abilities.
+ */
+export type Remote = {
+    /**
+     * Provider
+     */
+    provider: string;
+    /**
+     * Provider Name
+     */
+    provider_name: string;
+    /**
+     * Kind
+     */
+    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible';
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Host
+     */
+    host: string;
+    /**
+     * Logo
+     */
+    logo: string;
+    /**
+     * Features
+     */
+    features: Array<string>;
+};
+
+/**
+ * RemoteModelIn
+ *
+ * One of a provider's models to offer to roles.
+ *
+ * Attributes:
+ * model: The provider's id for it.
+ * name: Its name for people; the id when unset.
+ * features: Its abilities: `tools`, `reasoning`, `vision`,
+ * `json_schema`.
+ * context: Longest context, in tokens, if known.
+ */
+export type RemoteModelIn = {
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Features
+     */
+    features?: Array<'tools' | 'reasoning' | 'vision' | 'json_schema'>;
+    /**
+     * Context
+     */
+    context?: number | null;
+};
+
+/**
+ * RemoteModelOut
+ *
+ * A model a provider offers to roles, or could.
+ *
+ * Attributes:
+ * variant: What roles are bound to: `<provider>:<model>`.
+ * model: The provider's id for it.
+ * name: Its name for people.
+ * features: Declared abilities.
+ * context: Longest context, in tokens, if known.
+ * exposed: Whether roles may be bound to it.
+ * roles: Roles bound to it.
+ */
+export type RemoteModelOut = {
+    /**
+     * Variant
+     */
+    variant: string;
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Features
+     */
+    features: Array<string>;
+    /**
+     * Context
+     */
+    context: number | null;
+    /**
+     * Exposed
+     */
+    exposed: boolean;
+    /**
+     * Roles
+     */
+    roles: Array<string>;
 };
 
 /**
@@ -2070,13 +2304,12 @@ export type RoleDefault = {
 /**
  * RoleIn
  *
- * A new binding for a role: one of `model`, `variant` or `external`.
+ * A new binding for a role: `model` or `variant`.
  *
  * Attributes:
  * model: Catalog model id; its best variant that fits is chosen.
- * variant: Catalog variant id.
- * external: Upstream server instead of a local model.
- * capability: Required with `external`.
+ * variant: Catalog variant id, or a cloud provider's model as
+ * `<provider>:<model>` (an admin's choice only).
  * keep_alive: Seconds the instance stays loaded when idle.
  * origin: `admin` is always honoured; `auto` re-resolves when it stops
  * fitting.
@@ -2092,11 +2325,6 @@ export type RoleIn = {
      * Variant
      */
     variant?: string | null;
-    external?: ExternalIn | null;
-    /**
-     * Capability
-     */
-    capability?: 'chat' | 'embed' | 'stt' | 'tts' | 'image' | null;
     /**
      * Keep Alive
      */
@@ -2163,8 +2391,6 @@ export type RoleUpdate = {
  * landlock_abi: The kernel's Landlock version; 0 without Landlock.
  * unconfined_network: Whether modules that ask for the network run
  * although it cannot be confined (BLOOM_ALLOW_UNCONFINED_NETWORK).
- * third_party_allowed: Whether modules other than first-party ones
- * may be installed.
  * warnings: What this means, for people; show them to admins.
  */
 export type SandboxInfo = {
@@ -2177,10 +2403,6 @@ export type SandboxInfo = {
      * Unconfined Network
      */
     unconfined_network: boolean;
-    /**
-     * Third Party Allowed
-     */
-    third_party_allowed: boolean;
     /**
      * Warnings
      */
@@ -2267,6 +2489,10 @@ export type SlotIn = {
      */
     required?: boolean;
     /**
+     * Local Only
+     */
+    local_only?: boolean;
+    /**
      * Tiers
      */
     tiers?: Array<Tier>;
@@ -2283,8 +2509,8 @@ export type SlotIn = {
  * source: `admin`, `binding`, `tier` or `default` (the system default
  * role, which the slot then shares).
  * model: Catalog model id.
- * variant: Catalog variant id.
- * external: Upstream base URL for an external role.
+ * variant: Catalog variant id, or `<provider>:<model>`.
+ * remote: The cloud provider's model, when one answers.
  * device: Device it would load on, e.g. `cuda:0` or `cpu`.
  * engine: Engine that runs it.
  * downloaded: Whether every file is already in the store.
@@ -2316,10 +2542,7 @@ export type SlotPlan = {
      * Variant
      */
     variant?: string | null;
-    /**
-     * External
-     */
-    external?: string | null;
+    remote?: Remote | null;
     /**
      * Device
      */
@@ -4254,6 +4477,35 @@ export type UpdateOwnSettingsResponses = {
 
 export type UpdateOwnSettingsResponse = UpdateOwnSettingsResponses[keyof UpdateOwnSettingsResponses];
 
+export type StayBusyData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/module/busy';
+};
+
+export type StayBusyErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type StayBusyError = StayBusyErrors[keyof StayBusyErrors];
+
+export type StayBusyResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type StayBusyResponse = StayBusyResponses[keyof StayBusyResponses];
+
 export type PublishEventData = {
     body: ModuleEvent;
     path?: never;
@@ -4783,6 +5035,236 @@ export type ModelsDeleteStoredVariantResponses = {
 
 export type ModelsDeleteStoredVariantResponse = ModelsDeleteStoredVariantResponses[keyof ModelsDeleteStoredVariantResponses];
 
+export type ModelsListProvidersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/providers';
+};
+
+export type ModelsListProvidersErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsListProvidersError = ModelsListProvidersErrors[keyof ModelsListProvidersErrors];
+
+export type ModelsListProvidersResponses = {
+    /**
+     * Response Models List Providers
+     *
+     * Successful Response
+     */
+    200: Array<ProviderOut>;
+};
+
+export type ModelsListProvidersResponse = ModelsListProvidersResponses[keyof ModelsListProvidersResponses];
+
+export type ModelsCreateProviderData = {
+    body: ProviderIn;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/providers';
+};
+
+export type ModelsCreateProviderErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsCreateProviderError = ModelsCreateProviderErrors[keyof ModelsCreateProviderErrors];
+
+export type ModelsCreateProviderResponses = {
+    /**
+     * Successful Response
+     */
+    201: ProviderCheck;
+};
+
+export type ModelsCreateProviderResponse = ModelsCreateProviderResponses[keyof ModelsCreateProviderResponses];
+
+export type ModelsDeleteProviderData = {
+    body?: never;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/providers/{provider_id}';
+};
+
+export type ModelsDeleteProviderErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsDeleteProviderError = ModelsDeleteProviderErrors[keyof ModelsDeleteProviderErrors];
+
+export type ModelsDeleteProviderResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ModelsDeleteProviderResponse = ModelsDeleteProviderResponses[keyof ModelsDeleteProviderResponses];
+
+export type ModelsGetProviderData = {
+    body?: never;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/providers/{provider_id}';
+};
+
+export type ModelsGetProviderErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsGetProviderError = ModelsGetProviderErrors[keyof ModelsGetProviderErrors];
+
+export type ModelsGetProviderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderOut;
+};
+
+export type ModelsGetProviderResponse = ModelsGetProviderResponses[keyof ModelsGetProviderResponses];
+
+export type ModelsUpdateProviderData = {
+    body: ProviderUpdate;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/providers/{provider_id}';
+};
+
+export type ModelsUpdateProviderErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsUpdateProviderError = ModelsUpdateProviderErrors[keyof ModelsUpdateProviderErrors];
+
+export type ModelsUpdateProviderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderOut;
+};
+
+export type ModelsUpdateProviderResponse = ModelsUpdateProviderResponses[keyof ModelsUpdateProviderResponses];
+
+export type ModelsTestProviderData = {
+    body?: never;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/providers/{provider_id}/test';
+};
+
+export type ModelsTestProviderErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsTestProviderError = ModelsTestProviderErrors[keyof ModelsTestProviderErrors];
+
+export type ModelsTestProviderResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderCheck;
+};
+
+export type ModelsTestProviderResponse = ModelsTestProviderResponses[keyof ModelsTestProviderResponses];
+
+export type ModelsSetProviderModelsData = {
+    body: ProviderModelsIn;
+    path: {
+        /**
+         * Provider Id
+         */
+        provider_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/providers/{provider_id}/models';
+};
+
+export type ModelsSetProviderModelsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsSetProviderModelsError = ModelsSetProviderModelsErrors[keyof ModelsSetProviderModelsErrors];
+
+export type ModelsSetProviderModelsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderOut;
+};
+
+export type ModelsSetProviderModelsResponse = ModelsSetProviderModelsResponses[keyof ModelsSetProviderModelsResponses];
+
 export type ListToolsData = {
     body?: never;
     path?: never;
@@ -4967,6 +5449,40 @@ export type DenyToolCallResponses = {
 };
 
 export type DenyToolCallResponse = DenyToolCallResponses[keyof DenyToolCallResponses];
+
+export type WithdrawToolCallData = {
+    body?: never;
+    path: {
+        /**
+         * Call Id
+         */
+        call_id: string;
+    };
+    query?: never;
+    url: '/api/v1/tools/calls/{call_id}/withdraw';
+};
+
+export type WithdrawToolCallErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type WithdrawToolCallError = WithdrawToolCallErrors[keyof WithdrawToolCallErrors];
+
+export type WithdrawToolCallResponses = {
+    /**
+     * Successful Response
+     */
+    200: ToolCall;
+};
+
+export type WithdrawToolCallResponse = WithdrawToolCallResponses[keyof WithdrawToolCallResponses];
 
 export type ListAuditData = {
     body?: never;

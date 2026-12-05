@@ -491,7 +491,7 @@ def _spawn(
 
 @pytest.mark.parametrize(
     ("device", "flags"),
-    [("cpu", ["--backend", "cpu"]), ("cuda:0", ["--max-vram", "2.00"])],
+    [("cpu", ["--backend", "cpu"]), ("cuda:0", ["--max-vram", "1.50"])],
 )
 def test_sdcpp_command_names_components_and_device_budget(
     monkeypatch: pytest.MonkeyPatch,
@@ -633,3 +633,28 @@ def test_shipped_image_default_runs_klein_only_on_a_gpu(
     plan = resolve.resolve(facts, slot)
 
     assert (plan.variant, plan.device) == (variant, device)
+
+
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=9000, cpu_budget_mb=2000)]
+)
+def test_a_pinned_model_in_the_way_is_named_with_what_to_do(
+    client: testclient.TestClient,
+) -> None:
+    conftest.download(client, "tiny-q8")
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    client.post("/loaded/tiny-q8/pin", json={"pinned": True})
+    _bind(client, "image.default", "painter-q4")
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "painter-q4 cannot load: it needs 6.3 GB on cuda:0, where pinned "
+        "models hold 2.9 GB, leaving 5.9 GB. Unpin a model, or bind a "
+        "smaller model."
+    )

@@ -1,8 +1,9 @@
-import {WaypointsIcon} from 'lucide-react';
+import {CloudIcon, WaypointsIcon} from 'lucide-react';
 import {useSearchParams} from 'react-router';
 
 import {
   Button,
+  LeavesMachine,
   MakerLogo,
   Select,
   SelectContent,
@@ -15,6 +16,7 @@ import {
 import {EmptyState, SectionLabel} from '@bloom/ui/page';
 import {capability} from '~/components/capability';
 import {ModuleIcon} from '~/components/module-icon';
+import {confirmCloud} from '~/components/models/cloud-consent';
 import {
   SkeletonRows,
   sizeOf,
@@ -27,6 +29,7 @@ import {
   useCan,
   useCatalog,
   useModules,
+  useProviders,
   useRoles,
 } from '~/data/queries';
 import type {
@@ -34,6 +37,7 @@ import type {
   CatalogModel,
   CatalogVariant,
   Module,
+  Provider,
   RoleBinding,
 } from '~/data/types';
 import {formatBytes} from '~/lib/format';
@@ -59,12 +63,14 @@ function Named({
 function AssignmentRow({
   role,
   catalog,
+  providers,
   module,
   slots,
   suggested,
 }: {
   role: RoleBinding;
   catalog: Catalog | undefined;
+  providers: Provider[];
   module: Module | undefined;
   /** How many model slots its module has: one needs no slot name. */
   slots: number;
@@ -97,11 +103,32 @@ function AssignmentRow({
     suggested && suggested !== chosen
       ? builds.find(build => build.variant.id === suggested)
       : undefined;
-  const slot = role.role.split('.').slice(1).join(' ').replaceAll('_', ' ');
+  const slotId = role.role.split('.').slice(1).join('.');
+  const slot = slotId.replaceAll('.', ' ').replaceAll('_', ' ');
   const reindex = role.capability === 'embed';
+  const localOnly = module?.models.find(m => m.slot === slotId)?.local_only;
+  // Cloud models answer chat only, and never a slot that stays local.
+  const cloud =
+    role.capability === 'chat' && !localOnly
+      ? providers.flatMap(provider =>
+          provider.models.map(model => ({provider, model})),
+        )
+      : [];
+  const remote = role.binding?.remote ?? null;
 
   async function change(value: string) {
     const variant = value === AUTOMATIC ? null : value;
+    const offered = cloud.find(item => item.model.variant === variant);
+    if (
+      offered &&
+      !(await confirmCloud(confirm, {
+        provider: offered.provider.name,
+        host: offered.provider.host,
+        modules: module ? [module.name] : [],
+      }))
+    ) {
+      return;
+    }
     // Vectors from one embedding model mean nothing to another.
     const acknowledge = reindex && role.binding !== null;
     if (
@@ -132,10 +159,15 @@ function AssignmentRow({
       <div className="min-w-0 flex-1 basis-40">
         <p className="font-medium">{module ? module.name : label}</p>
         {plan.status === 'unsatisfied' ? (
-          <p className="text-[0.8125rem] text-destructive">{plan.reason}</p>
+          <p className="text-caption text-destructive">{plan.reason}</p>
+        ) : plan.remote ? (
+          <LeavesMachine
+            provider={plan.remote.provider_name}
+            host={plan.remote.host}
+          />
         ) : (
           module && (
-            <p className="text-[0.8125rem] text-muted-foreground">
+            <p className="text-caption text-muted-foreground">
               {label}
               {slots > 1 &&
                 ` · ${slot.charAt(0).toUpperCase()}${slot.slice(1)}`}
@@ -163,7 +195,18 @@ function AssignmentRow({
           aria-label={`Model for ${module?.name ?? label}`}
         >
           <SelectValue>
-            {chosen && running ? (
+            {remote ? (
+              <span className="flex min-w-0 items-center gap-2.5">
+                <MakerLogo
+                  model={{
+                    logo: remote.logo,
+                    maker: {name: remote.provider_name},
+                  }}
+                  variant="bare"
+                />
+                <span className="truncate">{remote.name}</span>
+              </span>
+            ) : chosen && running ? (
               <Named model={running.model} variant={running.variant} />
             ) : (
               <span className="flex min-w-0 items-center gap-2.5">
@@ -217,6 +260,34 @@ function AssignmentRow({
                 </SelectItem>
               );
             })}
+          {cloud
+            .filter(({model}) => choose || model.variant === chosen)
+            .map(({provider, model}) => (
+              <SelectItem
+                key={model.variant}
+                value={model.variant}
+                aside={
+                  <>
+                    {provider.name}
+                    <CloudIcon
+                      aria-label="Runs elsewhere"
+                      className="size-3.5"
+                    />
+                  </>
+                }
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <MakerLogo
+                    model={{
+                      logo: provider.logo,
+                      maker: {name: provider.name},
+                    }}
+                    variant="bare"
+                  />
+                  <span className="truncate">{model.name}</span>
+                </span>
+              </SelectItem>
+            ))}
         </SelectContent>
       </Select>
     </li>
@@ -227,6 +298,7 @@ function AssignmentRow({
 export function AssignmentsTab() {
   const roles = useRoles();
   const catalog = useCatalog();
+  const providers = useProviders().data ?? [];
   const modules = useModules().data ?? [];
   const [params] = useSearchParams();
   const suggested = params.get('variant') ?? undefined;
@@ -266,6 +338,7 @@ export function AssignmentsTab() {
                             key={role.role}
                             role={role}
                             catalog={catalog.data}
+                            providers={providers}
                             module={module}
                             slots={module?.models.length ?? 1}
                             suggested={suggested}

@@ -87,6 +87,13 @@
 
   --font-sans: var(--font-text);
   --font-mono: var(--font-code);
+  --text-tiny: var(--type-tiny);
+  --text-caption: var(--type-caption);
+  --text-label: var(--type-label);
+  --text-body: var(--type-body);
+  --text-lead: var(--type-lead);
+  --text-title: var(--type-title);
+  --text-display: var(--type-display);
 
   --ease-out: var(--ease);
   --animate-breathe: breathe var(--duration-breathe) ease-in-out infinite

@@ -27,7 +27,7 @@ import {useChangePassword, useCurrentUser, useUpdateMe} from '~/data/queries';
 // on a phone), a segment of it, and the chosen one.
 const PILL = 'flex w-full rounded-full bg-muted p-1 sm:w-70';
 const SEGMENT =
-  'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-[0.8125rem] text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:text-foreground [&_svg]:size-4';
+  'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-caption text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:text-foreground [&_svg]:size-4';
 const SELECTED =
   'bg-primary font-medium text-primary-foreground hover:text-primary-foreground';
 
@@ -111,7 +111,7 @@ function ModePicker() {
           </button>
         ))}
       </div>
-      <p className="text-[0.8125rem] text-muted-foreground">
+      <p className="text-caption text-muted-foreground">
         {advanced
           ? 'Choose models, tune parameters, see the details.'
           : 'Bloom picks the models and settings.'}

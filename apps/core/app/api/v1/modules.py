@@ -4,6 +4,7 @@ import datetime
 import http
 import logging
 from typing import Annotated, Any
+import urllib.parse
 import uuid
 
 import fastapi
@@ -226,14 +227,6 @@ async def install_module(
     The response includes the module's permissions and sandbox, and the
     plan for its model slots, to show before enabling it.
     """
-    if not module_supervisor.sandbox.info.third_party_allowed:
-        raise problems.ApiError(
-            http.HTTPStatus.CONFLICT,
-            "sandbox_unavailable",
-            "This Bloom cannot sandbox modules, so only first-party ones may "
-            "run. Its container runs without root: remove `user:` from the "
-            "core service and restart Bloom.",
-        )
     try:
         module = await module_registry.install(body.source, body.ref)
     except registry.InstallError as e:
@@ -573,6 +566,17 @@ def create_ui_token(
 
 User = Annotated[models.User, deps.require("modules:use")]
 
+# A module's refusals core passes on as its own; any other status is the
+# module's failure, never core's (a 401 would sign the person out).
+_ITEM_REFUSALS = frozenset(
+    {
+        http.HTTPStatus.NOT_FOUND,
+        http.HTTPStatus.METHOD_NOT_ALLOWED,
+        http.HTTPStatus.CONFLICT,
+        http.HTTPStatus.UNPROCESSABLE_CONTENT,
+    }
+)
+
 
 async def _items_request(  # noqa: PLR0913 (one request, said whole)
     module_registry: registry.Registry,
@@ -587,7 +591,8 @@ async def _items_request(  # noqa: PLR0913 (one request, said whole)
 
     Raises:
         problems.ApiError: The module lists no items, cannot run, or
-            answered with an error, whose problem is passed on.
+            answered with an error: a refusal's problem is passed on, any
+            other is `module_error`.
     """
     module = _get_valid(module_registry, module_id, user)
     assert module.manifest is not None
@@ -620,7 +625,7 @@ async def _items_request(  # noqa: PLR0913 (one request, said whole)
         ) from e
     finally:
         module_supervisor.release(module_id)
-    if response.is_error:
+    if response.status_code in _ITEM_REFUSALS:
         try:
             problem = response.json()
         except ValueError:
@@ -629,6 +634,13 @@ async def _items_request(  # noqa: PLR0913 (one request, said whole)
             response.status_code,
             problem.get("code", "module_error"),
             problem.get("detail", "The module failed. See its logs."),
+        )
+    if response.is_error:
+        raise problems.ApiError(
+            http.HTTPStatus.BAD_GATEWAY,
+            "module_error",
+            f"The module failed with status {response.status_code}. See its "
+            "logs.",
         )
     return response
 
@@ -698,7 +710,7 @@ async def rename_module_item(  # noqa: PLR0913 (the item, and who renames it)
         module_id,
         user,
         "PATCH",
-        f"/{item_id}",
+        f"/{urllib.parse.quote(item_id, safe='')}",
         json=body.model_dump(),
     )
     _items_changed(broker, module_id, user.id)
@@ -722,6 +734,6 @@ async def delete_module_item(  # noqa: PLR0913 (the item, and who deletes it)
         module_id,
         user,
         "DELETE",
-        f"/{item_id}",
+        f"/{urllib.parse.quote(item_id, safe='')}",
     )
     _items_changed(broker, module_id, user.id)

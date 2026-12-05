@@ -1,5 +1,6 @@
 """Tests of `bloom_sdk.Module`, the user dependency and settings."""
 
+import asyncio
 import http
 import pathlib
 
@@ -9,6 +10,7 @@ import pydantic
 import pytest
 
 import bloom_sdk
+from bloom_sdk import app as app_lib
 from tests import conftest
 
 
@@ -216,3 +218,64 @@ def test_migrations_run_on_startup() -> None:
         pass
 
     assert (app.data_dir / "module.sqlite3").exists()
+
+
+async def test_busy_holds_a_call_to_core_while_the_work_lasts(
+    module: bloom_sdk.Module[conftest.Settings],
+    core: conftest.FakeCore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(app_lib, "_BUSY_RETRY_SECONDS", 0.01)
+    # Core drops each call at once here: the module holds it again.
+    core.on("POST", "/module/busy", lambda request: httpx.Response(204))
+
+    async with module.busy():
+        await asyncio.sleep(0.1)
+    held = len(core.requests)
+    await asyncio.sleep(0.05)
+
+    assert held > 1
+    assert len(core.requests) == held
+    assert {r.url.path for r in core.requests} == {"/api/v1/module/busy"}
+
+
+async def test_busy_blocks_share_one_call_to_core(
+    module: bloom_sdk.Module[conftest.Settings],
+    core: conftest.FakeCore,
+) -> None:
+    async def hold(request: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()
+        raise AssertionError("never answered")
+
+    core.on("POST", "/module/busy", hold)
+    first_done = asyncio.Event()
+
+    async def work(done: asyncio.Event | None) -> None:
+        async with module.busy():
+            await asyncio.sleep(0.05)
+            if done is not None:
+                done.set()
+            else:
+                await first_done.wait()
+                await asyncio.sleep(0.05)
+
+    await asyncio.gather(work(first_done), work(None), work(None))
+    calls = len(core.requests)
+    async with module.busy():
+        await asyncio.sleep(0.05)
+
+    assert calls == 1
+    # Held again for work after all ended.
+    assert len(core.requests) == calls + 1
+
+
+async def test_busy_does_nothing_without_core(
+    monkeypatch: pytest.MonkeyPatch, core: conftest.FakeCore
+) -> None:
+    monkeypatch.delenv("BLOOM_CORE_URL")
+    app = bloom_sdk.Module()
+
+    async with app.busy():
+        pass
+
+    assert not core.requests

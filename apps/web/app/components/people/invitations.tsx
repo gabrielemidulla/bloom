@@ -180,7 +180,7 @@ export function InvitationList({onInvite}: {onInvite: () => void}) {
                       <p className="truncate font-medium">
                         {invitation.note || 'Anyone with the link'}
                       </p>
-                      <p className="flex items-center gap-1.5 truncate text-[0.8125rem] text-muted-foreground">
+                      <p className="flex items-center gap-1.5 truncate text-caption text-muted-foreground">
                         {role ? roleLabel(role) : invitation.role}
                         <span aria-hidden>·</span>
                         <ClockIcon className="size-3.5 shrink-0" />

@@ -9,7 +9,7 @@ Modules never name a loaded model. They ask for a **role**, and the model manage
 
 - **System roles:** `chat.default`, `embed.default`, `image.default`, `stt.default` and `tts.default`. Each has tiers in `catalog/roles.yaml` that pick a model for the machine.
 - **Module slots:** a slot a module declares is the role `<module>.<slot>`. The module's code calls `app.models.chat("summarizer", ...)`; core turns the slot name in the `model` field of the OpenAI-compatible request into the role.
-- **Binding:** a role is bound to a catalog variant, or to an external OpenAI-compatible server. Admins can rebind it.
+- **Binding:** a role is bound to a catalog variant, or, by an admin, to a [cloud model](/concepts/cloud-models) a provider offers. Admins can rebind it.
 
 Two roles bound to the same variant share one download and one loaded instance. That sharing is the point of roles.
 
@@ -17,12 +17,14 @@ Two roles bound to the same variant share one download and one loaded instance. 
 
 The model manager takes the first rule that applies:
 
-1. **An admin's binding** of the role, used as is.
+1. **An admin's binding** of the role, used as is. A binding to a cloud model counts only if the slot is not `local_only`.
 2. **The role's existing binding**, if it still satisfies the slot's capability and features.
 3. **The first tier that fits this machine**, with the best-quality variant of its model that fits the largest suitable device. A slot without tiers uses the tiers of `<capability>.default`, or shares that role if an admin bound it.
 4. **Otherwise the slot is unsatisfied**, with the reason of the closest miss.
 
-Tier minimums such as `min_vram_gb` compare with the machine's totals. Whether a variant then fits is decided by each device's budget: its free memory when the model manager started, minus 10% headroom.
+Resolution never picks a [cloud model](/concepts/cloud-models#why-bloom-never-picks-one): no tier names one, no automatic binding is one, and a slot without tiers does not share a default role bound to one. A module's data leaves this machine only when an admin bound that module's own role.
+
+Tier minimums such as `min_vram_gb` compare with the machine's totals. Whether a variant then fits is decided by each device's budget: a GPU's size, or the RAM available when the model manager started, minus a fixed reserve (512 MiB on each GPU, 1 GiB of RAM), and at most an admin's cap. The scheduler reads each device again before every load.
 
 `POST /plan` returns this as a dry run: what will run, where, the download size and the license. Enabling a module binds the roles it resolved, so a choice stays stable. See [Using models](/build/using-models).
 
@@ -34,25 +36,32 @@ Bloom wraps only **leaf engines**, never another model manager, or two things wo
 | --- | --- |
 | `llamacpp` | One `llama-server` per loaded model: chat and embeddings. |
 | `speech` | A Bloom worker: faster-whisper for STT, Kokoro for TTS. |
-| `external` | Any OpenAI-compatible URL. Only a role binding can use it, not a catalog variant. |
+| `sdcpp` | One stable-diffusion.cpp `sd-server` per loaded model: pictures. |
+
+A [cloud model](/concepts/cloud-models) has no engine: the request goes to its provider, takes no memory here and never shows as loaded.
 
 ## The scheduler
 
-- A per-device memory ledger, single-flight loads and 10% headroom.
+- A per-device memory ledger and single-flight loads. What the ledger may hold on a device is read live, before every load and every 5 seconds: the device's size, minus what other programs use now, minus the fixed reserve, and at most an admin's cap.
+- A model on a GPU also reserves the RAM its engine keeps beside it: about 1.3 GB for `llama-server`, whose prompt cache Bloom caps at 1 GiB, 600 MB for `sd-server` and 1 GB for the speech worker.
 - Models load on demand and unload after the keep-alive, 300 seconds unless the role sets its own.
 - Idle instances are evicted least-recently-used first. Pinned instances stay.
-- If only busy instances block a load, the request waits in a queue of 8, for up to 300 seconds. Beyond that the answer is `429` with `queue_full` and `Retry-After`.
-- A variant that also runs on the CPU falls back to it when its GPU is full, or its engine fails to start there.
-- Memory estimates are priors. Actual usage is measured after load and remembered.
+- If busy instances block a load, the request waits in a queue of 8, for up to 300 seconds. Beyond that the answer is `429` with `queue_full` and `Retry-After`.
+- A variant that also runs on the CPU uses it only when its GPU can never hold it next to pinned models and other programs, or its engine fails to start there. A GPU that is merely busy means a short wait: on the CPU, the same work takes many times longer. A model put on the CPU for want of GPU memory is unloaded at its next request once the GPU could hold it again, and loads there.
+- Just before an engine starts, its devices are read again, and it starts once the ledger fits them: an unloaded engine's memory can take a moment to come back. If other programs keep the memory for 30 seconds, the request fails with `insufficient_memory`.
+- An engine that exits on its own is dropped within 5 seconds, and its memory is free again. The next request starts it again.
+- When other programs grow into memory the ledger holds, idle instances there are unloaded.
+- Memory estimates are priors, and the reservation. What an engine holds after its load is measured and shown. For chat and embedding models, which `llama-server` allocates in full at load, it replaces the prior on the next load: at most 1.5 times the prior, and a smaller figure only if the driver attributed it to the engine and it is at least 0.6 times the prior. Image and speech models keep their prior: after a load they hold less than a request needs. `sd-server` is given its reservation less 512 MiB as its GPU budget (`--max-vram`), since the budget leaves out its CUDA context, and always decodes in tiles, which the budget bounds.
 
 ## The store
 
 Files live in a content-addressed store at `blobs/sha256/<hash>`. Downloads resume and are hash-verified, with progress events; a cancelled download keeps its partial files. Role bindings are the references: `POST /storage/reclaim` deletes variants no role uses, and partial downloads. `DELETE /storage/{variant_id}` deletes one, downloaded or partial; it refuses while a role uses it, it is loaded or it is downloading, and keeps files another variant shares.
 
-Hardware comes from NVML for GPUs and psutil plus cgroup limits for RAM. An admin can override what is available. See [GPU setup](/run/gpu).
+Hardware comes from NVML for GPUs and psutil plus cgroup limits for RAM. An admin can cap what Bloom uses. See [GPU setup](/run/gpu).
 
 ## Next
 
 - [Using models](/build/using-models)
+- [Cloud models](/concepts/cloud-models)
 - [Model catalog format](/reference/model-catalog)
 - [Modules](/concepts/modules)

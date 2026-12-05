@@ -217,6 +217,7 @@ class SlotIn(_Request):
     capability: manifest.Capability
     features: list[str] = []
     required: bool = True
+    local_only: bool = False
     tiers: list[manifest.Tier] = []
 
 
@@ -224,6 +225,35 @@ class PlanIn(_Request):
     """Slots to resolve, as a dry run."""
 
     slots: list[SlotIn]
+
+
+ProviderKind = Literal[
+    "openai", "gemini", "openrouter", "anthropic", "openai_compatible"
+]
+
+
+class Remote(pydantic.BaseModel):
+    """A cloud provider's model: what it is sent leaves this machine.
+
+    Attributes:
+        provider: The provider's id.
+        provider_name: Its name for people.
+        kind: Its kind.
+        model: The provider's id for the model.
+        name: The model's name for people.
+        host: Where requests go.
+        logo: A `BrandLogo` name, or `cloud` for a neutral mark.
+        features: Its declared abilities.
+    """
+
+    provider: str
+    provider_name: str
+    kind: ProviderKind
+    model: str
+    name: str
+    host: str
+    logo: str
+    features: list[str]
 
 
 class SlotPlan(pydantic.BaseModel):
@@ -235,8 +265,8 @@ class SlotPlan(pydantic.BaseModel):
         source: `admin`, `binding`, `tier` or `default` (the system default
             role, which the slot then shares).
         model: Catalog model id.
-        variant: Catalog variant id.
-        external: Upstream base URL for an external role.
+        variant: Catalog variant id, or `<provider>:<model>`.
+        remote: The cloud provider's model, when one answers.
         device: Device it would load on, e.g. `cuda:0` or `cpu`.
         engine: Engine that runs it.
         downloaded: Whether every file is already in the store.
@@ -253,7 +283,7 @@ class SlotPlan(pydantic.BaseModel):
     source: Literal["admin", "binding", "tier", "default"] | None = None
     model: str | None = None
     variant: str | None = None
-    external: str | None = None
+    remote: Remote | None = None
     device: str | None = None
     engine: str | None = None
     downloaded: bool = False
@@ -293,30 +323,13 @@ class Download(pydantic.BaseModel):
     finished_at: datetime.datetime | None = None
 
 
-class ExternalIn(_Request):
-    """An OpenAI-compatible server to bind a role to.
-
-    Attributes:
-        base_url: Base URL up to and including `/v1`.
-        model: Model name to send upstream.
-        api_key: Bearer token, if the server needs one; never returned.
-        dimensions: Embedding size, for embed roles.
-    """
-
-    base_url: str
-    model: str
-    api_key: str | None = None
-    dimensions: int | None = None
-
-
 class RoleIn(_Request):
-    """A new binding for a role: one of `model`, `variant` or `external`.
+    """A new binding for a role: `model` or `variant`.
 
     Attributes:
         model: Catalog model id; its best variant that fits is chosen.
-        variant: Catalog variant id.
-        external: Upstream server instead of a local model.
-        capability: Required with `external`.
+        variant: Catalog variant id, or a cloud provider's model as
+            `<provider>:<model>` (an admin's choice only).
         keep_alive: Seconds the instance stays loaded when idle.
         origin: `admin` is always honoured; `auto` re-resolves when it stops
             fitting.
@@ -326,19 +339,9 @@ class RoleIn(_Request):
 
     model: str | None = None
     variant: str | None = None
-    external: ExternalIn | None = None
-    capability: manifest.Capability | None = None
     keep_alive: int | None = None
     origin: Origin = "admin"
     acknowledge_reindex: bool = False
-
-
-class ExternalOut(pydantic.BaseModel):
-    """An external target, without its key."""
-
-    base_url: str
-    model: str
-    has_api_key: bool
 
 
 class BindingOut(pydantic.BaseModel):
@@ -346,7 +349,7 @@ class BindingOut(pydantic.BaseModel):
 
     model: str | None
     variant: str | None
-    external: ExternalOut | None
+    remote: Remote | None
     dimensions: int | None
     keep_alive: int | None
     origin: Origin
@@ -416,6 +419,122 @@ class ReclaimOut(pydantic.BaseModel):
 
     freed_bytes: int
     removed_files: int
+
+
+class ProviderIn(_Request):
+    """A cloud provider to add; it is tested before it is saved.
+
+    Attributes:
+        kind: What kind of API it is.
+        name: Its name for people; the kind's name when unset.
+        base_url: Up to and including the API version; required for
+            `openai_compatible`. `https`, except on this machine or a private
+            network.
+        api_key: Sent as a bearer token; never returned.
+    """
+
+    kind: ProviderKind
+    name: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+
+
+class ProviderUpdate(_Request):
+    """Changes to a provider; a new URL or key is tested before it is kept.
+
+    Attributes:
+        name: Its name for people.
+        base_url: A new base URL (`openai_compatible` only).
+        api_key: A new key; an empty one removes it.
+    """
+
+    name: str | None = None
+    base_url: str | None = None
+    api_key: str | None = None
+
+
+class RemoteModelOut(pydantic.BaseModel):
+    """A model a provider offers to roles, or could.
+
+    Attributes:
+        variant: What roles are bound to: `<provider>:<model>`.
+        model: The provider's id for it.
+        name: Its name for people.
+        features: Declared abilities.
+        context: Longest context, in tokens, if known.
+        exposed: Whether roles may be bound to it.
+        roles: Roles bound to it.
+    """
+
+    variant: str
+    model: str
+    name: str
+    features: list[str]
+    context: int | None
+    exposed: bool
+    roles: list[str]
+
+
+class ProviderOut(pydantic.BaseModel):
+    """A cloud provider, without its key.
+
+    Attributes:
+        id: Stable id; the prefix of its models' variant ids.
+        kind: What kind of API it is.
+        name: Its name for people.
+        base_url: Where requests go.
+        host: The base URL's host.
+        logo: A `BrandLogo` name, or `cloud` for a neutral mark.
+        has_key: Whether it has an API key.
+        private: Whether the URL is on this machine or a private network.
+        status: `ok`, `key_rejected` or `unreachable`, as last learnt.
+        status_detail: The provider's own words for a failure.
+        checked_at: When the status was learnt.
+        models: The models it offers to roles.
+    """
+
+    id: str
+    kind: ProviderKind
+    name: str
+    base_url: str
+    host: str
+    logo: str
+    has_key: bool
+    private: bool
+    status: Literal["ok", "key_rejected", "unreachable"]
+    status_detail: str | None
+    checked_at: datetime.datetime | None
+    models: list[RemoteModelOut]
+
+
+class ProviderCheck(pydantic.BaseModel):
+    """A provider after a test: it, and every model it lists now."""
+
+    provider: ProviderOut
+    available: list[RemoteModelOut]
+
+
+class RemoteModelIn(_Request):
+    """One of a provider's models to offer to roles.
+
+    Attributes:
+        model: The provider's id for it.
+        name: Its name for people; the id when unset.
+        features: Its abilities: `tools`, `reasoning`, `vision`,
+            `json_schema`.
+        context: Longest context, in tokens, if known.
+    """
+
+    model: str
+    name: str | None = None
+    features: list[Literal["tools", "reasoning", "vision", "json_schema"]] = []
+    context: int | None = None
+
+
+class ProviderModelsIn(_Request):
+    """The models a provider offers to roles, replacing the list."""
+
+    models: list[RemoteModelIn]
 
 
 def body(request: pydantic.BaseModel) -> dict[str, Any]:

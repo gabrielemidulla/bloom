@@ -77,8 +77,8 @@ curl -b cookies.txt http://localhost:4100/api/v1/models/hardware
   "metal": false,
   "overridden": false,
   "devices": [
-    {"id": "cuda:0", "kind": "cuda", "total_mb": 12288, "budget_mb": 8859},
-    {"id": "cpu", "kind": "cpu", "total_mb": 31988, "budget_mb": 20167}
+    {"id": "cuda:0", "kind": "cuda", "total_mb": 12288, "budget_mb": 11776},
+    {"id": "cpu", "kind": "cpu", "total_mb": 31988, "budget_mb": 21384}
   ]
 }
 ```
@@ -87,16 +87,20 @@ curl -b cookies.txt http://localhost:4100/api/v1/models/hardware
 
 ## How much Bloom may use
 
-Each **device** has a `budget_mb`: the memory that was free when the model manager started, minus 10% kept as headroom. If another program holds 3 GB of your GPU when Bloom starts, Bloom plans around the rest. A model only loads on a device whose budget can hold it, and one model never spans two GPUs: it must fit on the largest single device.
+Each **device** has a `budget_mb`. On a GPU it is the card's size minus a fixed reserve of 512 MiB, for its driver and other programs' spikes, whatever other programs held when the model manager started: a game left open at start must not fix a smaller model, or the CPU, for good. In RAM it is what was available at start, minus 1 GiB. Bindings are chosen by it: a model is only bound where its budget can hold it, and one model never spans two GPUs, so it must fit on the largest single device.
 
-To take less than that, or to ignore a GPU, set an override on the model manager:
+Loading a model looks again. Before every load, and every 5 seconds, the model manager reads each device: its size, minus what other programs use now, minus the reserve. If another program holds 3 GB of your GPU, Bloom loads around it, and once that program exits, Bloom has the 3 GB back. A model that needs memory another program holds waits in the queue only if it could fit once Bloom's own models finish; otherwise it goes to the CPU, if it can run there, and back to the GPU on its first request after the GPU has room again. If it cannot run anywhere, its request fails with `insufficient_memory`, which says what stands in the way: pinned models, or other programs and how much they use. If other programs grow into memory a loaded model holds, idle models are unloaded.
+
+The driver tells the model manager what each of its engines holds, also inside the `models` container. An engine that holds more than Bloom reserved for it counts against what is left, like another program. Where the driver cannot say (some virtualised setups), each engine counts as what the GPU grew by while it loaded, and Bloom plans more carefully: a busy engine may hold up to its whole reservation.
+
+To let Bloom use less, or to ignore a GPU, set a cap on the model manager:
 
 | Variable | Meaning |
 | --- | --- |
-| `BLOOM_MODELS_GPU_MB` | Memory in MiB to treat as free on each GPU, as a JSON list in NVML order, for example `[10240]`. A GPU past the end of the list is hidden. `[]` hides every GPU. |
-| `BLOOM_MODELS_RAM_MB` | RAM in MiB to treat as available. |
+| `BLOOM_MODELS_GPU_MB` | The most memory in MiB Bloom may use on each GPU, as a JSON list in NVML order, for example `[10240]`. A GPU past the end of the list is hidden. `[]` hides every GPU. |
+| `BLOOM_MODELS_RAM_MB` | The most RAM in MiB Bloom may use. |
 
-The 10% headroom is still subtracted, and `overridden` becomes `true` in the hardware report. Tier minimums such as `min_vram_gb` still compare with the real totals; the overrides change the budgets.
+A cap never gives Bloom more than the device has free, and `overridden` becomes `true` in the hardware report. Tier minimums such as `min_vram_gb` still compare with the real totals; the caps change the budgets.
 
 `compose.yaml` passes both from `.env` to the `models` service. Add them to `.env`, next to the secrets `./bloom up` wrote:
 
@@ -119,7 +123,7 @@ Then `./bloom up`. The model manager sends it only to Hugging Face, for download
 
 ## Without a GPU
 
-With no GPU, the CPU device is the only one. The budget is the RAM that was available at start, minus 10%, and every model runs there. Bloom does not need a different setup:
+With no GPU, the CPU device is the only one. The budget is the RAM that was available at start, minus 1 GiB, and every model runs there. Bloom does not need a different setup:
 
 - The default chat model on a CPU is a 4B model if the machine has about 16 GB of RAM or more, and a 0.8B model below that. Speech and embedding models have small defaults too. The exact tiers are in `catalog/roles.yaml`; see [Model catalog format](/reference/model-catalog).
 - Answers are slower. Prefer small models and short prompts.
@@ -143,6 +147,8 @@ uv sync --extra speech
 BLOOM_MODELS_TOKEN=<the token in .env> BLOOM_MODELS_DATA_DIR=$HOME/bloom-models \
   uv run uvicorn app.main:app --host 0.0.0.0 --port 4101
 ```
+
+To use [cloud models](/concepts/cloud-models) there too, also set `BLOOM_MODELS_SECRET_KEY` to the `BLOOM_SECRET_KEY` in `.env`: it encrypts providers' keys, and without it adding one fails with `secret_key_missing`.
 
 The `speech` extra is what transcription and speech models run on; without it, they fail to load. On an Apple-silicon Mac the model manager reports a `metal` device that shares unified memory, giving it three quarters of the available RAM. Its models and state live in `BLOOM_MODELS_DATA_DIR`, not in the `models` volume, so [back that directory up](/run/backups) instead.
 

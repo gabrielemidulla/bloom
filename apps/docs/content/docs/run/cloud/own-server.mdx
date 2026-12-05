@@ -1,0 +1,68 @@
+---
+title: Your own server
+description: Use a model served by Ollama, llama.cpp or vLLM on another computer, such as a bigger box on your network.
+---
+
+Any server that speaks the OpenAI chat API can be a provider of kind `openai_compatible`. This is how you use a GPU on another computer: the model runs there, and Bloom sends it requests.
+
+A server on your own network still counts as a cloud model: what a role sends leaves this machine, and Bloom says so.
+
+## Connect
+
+| Field | Value |
+| --- | --- |
+| Kind | `openai_compatible` |
+| Base URL | The server's address up to and including `/v1`, such as `http://192.168.1.30:11434/v1`. |
+| Key | The server's key, if it has one. Leave it empty if not. |
+
+Plain `http://` is allowed only for this machine and private networks (`10.x`, `192.168.x`, `172.16–31.x` and the like): the provider is then marked `private`, and the dashboard warns that its traffic is not encrypted. Anything on the internet needs `https://`.
+
+The Bloom stack runs in Docker, so `localhost` there is the model manager's container, not your computer. Use the computer's address on your network.
+
+## Features
+
+Bloom switches on no feature for your own server: it cannot know how the server was started. Switch on:
+
+- `tools` only if the server parses tool calls (see each server below),
+- `vision` only for a model with an image encoder loaded,
+- `reasoning` for a model that can think. Bloom sends the switch as `chat_template_kwargs.enable_thinking`, which vLLM and `llama-server` hand to the model's chat template, such as Qwen 3's.
+
+Your own server also gets the samplers the large providers refuse: `top_k`, `min_p` and `repeat_penalty`.
+
+## Ollama
+
+Ollama serves its OpenAI API at `/v1` on port 11434. It listens on `127.0.0.1` only by default; to reach it from Bloom, set `OLLAMA_HOST=0.0.0.0:11434` on the computer that runs it. With systemd:
+
+```sh
+sudo systemctl edit ollama.service
+# add, under [Service]:
+#   Environment="OLLAMA_HOST=0.0.0.0:11434"
+sudo systemctl daemon-reload
+sudo systemctl restart ollama
+```
+
+Then connect `http://<its address>:11434/v1` with no key. Ollama has no key of its own, so anyone who can reach that port can use it: keep it on your network. Model ids are Ollama's names, such as `qwen3:8b`.
+
+## llama.cpp
+
+Start `llama-server` listening on the network, with a key:
+
+```sh
+llama-server -m model.gguf --host 0.0.0.0 --port 8080 --api-key <a long random key>
+```
+
+Connect `http://<its address>:8080/v1` with that key.
+
+## vLLM
+
+```sh
+vllm serve Qwen/Qwen3-8B --api-key <a long random key> \
+  --enable-auto-tool-choice --tool-call-parser hermes
+```
+
+Connect `http://<its address>:8000/v1` with that key. `--enable-auto-tool-choice` and a `--tool-call-parser` that matches the model are what make `tools` work; `hermes` is the one for Qwen. vLLM's `--api-key` guards only its `/v1` routes, so do not put it on the internet as is.
+
+## Next
+
+- [Runpod](/run/cloud/runpod) and [Modal](/run/cloud/modal), for a GPU you rent
+- [Add a cloud model](/run/cloud)

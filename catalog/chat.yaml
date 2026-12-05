@@ -3,7 +3,8 @@
 # Every file is pinned to a commit and verified by SHA-256 after download.
 # Memory is in MiB: weights = file size; per_1k_ctx = KV cache of the
 # full-attention layers at f16; overhead = CUDA context and compute buffers.
-# Measured usage replaces these priors after the first load.
+# What llama-server holds after a load replaces these priors on the next
+# load: at most 1.5 times them, and never less than 0.6 times them.
 
 models:
   - id: qwen3.5-0.8b

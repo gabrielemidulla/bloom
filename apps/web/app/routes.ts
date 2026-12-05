@@ -18,6 +18,7 @@ export default [
     route('modules/:id', 'routes/module-detail.tsx'),
     route('m/:id/*', 'routes/module-host.tsx'),
     route('models', 'routes/models.tsx'),
+    route('models/providers/:id', 'routes/provider.tsx'),
     route('connectors', 'routes/connectors.tsx'),
     route('connectors/:id', 'routes/connector.tsx'),
     route('people', 'routes/people.tsx'),

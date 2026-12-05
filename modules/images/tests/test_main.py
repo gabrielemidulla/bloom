@@ -14,6 +14,9 @@ from bloom_sdk import testing
 from fastapi import testclient
 import httpx
 from PIL import Image
+import pytest
+
+import main
 
 _GENERATE = "/inference/v1/images/generations"
 _PART = 0.4
@@ -75,7 +78,8 @@ def test_a_prompt_becomes_a_picture(core: testing.FakeCore) -> None:
     assert image.headers["content-type"] == "image/png"
     assert "a-fox-in-snow-7.png" in image.headers["content-disposition"]
     assert thumbnail.headers["content-type"] == "image/webp"
-    assert json.loads(core.requests[0].content) == {
+    drawn = next(r for r in core.requests if r.url.path.endswith(_GENERATE))
+    assert json.loads(drawn.content) == {
         "model": "painter",
         "prompt": "A fox in snow",
         "size": "2048x1536",
@@ -109,11 +113,39 @@ def test_progress_is_reported_while_drawing(core: testing.FakeCore) -> None:
             if seen["progress"]:
                 break
             time.sleep(0.01)
+        else:
+            raise AssertionError("No progress was reported.")
         release.set()
         _settled(client, created["id"])
 
     assert seen["status"] == "generating"
     assert seen["progress"] == _PART
+
+
+def test_the_module_stays_up_while_it_draws(core: testing.FakeCore) -> None:
+    release = threading.Event()
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.to_thread(release.wait, 5)
+        return _painter(request)
+
+    core.on("POST", _GENERATE, slow)
+    busy = "/api/v1/module/busy"
+    with core.client() as client:
+        created = _create(client)
+        for _ in range(200):
+            if any(r.url.path == busy for r in core.requests):
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError("Nothing kept the module up while it drew.")
+        release.set()
+        _settled(client, created["id"])
+        held = len(core.requests)
+        time.sleep(0.05)
+
+    # Let go once drawn: nothing holds it up any more.
+    assert len(core.requests) == held
 
 
 def test_a_model_problem_is_kept_with_the_generation(
@@ -137,6 +169,40 @@ def test_a_model_problem_is_kept_with_the_generation(
     }
     assert image.status_code == http.HTTPStatus.CONFLICT
     assert image.json()["code"] == "generation_not_ready"
+
+
+def test_any_other_failure_fails_the_generation(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GENERATE, lambda _: testing.image_reply(b"not a picture"))
+    with core.client() as client:
+        generation = _settled(client, _create(client)["id"])
+        tool = client.post(
+            "/_bloom/tools/generate_image", json={"prompt": "A fox"}
+        )
+
+    assert generation["status"] == "failed"
+    assert generation["error"]["code"] == "generation_failed"
+    assert generation["error"]["detail"].endswith("Try again.")
+    assert tool.status_code == http.HTTPStatus.SERVICE_UNAVAILABLE
+    assert tool.json()["code"] == "generation_failed"
+
+
+def test_pictures_left_generating_are_drawn_at_start(
+    core: testing.FakeCore,
+) -> None:
+    async def never(_: httpx.Request) -> httpx.Response:
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    core.on("POST", _GENERATE, never)
+    with core.client() as client:
+        created = _create(client)
+    core.on("POST", _GENERATE, _painter)
+    with core.client() as client:
+        generation = _settled(client, created["id"])
+
+    assert generation["status"] == "ready"
 
 
 def test_a_prompt_is_required(core: testing.FakeCore) -> None:
@@ -176,6 +242,56 @@ def test_deleting_removes_the_picture_and_its_files(
 
     assert deleted.status_code == http.HTTPStatus.NO_CONTENT
     assert gone.status_code == http.HTTPStatus.NOT_FOUND
+    assert list((core.app.data_dir / "pictures").iterdir()) == []
+
+
+def test_deleting_while_drawing_stops_the_drawing(
+    core: testing.FakeCore,
+) -> None:
+    drawing, stopped = threading.Event(), threading.Event()
+
+    async def endless(_: httpx.Request) -> httpx.Response:
+        drawing.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+        raise AssertionError
+
+    core.on("POST", _GENERATE, endless)
+    with core.client() as client:
+        created = _create(client)
+        assert drawing.wait(5), "The picture was never drawn."
+        deleted = client.delete(f"/generations/{created['id']}")
+        listed = client.get("/generations").json()
+
+    assert deleted.status_code == http.HTTPStatus.NO_CONTENT
+    assert stopped.is_set()
+    assert listed == []
+
+
+def test_deleting_while_saving_leaves_no_files(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saving, release, saved = (threading.Event() for _ in range(3))
+    save = main._save
+
+    def slow_save(generation_id: str, png: bytes) -> None:
+        saving.set()
+        release.wait(5)
+        save(generation_id, png)
+        saved.set()
+
+    monkeypatch.setattr(main, "_save", slow_save)
+    core.on("POST", _GENERATE, _painter)
+    with core.client() as client:
+        created = _create(client)
+        assert saving.wait(5), "The picture was never saved."
+        threading.Timer(0.1, release.set).start()
+        deleted = client.delete(f"/generations/{created['id']}")
+        assert saved.wait(5), "The save never finished."
+
+    assert deleted.status_code == http.HTTPStatus.NO_CONTENT
     assert list((core.app.data_dir / "pictures").iterdir()) == []
 
 

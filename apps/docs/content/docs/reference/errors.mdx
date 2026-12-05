@@ -30,7 +30,7 @@ Core.
 | <span id="device_not_found" />`device_not_found` | 404 | No such device among yours. |
 | <span id="token_not_found" />`token_not_found` | 404 | No such access token among yours. |
 | <span id="token_read_only" />`token_read_only` | 403 | The [access token](/run/connect-tools) may only read: the API refuses it anything but `GET`, and the tool gateway and `/mcp` anything but reading tools. Create a token with write access. |
-| <span id="token_not_allowed" />`token_not_allowed` | 403 | An access token asked for something only the person may do, signed in: passwords, access tokens, roles, invitations, pairing, agent grants, approving calls. Do it in the dashboard. |
+| <span id="token_not_allowed" />`token_not_allowed` | 403 | An access token asked for something only the person may do, signed in: passwords, access tokens, roles, invitations, pairing, agent grants, approving calls; or bound a role to a cloud model without going through the tool `core.models_put_role`, which asks the person. Do it in the dashboard. |
 | <span id="token_required" />`token_required` | 401 | `/mcp` was called without a live personal access token: missing, wrong, revoked or expired. Create one in Settings, Access tokens. See [Connect your tools](/run/connect-tools). |
 | <span id="invitation_invalid" />`invitation_invalid` | 404 | An invitation link is invalid, used or expired. Ask an admin for a new one. |
 | <span id="pairing_invalid" />`pairing_invalid` | 404 | A pairing code is invalid, used or expired. Show a new code and try again. See [Pair a phone](/run/pair-phone). |
@@ -71,12 +71,11 @@ Core.
 | <span id="module_not_found" />`module_not_found` | 404 | No usable module has this id: it is not installed, or its manifest is invalid. |
 | <span id="invalid_manifest" />`invalid_manifest` | 409 | The module is installed but its manifest is invalid. `detail` says which field. Fix it and install again. See [The manifest](/build/manifest). |
 | <span id="install_failed" />`install_failed` | 422 | Core could not fetch the module, or the source has no valid manifest. `detail` says why. See [Build your first module](/build/first-module#4-install-it-in-bloom). |
-| <span id="sandbox_unavailable" />`sandbox_unavailable` | 409 | Bloom cannot sandbox modules here, so it installs none but its own. Core cannot reach the `sandbox` service: start it, as root (without `user:`), as `compose.yaml` does, and restart core. See [Security and trust](/concepts/security#tiers). |
 | <span id="builtin_module" />`builtin_module` | 409 | The module ships with Bloom and cannot be uninstalled. Disable it instead. |
 | <span id="module_start_failed" />`module_start_failed` | 409 | The module did not start when enabled. It is left disabled. Read its logs, fix it and enable it again. |
 | <span id="module_not_enabled" />`module_not_enabled` | 409 | The module is disabled, blocked or still installing. Ask an admin to enable it. |
 | <span id="module_unavailable" />`module_unavailable` | 503 / 409 | The module could not be started to answer. `503` on `/api/modules/{id}/…`, `409` when editing settings, which needs the module running. `detail` has the reason. |
-| <span id="module_error" />`module_error` | 502 | The module did not answer core's request for its settings schema. See its logs. |
+| <span id="module_error" />`module_error` | 502 | The module did not answer core's request for its settings schema, or failed while listing, renaming or deleting its items: it stopped, answered in a shape Bloom does not know, or with an error other than `404`, `405`, `409` or `422`, which reach you as the module's own problem. See its logs. |
 | <span id="sandbox_refused" />`sandbox_refused` | 500 | Answered by a module, not core: its sandbox refused a file or connection it tried. Its log says which and what to do. See [Security and trust](/concepts/security#when-the-sandbox-says-no). |
 | <span id="no_ui" />`no_ui` | 404 | The module has no UI. |
 | <span id="permission_missing" />`permission_missing` | 403 | A module called something its manifest does not permit. Add the permission to `permissions` in `[tool.bloom]`. See [The manifest](/build/manifest). |
@@ -104,13 +103,12 @@ Model manager, passed through by core unchanged.
 | <span id="role_not_bound" />`role_not_bound` | 404 | No model is bound to the role. Bind one with `PUT /roles/{role}`; `POST /plan` suggests one. |
 | <span id="role_not_found" />`role_not_found` | 404 | Unbinding a role that is not bound. |
 | <span id="model_not_found" />`model_not_found` | 404 | The catalog has no such model. |
-| <span id="variant_not_found" />`variant_not_found` | 404 | The catalog has no such variant. |
+| <span id="variant_not_found" />`variant_not_found` | 404 | The catalog has no such variant, or no provider offers that [cloud model](/concepts/cloud-models). |
 | <span id="download_not_found" />`download_not_found` | 404 | No such download. |
 | <span id="instance_not_found" />`instance_not_found` | 404 | No loaded instance has this id. |
 | <span id="instance_busy" />`instance_busy` | 409 | The instance is serving requests, so it cannot be unloaded now. Try again when it is idle. |
 | <span id="does_not_fit" />`does_not_fit` | 409 | The model fits no device of this machine. Choose a smaller model, or bind a variant explicitly to force it. |
 | <span id="capability_mismatch" />`capability_mismatch` | 400 | The model's kind does not suit the role or the endpoint, such as a chat model bound to an embedding role, or an embedding call to a chat role. |
-| <span id="dimensions_required" />`dimensions_required` | 400 | An external embedding server needs `external.dimensions`. |
 | <span id="reindex_required" />`reindex_required` | 409 | Rebinding an embedding role to a model with different vectors. Vectors of different models do not mix. Send `acknowledge_reindex` once you will re-embed. |
 | <span id="variant_not_in_catalog" />`variant_not_in_catalog` | 409 | The role is bound to a variant that is no longer in the catalog. Bind the role again. |
 | <span id="model_not_downloaded" />`model_not_downloaded` | 409 | The model is not downloaded yet. Start it with `POST /downloads`. `detail` says how much remains. |
@@ -121,6 +119,32 @@ Model manager, passed through by core unchanged.
 | <span id="generation_failed" />`generation_failed` | 502 | The image engine could not draw the picture: the prompt or size was refused, or it ran out of memory while drawing. Try another prompt or a smaller size; the engine log says why. |
 | <span id="unreadable_audio" />`unreadable_audio` | 400 | A transcription upload could not be decoded as audio: it is empty, damaged or in an unsupported format. Send a recording in a common format, such as WAV, MP3, M4A, OGG or WebM. |
 | <span id="unauthorized" />`unauthorized` | 401 | The model manager's own token is missing or wrong. Only seen by a direct caller; core reports it as `models_unauthorized`. |
+
+## Cloud providers [#cloud-providers]
+
+Model manager, passed through by core unchanged; core also answers `slot_local_only` itself when a binding is asked. See [Cloud models](/concepts/cloud-models).
+
+| Code | Status | What it means, and what to do |
+| --- | --- | --- |
+| <span id="provider_key_rejected" />`provider_key_rejected` | 502 | The provider refused the API key (a `401`), in its own words (with the key cut out). The provider is marked `key_rejected`. Enter a valid key on its page in **Models › Providers**. |
+| <span id="provider_unreachable" />`provider_unreachable` | 502 | The provider did not answer, or took too long. Check the base URL and this machine's internet connection; a server that starts from zero may need a minute. |
+| <span id="provider_rate_limited" />`provider_rate_limited` | 429 | The provider is limiting requests, or the account is out of credit. Its `Retry-After` is passed on. Wait, or check the account's limits. |
+| <span id="provider_model_not_found" />`provider_model_not_found` | 404 | The provider does not know the model. Test the provider to refresh its models, and bind the role to one it offers. |
+| <span id="provider_refused" />`provider_refused` | 400 | The provider refused the request, in its own words: often a field or value the model does not accept, or (a `403`) something the key may not do. See the provider's guide under [Cloud models](/run/cloud). |
+| <span id="provider_error" />`provider_error` | 502 | The provider failed to answer (a 5xx): try again later. Or it answered with a redirect, which Bloom never follows: use the final address as the base URL. |
+| <span id="provider_unexpected" />`provider_unexpected` | 502 | The base URL answered `GET /models` with something other than an OpenAI model list. Check that it ends with the API version, such as `/v1`. |
+| <span id="provider_url_invalid" />`provider_url_invalid` | 400 | The base URL is malformed, holds a user, password, query or fragment, uses plain `http://` to a host on the internet, or points to a link-local, cloud metadata, multicast or reserved address (checked again at every request). Use `https://`; `http://` is allowed only on this machine or a private network. |
+| <span id="base_url_required" />`base_url_required` | 400 | A provider of kind `openai_compatible` needs a `base_url`, up to and including `/v1`. |
+| <span id="base_url_fixed" />`base_url_fixed` | 400 | Only an `openai_compatible` provider takes a base URL; the other kinds have their own. Add a provider of that kind for another address. |
+| <span id="provider_key_required" />`provider_key_required` | 400 | A provider's base URL changed without its key: a saved key is only sent to the address it was entered for. Send `api_key` with the new `base_url`. |
+| <span id="provider_not_found" />`provider_not_found` | 404 | No such provider. See `GET /providers`. |
+| <span id="remote_model_in_use" />`remote_model_in_use` | 409 | The model cannot be removed from the provider's list while roles are bound to it; `detail` names them. Bind those roles to another model first. |
+| <span id="remote_needs_admin" />`remote_needs_admin` | 400 | A cloud model is bound only by an admin's choice. Send `origin: admin`, the default. |
+| <span id="remote_model_gone" />`remote_model_gone` | 409 | The role is bound to a cloud model its provider no longer offers. Bind the role again. |
+| <span id="secret_key_missing" />`secret_key_missing` | 409 | The model manager has no `BLOOM_MODELS_SECRET_KEY` to encrypt the key with. Set it to core's `BLOOM_SECRET_KEY` (Compose does) and restart it. |
+| <span id="provider_key_unreadable" />`provider_key_unreadable` | 409 | The provider's key was saved under another `BLOOM_SECRET_KEY`, or for another address. Enter the key again on the provider's page. |
+| <span id="slot_local_only" />`slot_local_only` | 409 | The module's slot is `local_only`, so it is never bound to a cloud model, and its requests are never sent to one. Choose a downloaded model. |
+| <span id="stream_incomplete" />`stream_incomplete` | 502 | Raised by the Python SDK: a streamed answer ended without `[DONE]`, so it is incomplete. Try again. A provider that broke off midway gives its own code instead, such as `provider_unreachable`. |
 
 ## Generic
 

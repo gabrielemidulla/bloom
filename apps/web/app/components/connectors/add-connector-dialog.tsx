@@ -176,7 +176,7 @@ function ConnectStep({
             placeholder="https://example.com/mcp"
             value={url}
             onChange={event => setUrl(event.target.value)}
-            className="font-mono text-[0.8125rem]"
+            className="font-mono text-caption"
           />
         )}
       </Field>
@@ -272,7 +272,7 @@ function ConnectStep({
           <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 break-words">
             <p className="font-medium">{problem.title}</p>
-            <p className="text-[0.8125rem] opacity-90">{problem.detail}</p>
+            <p className="text-caption opacity-90">{problem.detail}</p>
             <RawError raw={problem.raw} />
           </div>
         </div>
@@ -329,7 +329,7 @@ function ToolsStep({
       </DialogHeader>
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-4">
-          <p className="text-[0.8125rem] text-muted-foreground">
+          <p className="text-caption text-muted-foreground">
             Mark the ones that only read: they run without asking.
           </p>
           <Button
@@ -353,7 +353,7 @@ function ToolsStep({
                       {tool.title}
                     </span>
                     {tool.description && (
-                      <span className="block truncate text-[0.8125rem] text-muted-foreground">
+                      <span className="block truncate text-caption text-muted-foreground">
                         {tool.description}
                       </span>
                     )}

@@ -62,6 +62,7 @@ RUN_DIR = "/run/bloom"
 CORE_SOCKET = f"{RUN_DIR}/core/core.sock"
 LAUNCHER_SOCKET = f"{RUN_DIR}/launcher/launcher.sock"
 MODULE_RUN_DIR = f"{RUN_DIR}/modules"
+# Only `sandbox_tests` set it, to listen on the host on the same port.
 EGRESS_PORT_VARIABLE = "BLOOM_EGRESS_PORT"
 DEFAULT_EGRESS_PORT = 4180
 # Exit status of a process refused because its data exceeds its quota.
@@ -268,8 +269,6 @@ ARCHES = {
         },
     ),
 }
-ARCHES["amd64"] = ARCHES["x86_64"]
-ARCHES["arm64"] = ARCHES["aarch64"]
 
 _libc = ctypes.CDLL(None, use_errno=True)
 _libc.syscall.restype = ctypes.c_long
@@ -384,7 +383,9 @@ def open_paths(policy: dict[str, Any], abi: int) -> list[tuple[int, int]]:
     """Opens the paths of a policy, with the Landlock rights of each.
 
     Paths that do not exist are skipped: the system files a policy lists
-    differ between images.
+    differ between images. So are writable paths that are symlinks: they
+    are the module's own directories, and a link there is the module's
+    attempt to reach elsewhere.
 
     Args:
         policy: The policy, with `read` and `write` path lists.
@@ -395,17 +396,21 @@ def open_paths(policy: dict[str, Any], abi: int) -> list[tuple[int, int]]:
     """
     opened = []
     handled = handled_fs(abi)
-    for paths, access in (
-        (policy["read"], _READ_ACCESS),
-        (policy["write"], write_access(abi) | _READ_ACCESS),
+    for paths, access, nofollow in (
+        (policy["read"], _READ_ACCESS, 0),
+        (policy["write"], write_access(abi) | _READ_ACCESS, os.O_NOFOLLOW),
     ):
         for path in paths:
             try:
-                fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+                fd = os.open(path, os.O_PATH | os.O_CLOEXEC | nofollow)
             except OSError:
                 continue
+            mode = os.fstat(fd).st_mode
+            if stat.S_ISLNK(mode):
+                os.close(fd)
+                continue
             rights = access & handled
-            if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            if not stat.S_ISDIR(mode):
                 rights &= _FILE_ACCESS
             opened.append((fd, rights))
     return opened
@@ -654,19 +659,28 @@ def disk_usage(path: str) -> int:
 
 
 def _prepare(request: dict[str, Any], core_gid: int) -> None:
-    """Creates and owns the directories of a process, as root."""
+    """Creates and owns the directories of a process, as root.
+
+    A directory may be inside one the module owns, where a process of the
+    module still running can swap it for a symlink at any moment: it is
+    changed through a descriptor that never followed one.
+    """
     uid = request["uid"]
     for entry in request.get("dirs", []):
         path, mode = entry["path"], entry["mode"]
         gid = core_gid if entry.get("core_group") else uid
         if entry.get("fresh") and os.path.lexists(path):
             shutil.rmtree(path)
-        if not os.path.isdir(path) or os.path.islink(path):
+        with contextlib.suppress(FileExistsError):
             os.mkdir(path, 0o700)
-        info = os.lstat(path)
-        if info.st_uid != uid or info.st_gid != gid:
-            _chown_tree(path, uid, gid)
-        os.chmod(path, mode)
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(fd)
+            if info.st_uid != uid or info.st_gid != gid:
+                _chown_tree(path, uid, gid)
+            os.fchmod(fd, mode)
+        finally:
+            os.close(fd)
     link = request.get("link_core")
     if link:
         if os.path.lexists(link):

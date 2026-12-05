@@ -42,7 +42,13 @@ export type ApprovalRequired = {
  * title: Its title: the start of its first question until the model
  * or its user names it; empty before its first message.
  * created_at: When it was started.
- * updated_at: When it last had a message.
+ * updated_at: When its last run started or ended.
+ * state: Where its last run is: `queued` (waiting for a turn),
+ * `working`, `waiting` (for the user's approval), `done`,
+ * `stopped` or `failed`; None before the first.
+ * reason: Why it was stopped or queued; see `RunState`.
+ * read_seq: The last event its user has seen.
+ * last_seq: Its last event.
  */
 export type Conversation = {
     /**
@@ -61,6 +67,22 @@ export type Conversation = {
      * Updated At
      */
     updated_at: string;
+    /**
+     * State
+     */
+    state?: 'queued' | 'working' | 'waiting' | 'done' | 'stopped' | 'failed' | null;
+    /**
+     * Reason
+     */
+    reason?: 'person' | 'interrupted' | 'authority' | 'yours' | 'busy' | null;
+    /**
+     * Read Seq
+     */
+    read_seq?: number;
+    /**
+     * Last Seq
+     */
+    last_seq?: number;
 };
 
 /**
@@ -82,14 +104,75 @@ export type Delta = {
 /**
  * Done
  *
- * The exchange is saved; `message` is None if no word was written.
+ * The run ended with an answer.
+ *
+ * Attributes:
+ * message: The whole text of the final answer.
  */
 export type Done = {
     /**
      * Type
      */
     type?: 'done';
-    message: Message | null;
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
+ * Entry
+ *
+ * An event of a conversation's log.
+ *
+ * Attributes:
+ * seq: Its place in the log, from 1.
+ * at: When it happened.
+ * partial: A piece of a `delta` or `reasoning` not saved yet: the
+ * saved event with the same `seq` replaces the pieces.
+ * event: What happened.
+ */
+export type Entry = {
+    /**
+     * Seq
+     */
+    seq: number;
+    /**
+     * At
+     */
+    at: string;
+    /**
+     * Partial
+     */
+    partial?: boolean;
+    /**
+     * Event
+     */
+    event: ({
+        type: 'message';
+    } & UserMessage) | ({
+        type: 'queued';
+    } & Queued) | ({
+        type: 'rewind';
+    } & Rewind) | ({
+        type: 'state';
+    } & RunState) | ({
+        type: 'title';
+    } & Titled) | ({
+        type: 'delta';
+    } & Delta) | ({
+        type: 'reasoning';
+    } & Reasoning) | ({
+        type: 'tool_call';
+    } & ToolCall) | ({
+        type: 'approval_required';
+    } & ApprovalRequired) | ({
+        type: 'tool_result';
+    } & ToolResult) | ({
+        type: 'done';
+    } & Done) | ({
+        type: 'error';
+    } & Error);
 };
 
 /**
@@ -128,56 +211,6 @@ export type HttpValidationError = {
 };
 
 /**
- * Message
- *
- * A message of a conversation.
- *
- * Attributes:
- * id: Its id; later messages have larger ids.
- * role: Who wrote it.
- * content: Its text, Markdown for the assistant.
- * stopped: Whether the reply was stopped before it was complete.
- * created_at: When it was saved.
- * tools: The tools the assistant called for it, in order.
- * reasoning: What a reasoning model thought before answering.
- * thought_seconds: How long it thought, if it did.
- */
-export type Message = {
-    /**
-     * Id
-     */
-    id: number;
-    /**
-     * Role
-     */
-    role: 'user' | 'assistant';
-    /**
-     * Content
-     */
-    content: string;
-    /**
-     * Stopped
-     */
-    stopped: boolean;
-    /**
-     * Created At
-     */
-    created_at: string;
-    /**
-     * Tools
-     */
-    tools?: Array<ToolStep>;
-    /**
-     * Reasoning
-     */
-    reasoning?: string;
-    /**
-     * Thought Seconds
-     */
-    thought_seconds?: number | null;
-};
-
-/**
  * MessageIn
  *
  * What the user says.
@@ -186,9 +219,9 @@ export type Message = {
  * content: The message.
  * thinking: Whether a reasoning model may think first; the admin's
  * setting if omitted.
- * replace_last: Ask this instead of the last question: its exchange
- * is replaced once the reply is saved. Editing the last question
- * and asking it again both do this.
+ * replace_last: Ask this instead of the last question, which goes
+ * with everything after it. Editing the last question and asking
+ * it again both do this; not while the assistant works.
  */
 export type MessageIn = {
     /**
@@ -227,6 +260,45 @@ export type Preview = {
 };
 
 /**
+ * Queued
+ *
+ * A message the user sent while the assistant worked: it reads it next.
+ *
+ * Attributes:
+ * id: Its id, as in the `message` event once it is read.
+ * text: What they said.
+ */
+export type Queued = {
+    /**
+     * Type
+     */
+    type?: 'queued';
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Text
+     */
+    text: string;
+};
+
+/**
+ * Read
+ *
+ * How far the user has seen a conversation.
+ *
+ * Attributes:
+ * seq: The last event they have seen.
+ */
+export type Read = {
+    /**
+     * Seq
+     */
+    seq: number;
+};
+
+/**
  * Reasoning
  *
  * A piece of a reasoning model's thinking, before or between answers.
@@ -243,6 +315,83 @@ export type Reasoning = {
      * Text
      */
     text: string;
+};
+
+/**
+ * Rewind
+ *
+ * The events from `to` on are taken back.
+ *
+ * The last question was asked again, or edited.
+ *
+ * Attributes:
+ * to: The first event taken back.
+ */
+export type Rewind = {
+    /**
+     * Type
+     */
+    type?: 'rewind';
+    /**
+     * To
+     */
+    to: number;
+};
+
+/**
+ * RunState
+ *
+ * Where the conversation's run is.
+ *
+ * Attributes:
+ * state: `queued` (waiting for a turn), `working`, `waiting` (for
+ * the user's approval), `done`, `stopped` or `failed` (the
+ * `error` before it says why).
+ * reason: Why it is `stopped`: `person` (its user stopped it),
+ * `interrupted` (the module stopped while it worked) or
+ * `authority` (its permission to act for the user ran out); or
+ * why it is `queued`: `yours` (another of the user's chats
+ * works) or `busy` (other people's chats do).
+ */
+export type RunState = {
+    /**
+     * Type
+     */
+    type?: 'state';
+    /**
+     * State
+     */
+    state: 'queued' | 'working' | 'waiting' | 'done' | 'stopped' | 'failed';
+    /**
+     * Reason
+     */
+    reason?: 'person' | 'interrupted' | 'authority' | 'yours' | 'busy' | null;
+};
+
+/**
+ * Sent
+ *
+ * A message was saved.
+ *
+ * Attributes:
+ * message_id: Its id: the idempotency key, if one was sent.
+ * seq: Its event.
+ * queued: The assistant was working: it reads the message after its
+ * current step.
+ */
+export type Sent = {
+    /**
+     * Message Id
+     */
+    message_id: string;
+    /**
+     * Seq
+     */
+    seq: number;
+    /**
+     * Queued
+     */
+    queued: boolean;
 };
 
 /**
@@ -311,8 +460,12 @@ export type ToolCall = {
  * Attributes:
  * id: The call's id, as in its `tool_call`.
  * status: `ok`, `denied` (refused, or the user said no), `expired`
- * (nobody approved it in time) or `error`.
+ * (nobody approved it in time) or `error`. The agent never sends
+ * `stopped`; a module records it for a call its run left when
+ * it stopped.
  * summary: The start of its result or error, for people.
+ * content: What the model was told of it: the result, cut to
+ * `RESULT_CHARS`, or why there is none.
  * preview: What the result's `preview` shows, never given to the
  * model.
  */
@@ -328,61 +481,46 @@ export type ToolResult = {
     /**
      * Status
      */
-    status: 'ok' | 'denied' | 'expired' | 'error';
-    /**
-     * Summary
-     */
-    summary: string;
-    preview?: Preview | null;
-};
-
-/**
- * ToolStep
- *
- * A tool the assistant called while writing a reply.
- *
- * Attributes:
- * id: Core's id of the call.
- * name: The tool's name.
- * title: The tool's title.
- * args: Its arguments, with secret-looking values redacted.
- * risk: `read`, `write` or `destructive`.
- * status: How it ended; `stopped` if the reply was stopped first.
- * summary: The start of its result or error.
- * preview: What it made for people to see, e.g. a picture.
- */
-export type ToolStep = {
-    /**
-     * Id
-     */
-    id: string;
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Args
-     */
-    args: {
-        [key: string]: unknown;
-    };
-    /**
-     * Risk
-     */
-    risk: 'read' | 'write' | 'destructive';
-    /**
-     * Status
-     */
     status: 'ok' | 'denied' | 'expired' | 'error' | 'stopped';
     /**
      * Summary
      */
     summary: string;
+    /**
+     * Content
+     */
+    content?: string;
     preview?: Preview | null;
+};
+
+/**
+ * UserMessage
+ *
+ * A message of the user, read by the assistant at this point.
+ *
+ * Attributes:
+ * id: Its id; a `queued` event with the same id came first if it was
+ * sent while the assistant worked.
+ * text: What they said.
+ * thinking: Whether a reasoning model may think first.
+ */
+export type UserMessage = {
+    /**
+     * Type
+     */
+    type?: 'message';
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Text
+     */
+    text: string;
+    /**
+     * Thinking
+     */
+    thinking?: boolean | null;
 };
 
 /**
@@ -459,40 +597,53 @@ export type GetConversationResponses = {
 
 export type GetConversationResponse = GetConversationResponses[keyof GetConversationResponses];
 
-export type ListMessagesData = {
+export type StreamEventsData = {
     body?: never;
+    headers?: {
+        /**
+         * Last-Event-Id
+         */
+        'Last-Event-ID'?: string | null;
+    };
     path: {
         /**
          * Conversation Id
          */
         conversation_id: string;
     };
-    query?: never;
-    url: '/conversations/{conversation_id}/messages';
+    query?: {
+        /**
+         * After
+         */
+        after?: number | null;
+    };
+    url: '/conversations/{conversation_id}/events';
 };
 
-export type ListMessagesErrors = {
+export type StreamEventsErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type ListMessagesError = ListMessagesErrors[keyof ListMessagesErrors];
+export type StreamEventsError = StreamEventsErrors[keyof StreamEventsErrors];
 
-export type ListMessagesResponses = {
+export type StreamEventsResponses = {
     /**
-     * Response List Messages
-     *
      * Successful Response
      */
-    200: Array<Message>;
+    200: unknown;
 };
-
-export type ListMessagesResponse = ListMessagesResponses[keyof ListMessagesResponses];
 
 export type SendMessageData = {
     body: MessageIn;
+    headers?: {
+        /**
+         * Idempotency-Key
+         */
+        'Idempotency-Key'?: string | null;
+    };
     path: {
         /**
          * Conversation Id
@@ -516,7 +667,37 @@ export type SendMessageResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    202: Sent;
+};
+
+export type SendMessageResponse = SendMessageResponses[keyof SendMessageResponses];
+
+export type ContinueReplyData = {
+    body?: never;
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+    };
+    query?: never;
+    url: '/conversations/{conversation_id}/continue';
+};
+
+export type ContinueReplyErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ContinueReplyError = ContinueReplyErrors[keyof ContinueReplyErrors];
+
+export type ContinueReplyResponses = {
+    /**
+     * Successful Response
+     */
+    202: unknown;
 };
 
 export type StopReplyData = {
@@ -548,3 +729,33 @@ export type StopReplyResponses = {
 };
 
 export type StopReplyResponse = StopReplyResponses[keyof StopReplyResponses];
+
+export type MarkReadData = {
+    body: Read;
+    path: {
+        /**
+         * Conversation Id
+         */
+        conversation_id: string;
+    };
+    query?: never;
+    url: '/conversations/{conversation_id}/read';
+};
+
+export type MarkReadErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type MarkReadError = MarkReadErrors[keyof MarkReadErrors];
+
+export type MarkReadResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type MarkReadResponse = MarkReadResponses[keyof MarkReadResponses];

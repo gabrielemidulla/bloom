@@ -72,7 +72,7 @@ function PendingCard({
           </span>
           <RiskMark risk={entry.risk} />
         </p>
-        <p className="flex min-w-0 items-center gap-2 text-[0.8125rem] text-muted-foreground">
+        <p className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
           <Via actor={entry.actor} />
           <span aria-hidden>·</span>
           {target && (
@@ -112,7 +112,7 @@ function PendingCard({
           </Button>
         </div>
       ) : (
-        <span className="text-[0.8125rem] text-muted-foreground">
+        <span className="text-caption text-muted-foreground">
           Waiting for {who}
         </span>
       )}

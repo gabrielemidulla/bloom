@@ -22,7 +22,7 @@ import {
   useAdvanced,
 } from '@bloom/ui';
 import {capability} from '~/components/capability';
-import {AccessChanges, useInstallBlocked} from '~/components/access';
+import {AccessChanges} from '~/components/access';
 import {InstallDialog} from '~/components/install-dialog';
 import {
   isEnabled,
@@ -130,7 +130,7 @@ function ModuleCard({
             <Link
               to={`/modules/${module.id}`}
               viewTransition
-              className="truncate text-[0.9375rem] font-medium after:absolute after:inset-0 after:rounded-2xl"
+              className="truncate text-body font-medium after:absolute after:inset-0 after:rounded-2xl"
             >
               {module.name}
             </Link>
@@ -142,7 +142,7 @@ function ModuleCard({
           {module.description}
         </p>
         <AccessChanges module={module} compact />
-        <div className="mt-auto flex min-h-8 items-center justify-between gap-3 pt-1 text-[0.8125rem] text-muted-foreground">
+        <div className="mt-auto flex min-h-8 items-center justify-between gap-3 pt-1 text-caption text-muted-foreground">
           {module.status === 'downloading' ? (
             <ModuleDownloadProgress module={module} className="flex-1" />
           ) : module.access_changes.length ? (
@@ -214,12 +214,11 @@ export default function Modules() {
   const [enabling, setEnabling] = useState<Module>();
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<string>();
-  const blocked = useInstallBlocked();
   // Installing from a Git URL or a path is Advanced; Simple turns on what
   // ships with Bloom.
   const advanced = useAdvanced();
   const install = manage && advanced;
-  const installing = install && !blocked && params.has('install');
+  const installing = install && params.has('install');
 
   const setInstalling = (open: boolean) =>
     setParams(open ? {install: ''} : {}, {replace: true});
@@ -233,19 +232,10 @@ export default function Modules() {
     <div className="page">
       {install && (
         <TopBarActions>
-          <Tooltip label={blocked}>
-            {/* A disabled button gets no pointer events: its tooltip would never show. */}
-            <span tabIndex={blocked ? 0 : undefined}>
-              <Button
-                size="sm"
-                disabled={blocked !== undefined}
-                onClick={() => setInstalling(true)}
-              >
-                <PlusIcon />
-                Install from Git
-              </Button>
-            </span>
-          </Tooltip>
+          <Button size="sm" onClick={() => setInstalling(true)}>
+            <PlusIcon />
+            Install from Git
+          </Button>
         </TopBarActions>
       )}
       <QueryView query={modules} skeleton={skeleton}>
@@ -264,15 +254,12 @@ export default function Modules() {
               title="No modules yet"
               description="Modules add features to Bloom."
               action={
-                install &&
-                (blocked ? (
-                  <p className="max-w-sm text-muted-foreground">{blocked}</p>
-                ) : (
+                install && (
                   <Button onClick={() => setInstalling(true)}>
                     <PlusIcon />
                     Install from Git
                   </Button>
-                ))
+                )
               }
             />
           ) : (
@@ -302,7 +289,7 @@ export default function Modules() {
                         aria-pressed={kind === name}
                         onClick={() => setKind(name)}
                         className={cn(
-                          'h-8 rounded-full border px-3.5 text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground',
+                          'h-8 rounded-full border px-3.5 text-caption text-muted-foreground transition-colors hover:text-foreground',
                           kind === name &&
                             'border-foreground bg-foreground text-background hover:text-background',
                         )}

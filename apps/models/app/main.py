@@ -17,6 +17,7 @@ from app.api import downloads
 from app.api import events
 from app.api import inference
 from app.api import loaded
+from app.api import providers
 from app.api import roles
 from app.api import storage
 
@@ -88,6 +89,7 @@ def create_app(
         catalog_api.router,
         downloads.router,
         roles.router,
+        providers.router,
         loaded.router,
         storage.router,
         events.router,

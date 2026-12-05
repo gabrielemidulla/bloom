@@ -37,6 +37,10 @@ _POLL = 0.25
 # Big enough to load every component, small enough to take a moment.
 _WARM_UP = {"prompt": "warm-up", "width": 64, "height": 64, "seed": 0}
 _DONE = ("completed", "failed", "cancelled")
+# What sd-server holds beyond its `--max-vram`: the budget covers weights
+# and the buffers it registers, not the CUDA context (docs/guides/backend.md
+# at f036d77). Measured 0.24-0.28 GB over on an RTX 3060.
+_OUTSIDE_BUDGET_MB = 512
 # Where a pass spends its time, as fractions of it: encoding the prompt,
 # sampling, then decoding and encoding the picture.
 _SAMPLING_STARTS = 0.1
@@ -111,7 +115,13 @@ class SdCpp:
         ports: Port allocator.
         log_dir: Where each instance's log goes.
         client: HTTP client for warm-ups and jobs.
+
+    Attributes:
+        host_ram_mb: System RAM an instance on a GPU also holds, given
+            `--max-vram` of its estimate.
     """
+
+    host_ram_mb = 600
 
     def __init__(
         self,
@@ -166,8 +176,9 @@ class SdCpp:
             str(config.steps),
             "--cfg-scale",
             str(config.cfg_scale),
-            # Decoding 1024² in one piece takes about 6 GB; tiles keep it
-            # within the catalog's overhead for a barely visible seam risk.
+            # Decoding in one piece is not bound by `--max-vram` and needs
+            # 2.3 GB more at 1024² (FLUX.2 klein, measured); tiles keep it
+            # within the catalog's estimate for a barely visible seam risk.
             "--vae-tiling",
         ]
         for component, path in sorted(config.files.items()):
@@ -178,9 +189,12 @@ class SdCpp:
         if placement.device == "cpu":
             command += ["--backend", "cpu"]
         else:
-            # The ledger's reservation: it offloads rather than exceed it.
-            budget = placement.estimate_mb / 1024
-            command += ["--max-vram", f"{budget:.2f}"]
+            # It offloads weights rather than exceed its budget, so the
+            # reservation is the budget plus what the budget leaves out.
+            budget = max(
+                placement.estimate_mb - _OUTSIDE_BUDGET_MB, _OUTSIDE_BUDGET_MB
+            )
+            command += ["--max-vram", f"{budget / 1024:.2f}"]
         # It needs none of our settings, and has no business with our secrets.
         env = {
             name: value

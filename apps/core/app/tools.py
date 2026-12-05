@@ -17,11 +17,12 @@ Every tool has a descriptor: `name`, `title`, `description`, `input_schema`,
 A call is decided at the time it is made: the user's permissions, then, if
 a module (with a delegation) or an access token (as an MCP client) calls for
 the user, the user's agent grant for the tool's permission, the tool's risk
-and whether the run has read anything from a connector. A read-only token
+(or the call's, when its arguments make it riskier: `CALL_RISKS`) and
+whether the run has read anything from a connector. A read-only token
 never calls more than reading tools.
 """
 
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
 import dataclasses
 import http
 import re
@@ -47,6 +48,12 @@ from app import supervisor
 
 RISKS = ("read", "write", "destructive")
 MODES = ("deny", "ask", "allow")
+# A call can be riskier than its tool: these look at a call's arguments and
+# return the risk it has and a note for the person approving, or None.
+CallRisk = Callable[
+    [fastapi.FastAPI, dict[str, Any]], Awaitable[tuple[str, str] | None]
+]
+CALL_RISKS: dict[str, CallRisk] = {}
 _MODULE_TOOL = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 # Argument names whose values the audit log never keeps.
 _SECRET = re.compile(
@@ -510,8 +517,10 @@ async def _call_module(
     module = module_registry.get(tool.module_id or "")
     if module is None or module.manifest is None:
         return False, "The module of this tool is no longer installed."
+    # Not a person's request: a module calling tools, its own or another's,
+    # must not keep itself up past `UNATTENDED`.
     try:
-        client = await module_supervisor.acquire(module)
+        client = await module_supervisor.acquire(module, attended=False)
     except supervisor.StartError as e:
         return False, str(e)
     try:
@@ -523,7 +532,7 @@ async def _call_module(
     except httpx.HTTPError:
         return False, "The module stopped while running the tool. See its logs."
     finally:
-        module_supervisor.release(module.id)
+        module_supervisor.release(module.id, attended=False)
     return _outcome(response)
 
 
@@ -594,13 +603,46 @@ async def run(
     return ok, result, int((time.monotonic() - started) * 1000)
 
 
+def deny_waiting(session: orm.Session, module_id: str) -> list[models.ToolCall]:
+    """Denies a module's calls that wait for approval: its process stopped.
+
+    Nothing of it waits for them any more; approved, they would run for a
+    run that has ended.
+
+    Args:
+        session: The database session; this commits.
+        module_id: The module.
+
+    Returns:
+        The calls denied.
+    """
+    calls = list(
+        session.scalars(
+            sqlalchemy.select(models.ToolCall)
+            .where(
+                models.ToolCall.actor == module_id,
+                models.ToolCall.outcome == "awaiting_approval",
+            )
+            .with_for_update()
+        )
+    )
+    for call in calls:
+        call.outcome, call.args = "denied", None
+        call.error = "The module stopped before you answered."
+    session.commit()
+    return calls
+
+
 def view(call: models.ToolCall, tool: Tool | None) -> schemas.ToolCall:
     """Describes a tool call; title, description and risk are core's."""
+    description = tool.description if tool else ""
     return schemas.ToolCall(
         id=call.id,
         tool=call.tool,
         title=tool.title if tool else call.tool,
-        description=tool.description if tool else "",
+        description=f"{description}\n\n{call.note}"
+        if call.note
+        else description,
         risk=call.risk,
         args=call.args_redacted,
         status=call.outcome,

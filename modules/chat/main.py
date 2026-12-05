@@ -1,62 +1,65 @@
 """The assistant: talk with the model running on this machine.
 
-Conversations belong to the user who started them. A reply streams as
-server-sent events while the model writes it. The model may call tools on
-the user's behalf, within what the user may do and lets the assistant do;
-core asks the user before calls that change something. The question, the
-reply and the tools it called are saved together when it is complete, or
-stopped.
+Conversations belong to the user who started them. Each is a log of
+events, saved as they happen: what its user said, what the assistant
+thought, wrote and called, and where its run is. Every device shows a
+conversation from that log (`stream_events`), and a reader that loses its
+connection resumes after the last event it has.
+
+Sending a message starts a run, owned by this process rather than by the
+request: the reply goes on when the page that asked is closed. A message
+sent while the assistant works is saved at once and read at its next step
+boundary. Stopping ends the run at once, except that a tool call core has
+started is let finish; Continue starts a new run from the log. The model
+may call tools on the user's behalf, within what the user may do and lets
+the assistant do; core asks the user before calls that change something.
+
+One run works at a time per person, two in all (one GPU); later ones wait
+their turn, and a person may have only a few waiting.
 
 Conversations are the module's items: the dashboard lists, searches,
-renames and deletes them in its sidebar, so the UI shows only one at a
-time.
+renames and deletes them in its sidebar, with their state.
 """
 
 import asyncio
 from collections.abc import AsyncIterator
+import contextlib
+import dataclasses
 import datetime
 import http
-import json
-import re
-import sqlite3
-import time
-from typing import Annotated, Literal
+import logging
+from typing import Annotated, Any
 import uuid
 
 import bloom_sdk
 from bloom_sdk import agent
 from bloom_sdk import items
-from bloom_sdk import tools
 import fastapi
 from fastapi import sse
 import pydantic
 
+import eventlog
+import listing
+import thread
+
 _SLOT = "assistant"
 # Offered on every turn: what people most often ask a home server about.
 _PINNED = ("core.list_modules", "core.get_system_info")
-# How much of a conversation the model is shown, in characters: enough to
-# follow it, little enough for the small models a laptop runs.
-_HISTORY_CHARS = 16_000
-# A conversation is titled with the start of its first question until the
-# model names it.
-_TITLE_CHARS = 40
 # How long a conversation without a message is kept: it may still get one.
 _EMPTY_KEPT = datetime.timedelta(days=1)
-_TITLE_WORDS = 6
-# The model sees only the question: shown an answer, small models tend to
-# continue it instead of naming the conversation. The prompt stays short and
-# free of formatting rules, which small models repeat back as the title.
-_TITLE_PROMPT = "Name the topic of the user's message in three to six words."
-# How much of a message a search result shows, in characters.
-_SNIPPET_CHARS = 120
-# Markdown, which a one-line snippet shows as plain text: headings go (the
-# title says as much), then the marks that start a line (quotes, lists,
-# rules) and those inside one.
-_HEADINGS = re.compile(r"^\s*#{1,6}\s.*$", re.M)
-_BLOCK_MARKS = re.compile(r"^\s*(?:[-*_]{3,}\s*$|(?:>|[-+*]|\d+\.)\s+)", re.M)
-_INLINE_MARKS = re.compile(r"\*\*?|`+|~~|\|")
-_LINKS = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 EMPTY_ANSWER = "The model returned an empty answer. Try again."
+# Runs at once: one per person, two in all, since one GPU answers them in
+# turn anyway. A person may have this many more waiting for a turn.
+_RUNNING_PER_USER = 1
+_RUNNING = 2
+_WAITING_PER_USER = 3
+# How many events a reader may fall behind by before its stream ends; it
+# then resumes from the last one it has.
+_READER_BACKLOG = 1000
+# Said to the model when a run goes on after its answer was cut short.
+_CONTINUE = "Continue."
+# Idempotency keys and message ids.
+_ID = r"^[A-Za-z0-9_-]{1,64}$"
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a helpful assistant running privately on the user's own "
@@ -82,9 +85,6 @@ class Settings(pydantic.BaseModel):
     )
 
 
-app = bloom_sdk.Module(settings=Settings, title="Assistant")
-
-
 class Conversation(pydantic.BaseModel):
     """A conversation of the signed-in user.
 
@@ -93,61 +93,23 @@ class Conversation(pydantic.BaseModel):
         title: Its title: the start of its first question until the model
             or its user names it; empty before its first message.
         created_at: When it was started.
-        updated_at: When it last had a message.
+        updated_at: When its last run started or ended.
+        state: Where its last run is: `queued` (waiting for a turn),
+            `working`, `waiting` (for the user's approval), `done`,
+            `stopped` or `failed`; None before the first.
+        reason: Why it was stopped or queued; see `RunState`.
+        read_seq: The last event its user has seen.
+        last_seq: Its last event.
     """
 
     id: str
     title: str
     created_at: datetime.datetime
     updated_at: datetime.datetime
-
-
-class ToolStep(pydantic.BaseModel):
-    """A tool the assistant called while writing a reply.
-
-    Attributes:
-        id: Core's id of the call.
-        name: The tool's name.
-        title: The tool's title.
-        args: Its arguments, with secret-looking values redacted.
-        risk: `read`, `write` or `destructive`.
-        status: How it ended; `stopped` if the reply was stopped first.
-        summary: The start of its result or error.
-        preview: What it made for people to see, e.g. a picture.
-    """
-
-    id: str
-    name: str
-    title: str
-    args: dict
-    risk: tools.Risk
-    status: Literal["ok", "denied", "expired", "error", "stopped"]
-    summary: str
-    preview: agent.Preview | None = None
-
-
-class Message(pydantic.BaseModel):
-    """A message of a conversation.
-
-    Attributes:
-        id: Its id; later messages have larger ids.
-        role: Who wrote it.
-        content: Its text, Markdown for the assistant.
-        stopped: Whether the reply was stopped before it was complete.
-        created_at: When it was saved.
-        tools: The tools the assistant called for it, in order.
-        reasoning: What a reasoning model thought before answering.
-        thought_seconds: How long it thought, if it did.
-    """
-
-    id: int
-    role: Literal["user", "assistant"]
-    content: str
-    stopped: bool
-    created_at: datetime.datetime
-    tools: list[ToolStep] = []
-    reasoning: str = ""
-    thought_seconds: int | None = None
+    state: eventlog.RunStateName | None = None
+    reason: eventlog.StopReason | eventlog.QueueReason | None = None
+    read_seq: int = 0
+    last_seq: int = 0
 
 
 class MessageIn(pydantic.BaseModel):
@@ -157,9 +119,9 @@ class MessageIn(pydantic.BaseModel):
         content: The message.
         thinking: Whether a reasoning model may think first; the admin's
             setting if omitted.
-        replace_last: Ask this instead of the last question: its exchange
-            is replaced once the reply is saved. Editing the last question
-            and asking it again both do this.
+        replace_last: Ask this instead of the last question, which goes
+            with everything after it. Editing the last question and asking
+            it again both do this; not while the assistant works.
     """
 
     content: Annotated[
@@ -172,44 +134,120 @@ class MessageIn(pydantic.BaseModel):
     replace_last: bool = False
 
 
-class Done(pydantic.BaseModel):
-    """The exchange is saved; `message` is None if no word was written."""
+class Sent(pydantic.BaseModel):
+    """A message was saved.
 
-    type: Literal["done"] = "done"
-    message: Message | None
+    Attributes:
+        message_id: Its id: the idempotency key, if one was sent.
+        seq: Its event.
+        queued: The assistant was working: it reads the message after its
+            current step.
+    """
 
-
-class Titled(pydantic.BaseModel):
-    """The conversation has a new title."""
-
-    type: Literal["title"] = "title"
-    title: str
-
-
-StreamEvent = Annotated[
-    agent.Delta
-    | agent.Reasoning
-    | agent.ToolCall
-    | agent.ApprovalRequired
-    | agent.ToolResult
-    | Done
-    | Titled
-    | agent.Error,
-    pydantic.Field(discriminator="type"),
-]
-_EVENT = pydantic.TypeAdapter(StreamEvent)
+    message_id: str
+    seq: int
+    queued: bool
 
 
-# The reply being written in each conversation, to stop it.
-_replies: dict[str, asyncio.Task[None]] = {}
-# Conversations whose reply waits for the user to approve a tool call.
-_waiting: set[str] = set()
-# Conversations whose last question got no answer.
-_failed: set[str] = set()
+class Read(pydantic.BaseModel):
+    """How far the user has seen a conversation.
+
+    Attributes:
+        seq: The last event they have seen.
+    """
+
+    seq: Annotated[int, pydantic.Field(ge=0)]
 
 
-def _now() -> str:
-    return datetime.datetime.now(datetime.UTC).isoformat()
+_logger = logging.getLogger(__name__)
+
+
+_logs: dict[str, eventlog.Log] = {}
+
+
+async def _log(conversation_id: str) -> eventlog.Log:
+    """The log of a conversation."""
+    log = _logs.get(conversation_id)
+    if log is None:
+        row = await app.db.fetchone(
+            "SELECT coalesce(max(seq), 0) AS seq FROM events "
+            "WHERE conversation_id = ?",
+            (conversation_id,),
+        )
+        assert row is not None
+        log = _logs.setdefault(
+            conversation_id, eventlog.Log(app.db, conversation_id, row["seq"])
+        )
+    return log
+
+
+@dataclasses.dataclass(eq=False)
+class _Run:
+    """The assistant working in a conversation, for its user.
+
+    Attributes:
+        log: The conversation's log.
+        user: Its user, as of their latest request: their delegation
+            authorizes its tool calls.
+        continuing: It goes on from the log rather than from a new message.
+        admitted: It has its turn.
+        ending: It is ending: a message sent now waits for it to end, and
+            starts a new run.
+        ended: Set once it has ended.
+        waiting: It waits for the user's approval: it leaves its turn to
+            others, though it still counts as its user's one run.
+        open_calls: Tool calls it made that have not ended.
+        stop_reason: Why it stops, if it is cancelled.
+        task: What runs it.
+    """
+
+    log: eventlog.Log
+    user: bloom_sdk.UserInfo
+    continuing: bool = False
+    admitted: bool = False
+    ending: bool = False
+    ended: asyncio.Event = dataclasses.field(default_factory=asyncio.Event)
+    waiting: bool = False
+    open_calls: set[str] = dataclasses.field(default_factory=set)
+    stop_reason: eventlog.StopReason = "person"
+    task: asyncio.Task[None] | None = None
+
+
+_runs: dict[str, _Run] = {}
+# Runs wait here for their turn.
+_turns = asyncio.Condition()
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_: fastapi.FastAPI) -> AsyncIterator[None]:
+    """Settles runs the module left when it stopped; stops its own at exit."""
+    global _turns  # noqa: PLW0603 (bound to the event loop that serves)
+    _turns = asyncio.Condition()
+    _logs.clear()
+    rows = await app.db.fetchall(
+        "SELECT id, user_id FROM conversations "
+        "WHERE state IN ('queued', 'working', 'waiting')"
+    )
+    for row in rows:
+        log = await _log(row["id"])
+        # Core denied what still waited for approval when the module stopped.
+        await _end_calls(
+            log, thread.open_calls(await eventlog.entries(app.db, row["id"]))
+        )
+        await _set_state(log, row["user_id"], "stopped", "interrupted")
+    yield
+    for run in [*_runs.values()]:
+        if not run.ending:
+            run.stop_reason = "interrupted"
+            assert run.task is not None
+            run.task.cancel()
+    await asyncio.gather(
+        *(run.task for run in [*_runs.values()] if run.task),
+        return_exceptions=True,
+    )
+
+
+app = bloom_sdk.Module(settings=Settings, title="Assistant", lifespan=_lifespan)
 
 
 def _not_found() -> bloom_sdk.ProblemError:
@@ -225,8 +263,10 @@ async def _owned_conversation(
 ) -> Conversation:
     """The conversation in the path, if it is the user's."""
     row = await app.db.fetchone(
-        "SELECT id, title, created_at, updated_at FROM conversations "
-        "WHERE id = ? AND user_id = ?",
+        "SELECT c.id, c.title, c.created_at, c.updated_at, c.state, "
+        "c.reason, c.read_seq, (SELECT coalesce(max(seq), 0) FROM events "
+        "WHERE conversation_id = c.id) AS last_seq "
+        "FROM conversations c WHERE c.id = ? AND c.user_id = ?",
         (conversation_id, user.id),
     )
     if row is None:
@@ -239,18 +279,6 @@ OwnedConversation = Annotated[
 ]
 
 
-async def _idle_conversation(conversation: OwnedConversation) -> Conversation:
-    """The user's conversation in the path, if no reply is being written."""
-    if conversation.id in _replies:
-        raise bloom_sdk.ProblemError(
-            http.HTTPStatus.CONFLICT,
-            "already_answering",
-            "The assistant is still answering in this conversation. Wait "
-            "for it, or stop it first.",
-        )
-    return conversation
-
-
 @app.post("/conversations", status_code=http.HTTPStatus.CREATED)
 async def create_conversation(user: bloom_sdk.User) -> Conversation:
     """Starts an empty conversation.
@@ -258,22 +286,22 @@ async def create_conversation(user: bloom_sdk.User) -> Conversation:
     It is listed once its first message is sent. The user's conversations
     left empty for a day are deleted.
     """
-    now = _now()
+    now = eventlog.now()
     conversation = Conversation(
         id=uuid.uuid4().hex, title="", created_at=now, updated_at=now
     )
-    abandoned = datetime.datetime.now(datetime.UTC) - _EMPTY_KEPT
+    abandoned = now - _EMPTY_KEPT
 
-    def create(db: sqlite3.Connection) -> None:
+    def create(db: Any) -> None:
         db.execute(
             "DELETE FROM conversations WHERE user_id = ? AND created_at < ? "
-            "AND id NOT IN (SELECT conversation_id FROM messages)",
+            "AND id NOT IN (SELECT conversation_id FROM events)",
             (user.id, abandoned.isoformat()),
         )
         db.execute(
             "INSERT INTO conversations (id, user_id, created_at, updated_at) "
             "VALUES (?, ?, ?, ?)",
-            (conversation.id, user.id, now, now),
+            (conversation.id, user.id, now.isoformat(), now.isoformat()),
         )
 
     await app.db.transaction(create)
@@ -282,85 +310,183 @@ async def create_conversation(user: bloom_sdk.User) -> Conversation:
 
 @app.get("/conversations/{conversation_id}")
 async def get_conversation(conversation: OwnedConversation) -> Conversation:
-    """Returns one of the user's conversations."""
+    """Returns one of the user's conversations, with where its run is."""
     return conversation
 
 
-@app.get("/conversations/{conversation_id}/messages")
-async def list_messages(conversation: OwnedConversation) -> list[Message]:
-    """Lists a conversation's messages, oldest first, with their tools."""
-    rows = await app.db.fetchall(
-        "SELECT id, role, content, stopped, created_at, reasoning, "
-        "thought_seconds FROM messages WHERE conversation_id = ? ORDER BY id",
-        (conversation.id,),
+@app.get(
+    "/conversations/{conversation_id}/events",
+    response_class=sse.EventSourceResponse,
+)
+async def stream_events(
+    conversation: OwnedConversation,
+    user: bloom_sdk.User,
+    after: Annotated[int | None, fastapi.Query(ge=0)] = None,
+    last_event_id: Annotated[
+        str | None, fastapi.Header(alias="Last-Event-ID")
+    ] = None,
+) -> AsyncIterator[eventlog.Entry]:
+    """Streams a conversation's events, as server-sent events.
+
+    First those after `after` (or the `Last-Event-ID` header; all without
+    either), then each as it happens, until the client leaves. Each saved
+    event has its `seq` as its id. While the assistant writes, `partial`
+    pieces of text come at once; the saved event with the same `seq`
+    replaces them, so a client that reconnects drops pieces it has after
+    its last saved event and asks for what follows that.
+    """
+    if after is None:
+        after = int(last_event_id) if (last_event_id or "").isdigit() else 0
+    log = await _log(conversation.id)
+    if log.gone:
+        return
+    run = _runs.get(conversation.id)
+    if run is not None and user.delegation:
+        # The user is here: their newer delegation keeps the run's tool
+        # calls going.
+        run.user = user
+    reader: asyncio.Queue[eventlog.Entry | None] = asyncio.Queue(
+        _READER_BACKLOG
     )
-    steps = await app.db.fetchall(
-        "SELECT s.message_id, s.call_id AS id, s.name, s.title, s.args, "
-        "s.risk, s.status, s.summary, s.preview FROM tool_steps s "
-        "JOIN messages m ON m.id = s.message_id "
-        "WHERE m.conversation_id = ? ORDER BY s.id",
-        (conversation.id,),
+    log.readers.add(reader)
+    pending = (
+        log.pending.model_copy(update={"partial": True}, deep=True)
+        if log.pending
+        else None
     )
-    by_message: dict[int, list[ToolStep]] = {}
-    for step in steps:
-        by_message.setdefault(step["message_id"], []).append(
-            ToolStep.model_validate(
-                {
-                    **step,
-                    "args": json.loads(step["args"]),
-                    "preview": json.loads(step["preview"] or "null"),
-                }
-            )
-        )
-    return [
-        Message.model_validate({**row, "tools": by_message.get(row["id"], [])})
-        for row in rows
-    ]
+    # The events are typed as `Entry` in the schema; each is sent as a
+    # `ServerSentEvent` to carry its id.
+    try:
+        last = after
+        for entry in await eventlog.entries(app.db, conversation.id, after):
+            last = entry.seq
+            yield _sent(entry)
+        if pending is not None and pending.seq > last:
+            yield _sent(pending)
+        while (entry := await reader.get()) is not None:
+            if entry.seq <= last:
+                continue
+            if not entry.partial:
+                last = entry.seq
+            yield _sent(entry)
+    finally:
+        log.readers.discard(reader)
+
+
+def _sent(entry: eventlog.Entry) -> sse.ServerSentEvent:
+    return sse.ServerSentEvent(
+        data=entry, id=None if entry.partial else str(entry.seq)
+    )
 
 
 @app.post(
     "/conversations/{conversation_id}/messages",
-    response_class=sse.EventSourceResponse,
+    status_code=http.HTTPStatus.ACCEPTED,
 )
 async def send_message(
-    conversation: Annotated[Conversation, fastapi.Depends(_idle_conversation)],
+    conversation: OwnedConversation,
     body: MessageIn,
     user: bloom_sdk.User,
-) -> AsyncIterator[StreamEvent]:
-    """Sends a message and streams the reply as server-sent events.
+    idempotency_key: Annotated[
+        str | None, fastapi.Header(alias="Idempotency-Key", pattern=_ID)
+    ] = None,
+) -> Sent:
+    """Sends a message; the assistant answers in the conversation's events.
 
-    The events are `reasoning` while a reasoning model thinks and `delta`s
-    of the reply as it is written; `tool_call`, `approval_required` and
-    `tool_result` as the assistant calls tools; then `done` once the
-    exchange is saved, then `title` if this named the conversation. An
-    `error` says the model failed: if it neither wrote a word nor called a
-    tool, nothing is saved. An empty answer is such an error, with code
-    `empty_answer`. An `error` with code `tools_unavailable` is only a
-    notice: the reply goes on without tools. Closing the stream stops the
-    reply.
+    While the assistant works the message is queued: it reads it after its
+    current step, and answers it in the same run. Otherwise a run starts,
+    or waits for its turn (`queued`): one per person, two in all. Sent
+    again with the same `Idempotency-Key`, a message is saved once, and the
+    answer is the same. 429 `too_many_waiting` if the user's chats already
+    wait for turns; 409 `already_answering` for `replace_last` while the
+    assistant works.
     """
-    events: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
-    if not conversation.title:
-        conversation = conversation.model_copy(
-            update={"title": _excerpt(body.content)}
+    message_id = idempotency_key or uuid.uuid4().hex
+    log = await _log(conversation.id)
+    async with log.sending:
+        if log.gone:
+            raise _not_found()
+        row = await app.db.fetchone(
+            "SELECT seq, type FROM events WHERE conversation_id = ? "
+            "AND type IN ('message', 'queued') "
+            "AND json_extract(data, '$.id') = ? ORDER BY seq LIMIT 1",
+            (conversation.id, message_id),
         )
-    await app.db.execute(
-        "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
-        (conversation.title, _now(), conversation.id),
-    )
-    reply = asyncio.create_task(_reply(conversation, body, user, events))
-    _replies[conversation.id] = reply
-    # Normally `_end` does this first; this covers a reply that crashed.
-    reply.add_done_callback(lambda _: _replies.pop(conversation.id, None))
-    _failed.discard(conversation.id)
-    await app.items.changed(user.id)
-    reply.add_done_callback(lambda _: events.put_nowait(None))
-    try:
-        while (event := await events.get()) is not None:
-            yield event
-    finally:
-        # Stopped, or the client left and no one reads the rest.
-        reply.cancel()
+        if row is not None:
+            return Sent(
+                message_id=message_id,
+                seq=row["seq"],
+                queued=row["type"] == "queued",
+            )
+        message = eventlog.UserMessage(
+            id=message_id, text=body.content, thinking=body.thinking
+        )
+        run = await _current_run(conversation.id)
+        if run is not None:
+            if body.replace_last:
+                raise bloom_sdk.ProblemError(
+                    http.HTTPStatus.CONFLICT,
+                    "already_answering",
+                    "The assistant is still working in this conversation. "
+                    "Stop it first, then edit your message.",
+                )
+            run.user = user
+            entry = await log.append(
+                eventlog.Queued(id=message_id, text=body.content)
+            )
+            return Sent(message_id=message_id, seq=entry.seq, queued=True)
+        _check_waiting(user)
+        if not conversation.title:
+            await app.db.execute(
+                "UPDATE conversations SET title = ? WHERE id = ?",
+                (listing.excerpt(body.content), conversation.id),
+            )
+        entries = await eventlog.entries(app.db, conversation.id)
+        # Sent while the assistant worked, before it was stopped: they come
+        # before this one, or after the question it replaces.
+        unread = thread.unread(entries)
+        said = [*unread, message]
+        last = thread.last_message(entries) if body.replace_last else None
+        if last is not None:
+            await log.append(eventlog.Rewind(to=last))
+            said = [message, *unread]
+        saved = [await log.append(each) for each in said]
+        entry = saved[said.index(message)]
+        _start(log, user)
+    return Sent(message_id=message_id, seq=entry.seq, queued=False)
+
+
+@app.post(
+    "/conversations/{conversation_id}/continue",
+    status_code=http.HTTPStatus.ACCEPTED,
+)
+async def continue_reply(
+    conversation: OwnedConversation, user: bloom_sdk.User
+) -> None:
+    """Lets the assistant go on where its last run ended.
+
+    After it was stopped, interrupted, or failed: it starts from the
+    conversation's events, its unfinished answer and the tools it called
+    included. Nothing happens while it works. 409 `nothing_to_continue` in
+    a conversation without a message.
+    """
+    log = await _log(conversation.id)
+    async with log.sending:
+        if log.gone:
+            raise _not_found()
+        if await _current_run(conversation.id) is not None:
+            return
+        if (
+            thread.last_message(await eventlog.entries(app.db, conversation.id))
+            is None
+        ):
+            raise bloom_sdk.ProblemError(
+                http.HTTPStatus.CONFLICT,
+                "nothing_to_continue",
+                "There is nothing to continue: ask something first.",
+            )
+        _check_waiting(user)
+        _start(log, user, continuing=True)
 
 
 @app.post(
@@ -368,10 +494,46 @@ async def send_message(
     status_code=http.HTTPStatus.NO_CONTENT,
 )
 async def stop_reply(conversation: OwnedConversation) -> None:
-    """Stops the reply being written; what was written so far is kept."""
-    reply = _replies.get(conversation.id)
-    if reply is not None:
-        reply.cancel()
+    """Stops the assistant; what it wrote and did so far is kept.
+
+    A tool call core has started is let finish first; one waiting for the
+    user's approval is taken back. The run's `state` event says when it
+    has stopped.
+    """
+    run = _runs.get(conversation.id)
+    if run is not None and run.task is not None and not run.ending:
+        run.stop_reason = "person"
+        run.ending = True
+        run.task.cancel()
+
+
+async def _current_run(conversation_id: str) -> _Run | None:
+    """The run of a conversation, once one that is ending has ended."""
+    run = _runs.get(conversation_id)
+    if run is not None and run.ending:
+        await run.ended.wait()
+        run = _runs.get(conversation_id)
+    return run
+
+
+@app.post(
+    "/conversations/{conversation_id}/read",
+    status_code=http.HTTPStatus.NO_CONTENT,
+)
+async def mark_read(
+    conversation: OwnedConversation, body: Read, user: bloom_sdk.User
+) -> None:
+    """Records that the user has seen the conversation up to an event.
+
+    A conversation with events they have not seen is listed as `unread`.
+    """
+    seen = min(body.seq, conversation.last_seq)
+    changed = await app.db.execute(
+        "UPDATE conversations SET read_seq = ? WHERE id = ? AND read_seq < ?",
+        (seen, conversation.id, seen),
+    )
+    if changed:
+        await _changed(user.id)
 
 
 @app.items.list
@@ -380,69 +542,11 @@ async def list_chats(
 ) -> items.Page:
     """Lists the user's conversations, the most recently active first.
 
-    A conversation is listed once it has a message or a reply is being
-    written in it. With `q`, only those whose title or messages have all
-    of its words, those with the words in their title first.
+    A conversation is listed once it has a message. With `q`, only those
+    whose title or messages have all of its words, those with the words in
+    their title first.
     """
-    words = q.split()
-    patterns = [f"%{_escape(word)}%" for word in words]
-    offset = int(cursor) if cursor and cursor.isdigit() else 0
-    replying = [*_replies]
-    holes = ", ".join("?" * len(replying))
-    # Those with more of the words in their title first.
-    in_title = "".join("(c.title LIKE ? ESCAPE '\\') + " for _ in words)
-    if words:
-        in_title += "0 DESC, "
-    matches = "".join(
-        " AND (c.title LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM messages "
-        "m WHERE m.conversation_id = c.id AND m.content LIKE ? ESCAPE '\\'))"
-        for _ in words
-    )
-    latest = (
-        "(SELECT content FROM messages m WHERE m.conversation_id = c.id {}"
-        "ORDER BY m.id DESC LIMIT 1)"
-    )
-    # With a query, the latest message with its first word, if one has it.
-    found = latest.format("AND m.content LIKE ? ESCAPE '\\' ")
-    snippet = (
-        f"coalesce({found}, {latest.format('')})"
-        if words
-        else latest.format("")
-    )
-    rows = await app.db.fetchall(
-        f"SELECT c.id, c.title, c.updated_at, {snippet} AS snippet "
-        "FROM conversations c WHERE c.user_id = ? AND c.title != '' AND "
-        "(EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id) "
-        f"OR c.id IN ({holes})){matches} "
-        f"ORDER BY {in_title}c.updated_at DESC, c.id "
-        "LIMIT ? OFFSET ?",
-        (
-            *patterns[:1],
-            user.id,
-            *replying,
-            *[pattern for pattern in patterns for _ in range(2)],
-            *patterns,
-            limit + 1,
-            offset,
-        ),
-    )
-    return items.Page(
-        items=[
-            items.Item(
-                id=row["id"],
-                title=row["title"],
-                path=f"/c/{row['id']}",
-                updated_at=row["updated_at"],
-                # A question alone says no more than the title it gave.
-                snippet=None
-                if row["snippet"] == row["title"]
-                else _snippet(row["snippet"] or "", words),
-                state=_state(row["id"]),
-            )
-            for row in rows[:limit]
-        ],
-        next_cursor=str(offset + limit) if len(rows) > limit else None,
-    )
+    return await listing.page(app.db, user.id, q, limit, cursor)
 
 
 @app.items.rename
@@ -459,233 +563,318 @@ async def rename_chat(
 
 @app.items.delete
 async def delete_chat(user: bloom_sdk.UserInfo, item_id: str) -> None:
-    """Deletes one of the user's conversations, stopping its reply."""
+    """Deletes one of the user's conversations, stopping its run."""
     conversation = await _owned_conversation(item_id, user)
-    reply = _replies.get(conversation.id)
-    if reply is not None:
-        reply.cancel()
-        await asyncio.wait({reply})
+    log = await _log(conversation.id)
+    async with log.sending:
+        # No message or run starts from now on; one that started before
+        # is stopped.
+        log.close()
+    run = _runs.get(conversation.id)
+    if run is not None and run.task is not None:
+        if not run.ending:
+            run.task.cancel()
+        # Cancelled once it is ending, it would skip its cleanup.
+        await run.ended.wait()
+        run.task.cancel()  # It may still be naming the conversation.
+        await asyncio.wait({run.task})
     await app.db.execute(
         "DELETE FROM conversations WHERE id = ?", (conversation.id,)
     )
 
 
-def _state(conversation_id: str) -> items.State | None:
-    if conversation_id in _waiting:
-        return "needs_you"
-    if conversation_id in _replies:
-        return "working"
-    if conversation_id in _failed:
-        return "failed"
-    return None
+async def _changed(user_id: str) -> None:
+    """Tells the user's dashboards that their chats changed, if it can.
+
+    Their sidebar is told as a courtesy: failing to tell it must never stop
+    or change a run.
+    """
+    try:
+        await app.items.changed(user_id)
+    except Exception:
+        _logger.warning(
+            "Could not tell %s's dashboards", user_id, exc_info=True
+        )
 
 
-def _escape(word: str) -> str:
-    return re.sub(r"([\\%_])", r"\\\1", word)
-
-
-def _snippet(text: str, words: list[str]) -> str | None:
-    """A line of a message as plain text, around the first word sought."""
-    text = _BLOCK_MARKS.sub("", _HEADINGS.sub("", text))
-    text = _LINKS.sub(r"\1", _INLINE_MARKS.sub("", text))
-    line = " ".join(text.split())
-    if not line:
-        return None
-    start = line.casefold().find(words[0].casefold()) if words else -1
-    if start > _SNIPPET_CHARS // 3:
-        line = "…" + line[start - _SNIPPET_CHARS // 4 :].lstrip()
-    if len(line) > _SNIPPET_CHARS:
-        line = line[: _SNIPPET_CHARS - 1].rstrip() + "…"
-    return line
-
-
-async def _history(
-    conversation_id: str, before: int | None
-) -> list[dict[str, str]]:
-    """Returns the latest messages that fit, as the model reads them.
+async def _set_state(
+    log: eventlog.Log,
+    user_id: str,
+    state: eventlog.RunStateName,
+    reason: eventlog.StopReason | eventlog.QueueReason | None = None,
+    *,
+    touch: bool = True,
+) -> None:
+    """Records where a conversation's run is, in its log and its listing.
 
     Args:
-        conversation_id: The conversation.
-        before: Only messages before this id, the question being replaced.
+        log: The conversation's log.
+        user_id: Its user, whose dashboards are told.
+        state: Where its run is.
+        reason: Why, for `stopped` and `queued`.
+        touch: It starts or ends a run, which moves the chat up the list.
     """
-    rows = await app.db.fetchall(
-        "SELECT role, content FROM messages WHERE conversation_id = ? "
-        "AND id < ? ORDER BY id DESC",
-        (conversation_id, before or 2**62),
+    await log.append(eventlog.RunState(state=state, reason=reason))
+    await app.db.execute(
+        "UPDATE conversations SET state = ?, reason = ?, "
+        "updated_at = CASE WHEN ? THEN ? ELSE updated_at END WHERE id = ?",
+        (state, reason, touch, eventlog.now().isoformat(), log.conversation_id),
     )
-    history: list[dict[str, str]] = []
-    size = 0
-    for row in rows:
-        size += len(row["content"])
-        if size > _HISTORY_CHARS:
-            break
-        # A question stopped before its reply leaves two user messages in a
-        # row, which some chat templates refuse: join them.
-        if history and history[-1]["role"] == row["role"]:
-            later = history[-1]["content"]
-            history[-1]["content"] = f"{row['content']}\n\n{later}"
-        else:
-            history.append(dict(row))
-    return history[::-1]
+    await _changed(user_id)
 
 
-class _Draft:
-    """What the reply has written and called so far, to save it."""
-
-    def __init__(self) -> None:
-        self.parts: list[str] = []
-        self.reasoning: list[str] = []
-        self.steps: dict[str, ToolStep] = {}
-        self.thinking_since: float | None = None
-        self.thought: float = 0
-
-    def track(self, event: agent.Event) -> None:
-        if isinstance(event, agent.Reasoning):
-            self.reasoning.append(event.text)
-            if self.thinking_since is None:
-                self.thinking_since = time.monotonic()
-            return
-        if self.thinking_since is not None:
-            self.thought += time.monotonic() - self.thinking_since
-            self.thinking_since = None
-        match event:
-            case agent.Delta():
-                self.parts.append(event.text)
-            case agent.ToolCall():
-                self.steps[event.id] = ToolStep(
-                    **event.model_dump(exclude={"type"}),
-                    status="stopped",
-                    summary="",
-                )
-            case agent.ToolResult():
-                self.steps[event.id] = self.steps[event.id].model_copy(
-                    update={
-                        "status": event.status,
-                        "summary": event.summary,
-                        "preview": event.preview,
-                    }
-                )
-
-    @property
-    def empty(self) -> bool:
-        return not self.parts and not self.steps
+def _check_waiting(user: bloom_sdk.UserInfo) -> None:
+    """Refuses a run beyond what the user may have waiting."""
+    waiting = [
+        run
+        for run in _runs.values()
+        if run.user.id == user.id and not run.admitted
+    ]
+    if len(waiting) >= _WAITING_PER_USER:
+        raise bloom_sdk.ProblemError(
+            http.HTTPStatus.TOO_MANY_REQUESTS,
+            "too_many_waiting",
+            f"{len(waiting)} of your chats are already waiting for their "
+            "turn. Wait for one to finish, or stop one, then try again.",
+        )
 
 
-async def _reply(
-    conversation: Conversation,
-    body: MessageIn,
-    user: bloom_sdk.User,
-    events: asyncio.Queue[StreamEvent | None],
+def _start(
+    log: eventlog.Log, user: bloom_sdk.UserInfo, *, continuing: bool = False
 ) -> None:
-    """Writes the reply, saves the exchange and names the conversation."""
-    draft = _Draft()
-    stopped = False
-    replaced = None
-    if body.replace_last:
-        row = await app.db.fetchone(
-            "SELECT max(id) AS id FROM messages WHERE conversation_id = ? "
-            "AND role = 'user'",
-            (conversation.id,),
+    run = _Run(log, user, continuing=continuing)
+    _runs[log.conversation_id] = run
+    run.task = asyncio.create_task(_drive(run))
+
+
+def _fits(run: _Run) -> bool:
+    """Whether a run may have its turn now."""
+    admitted = [other for other in _runs.values() if other.admitted]
+    mine = [other for other in admitted if other.user.id == run.user.id]
+    working = [other for other in admitted if not other.waiting]
+    return len(working) < _RUNNING and len(mine) < _RUNNING_PER_USER
+
+
+async def _admit(run: _Run) -> None:
+    """Waits for the run's turn, saying so while it waits."""
+    async with _turns:
+        if _fits(run):
+            run.admitted = True
+            return
+        mine = any(
+            other.admitted and other.user.id == run.user.id
+            for other in _runs.values()
         )
-        replaced = row["id"] if row else None
+    # Said without holding the turns: other runs need not wait for core.
+    await _set_state(
+        run.log, run.user.id, "queued", "yours" if mine else "busy"
+    )
+    async with _turns:
+        await _turns.wait_for(lambda: _fits(run))
+        run.admitted = True
+
+
+async def _wait_for_approval(run: _Run, waiting: bool) -> None:
+    """Records that a run waits for its user, letting others have a turn."""
+    run.waiting = waiting
+    async with _turns:
+        _turns.notify_all()
+
+
+async def _drive(run: _Run) -> None:
+    """Runs the assistant until it is done or stopped; the module stays up."""
+    async with app.busy():
+        await _work(run)
+
+
+async def _work(run: _Run) -> None:
+    """Runs the assistant in a conversation until it is done or stopped."""
+    log = run.log
+    state: eventlog.RunStateName = "done"
+    reason: eventlog.StopReason | None = None
+    answered = False
     try:
-        settings = await app.settings()
-        assistant = agent.Agent(
-            _SLOT,
-            settings.system_prompt,
-            _PINNED,
-            app=app,
-            thinking=settings.thinking
-            if body.thinking is None
-            else body.thinking,
-        )
-        messages = [
-            *await _history(conversation.id, replaced),
-            {"role": "user", "content": body.content},
-        ]
-        async for event in assistant.run(messages, user):
-            if isinstance(event, agent.Done):
-                continue
-            if isinstance(event, agent.Error):
-                if event.code != "tools_unavailable":
-                    raise bloom_sdk.BloomError(event.detail, code=event.code)
-            else:
-                draft.track(event)
-            events.put_nowait(event)
-            await _note_waiting(conversation.id, event, user)
+        await _admit(run)
+        await _set_state(log, run.user.id, "working")
+        while True:
+            ended = await _answer(run)
+            if not isinstance(ended, str):
+                state, reason = ended
+                break
+            answered = True
+            async with log.sending:
+                # Sent as it answered: answered in the same run.
+                if not thread.unread(
+                    await eventlog.entries(app.db, log.conversation_id)
+                ):
+                    run.ending = True
+                    break
+            run.continuing = False
     except asyncio.CancelledError:
-        # Stopped by its user, or they left: keep what was written.
         task = asyncio.current_task()
         assert task is not None
         task.uncancel()
-        stopped = True
-    except bloom_sdk.BloomError as e:
-        events.put_nowait(
-            agent.Error(code=e.code or "model_error", detail=str(e))
+        state, reason = "stopped", run.stop_reason
+    except Exception:
+        _logger.exception("The assistant failed in %s", log.conversation_id)
+        state, reason = "failed", None
+        await log.append(
+            agent.Error(
+                code="assistant_failed",
+                detail="Something went wrong, and the assistant stopped. "
+                "Continue to try again.",
+            )
         )
-        if draft.empty:
-            await _end(conversation.id, user, failed=True)
-            return
-        stopped = True
     finally:
-        _waiting.discard(conversation.id)
-    answer = "".join(draft.parts).strip()
-    if not answer and not draft.steps and not stopped:
-        events.put_nowait(agent.Error(code="empty_answer", detail=EMPTY_ANSWER))
-        await _end(conversation.id, user, failed=True)
-        return
-    message = await app.db.transaction(
-        lambda db: _save(
-            db,
-            conversation.id,
-            body.content,
-            draft,
-            stopped=stopped,
-            replaced=replaced,
+        run.ending = True
+        try:
+            if run.admitted:
+                run.admitted = False
+                async with _turns:
+                    _turns.notify_all()
+            await log.flush()
+            await _end_calls(log, run.open_calls, run.user)
+            await _set_state(log, run.user.id, state, reason)
+        finally:
+            # However the logging went, the run is gone: nothing waits on
+            # it, and it holds no turn.
+            run.admitted = False
+            if _runs.get(log.conversation_id) is run:
+                del _runs[log.conversation_id]
+            run.ended.set()
+    if answered and state == "done":
+        await _name(log.conversation_id)
+
+
+async def _end_calls(
+    log: eventlog.Log, calls: set[str], user: bloom_sdk.UserInfo | None = None
+) -> None:
+    """Records how the calls a run left when it stopped ended: unknown.
+
+    Those still waiting for approval are taken back first, if `user` can:
+    approved later, they would run for a run that has stopped.
+    """
+    for call in sorted(calls):
+        if user is not None:
+            # Not waiting, answered meanwhile, or core is gone (which then
+            # denies it): nothing to take back.
+            with contextlib.suppress(bloom_sdk.BloomError):
+                await app.tools.withdraw(user, call)
+        await log.append(
+            agent.ToolResult(
+                id=call,
+                status="stopped",
+                summary="Stopped before it finished.",
+                content=thread.UNFINISHED,
+            )
         )
+    calls.clear()
+
+
+async def _answer(
+    run: _Run,
+) -> str | tuple[eventlog.RunStateName, eventlog.StopReason | None]:
+    """Has the agent answer once, from the log, and records what it does.
+
+    Returns:
+        Its answer; or how the run ends instead: `failed`, or `stopped`
+        for `authority`.
+    """
+    log = run.log
+    entries = await eventlog.entries(app.db, log.conversation_id)
+    history = thread.history(entries)
+    if run.continuing and history and history[-1]["role"] == "assistant":
+        history.append({"role": "user", "content": _CONTINUE})
+    settings = await app.settings()
+    # As the question it answers asks; a message read on the way does not
+    # change how it answers.
+    thinking = next(
+        (
+            entry.event.thinking
+            for entry in reversed(entries)
+            if isinstance(entry.event, eventlog.UserMessage)
+        ),
+        None,
     )
-    events.put_nowait(Done(message=message))
-    if not stopped:
-        await _name(conversation.id, body.content, answer, events)
-    await _end(conversation.id, user, failed=False)
+    assistant = agent.Agent(
+        _SLOT,
+        settings.system_prompt,
+        _PINNED,
+        app=app,
+        thinking=settings.thinking if thinking is None else thinking,
+    )
+    called = False
+
+    async def steer() -> agent.Steering:
+        async with log.sending:
+            read = thread.unread(
+                await eventlog.entries(app.db, log.conversation_id)
+            )
+            for message in read:
+                await log.append(message)
+        return agent.Steering(
+            [{"role": "user", "content": message.text} for message in read],
+            user=run.user,
+        )
+
+    async for event in assistant.run(
+        history, run.user, run_id=log.conversation_id, steer=steer
+    ):
+        match event:
+            case agent.Delta() | agent.Reasoning():
+                await log.write(event)
+                continue
+            case agent.ToolCall():
+                called = True
+                run.open_calls.add(event.id)
+            case agent.ToolResult():
+                run.open_calls.discard(event.id)
+        await log.append(event)
+        match event:
+            case agent.ApprovalRequired():
+                await _wait_for_approval(run, True)
+                await _set_state(log, run.user.id, "waiting", touch=False)
+            case agent.ToolResult() if run.waiting:
+                await _wait_for_approval(run, False)
+                await _set_state(log, run.user.id, "working", touch=False)
+            case agent.Done() if not event.message.strip() and not called:
+                await log.append(
+                    agent.Error(code="empty_answer", detail=EMPTY_ANSWER)
+                )
+                return "failed", None
+            case agent.Done():
+                return event.message
+            case agent.Error(code="tools_unavailable"):
+                pass
+            case agent.Error(code=agent.DELEGATION_INVALID):
+                return "stopped", "authority"
+            case agent.Error():
+                return "failed", None
+    return ""
 
 
-async def _note_waiting(
-    conversation_id: str, event: agent.Event, user: bloom_sdk.UserInfo
-) -> None:
-    """Shows in the dashboard's list that a call waits for the user."""
-    if isinstance(event, agent.ApprovalRequired):
-        _waiting.add(conversation_id)
-    elif isinstance(event, agent.ToolResult) and conversation_id in _waiting:
-        _waiting.discard(conversation_id)
-    else:
-        return
-    await app.items.changed(user.id)
-
-
-async def _end(
-    conversation_id: str, user: bloom_sdk.UserInfo, *, failed: bool
-) -> None:
-    """Marks the reply as over, in this module and in the dashboard."""
-    _replies.pop(conversation_id, None)
-    if failed:
-        _failed.add(conversation_id)
-    await app.items.changed(user.id)
-
-
-async def _name(
-    conversation_id: str,
-    question: str,
-    answer: str,
-    events: asyncio.Queue[StreamEvent | None],
-) -> None:
+async def _name(conversation_id: str) -> None:
     """Has the model title a conversation, unless it is named already."""
     row = await app.db.fetchone(
-        "SELECT named FROM conversations WHERE id = ?", (conversation_id,)
+        "SELECT named, user_id FROM conversations WHERE id = ?",
+        (conversation_id,),
     )
     if row is None or row["named"]:
         return
-    title = await _title(question, answer)
+    visible = thread.visible(await eventlog.entries(app.db, conversation_id))
+    question = next(
+        (
+            e.event.text
+            for e in visible
+            if isinstance(e.event, eventlog.UserMessage)
+        ),
+        "",
+    )
+    answer = next(
+        (e.event.message for e in visible if isinstance(e.event, agent.Done)),
+        "",
+    )
+    title = await listing.title(app.models, _SLOT, question, answer)
     if not title:
         return
     # Its user may have renamed it while the model was naming it.
@@ -695,109 +884,7 @@ async def _name(
         (title, conversation_id),
     )
     if changed:
-        events.put_nowait(Titled(title=title))
-
-
-def _save(  # noqa: PLR0913 (one exchange, saved whole)
-    db: sqlite3.Connection,
-    conversation_id: str,
-    question: str,
-    draft: _Draft,
-    *,
-    stopped: bool,
-    replaced: int | None,
-) -> Message | None:
-    now = _now()
-    if replaced is not None:
-        db.execute(
-            "DELETE FROM messages WHERE conversation_id = ? AND id >= ?",
-            (conversation_id, replaced),
-        )
-    insert = (
-        "INSERT INTO messages (conversation_id, role, content, stopped, "
-        "created_at, reasoning, thought_seconds) VALUES (?, ?, ?, ?, ?, ?, ?) "
-        "RETURNING id, role, content, stopped, created_at, reasoning, "
-        "thought_seconds"
-    )
-    db.execute(
-        insert, (conversation_id, "user", question, False, now, "", None)
-    )
-    db.execute(
-        "UPDATE conversations SET updated_at = ? WHERE id = ?",
-        (now, conversation_id),
-    )
-    answer = "".join(draft.parts).strip()
-    if not answer and not draft.steps:
-        return None
-    reasoning = "".join(draft.reasoning).strip()
-    row = db.execute(
-        insert,
-        (
-            conversation_id,
-            "assistant",
-            answer,
-            stopped,
-            now,
-            reasoning,
-            max(1, round(draft.thought)) if reasoning else None,
-        ),
-    ).fetchone()
-    steps = [*draft.steps.values()]
-    db.executemany(
-        "INSERT INTO tool_steps (message_id, call_id, name, title, args, "
-        "risk, status, summary, preview) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        [
-            (
-                row["id"],
-                step.id,
-                step.name,
-                step.title,
-                json.dumps(step.args),
-                step.risk,
-                step.status,
-                step.summary,
-                step.preview.model_dump_json() if step.preview else None,
-            )
-            for step in steps
-        ],
-    )
-    return Message.model_validate({**dict(row), "tools": steps})
-
-
-async def _title(question: str, answer: str) -> str:
-    """Asks the model to name a conversation after its question.
-
-    Args:
-        question: The first question.
-        answer: Its answer, which a title must not repeat.
-
-    Returns:
-        A title of a few words in sentence case, or empty if the model gave
-        none that fits.
-    """
-    try:
-        text = await app.models.chat(
-            _SLOT,
-            [
-                {"role": "system", "content": _TITLE_PROMPT},
-                {"role": "user", "content": question[:1000]},
-            ],
-            thinking=False,
-            max_tokens=24,
-        )
-    except bloom_sdk.BloomError:
-        return ""
-    lines = text.strip().splitlines()
-    words = lines[0].strip(" \"'*#`“”").split() if lines else []
-    title = " ".join(words[:_TITLE_WORDS]).rstrip(" .,:;!?")[:80]
-    echoed = (answer.casefold(), _TITLE_PROMPT.casefold())
-    if not title or any(title.casefold() in text for text in echoed):
-        return ""
-    return title[0].upper() + title[1:]
-
-
-def _excerpt(text: str) -> str:
-    line = text.strip().splitlines()[0]
-    if len(line) <= _TITLE_CHARS:
-        return line
-    return line[: _TITLE_CHARS - 1].rstrip() + "…"
+        # A new run may have its log by now.
+        log = await _log(conversation_id)
+        await log.append(eventlog.Titled(title=title))
+        await _changed(row["user_id"])

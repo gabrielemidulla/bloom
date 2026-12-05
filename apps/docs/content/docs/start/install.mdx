@@ -55,7 +55,7 @@ BLOOM_PUBLIC_URL=
 | --- | --- |
 | `BLOOM_PORT` | The port Bloom is published on. Default `4100`, on every address of the machine; `127.0.0.1:4100` publishes it to this machine only. |
 | `BLOOM_POSTGRES_PASSWORD` | Password of core's database. It is set when the database volume is first created. |
-| `BLOOM_SECRET_KEY` | Core's signing key for module UI tokens. |
+| `BLOOM_SECRET_KEY` | Core's signing key for module UI tokens, and the key that encrypts connector secrets and [cloud providers'](/concepts/cloud-models) API keys. |
 | `BLOOM_MODELS_TOKEN` | The shared secret between core and the model manager. |
 | `BLOOM_PUBLIC_URL` | The address people use to reach Bloom, such as `https://bloom.example.com`. Used in invitation links and pairing codes. Leave it empty on your own machine. |
 | `BLOOM_SETUP_TOKEN` | Not written by default. If you add it, creating the first admin requires it. See [First run](/start/first-run). |
@@ -68,7 +68,7 @@ You can add these too. `compose.yaml` reads them from `.env`; leave them out for
 | `BLOOM_TRUSTED_PROXIES` | Whose `X-Forwarded-*` headers core believes. Default `127.0.0.1`. Behind a reverse proxy such as Dokploy's, set `*` and do not publish the port; see [Security and trust](/concepts/security#when-you-expose-bloom). |
 | `BLOOM_ALLOW_UNCONFINED_NETWORK` | `1` runs modules that declare network access where Bloom cannot confine it to their hosts (a kernel without Landlock network rules, before Linux 6.7, or a `sandbox` container given a network); they may then connect to anything the sandbox can reach. Default `0`: such modules are refused. See [Security and trust](/concepts/security#tiers). |
 | `BLOOM_MODELS_HF_TOKEN` | A Hugging Face token, for gated models. See [GPU setup](/run/gpu#gated-models). |
-| `BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB` | How much GPU memory and RAM the model manager may use, when the detected amounts are wrong. See [GPU setup](/run/gpu#how-much-bloom-may-use). |
+| `BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB` | The most GPU memory and RAM the model manager may use. See [GPU setup](/run/gpu#how-much-bloom-may-use). |
 | `BLOOM_MODELS_URL` | Where core finds the model manager. Default the `models` container. Set it to use one running outside Docker, such as natively on a Mac. See [GPU setup](/run/gpu#a-model-manager-outside-docker). |
 
 Keep `.env` together with your data. If you delete it and `./bloom up` writes a new one, the new database password no longer matches the existing database volume.

@@ -77,6 +77,55 @@ async def test_chat_stream_raises_on_error(
     assert error.value.code == "unknown_slot"
 
 
+def _broken(*chunks: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        content="\n\n".join(chunks).encode(),
+        headers={"content-type": "text/event-stream"},
+    )
+
+
+async def test_a_stream_that_fails_midway_raises_after_what_came(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/chat/completions",
+        lambda request: _broken(
+            'data: {"choices":[{"delta":{"content":"Hel"}}]}',
+            'data: {"error":{"code":"provider_unreachable",'
+            '"message":"Cloud stopped answering midway."}}',
+        ),
+    )
+    pieces = []
+
+    with pytest.raises(bloom_sdk.BloomError) as error:
+        async for piece in module.models.chat_stream("writer", "Hi"):
+            pieces.append(piece)
+
+    assert pieces == ["Hel"]
+    assert error.value.code == "provider_unreachable"
+    assert str(error.value) == "Cloud stopped answering midway."
+
+
+async def test_a_stream_cut_without_done_is_not_an_answer(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/chat/completions",
+        lambda request: _broken(
+            'data: {"choices":[{"delta":{"content":"Hel"}}]}'
+        ),
+    )
+
+    with pytest.raises(bloom_sdk.BloomError) as error:
+        async for _ in module.models.chat_stream("writer", "Hi"):
+            pass
+
+    assert error.value.code == "stream_incomplete"
+
+
 async def test_embed_returns_vectors_in_order(
     module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
 ) -> None:

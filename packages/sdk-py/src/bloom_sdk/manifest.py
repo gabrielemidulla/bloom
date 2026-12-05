@@ -52,6 +52,10 @@ class ModelSlot(_Strict):
         capability: What the model must do.
         features: What else it must support, e.g. `json_schema`.
         required: Whether the module is blocked without it.
+        local_only: Whether what it is sent must stay on this machine: the
+            slot is then never bound to a cloud provider's model. Set it
+            when the module holds data people share or did not choose to
+            send anywhere.
         tiers: Preferred models, best first; none means the system default.
     """
 
@@ -59,6 +63,7 @@ class ModelSlot(_Strict):
     capability: Capability
     features: list[str] = []
     required: bool = True
+    local_only: bool = False
     tiers: list[Tier] = []
 
 

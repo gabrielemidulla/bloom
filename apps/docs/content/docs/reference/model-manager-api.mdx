@@ -58,8 +58,20 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
 | `GET` | `/roles` | Bearer token | Lists bound roles and every system role, bound or not. |
-| `PUT` | `/roles/{role}` | Bearer token | Binds a role to a catalog model or variant, or to an external server. |
+| `PUT` | `/roles/{role}` | Bearer token | Binds a role to a catalog model or variant, or a provider's model. |
 | `DELETE` | `/roles/{role}` | Bearer token | Unbinds a role. Its model stays downloaded until reclaimed. |
+
+### Providers
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/providers` | Bearer token | Lists cloud providers and the models they offer, without keys. |
+| `POST` | `/providers` | Bearer token | Adds a provider once it answers with its model list. |
+| `GET` | `/providers/{provider_id}` | Bearer token | Returns a provider and the models it offers. |
+| `PATCH` | `/providers/{provider_id}` | Bearer token | Renames a provider, or changes its URL or key. |
+| `DELETE` | `/providers/{provider_id}` | Bearer token | Removes a provider and its key; roles bound to its models unbind. |
+| `POST` | `/providers/{provider_id}/test` | Bearer token | Asks the provider for its models, which also tests its key. |
+| `PUT` | `/providers/{provider_id}/models` | Bearer token | Chooses the models a provider offers to roles, with their features. |
 
 ### Loaded models
 
@@ -106,7 +118,7 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 
 A slot has `role` and `capability`, and optionally `features`, `required` and `tiers`. See [Using models](/build/using-models) for what each means and how a plan is chosen.
 
-**`PUT /roles/{role}`** takes one of three things:
+**`PUT /roles/{role}`** takes one of two things:
 
 ```json
 {"model": "gemma-4-12b"}
@@ -116,14 +128,25 @@ A slot has `role` and `capability`, and optionally `features`, `required` and `t
 {"variant": "gemma-4-12b-qat-q4_0"}
 ```
 
+`model` picks the best variant that fits this machine, and fails with `does_not_fit` if none does. `variant` binds it anyway. A `variant` of the form `<provider>:<model>`, such as `openai:gpt-5-mini`, binds a chat role to a [cloud model](/concepts/cloud-models) a provider exposes; it needs `origin: admin` ([`remote_needs_admin`](/reference/errors#remote_needs_admin)). Optional: `keep_alive` (seconds idle before unloading), `origin` (`admin`, the default, or `auto`), and `acknowledge_reindex`, which an embedding role needs when its model changes to one with a different vector space.
+
+**`POST /providers`** adds a [cloud provider](/concepts/cloud-models), and saves it only if it answers with its model list:
+
 ```json
-{
-  "capability": "chat",
-  "external": {"base_url": "http://192.168.1.30:8000/v1", "model": "my-model", "api_key": "…"}
-}
+{"kind": "openai_compatible", "name": "Workstation", "base_url": "http://192.168.1.30:8000/v1", "api_key": "…"}
 ```
 
-`model` picks the best variant that fits this machine, and fails with `does_not_fit` if none does. `variant` binds it anyway. `external` points the role at any OpenAI-compatible server, and needs `capability`; its `api_key` is never returned. Optional: `keep_alive` (seconds idle before unloading), `origin` (`admin`, the default, or `auto`), and `acknowledge_reindex`, which an embedding role needs when its model changes to one with a different vector space.
+`kind` is `openai`, `gemini`, `openrouter`, `anthropic` or `openai_compatible`. `base_url`, up to and including the API version, is required for `openai_compatible` ([`base_url_required`](/reference/errors#base_url_required)); the other kinds have their own and refuse one ([`base_url_fixed`](/reference/errors#base_url_fixed)). It answers `201` with `provider` and `available`, every model the provider lists. The key is never returned: a provider has `has_key`, `private` (its URL is on this machine or a private network) and `status` (`ok`, `key_rejected` or `unreachable`). `PATCH` takes `name`, `base_url` (`openai_compatible` only) and `api_key` (empty removes it); a new URL or key is kept only once the provider answers with it. A new `base_url` needs the `api_key` in the same request ([`provider_key_required`](/reference/errors#provider_key_required)): a saved key is only sent where it was entered for.
+
+**`DELETE /providers/{provider_id}`** removes a provider and its key. Each role bound to one of its models is unbound, and a system role is bound at once to the local model Bloom would choose, if that model is downloaded; nothing is downloaded. Core then re-plans the enabled modules whose roles it unbound.
+
+**`PUT /providers/{provider_id}/models`** replaces the models the provider offers to roles, each with its features:
+
+```json
+{"models": [{"model": "Qwen/Qwen3-8B", "features": ["tools", "reasoning"], "context": 32768}]}
+```
+
+`features` are `tools`, `reasoning`, `vision` and `json_schema`; `name` and `context` are optional.
 
 **`POST /downloads`** takes `{"variant": "<id>"}` and answers `202` with the download. It is idempotent: a download already running for that variant is returned.
 
@@ -147,7 +170,7 @@ The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `cha
 
 | Route | Role capability | Body |
 | --- | --- | --- |
-| `POST /v1/chat/completions` | chat | `model`, `messages`, optional `stream` and `thinking`. Other fields are passed to the engine unchanged. |
+| `POST /v1/chat/completions` | chat | `model`, `messages`, optional `stream` and `thinking`. Other fields are passed to the engine unchanged; a cloud model gets only [allow-listed ones](/concepts/cloud-models#what-leaves-this-machine). |
 | `POST /v1/embeddings` | embed | `model`, `input` (a string or a list). |
 | `POST /v1/audio/transcriptions` | stt | A multipart form: `file`, `model`, optional `language`, `prompt`, `response_format` (default `json`), `temperature`. A `file` that cannot be decoded as audio, or holds none, fails with `400` and `unreadable_audio`. |
 | `POST /v1/audio/speech` | tts | `model`, `input`, optional `voice` (default `af_heart`), `response_format` (`wav` or `pcm`), `speed`. |
@@ -179,16 +202,20 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 | Engine | What it sends |
 | --- | --- |
 | `llamacpp` | `chat_template_kwargs.enable_thinking`, merged into any `chat_template_kwargs` the caller sent; `thinking` wins over a caller's `enable_thinking`. The chat templates of reasoning models, such as Qwen 3, read it; other templates ignore it. |
-| `external` | Nothing. OpenAI-compatible servers share no field for this, so the role's server decides. |
+| (cloud model) | For a [cloud model](/concepts/cloud-models) with the `reasoning` feature only, by its provider's kind: `openai`, `reasoning_effort` `medium` or `none`; `gemini`, `reasoning_effort` `medium` or `low` (Gemini 3 cannot stop thinking); `openrouter`, `reasoning.enabled`; `anthropic`, a thinking budget of 4,096 tokens when on, nothing when off; `openai_compatible`, `chat_template_kwargs.enable_thinking`. Without the feature, nothing. |
 
 ### What happens to a request
 
 1. The manager finds the role's binding. A model that is not downloaded fails with `model_not_downloaded`, and one that fits no device with `insufficient_memory`.
-2. If the model is not loaded, the scheduler loads it, evicting the least recently used idle model to make room. A pinned or busy instance is never evicted.
-3. A request that must wait for memory joins a queue of 8, and waits up to 300 seconds. A full queue answers `429` with `queue_full` and a `Retry-After` header.
-4. An engine that fails to start answers `503` with `engine_failed`; one that fails to answer answers `502` with `engine_error`.
+2. If the model is not loaded, the scheduler loads it, evicting the least recently used idle model to make room. A pinned or busy instance is never evicted. A model that can never fit next to pinned models and what other programs use now fails with `insufficient_memory`, whose `detail` names which of the two stands in the way and what to do; so does a load whose memory other programs keep for 30 seconds after it was reserved.
+3. A request that must wait for busy models joins a queue of 8, and waits up to 300 seconds. A full queue answers `429` with `queue_full` and a `Retry-After` header. A model that also runs on the CPU waits for its GPU rather than load on the CPU.
+4. An engine that fails to start answers `503` with `engine_failed`; one that fails to answer answers `502` with `engine_error`. An engine that exited is started again by the next request.
 
 Streaming chat answers pass through as the engine sends them.
+
+A role bound to a cloud model skips the scheduler: the request goes to its provider with only an allow-listed set of fields, a stream always asks for usage, and reasoning text comes back as `reasoning_content`. The provider's failures are `provider_*` problems; see [Cloud providers](/reference/errors#cloud-providers). A stream that fails midway ends with an `error` event, `{"error": {"code": …, "message": …}}`, and no `data: [DONE]`: only `[DONE]` means the answer is whole. A client that disconnects closes the provider's stream.
+
+Core sends `X-Bloom-Local-Only` with the role of a request when that role is a `local_only` module slot; a role it names is never sent to a provider, and fails with `409` [`slot_local_only`](/reference/errors#slot_local_only) if it is bound to one. The manager does not follow a provider's redirects ([`provider_error`](/reference/errors#provider_error)), and resolves and checks its address again at every request.
 
 ## Next
 

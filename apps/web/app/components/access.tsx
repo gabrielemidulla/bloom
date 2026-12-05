@@ -9,7 +9,7 @@ import {
 
 import {Button, cn, Spinner} from '@bloom/ui';
 import {describePermission} from '~/components/module-bits';
-import {useCan, useEnableModule, useSystemInfo} from '~/data/queries';
+import {useCan, useEnableModule} from '~/data/queries';
 import type {Module, SystemInfo} from '~/data/types';
 import {formatMemory} from '~/lib/format';
 
@@ -135,7 +135,7 @@ export function AccessChanges({
       <ul
         className={cn(
           'mt-1.5 space-y-0.5 pl-6 text-muted-foreground',
-          compact && 'text-[0.8125rem]',
+          compact && 'text-caption',
         )}
       >
         {module.access_changes.map(change => (
@@ -170,12 +170,3 @@ export const SANDBOX_TIERS: Record<
   uid: ['Users only', 'Each module gets its own user; files stay readable.'],
   unsandboxed: ['Unsandboxed: development', 'Modules run as Bloom itself.'],
 };
-
-/** Why modules can't be installed here, if they can't. */
-export function useInstallBlocked(): string | undefined {
-  // Only those who install ask: reading it needs `settings:read`.
-  const sandbox = useSystemInfo(useCan('modules:manage')).data?.sandbox;
-  return sandbox && !sandbox.third_party_allowed
-    ? 'Bloom can’t sandbox modules on this machine, so it runs only its own.'
-    : undefined;
-}

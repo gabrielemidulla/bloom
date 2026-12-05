@@ -62,7 +62,7 @@ function ConnectorRow({connector}: {connector: Connector}) {
           )}
         </p>
         <Advanced>
-          <p className="flex min-w-0 items-center gap-2 text-[0.8125rem] text-muted-foreground">
+          <p className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
             <span className="truncate font-mono text-xs">
               {hostOf(connector.url)}
             </span>
@@ -133,7 +133,7 @@ export default function Connectors() {
               })
             }
             className={cn(
-              'h-8 rounded-full border px-3.5 text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground',
+              'h-8 rounded-full border px-3.5 text-caption text-muted-foreground transition-colors hover:text-foreground',
               filter === option.id &&
                 'border-foreground bg-foreground text-background hover:text-background',
             )}

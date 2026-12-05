@@ -3,24 +3,24 @@
 import asyncio
 from collections.abc import AsyncIterator
 import contextlib
+import dataclasses
 import datetime
 import logging
 import time
 
 import httpx
-import psutil
 
 from app import catalog as catalog_lib
 from app import config
 from app import events
 from app import hardware
 from app import problems
+from app import providers
 from app import resolve
 from app import scheduler as sched
 from app import schemas
 from app import state
 from app import store as store_lib
-from app.engines import external
 from app.engines import llamacpp
 from app.engines import process
 from app.engines import sdcpp
@@ -28,8 +28,9 @@ from app.engines import speech
 
 _LOG = logging.getLogger(__name__)
 _REAP_INTERVAL = 5
-# External roles reserve nothing on a device without a real budget.
-_REMOTE = "remote"
+# A measurement this far from the catalog's prior is more likely polluted
+# (another program allocating during the load) or a broken prior than true.
+_LEARN_RANGE = (0.6, 1.5)
 
 
 class Runtime:
@@ -42,6 +43,7 @@ class Runtime:
         engines: Engines replacing the default ones, by name.
         transport: HTTP transport for downloads and engine requests; the
             network when omitted.
+        usage: Reads what a device holds, given our engines' PIDs there.
     """
 
     def __init__(
@@ -51,6 +53,7 @@ class Runtime:
         hw: hardware.Hardware,
         engines: dict[str, sched.Engine] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        usage: sched.ReadUsage = hardware.usage,
     ) -> None:
         self.settings = settings
         self.catalog = catalog
@@ -60,6 +63,8 @@ class Runtime:
         self.store = store_lib.BlobStore(settings.data_dir)
         self.client = httpx.AsyncClient(
             transport=transport,
+            # Hugging Face redirects to its CDN. Requests to a cloud
+            # provider never follow one (see `providers`).
             follow_redirects=True,
             timeout=httpx.Timeout(10, read=None),
         )
@@ -79,15 +84,22 @@ class Runtime:
             "llamacpp": llamacpp.LlamaCpp(settings.llama_server, ports, logs),
             "speech": speech.Speech(ports, logs),
             "sdcpp": sdcpp.SdCpp(settings.sd_server, ports, logs, self.client),
-            "external": external.External(self.client),
             **(engines or {}),
         }
-        budgets = {device.id: device.budget_mb for device in hw.devices}
-        budgets[_REMOTE] = 1 << 40
+        gpus = [device.id for device in hw.devices if device.kind == "cuda"]
+        caps = dict(zip(gpus, settings.gpu_mb or [], strict=False))
+        if settings.ram_mb is not None:
+            caps["cpu"] = settings.ram_mb
         self.scheduler = sched.Scheduler(
-            budgets,
             self.engines,
-            measure=self._measure,
+            usage,
+            reserve_mb={
+                device.id: hardware.RAM_RESERVE_MB
+                if device.kind == "cpu"
+                else hardware.GPU_RESERVE_MB
+                for device in hw.devices
+            },
+            cap_mb=caps,
             on_event=self._on_instance_event,
             queue_max=settings.queue_max,
             queue_timeout=settings.queue_timeout,
@@ -116,7 +128,7 @@ class Runtime:
             try:
                 await self.scheduler.reap()
             except Exception:  # Keep reaping whatever one stop did.
-                _LOG.exception("Unloading idle instances failed")
+                _LOG.exception("Reaping instances failed")
 
     def facts(self) -> resolve.Facts:
         """Returns what resolution needs, as of now."""
@@ -128,15 +140,41 @@ class Runtime:
             embed_context=self.settings.embed_context,
             estimate=self.estimate,
             store=self.store,
+            remote=self.remote_models(),
         )
+
+    def remote_models(self) -> dict[str, providers.Remote]:
+        """Returns every provider's offered models by variant id."""
+        return {
+            f"{provider.id}:{model.model}": providers.remote(provider, model)
+            for provider in self.state.providers().values()
+            for model in provider.models
+        }
+
+    def api_key(self, provider: state.Provider) -> str | None:
+        """Returns a provider's key in the clear, if it has one."""
+        blob = self.state.provider_key(provider.id)
+        if not blob:
+            return None
+        secret = self.settings.secret_key
+        if secret is None:
+            raise problems.ProblemError(
+                409,
+                "secret_key_missing",
+                "No secret key",
+                "The model manager has no BLOOM_MODELS_SECRET_KEY, so it "
+                "cannot read providers' keys. Set it to core's "
+                "BLOOM_SECRET_KEY and restart it.",
+            )
+        return providers.decrypt(secret.get_secret_value(), provider, blob)
 
     def estimate(
         self, variant: catalog_lib.Variant, kind: str, context: int
     ) -> int:
-        """Returns measured usage if known, else the engine's estimate."""
-        measured = self.state.measured_mb(variant.id, kind, context)
-        if measured is not None:
-            return measured
+        """Returns the learned footprint, else the engine's estimate."""
+        learned = self.state.footprint_mb(variant.id, kind, context)
+        if learned is not None:
+            return learned
         return self.engines[variant.engine].estimate(variant, kind, context)
 
     def binding(
@@ -174,20 +212,7 @@ class Runtime:
                 or too large for every device.
         """
         keep_alive = binding.keep_alive or self.settings.keep_alive
-        if binding.external is not None:
-            api_key = binding.external.api_key
-            return sched.LoadSpec(
-                key=f"external-{binding.role}",
-                engine="external",
-                placements=(sched.Placement(_REMOTE, 0),),
-                keep_alive=keep_alive,
-                config=external.Config(
-                    base_url=str(binding.external.base_url),
-                    model=binding.external.model,
-                    api_key=api_key.get_secret_value() if api_key else None,
-                ),
-            )
-        found = self.catalog.variant(binding.variant or "")
+        found = self.catalog.variant(binding.variant)
         if found is None:
             raise problems.ProblemError(
                 409,
@@ -244,10 +269,14 @@ class Runtime:
             engine_config = speech.Config(
                 task=model.capability.value, model_dir=directory
             )
+        ram = self.engines[variant.engine].host_ram_mb
         return sched.LoadSpec(
             key=variant.id,
             engine=variant.engine,
-            placements=tuple(candidates),
+            placements=tuple(
+                dataclasses.replace(placement, ram_mb=ram)
+                for placement in candidates
+            ),
             keep_alive=keep_alive,
             config=engine_config,
         )
@@ -272,12 +301,24 @@ class Runtime:
                 headers={"Retry-After": str(error.retry_after)},
             ) from None
         except sched.InsufficientMemoryError as error:
+            causes = " or ".join(
+                cause
+                for cause, applies in (
+                    ("unpin a model", error.pinned),
+                    ("close programs using that memory", error.others),
+                )
+                if applies
+            )
             raise problems.ProblemError(
                 503,
                 "insufficient_memory",
                 "Not enough memory",
-                f"{spec.key} cannot load: {error}. Unpin a model or bind a "
-                "smaller one.",
+                f"{spec.key} cannot load: {error}. "
+                + (
+                    f"{causes.capitalize()}, or bind a smaller model."
+                    if causes
+                    else "Bind a smaller model to the role."
+                ),
             ) from None
         except sched.LoadFailedError as error:
             raise problems.ProblemError(
@@ -291,21 +332,6 @@ class Runtime:
         finally:
             self.scheduler.release(instance)
 
-    async def _measure(self, instance: sched.Instance) -> int | None:
-        handle = instance.handle
-        if not isinstance(handle, process.ProcessHandle):
-            return None
-        index = process.gpu_index(handle.device)
-        if index is None:
-            return await asyncio.to_thread(_rss_mb, handle.process.pid)
-        own = hardware.gpu_used_mb(index, handle.process.pid)
-        if own is not None:
-            return own
-        now = hardware.gpu_used_mb(index)
-        if now is None or handle.gpu_baseline_mb is None:
-            return None
-        return max(0, now - handle.gpu_baseline_mb)
-
     def _on_instance_event(self, kind: str, instance: sched.Instance) -> None:
         _LOG.info(
             "%s %s on %s (%s MiB)",
@@ -316,18 +342,51 @@ class Runtime:
         )
         if kind == "loaded":
             self._loaded_at[instance.key] = _now()
-            if instance.measured_mb is not None and instance.spec.engine != (
-                "external"
-            ):
-                self.state.record_measurement(
-                    instance.key,
-                    _kind(instance.placement.device),
-                    _context(instance.spec),
-                    instance.measured_mb,
-                )
+            self._learn(instance)
         self.bus.publish(f"instance.{kind}", self.view(instance))
         if kind in ("unloaded", "failed"):
             self._loaded_at.pop(instance.key, None)
+
+    def _learn(self, instance: sched.Instance) -> None:
+        """Remembers what llama-server held after its load, within bounds.
+
+        Only llama-server allocates at load all it ever holds. sd-server
+        draws its buffers per picture and frees them after, the speech
+        worker grows with the audio: learning from either would shrink the
+        next reservation below what a request needs. A smaller figure is
+        learnt only when the driver attributed it to the process: in a
+        device's growth, another program freeing memory looks the same.
+        """
+        measured = instance.measured_mb
+        found = self.catalog.variant(instance.key)
+        if (
+            measured is None
+            or found is None
+            or instance.spec.engine != "llamacpp"
+        ):
+            return
+        kind = _kind(instance.placement.device)
+        context = _context(instance.spec)
+        prior = self.engines[instance.spec.engine].estimate(
+            found[1], kind, context
+        )
+        low, high = _LEARN_RANGE
+        if measured > high * prior:
+            _LOG.warning(
+                "%s held %s MiB on %s after loading, against a catalog "
+                "estimate of %s MiB. Check its memory in the catalog.",
+                instance.key,
+                measured,
+                instance.placement.device,
+                prior,
+            )
+        if measured < low * prior or (
+            measured < prior and not instance.measured_exactly
+        ):
+            return
+        self.state.record_footprint(
+            instance.key, kind, context, min(measured, int(high * prior))
+        )
 
     def view(self, instance: sched.Instance) -> schemas.Loaded:
         """Describes an instance for the API."""
@@ -335,7 +394,7 @@ class Runtime:
         roles = sorted(
             role
             for role, binding in bindings.items()
-            if instance.key in (binding.variant, f"external-{role}")
+            if instance.key == binding.variant
         )
         found = self.catalog.variant(instance.key)
         idle_for = time.monotonic() - instance.last_used
@@ -368,17 +427,6 @@ def _context(spec: sched.LoadSpec) -> int:
     return (
         spec.config.context if isinstance(spec.config, llamacpp.Config) else 0
     )
-
-
-def _rss_mb(pid: int) -> int | None:
-    try:
-        parent = psutil.Process(pid)
-        rss = parent.memory_info().rss + sum(
-            child.memory_info().rss for child in parent.children(recursive=True)
-        )
-    except psutil.Error:
-        return None
-    return rss // (1024 * 1024)
 
 
 def _now() -> datetime.datetime:

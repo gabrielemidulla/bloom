@@ -9,6 +9,7 @@ import pytest
 
 from app import catalog
 from app import hardware
+from app import providers
 from app import resolve
 from app import state
 from app import store
@@ -228,25 +229,105 @@ def test_capability_without_default_is_unsatisfied(
     assert "no default for tts" in plan.reason
 
 
-def test_external_binding_resolves_without_download(
-    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
-) -> None:
-    binding = state.Binding(
-        role="mod.slot",
+_REMOTE = providers.Remote(
+    provider="openai",
+    provider_name="OpenAI",
+    kind="openai",
+    model="gpt-x",
+    name="GPT X",
+    host="api.openai.com",
+    logo="openai",
+    features=["tools"],
+)
+
+
+def _remote(origin: str = "admin", role: str = "mod.slot") -> state.Binding:
+    return state.Binding(
+        role=role,
         capability="chat",
-        external=state.External(
-            base_url="https://upstream.test/v1", model="gpt"
-        ),
+        variant="openai:gpt-x",
+        origin=origin,
         updated_at=datetime.datetime.now(datetime.UTC),
     )
 
-    plan = resolve.resolve(
-        _facts(the_catalog, tmp_path, bindings={"mod.slot": binding}),
-        _slot(),
+
+def _remote_facts(
+    the_catalog: catalog.Catalog,
+    tmp_path: pathlib.Path,
+    bindings: dict[str, state.Binding],
+) -> resolve.Facts:
+    return dataclasses.replace(
+        _facts(the_catalog, tmp_path, bindings=bindings),
+        remote={"openai:gpt-x": _REMOTE},
     )
 
-    assert (plan.engine, plan.downloaded) == ("external", True)
-    assert plan.external == "https://upstream.test/v1"
+
+def test_an_admins_remote_binding_answers_from_its_provider(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    facts = _remote_facts(the_catalog, tmp_path, {"mod.slot": _remote()})
+
+    plan = resolve.resolve(facts, _slot())
+
+    assert (plan.source, plan.engine, plan.downloaded) == (
+        "admin",
+        None,
+        True,
+    )
+    assert plan.remote == _REMOTE
+    assert plan.memory_mb is None
+    assert "leaves this machine" in plan.reason
+
+
+def test_a_local_only_slot_ignores_a_remote_binding(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    facts = _remote_facts(the_catalog, tmp_path, {"mod.slot": _remote()})
+
+    plan = resolve.resolve(
+        facts, _slot(local_only=True, tiers=[{"model": "tiny-chat"}])
+    )
+
+    assert (plan.source, plan.remote) == ("tier", None)
+
+
+def test_resolution_never_keeps_a_remote_binding_by_itself(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    facts = _remote_facts(
+        the_catalog, tmp_path, {"mod.slot": _remote(origin="auto")}
+    )
+
+    plan = resolve.resolve(facts, _slot(tiers=[{"model": "tiny-chat"}]))
+
+    assert (plan.source, plan.remote) == ("tier", None)
+
+
+def test_a_slot_never_shares_a_default_bound_to_a_remote_model(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    facts = _remote_facts(
+        the_catalog,
+        tmp_path,
+        {"chat.default": _remote(role="chat.default")},
+    )
+
+    plan = resolve.resolve(facts, _slot())
+
+    assert plan.remote is None
+    assert plan.source == "default"
+    assert plan.variant is not None
+
+
+def test_a_remote_binding_whose_model_is_gone_is_unsatisfied(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    facts = _facts(the_catalog, tmp_path, bindings={"mod.slot": _remote()})
+
+    plan = resolve.resolve(facts, _slot())
+
+    assert plan.status == "unsatisfied"
+    assert "no longer offers" in plan.reason
 
 
 def test_embed_context_caps_embedding_models(

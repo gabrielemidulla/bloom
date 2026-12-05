@@ -45,10 +45,9 @@ export function usePhoneWidth(element: HTMLElement | null): boolean {
 export function ComposerDock({
   phone,
   className,
-  style,
   children,
   ...props
-}: React.ComponentProps<'div'> & {phone: boolean}) {
+}: Omit<React.ComponentProps<'div'>, 'style'> & {phone: boolean}) {
   return (
     <div
       className={cn(
@@ -58,7 +57,6 @@ export function ComposerDock({
       style={{
         paddingInline: phone ? DOCK.phoneGutter : DOCK.gutter,
         paddingBottom: phone ? DOCK.phoneInset : DOCK.inset,
-        ...style,
       }}
       {...props}
     >
@@ -89,7 +87,7 @@ export function ComposerControl({
       aria-label={label}
       aria-pressed={pressed}
       className={cn(
-        'inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-[0.8125rem] text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
+        'inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
         pressed && 'bg-accent text-foreground',
         className,
       )}
@@ -188,7 +186,6 @@ export function Composer({
   textareaRef,
   label = 'Message',
   className,
-  style,
 }: {
   value: string;
   onValueChange: (value: string) => void;
@@ -211,7 +208,6 @@ export function Composer({
   /** Its name for screen readers. */
   label?: string;
   className?: string;
-  style?: React.CSSProperties;
 }) {
   const text = value.trim();
   const stopOnly = working && !text;
@@ -253,12 +249,11 @@ export function Composer({
         'flex flex-col rounded-(--radius-composer) border bg-card text-card-foreground shadow-sm transition-colors duration-(--duration-fast) focus-within:border-foreground/25',
         className,
       )}
-      style={style}
     >
       {notice ? (
         <div
           className={cn(
-            'flex items-center gap-2.5 px-4.5 pt-3.5 text-[0.9375rem] leading-6',
+            'flex items-center gap-2.5 px-4.5 pt-3.5 text-body leading-6',
             lines === 3 && 'min-h-21.5',
           )}
         >
@@ -276,7 +271,7 @@ export function Composer({
           onChange={event => onValueChange(event.target.value)}
           onKeyDown={onKeyDown}
           className={cn(
-            'block max-h-[40dvh] w-full resize-none bg-transparent px-4.5 pt-3.5 text-[0.9375rem] leading-6 outline-none field-sizing-content placeholder:text-muted-foreground disabled:cursor-not-allowed',
+            'block max-h-[40dvh] w-full resize-none bg-transparent px-4.5 pt-3.5 text-body leading-6 outline-none field-sizing-content placeholder:text-muted-foreground disabled:cursor-not-allowed',
             lines === 3 ? 'min-h-21.5' : 'min-h-9.5',
           )}
         />

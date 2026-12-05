@@ -4,7 +4,8 @@ import type {Mode} from './e2e/fixtures.ts';
 
 // `pnpm test:e2e` runs e2e/ against a Bloom that is already running: core
 // with its model manager, and the dashboard (served by core, or `pnpm dev`).
-// BLOOM_URL says where (default http://localhost:4100).
+// BLOOM_URL says where (default http://localhost:4100). `make e2e` starts
+// one of its own for it (e2e/stack.sh).
 //
 // Every test runs twice, once per mode, as that mode's fixture person (see
 // e2e/fixtures.ts), one at a time: they share one Bloom.

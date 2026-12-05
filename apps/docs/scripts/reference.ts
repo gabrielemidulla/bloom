@@ -40,6 +40,7 @@ const MODULE = [
   'update_own_settings',
   'publish_event',
   'announce_items_changed',
+  'stay_busy',
 ];
 // A user, or a module with the `tools` permission acting for one.
 const TOOL_GATEWAY = ['list_tools', 'call_tool', 'get_tool_call'];
@@ -59,6 +60,7 @@ function coreAccess(operation: Operation): string {
 
 const ACCESS_NOTE: Record<string, string> = {
   set_up: 'Public, once',
+  withdraw_tool_call: 'A module for its user, or an access token',
 };
 
 // Keeps text from being read as MDX: outside code spans, `{` and `<` are

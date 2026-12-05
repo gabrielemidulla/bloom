@@ -75,6 +75,18 @@ Attributes:
 
 `app.tool(risk=...)` offers a function as a tool. See [Offer tools](/build/tools).
 
+### Long work
+
+Core stops a module nobody has used for its `idle_timeout`, and work that runs after its request has answered, such as a long render or a reply nobody watches, is not use. Wrap it in `app.busy()`:
+
+```python
+async def render(job: Job) -> None:
+    async with app.busy():
+        ...  # the module stays up until this block ends
+```
+
+It holds a call to core open while the block runs (`POST /api/v1/module/busy`); a call your module makes to core, such as a model's answer, counts the same way while it lasts. Blocks running at once share one such call. Core still stops a module an hour past its idle timeout after a person last used it (tool calls do not count), so a job stuck forever does not keep it up: save what a job has done as it goes, and mark unfinished jobs when the module starts again. Outside Bloom, `busy()` does nothing.
+
 `Module` also serves routes that Bloom uses and that are left out of your OpenAPI schema: `GET /_bloom/health`, `GET /_bloom/settings-schema`, and `GET /_bloom/tools` with `POST /_bloom/tools/{name}`. Only core reaches them: the proxy refuses paths under `/_bloom`.
 
 Your own routes are served by Bloom under `/api/modules/{id}/`. A module's validation errors are FastAPI's default shape, `{"detail": [...]}`. A `ProblemError` you raise, and a failed call to core, become problem documents: see [Errors](#errors).
@@ -118,7 +130,7 @@ answer = await app.models.chat("writer", "A haiku about rain.")
 | Method | Returns |
 | --- | --- |
 | `await models.chat(slot, messages, *, thinking=None, **options)` | The answer, as `str`. |
-| `models.chat_stream(slot, messages, *, thinking=None, **options)` | An async iterator of pieces of the answer. |
+| `models.chat_stream(slot, messages, *, thinking=None, **options)` | An async iterator of pieces of the answer. A stream that breaks off midway raises `BloomError` after the pieces that came, never ends as if the answer were whole. |
 | `await models.embed(slot, texts, **options)` | `list[list[float]]`, one vector per text, in order. |
 | `await models.transcribe(slot, audio, filename="audio.wav", **options)` | The text, as `str`. |
 | `await models.speak(slot, text, **options)` | The audio file's bytes. |

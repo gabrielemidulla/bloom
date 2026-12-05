@@ -145,7 +145,7 @@ function RoleList({
 
 function Members({users}: {users: User[]}) {
   if (!users.length) {
-    return <p className="text-[0.8125rem] text-muted-foreground">No one yet</p>;
+    return <p className="text-caption text-muted-foreground">No one yet</p>;
   }
   const shown = users.slice(0, 5);
   return (
@@ -154,12 +154,12 @@ function Members({users}: {users: User[]}) {
         {shown.map(user => (
           <Tooltip key={user.id} label={user.name}>
             <span className="flex rounded-full ring-2 ring-background">
-              <Avatar name={user.name} className="size-7 text-[0.625rem]" />
+              <Avatar name={user.name} className="size-7 text-tiny" />
             </span>
           </Tooltip>
         ))}
       </div>
-      <span className="text-[0.8125rem] text-muted-foreground">
+      <span className="text-caption text-muted-foreground">
         {users.length === 1 ? '1 person' : `${users.length} people`}
       </span>
     </div>
@@ -195,7 +195,7 @@ function ToggleRow({
       <span className="min-w-0 flex-1">
         <span className="block font-medium">{label}</span>
         {hint && (
-          <span className="block text-[0.8125rem] text-muted-foreground">
+          <span className="block text-caption text-muted-foreground">
             {hint}
           </span>
         )}
@@ -407,7 +407,7 @@ function RoleEditor({
               <summary className="flex h-12 cursor-pointer list-none items-center gap-3 font-medium select-none [&::-webkit-details-marker]:hidden">
                 <area.icon aria-hidden className="size-4 stroke-[1.75]" />
                 <span className="flex-1">{area.label}</span>
-                <span className="text-[0.8125rem] font-normal text-muted-foreground tabular-nums">
+                <span className="text-caption font-normal text-muted-foreground tabular-nums">
                   {on.length} of {area.permissions.length}
                 </span>
                 <ChevronDownIcon

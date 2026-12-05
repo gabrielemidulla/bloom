@@ -60,17 +60,24 @@ Core serves what the pnpm workspace builds: `pnpm --recursive build` (or `make w
 make ci
 ```
 
-It runs what CI runs: lint and tests for the Python projects, lint, typecheck and build for the dashboard, `@bloom/ui` and the module UIs, the API client check, the Compose files and the workflows. Run it before you say you are done. A narrower target is faster while you work: `make lint`, `make test`, `make web`, `make docs`.
+It runs what CI runs: lint and tests for the Python projects, lint, typecheck and build for the dashboard, `@bloom/ui` and the module UIs, the dashboard's end-to-end suite, the API client check, the Compose files and the workflows. Run it before you say you are done. A narrower target is faster while you work: `make lint`, `make test`, `make web`, `make docs`.
 
-To check the dashboard against a running Bloom, run its browser smoke test once Chromium is installed:
+`make e2e` runs the dashboard's end-to-end suite, in Simple and in Advanced, against a Bloom of its own: core serving what `make web` built, and a stand-in model manager (`apps/web/e2e/models.py`) whose chat model tells a slow story, so a test can catch the assistant at work. It needs PostgreSQL at `E2E_DATABASE_URL` (by default the `bloom_e2e` database of `make db`), which it fills, and Chromium:
+
+```sh
+pnpm --dir apps/web exec playwright install chromium   # once
+docker exec bloom-dev-postgres createdb -U bloom bloom_e2e   # once
+make e2e
+```
+
+To run the suite against a Bloom that is already running instead:
 
 ```sh
 cd apps/web
-pnpm exec playwright install chromium   # once
 pnpm test:e2e   # against BLOOM_URL, by default http://localhost:4100
 ```
 
-On a fresh instance it creates the first admin (pass `BLOOM_SETUP_TOKEN` if the server needs one); otherwise it signs in as `E2E_EMAIL` and `E2E_PASSWORD`. It then checks the modules list.
+On a fresh instance it creates the first admin (pass `BLOOM_SETUP_TOKEN` if the server needs one); otherwise it signs in as `E2E_EMAIL` and `E2E_PASSWORD`. Tests that need a chat model are skipped where none is ready.
 
 ## The rules
 

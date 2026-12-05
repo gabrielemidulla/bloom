@@ -91,7 +91,7 @@ export default function Invite() {
           invitation works once and expires {formatRelative(expiresAt)}.
         </p>
         {note && (
-          <p className="flex items-center gap-2 text-[0.8125rem] break-words text-muted-foreground">
+          <p className="flex items-center gap-2 text-caption break-words text-muted-foreground">
             <StickyNoteIcon className="size-3.5 shrink-0" />
             {note}
           </p>

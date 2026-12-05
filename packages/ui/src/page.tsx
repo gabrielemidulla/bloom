@@ -27,11 +27,11 @@ function PageHeader({
   return (
     <header className="mb-10 flex flex-wrap items-end justify-between gap-x-8 gap-y-5">
       <div className="space-y-2">
-        <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">
+        <h1 className="text-title leading-tight font-semibold tracking-tight">
           {title}
         </h1>
         {description && (
-          <p className="max-w-prose text-[0.9375rem] text-muted-foreground">
+          <p className="max-w-prose text-body text-muted-foreground">
             {description}
           </p>
         )}

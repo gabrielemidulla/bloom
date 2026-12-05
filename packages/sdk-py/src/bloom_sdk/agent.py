@@ -13,6 +13,12 @@
                                      user):
             yield event
 
+A run can outlive the request that started it: run it in a task of its
+own, keep its events, and pass `steer` to hand it what the person says
+while it works (see `Steering`). Cancelling the task stops the run at once,
+except that a tool call core has started is let finish and reported, and a
+call still waiting for approval is withdrawn.
+
 The loop is Bloom's own, on the OpenAI tool-calling API of the inference
 gateway, and made for small local models: few tools per turn (the pinned
 ones, the best matches of the conversation and `find_tools` to look for
@@ -25,7 +31,10 @@ Its module needs `permissions = ["tools"]`, and its slot a model with the
 and its first event says so.
 """
 
-from collections.abc import AsyncIterator, Sequence
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+import contextlib
+import dataclasses
 import datetime
 import json
 import re
@@ -161,16 +170,21 @@ class ToolResult(pydantic.BaseModel):
     Attributes:
         id: The call's id, as in its `tool_call`.
         status: `ok`, `denied` (refused, or the user said no), `expired`
-            (nobody approved it in time) or `error`.
+            (nobody approved it in time) or `error`. The agent never sends
+            `stopped`; a module records it for a call its run left when
+            it stopped.
         summary: The start of its result or error, for people.
+        content: What the model was told of it: the result, cut to
+            `RESULT_CHARS`, or why there is none.
         preview: What the result's `preview` shows, never given to the
             model.
     """
 
     type: Literal["tool_result"] = "tool_result"
     id: str
-    status: Literal["ok", "denied", "expired", "error"]
+    status: Literal["ok", "denied", "expired", "error", "stopped"]
     summary: str
+    content: str = ""
     preview: Preview | None = None
 
 
@@ -203,6 +217,32 @@ Event = Annotated[
     Delta | Reasoning | ToolCall | ApprovalRequired | ToolResult | Done | Error,
     pydantic.Field(discriminator="type"),
 ]
+
+
+@dataclasses.dataclass(frozen=True)
+class Steering:
+    """What the person said while the agent worked, read between steps.
+
+    Attributes:
+        messages: Their new messages, OpenAI-style, added to the
+            conversation before the next request to the model.
+        user: The user as of their latest request to the module, whose
+            newer delegation the run's next tool calls use; None keeps the
+            one it has.
+    """
+
+    messages: Sequence[dict[str, Any]] = ()
+    user: users.UserInfo | None = None
+
+
+Steer = Callable[[], Awaitable[Steering]]
+"""Called at every step boundary: before each request to the model, and
+before an answer without tool calls ends the run, which then goes on if
+there are new messages."""
+
+# Refused with this, a tool call shows that the delegation ran out: nobody
+# may act for the user until they use the module again.
+DELEGATION_INVALID = "delegation_invalid"
 
 
 def _split_preview(value: Any) -> tuple[Any, Preview | None]:
@@ -301,6 +341,7 @@ class Agent:
         user: users.UserInfo,
         *,
         run_id: str | None = None,
+        steer: Steer | None = None,
     ) -> AsyncIterator[Event]:
         """Runs the agent on a conversation, for a user.
 
@@ -310,12 +351,16 @@ class Agent:
             user: The user being served; their delegation authorizes the
                 tool calls.
             run_id: An id for this run; a new one if None.
+            steer: Asked at each step boundary for what the person said
+                meanwhile; see `Steer`.
 
         Yields:
             `delta`s of the text, `tool_call`, `approval_required` and
             `tool_result` as tools are called, then `done`; or `error`.
+            An `error` with code `delegation_invalid` means the user's
+            delegation ran out: the run needs them to go on.
         """
-        run = _Run(self, user, run_id or uuid.uuid4().hex)
+        run = _Run(self, user, run_id or uuid.uuid4().hex, steer)
         async for event in run.go(messages):
             yield event
 
@@ -323,13 +368,23 @@ class Agent:
 class _Run:
     """One run of an agent: its conversation and the tools it was shown."""
 
-    def __init__(self, agent: Agent, user: users.UserInfo, run_id: str) -> None:
+    def __init__(
+        self,
+        agent: Agent,
+        user: users.UserInfo,
+        run_id: str,
+        steer: Steer | None,
+    ) -> None:
         self.agent = agent
         self.user = user
         self.run_id = run_id
+        self.steer = steer
         self.app = agent._app
         self.repaired = False
         self.reply: str | Error = ""
+        # What the model wrote in the step being taken.
+        self.text = ""
+        self.calls: list[dict[str, str]] = []
         self.pinned = tools_lib.ToolList()
         self.found = tools_lib.ToolList()
         # Every tool this run has seen, by the name the model knows.
@@ -345,25 +400,17 @@ class _Run:
         with_tools = await self._first_tools(messages)
         if isinstance(with_tools, Error):
             yield with_tools
+            if with_tools.code == DELEGATION_INVALID:
+                return
             with_tools = False
         for step in range(self.agent.max_steps + 1):
+            await self._read_steering(conversation)
             offered = self._offer(with_tools and step < self.agent.max_steps)
-            text, calls = "", []
             try:
-                async for delta in self.app.models.chat_deltas(
-                    self.agent.slot,
-                    conversation,
-                    thinking=self.agent.thinking,
-                    **offered,
-                ):
-                    if delta.get("reasoning_content"):
-                        yield Reasoning(text=delta["reasoning_content"])
-                    if delta.get("content"):
-                        text += delta["content"]
-                        yield Delta(text=delta["content"])
-                    _gather(calls, delta.get("tool_calls") or [])
+                async for event in self._ask(conversation, offered):
+                    yield event
             except core_lib.BloomError as e:
-                if e.code == "tools_unsupported" and offered and not text:
+                if e.code == "tools_unsupported" and offered and not self.text:
                     yield Error(
                         code="tools_unavailable",
                         detail="The model for this slot cannot call tools, "
@@ -374,7 +421,13 @@ class _Run:
                     continue
                 yield Error(code=e.code or "model_error", detail=str(e))
                 return
+            text, calls = self.text, self.calls
             if not calls:
+                # Said while it answered: read before the run ends.
+                if step < self.agent.max_steps and await self._read_steering(
+                    conversation, answer=text
+                ):
+                    continue
                 yield Done(message=text.strip())
                 return
             conversation.append(
@@ -409,6 +462,50 @@ class _Run:
                     }
                 )
 
+    async def _ask(
+        self, conversation: list[dict[str, Any]], offered: dict[str, Any]
+    ) -> AsyncIterator[Event]:
+        """Asks the model for its next step; leaves it in `text`, `calls`.
+
+        Raises:
+            bloom_sdk.BloomError: The model failed.
+        """
+        self.text, self.calls = "", []
+        async for delta in self.app.models.chat_deltas(
+            self.agent.slot,
+            conversation,
+            thinking=self.agent.thinking,
+            **offered,
+        ):
+            if delta.get("reasoning_content"):
+                yield Reasoning(text=delta["reasoning_content"])
+            if delta.get("content"):
+                self.text += delta["content"]
+                yield Delta(text=delta["content"])
+            _gather(self.calls, delta.get("tool_calls") or [])
+
+    async def _read_steering(
+        self, conversation: list[dict[str, Any]], answer: str = ""
+    ) -> bool:
+        """Adds what the person said since the last step; says if they did.
+
+        Args:
+            conversation: The conversation, which gets their messages.
+            answer: An answer the model just ended with, which comes
+                before them.
+        """
+        if self.steer is None:
+            return False
+        steering = await self.steer()
+        if steering.user is not None:
+            self.user = steering.user
+        if not steering.messages:
+            return False
+        if answer:
+            conversation.append({"role": "assistant", "content": answer})
+        conversation.extend(steering.messages)
+        return True
+
     async def _first_tools(
         self, messages: Sequence[dict[str, Any]]
     ) -> bool | Error:
@@ -421,6 +518,8 @@ class _Run:
                 )
             await self._find(_last_user_text(messages))
         except core_lib.BloomError as e:
+            if e.code == DELEGATION_INVALID:
+                return _expired()
             return Error(
                 code="tools_unavailable",
                 detail=f"The assistant answers without tools: {e}",
@@ -473,27 +572,18 @@ class _Run:
                 f"or {FIND_TOOLS}."
             )
             return
+        async for event in self._use(tool, args):
+            yield event
+
+    async def _use(
+        self, tool: tools_lib.Tool, args: dict[str, Any]
+    ) -> AsyncIterator[Event]:
+        """Calls a tool the model chose and reports it, as `_call` says."""
         try:
-            made = await self.app.tools.call(
-                self.user, tool.name, args, run_id=self.run_id
-            )
+            made, stopped = await self._make(tool, args)
         except core_lib.BloomError as e:
-            if e.code == "invalid_arguments":
-                self.reply = self._repair(str(e))
-                return
-            if e.status not in (403, 404):
-                self.reply = Error(code=e.code or "tool_error", detail=str(e))
-                return
-            local = uuid.uuid4().hex
-            yield ToolCall(
-                id=local,
-                name=tool.name,
-                title=tool.title,
-                args=args,
-                risk=tool.risk,
-            )
-            yield ToolResult(id=local, status="denied", summary=str(e))
-            self.reply = f"Refused: {e}"
+            async for event in self._refused(tool, args, e):
+                yield event
             return
         yield ToolCall(
             id=made.id,
@@ -502,8 +592,74 @@ class _Run:
             args=made.args,
             risk=made.risk,
         )
-        async for event in self._settle(made):
-            yield event
+        if stopped and made.status == "awaiting_approval":
+            await self._withdraw(made)
+        else:
+            async for event in self._settle(made):
+                yield event
+        if stopped:
+            raise asyncio.CancelledError
+
+    async def _make(
+        self, tool: tools_lib.Tool, args: dict[str, Any]
+    ) -> tuple[tools_lib.Call, bool]:
+        """Asks core to make a call; says whether the run was stopped.
+
+        Core may be running the tool once asked, so a stop waits for its
+        answer: what ran is never left out of the run's events.
+
+        Raises:
+            bloom_sdk.BloomError: Core refused the call.
+            asyncio.CancelledError: Stopped, and core refused it.
+        """
+        calling = asyncio.ensure_future(
+            self.app.tools.call(self.user, tool.name, args, run_id=self.run_id)
+        )
+        try:
+            return await asyncio.shield(calling), False
+        except asyncio.CancelledError:
+            try:
+                return await calling, True
+            except core_lib.BloomError as e:
+                raise asyncio.CancelledError from e
+
+    async def _refused(
+        self,
+        tool: tools_lib.Tool,
+        args: dict[str, Any],
+        error: core_lib.BloomError,
+    ) -> AsyncIterator[Event]:
+        """Reports a call core refused, and what the model is told."""
+        if error.code == DELEGATION_INVALID:
+            self.reply = _expired()
+        elif error.code == "invalid_arguments":
+            self.reply = self._repair(str(error))
+        elif error.status not in (403, 404):
+            self.reply = Error(
+                code=error.code or "tool_error", detail=str(error)
+            )
+        else:
+            local = uuid.uuid4().hex
+            yield ToolCall(
+                id=local,
+                name=tool.name,
+                title=tool.title,
+                args=args,
+                risk=tool.risk,
+            )
+            self.reply = f"Refused: {error}"
+            yield ToolResult(
+                id=local,
+                status="denied",
+                summary=str(error),
+                content=self.reply,
+            )
+
+    async def _withdraw(self, made: tools_lib.Call) -> None:
+        """Takes back a call that waits for approval: the run stopped."""
+        # Answered meanwhile, or core is gone: then it expires anyway.
+        with contextlib.suppress(core_lib.BloomError):
+            await self.app.tools.withdraw(self.user, made.id)
 
     async def _settle(self, made: tools_lib.Call) -> AsyncIterator[Event]:
         """Waits for a call's approval if it needs one, and reports it."""
@@ -512,28 +668,42 @@ class _Run:
                 yield ApprovalRequired(id=made.id, expires_at=made.expires_at)
             try:
                 made = await self.app.tools.wait(self.user, made)
+            except asyncio.CancelledError:
+                if made.status == "awaiting_approval":
+                    await self._withdraw(made)
+                raise
             except core_lib.BloomError as e:
-                self.reply = Error(code=e.code or "tool_error", detail=str(e))
+                self.reply = (
+                    _expired()
+                    if e.code == DELEGATION_INVALID
+                    else Error(code=e.code or "tool_error", detail=str(e))
+                )
                 return
         if made.status == "ok":
             result, preview = _split_preview(made.result)
+            self.reply = _for_model(result)
             yield ToolResult(
                 id=made.id,
                 status="ok",
                 summary=_summary(result),
+                content=self.reply,
                 preview=preview,
             )
-            self.reply = _for_model(result)
             return
         status = (
             made.status if made.status in ("denied", "expired") else "error"
         )
         error = made.error or status
-        yield ToolResult(id=made.id, status=status, summary=_summary(error))
         self.reply = {
             "denied": f"The user did not allow this call: {error}",
             "expired": "Nobody approved this call in time, so it did not run.",
         }.get(status, f"The tool failed: {error}")
+        yield ToolResult(
+            id=made.id,
+            status=status,
+            summary=_summary(error),
+            content=self.reply,
+        )
 
     async def _find_for_model(self, query: str) -> str:
         try:
@@ -558,6 +728,14 @@ class _Run:
             )
         self.repaired = True
         return f"Error: {problem} Fix the call and try again."
+
+
+def _expired() -> Error:
+    return Error(
+        code=DELEGATION_INVALID,
+        detail="The assistant may act for you only for a while after you "
+        "last used it, and that time ran out. Continue to let it go on.",
+    )
 
 
 def _gather(calls: list[dict[str, str]], pieces: list[dict[str, Any]]) -> None:

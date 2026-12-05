@@ -114,12 +114,12 @@ function Row({
         className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-0.5 px-2 py-2.5 text-left transition-colors duration-(--duration-fast) ease-out hover:bg-accent/60 md:h-11 md:grid-cols-[6.5rem_9rem_8rem_minmax(0,1fr)_minmax(0,12rem)_6.5rem] md:py-0"
       >
         <Tooltip label={when}>
-          <span className="text-[0.8125rem] text-muted-foreground tabular-nums max-md:hidden">
+          <span className="text-caption text-muted-foreground tabular-nums max-md:hidden">
             {formatRelative(entry.at)}
           </span>
         </Tooltip>
-        <span className="flex min-w-0 items-center gap-2 text-[0.8125rem] max-md:hidden">
-          <Avatar name={avatar} className="size-5 text-[0.5625rem]" />
+        <span className="flex min-w-0 items-center gap-2 text-caption max-md:hidden">
+          <Avatar name={avatar} className="size-5 text-tiny" />
           <span className="truncate">{name}</span>
         </span>
         <span className="max-md:hidden">
@@ -133,7 +133,7 @@ function Row({
             </code>
           </Advanced>
         </span>
-        <span className="truncate text-[0.8125rem] text-muted-foreground max-md:hidden">
+        <span className="truncate text-caption text-muted-foreground max-md:hidden">
           {target}
         </span>
         <span className="justify-self-end max-md:row-span-2">

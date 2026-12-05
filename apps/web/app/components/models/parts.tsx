@@ -212,7 +212,7 @@ export function FitText({
       <span
         tabIndex={0}
         className={cn(
-          'flex min-w-0 items-center gap-2 text-[0.8125rem] text-muted-foreground',
+          'flex min-w-0 items-center gap-2 text-caption text-muted-foreground',
           className,
         )}
       >
@@ -281,7 +281,7 @@ export function DownloadProgress({download}: {download: Download}) {
     <Tooltip label={pace(download)}>
       <span
         tabIndex={0}
-        className="flex min-w-0 items-center gap-2 text-[0.8125rem] tabular-nums"
+        className="flex min-w-0 items-center gap-2 text-caption tabular-nums"
       >
         <Ring value={value} />
         <span className="truncate">
@@ -293,7 +293,7 @@ export function DownloadProgress({download}: {download: Download}) {
   );
 }
 
-const MUTED = 'flex items-center gap-2 text-[0.8125rem] text-muted-foreground';
+const MUTED = 'flex items-center gap-2 text-caption text-muted-foreground';
 
 /**
  * A downloaded or partial build's menu: use it for a role, remove it (not

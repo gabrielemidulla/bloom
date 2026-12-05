@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AcceptInvitationErrors, AcceptInvitationResponses, AccessTokenCreate, AgentGrant, AnnounceItemsChangedErrors, AnnounceItemsChangedResponses, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateTokenErrors, CreateTokenResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteModuleItemErrors, DeleteModuleItemResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ItemsChanged, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModuleItemsErrors, ListModuleItemsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListTokensErrors, ListTokensResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsDeleteStoredVariantErrors, ModelsDeleteStoredVariantResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModuleEvent, ModuleInstall, ModuleItemIn, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RenameModuleItemErrors, RenameModuleItemResponses, RevokeDeviceErrors, RevokeDeviceResponses, RevokeTokenErrors, RevokeTokenResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate } from './types.gen';
+import type { AcceptInvitationErrors, AcceptInvitationResponses, AccessTokenCreate, AgentGrant, AnnounceItemsChangedErrors, AnnounceItemsChangedResponses, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateTokenErrors, CreateTokenResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteModuleItemErrors, DeleteModuleItemResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ItemsChanged, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModuleItemsErrors, ListModuleItemsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListTokensErrors, ListTokensResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsCreateProviderErrors, ModelsCreateProviderResponses, ModelsDeleteProviderErrors, ModelsDeleteProviderResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsDeleteStoredVariantErrors, ModelsDeleteStoredVariantResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetProviderErrors, ModelsGetProviderResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListProvidersErrors, ModelsListProvidersResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsSetProviderModelsErrors, ModelsSetProviderModelsResponses, ModelsTestProviderErrors, ModelsTestProviderResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModelsUpdateProviderErrors, ModelsUpdateProviderResponses, ModuleEvent, ModuleInstall, ModuleItemIn, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, ProviderIn, ProviderModelsIn, ProviderUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RenameModuleItemErrors, RenameModuleItemResponses, RevokeDeviceErrors, RevokeDeviceResponses, RevokeTokenErrors, RevokeTokenResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StayBusyErrors, StayBusyResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate, WithdrawToolCallErrors, WithdrawToolCallResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -826,6 +826,22 @@ export const updateOwnSettings = <ThrowOnError extends boolean = true>(parameter
 };
 
 /**
+ * Stay Busy
+ *
+ * Keeps the calling module running while it holds this call open.
+ *
+ * For work in the background (`app.busy()` in the SDK): the module's open
+ * calls to core count as use, so it is not stopped as idle. Answers only
+ * once the module hangs up. Core still stops a module an hour past its
+ * idle timeout after a person last used it.
+ */
+export const stayBusy = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<StayBusyResponses, StayBusyErrors, ThrowOnError, 'data'> => (options?.client ?? client).post<StayBusyResponses, StayBusyErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/module/busy',
+    ...options
+});
+
+/**
  * Publish Event
  *
  * Pushes an event from the calling module to dashboards.
@@ -994,9 +1010,12 @@ export const modelsDeleteRole = <ThrowOnError extends boolean = true>(parameters
 /**
  * Models Put Role
  *
- * Binds a role to a model, a variant or an external server.
+ * Binds a role to a model, a variant or a cloud provider's model.
  *
- * Needs `models:choose` as well as `models:manage`.
+ * Needs `models:choose` as well as `models:manage`. A module slot that
+ * is `local_only` is never bound to a cloud provider's model. Binding a
+ * cloud model for someone, as a tool, always asks them first; an access
+ * token can do it only that way.
  */
 export const modelsPutRole = <ThrowOnError extends boolean = true>(parameters: {
     role: string;
@@ -1107,6 +1126,143 @@ export const modelsDeleteStoredVariant = <ThrowOnError extends boolean = true>(p
 };
 
 /**
+ * Models List Providers
+ *
+ * Lists cloud providers and the models they offer, without keys.
+ */
+export const modelsListProviders = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ModelsListProvidersResponses, ModelsListProvidersErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ModelsListProvidersResponses, ModelsListProvidersErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/models/providers',
+    ...options
+});
+
+/**
+ * Models Create Provider
+ *
+ * Adds a cloud provider once it answers with its models.
+ *
+ * Nothing is saved if it cannot be reached or refuses the key. It offers
+ * no model until some are chosen.
+ */
+export const modelsCreateProvider = <ThrowOnError extends boolean = true>(parameters: {
+    providerIn: ProviderIn;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsCreateProviderResponses, ModelsCreateProviderErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ key: 'providerIn', map: 'body' }] }]);
+    return (options?.client ?? client).post<ModelsCreateProviderResponses, ModelsCreateProviderErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/providers',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Models Delete Provider
+ *
+ * Removes a cloud provider and its key.
+ *
+ * Roles bound to its models go back at once to Bloom's choice of a local
+ * model: an enabled module's slots as when it was enabled, downloading
+ * what they lack; a system role only if its model is downloaded.
+ */
+export const modelsDeleteProvider = <ThrowOnError extends boolean = true>(parameters: {
+    provider_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsDeleteProviderResponses, ModelsDeleteProviderErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'provider_id' }] }]);
+    return (options?.client ?? client).delete<ModelsDeleteProviderResponses, ModelsDeleteProviderErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/providers/{provider_id}',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Models Get Provider
+ *
+ * Returns a cloud provider and the models it offers.
+ */
+export const modelsGetProvider = <ThrowOnError extends boolean = true>(parameters: {
+    provider_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsGetProviderResponses, ModelsGetProviderErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'provider_id' }] }]);
+    return (options?.client ?? client).get<ModelsGetProviderResponses, ModelsGetProviderErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/providers/{provider_id}',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Models Update Provider
+ *
+ * Renames a provider, or changes its URL or key once they work.
+ */
+export const modelsUpdateProvider = <ThrowOnError extends boolean = true>(parameters: {
+    provider_id: string;
+    providerUpdate: ProviderUpdate;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsUpdateProviderResponses, ModelsUpdateProviderErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'provider_id' }, { key: 'providerUpdate', map: 'body' }] }]);
+    return (options?.client ?? client).patch<ModelsUpdateProviderResponses, ModelsUpdateProviderErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/providers/{provider_id}',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Models Test Provider
+ *
+ * Asks a provider for its models, which also tests its key.
+ */
+export const modelsTestProvider = <ThrowOnError extends boolean = true>(parameters: {
+    provider_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsTestProviderResponses, ModelsTestProviderErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'provider_id' }] }]);
+    return (options?.client ?? client).post<ModelsTestProviderResponses, ModelsTestProviderErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/providers/{provider_id}/test',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Models Set Provider Models
+ *
+ * Chooses which of a provider's models roles may be bound to.
+ */
+export const modelsSetProviderModels = <ThrowOnError extends boolean = true>(parameters: {
+    provider_id: string;
+    providerModelsIn: ProviderModelsIn;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsSetProviderModelsResponses, ModelsSetProviderModelsErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'provider_id' }, { key: 'providerModelsIn', map: 'body' }] }]);
+    return (options?.client ?? client).put<ModelsSetProviderModelsResponses, ModelsSetProviderModelsErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/providers/{provider_id}/models',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
  * List Tools
  *
  * Lists the tools the caller could call now, best matches of `q` first.
@@ -1210,6 +1366,27 @@ export const denyToolCall = <ThrowOnError extends boolean = true>(parameters: {
     return (options?.client ?? client).post<DenyToolCallResponses, DenyToolCallErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
         url: '/api/v1/tools/calls/{call_id}/deny',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Withdraw Tool Call
+ *
+ * Takes back a call you asked the user to approve; it never runs.
+ *
+ * For an agent whose run stopped: a module with a delegation, or an
+ * access token, on its own calls that still wait. It ends `denied`, and
+ * the user is no longer asked.
+ */
+export const withdrawToolCall = <ThrowOnError extends boolean = true>(parameters: {
+    call_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<WithdrawToolCallResponses, WithdrawToolCallErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'call_id' }] }]);
+    return (options?.client ?? client).post<WithdrawToolCallResponses, WithdrawToolCallErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/tools/calls/{call_id}/withdraw',
         ...options,
         ...params
     });

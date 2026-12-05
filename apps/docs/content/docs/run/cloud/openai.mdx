@@ -1,0 +1,39 @@
+---
+title: OpenAI
+description: Use OpenAI's models for a role.
+---
+
+## The key
+
+Create an API key in the [OpenAI platform](https://platform.openai.com/api-keys), under the project you want billed. Usage is billed to that project per token.
+
+## Connect
+
+| Field | Value |
+| --- | --- |
+| Kind | `openai` |
+| Base URL | `https://api.openai.com/v1`, set for you. |
+| Key | Your API key. |
+
+Bloom lists every model the key can use, including ones that are not chat models. Expose only the chat models you want.
+
+## Models and features
+
+A model's variant is `<provider>:<model id>`, such as `openai:gpt-5-mini`. Bloom switches on `tools` for every OpenAI model. Also switch on:
+
+- `vision` for models that read images,
+- `json_schema` for models that support structured outputs,
+- `reasoning` **only for reasoning models**. With it, Bloom sends `reasoning_effort`: `medium` when thinking is on, `none` when it is off. Not every model accepts `none`; if one refuses the request with thinking off, switch `reasoning` off for it.
+
+## What Bloom sends
+
+The [allow-listed fields](/concepts/cloud-models#what-leaves-this-machine). OpenAI has deprecated `max_tokens`, and its reasoning models refuse it, so Bloom sends it as `max_completion_tokens`. `store` is never sent.
+
+## Cost
+
+You pay per input and output token, and a reasoning model's thinking is billed as output. A streamed answer's last chunk carries the token counts. Set a budget for the project on OpenAI's side: Bloom has none.
+
+## Next
+
+- [Add a cloud model](/run/cloud)
+- [Cloud models](/concepts/cloud-models)

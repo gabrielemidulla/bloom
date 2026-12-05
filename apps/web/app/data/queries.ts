@@ -30,6 +30,9 @@ import type {
   ModuleInstall,
   PasswordChange,
   ProfileUpdate,
+  ProviderIn,
+  ProviderUpdate,
+  RemoteModelIn,
   ServerEvent,
   SetupRequest,
   UserRoleCreate,
@@ -342,6 +345,44 @@ export const useDeleteStoredVariant = () =>
     (variant: string) => api.modelsDeleteStoredVariant({variant_id: variant}),
     MODELS,
   );
+export const useProviders = () =>
+  useQuery({
+    queryKey: ['models', 'providers'],
+    queryFn: () => api.modelsListProviders(),
+  });
+export const useCreateProvider = () =>
+  useAction(
+    (providerIn: ProviderIn) => api.modelsCreateProvider({providerIn}),
+    [['models', 'providers']],
+    {inlineError: true},
+  );
+export const useUpdateProvider = () =>
+  useAction(
+    ({id, update}: {id: string; update: ProviderUpdate}) =>
+      api.modelsUpdateProvider({provider_id: id, providerUpdate: update}),
+    [['models', 'providers']],
+    {inlineError: true},
+  );
+export const useTestProvider = () =>
+  useAction(
+    (id: string) => api.modelsTestProvider({provider_id: id}),
+    [['models', 'providers']],
+    {inlineError: true},
+  );
+export const useSetProviderModels = () =>
+  useAction(
+    ({id, models}: {id: string; models: RemoteModelIn[]}) =>
+      api.modelsSetProviderModels({
+        provider_id: id,
+        providerModelsIn: {models},
+      }),
+    MODELS,
+  );
+export const useDeleteProvider = () =>
+  useAction(
+    (id: string) => api.modelsDeleteProvider({provider_id: id}),
+    [...MODELS, ['modules']],
+  );
 /**
  * The catalog, roles and modules for code outside a render (the bridge),
  * from the cache while fresh.
@@ -361,6 +402,10 @@ export function useFetchModels() {
       client.fetchQuery({
         queryKey: ['modules'],
         queryFn: () => api.listModules(),
+      }),
+      client.fetchQuery({
+        queryKey: ['models', 'providers'],
+        queryFn: () => api.modelsListProviders(),
       }),
     ]);
 }

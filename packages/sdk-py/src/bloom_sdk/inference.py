@@ -165,6 +165,9 @@ class Models:
         Raises:
             bloom_sdk.BloomError: The call failed. A model without tool
                 calling, sent `tools`, fails with code `tools_unsupported`.
+                A stream that breaks off midway fails too, after the
+                deltas that came: with the provider's code if it said why,
+                else `stream_incomplete`.
         """
         body = {**_chat_body(slot, messages, thinking, options), "stream": True}
         try:
@@ -180,10 +183,24 @@ class Models:
                         continue
                     if data == "[DONE]":
                         return
-                    for choice in json.loads(data).get("choices", [])[:1]:
+                    chunk = json.loads(data)
+                    if "error" in chunk:
+                        error = chunk["error"] or {}
+                        raise core_lib.BloomError(
+                            error.get("message") or "The model failed midway.",
+                            status=502,
+                            code=error.get("code") or "stream_incomplete",
+                        )
+                    for choice in chunk.get("choices", [])[:1]:
                         yield choice.get("delta") or {}
         except httpx.TransportError as e:
             raise core_lib.BloomError(f"Cannot reach Bloom core: {e}") from e
+        # Only `[DONE]` says the answer is whole.
+        raise core_lib.BloomError(
+            "The answer stopped before it was complete. Try again.",
+            status=502,
+            code="stream_incomplete",
+        )
 
     async def embed(
         self, slot: str, texts: str | list[str], **options: Any

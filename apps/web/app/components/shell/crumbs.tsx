@@ -8,6 +8,22 @@ export interface Crumb {
 
 export const CrumbsContext = createContext<(crumbs: Crumb[]) => void>(() => {});
 
+// The document's title: the page's name, after how many chats need the
+// person, as "(2) Models · Bloom".
+let pageLabel = 'Bloom';
+let waiting = 0;
+const showTitle = () => {
+  document.title = `${waiting ? `(${waiting}) ` : ''}${pageLabel} · Bloom`;
+};
+
+/** Counts the chats that need the person in the document's title. */
+export function useWaitingCount(count: number) {
+  useEffect(() => {
+    waiting = count;
+    showTitle();
+  }, [count]);
+}
+
 /** Where a page's actions go: the right end of the top bar. */
 export const ActionsSlotContext = createContext<HTMLElement | null>(null);
 
@@ -22,7 +38,8 @@ export function useCrumbs(...crumbs: Crumb[]) {
   useEffect(() => {
     const next: Crumb[] = JSON.parse(key);
     setCrumbs(next);
-    document.title = `${next.at(-1)?.label ?? 'Bloom'} · Bloom`;
+    pageLabel = next.at(-1)?.label ?? 'Bloom';
+    showTitle();
   }, [key, setCrumbs]);
 }
 

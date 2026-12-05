@@ -1,0 +1,46 @@
+---
+title: Claude
+description: Use Claude for a role, through Anthropic's OpenAI SDK compatibility.
+---
+
+Bloom reaches Claude through Anthropic's OpenAI SDK compatibility layer for now. Anthropic describes that layer as a way to test and compare models, not a long-term or production-ready solution for most uses. Through it there is no thinking text and no prompt caching, and several fields are ignored. A native adapter comes later.
+
+## The key
+
+Create an API key in the [Claude Console](https://platform.claude.com). A personal or service-account key scoped to the whole organization needs an `anthropic-workspace-id` header, which Bloom does not send: use a key that belongs to a workspace.
+
+## Connect
+
+| Field | Value |
+| --- | --- |
+| Kind | `anthropic` |
+| Base URL | `https://api.anthropic.com/v1`, set for you. |
+| Key | Your API key. |
+
+## Models and features
+
+A variant reads like `anthropic:claude-sonnet-4-6`. Bloom switches on `tools` for every Claude model. Also switch on `vision` for models that read images, and `json_schema` and `reasoning` where the model has them.
+
+With `reasoning` and thinking on, Bloom sends a thinking budget of 4,096 tokens and raises `max_tokens` to at least 8,192, since the budget must stay below it. With thinking off, it sends nothing, and Claude 5 models think by default, so off does not stop them. The thinking itself is never returned through this layer.
+
+## Caveats
+
+These come from the compatibility layer, not from Bloom:
+
+- `temperature` above 1 is capped at 1. On Claude 4.7 and later, a `temperature` below 1 or a `top_p` other than its default is refused with a 400; so is setting both on any model.
+- `seed`, `presence_penalty`, `frequency_penalty`, `metadata`, `store` and `user` are ignored.
+- `response_format` accepts only `json_schema` with `strict: true`; `json_object` is refused.
+- Forcing a tool call (`tool_choice` of `required` or a named function) is refused by some newer models. Use `auto`.
+- File and audio parts in a message are refused. Images work.
+- System messages, wherever they are in the conversation, are joined into one system prompt at the start.
+
+A refused request reaches Bloom as [`provider_refused`](/reference/errors#provider_refused), in Anthropic's words.
+
+## Cost
+
+You pay per token, and thinking is billed as output. Without prompt caching, a long conversation sends, and bills, its whole history on every turn.
+
+## Next
+
+- [Add a cloud model](/run/cloud)
+- [Cloud models](/concepts/cloud-models)

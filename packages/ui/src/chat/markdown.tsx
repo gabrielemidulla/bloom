@@ -120,7 +120,7 @@ function inline(text: string): React.ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="rounded-sm bg-muted px-1.25 py-0.5 font-mono text-[0.8125rem]"
+          className="rounded-sm bg-muted px-1.25 py-0.5 font-mono text-caption"
         >
           {m[3].replace(/^ (.+) $/, '$1')}
         </code>,
@@ -171,11 +171,7 @@ const startsBlock = (line: string) =>
   ITEM.test(line);
 
 const HEADINGS = ['h3', 'h4', 'h5', 'h6', 'h6', 'h6'] as const;
-const HEADING_SIZES = [
-  'text-[1.25rem]',
-  'text-[1.0625rem]',
-  'text-[0.9375rem]',
-];
+const HEADING_SIZES = ['text-xl', 'text-lead', 'text-body'];
 
 /**
  * Renders Markdown lines as blocks. In a tight list item a lone paragraph
@@ -310,7 +306,7 @@ function blocks(lines: string[], tight = false): React.ReactNode[] {
       }
       nodes.push(
         <div key={key} className="mb-3 overflow-x-auto rounded-md border">
-          <table className="w-full border-collapse text-[0.84375rem]">
+          <table className="w-full border-collapse text-label">
             <thead className="bg-muted">
               <tr>
                 {head.map((cell, index) => (
@@ -436,7 +432,7 @@ function CodeBlock({code, language}: {code: string; language: string}) {
       <div className="relative">
         <pre
           className={cn(
-            'px-4 py-3 font-mono text-[0.8125rem] leading-[1.6]',
+            'px-4 py-3 font-mono text-caption leading-[1.6]',
             wrap ? 'break-words whitespace-pre-wrap' : 'overflow-x-auto',
           )}
         >
@@ -461,7 +457,7 @@ function Markdown({text, className}: {text: string; className?: string}) {
   return (
     <div
       className={cn(
-        'text-[0.9375rem] leading-[1.65] break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0',
+        'text-body leading-[1.65] break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0',
         className,
       )}
     >

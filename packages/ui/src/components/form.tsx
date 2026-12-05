@@ -33,7 +33,7 @@ function Field({
     <div className={cn('flex flex-col gap-2', className)}>
       <Label htmlFor={id}>{label}</Label>
       {children(id)}
-      {hint && <p className="text-[0.8125rem] text-muted-foreground">{hint}</p>}
+      {hint && <p className="text-caption text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -81,7 +81,7 @@ function FormError({error}: {error: Error | null}) {
     >
       <p>{error.message}</p>
       {fields.map(field => (
-        <p key={field.loc.join('.')} className="text-[0.8125rem]">
+        <p key={field.loc.join('.')} className="text-caption">
           {humanise(String(field.loc.at(-1)))}: {field.message}
         </p>
       ))}

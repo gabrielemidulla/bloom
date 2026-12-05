@@ -68,7 +68,7 @@ export default function Pair() {
                   />
                 </div>
                 <CopyField value={address} what="Address" />
-                <p className="text-[0.8125rem] text-muted-foreground">
+                <p className="text-caption text-muted-foreground">
                   The code works once, for ten minutes.
                 </p>
               </div>
@@ -85,7 +85,7 @@ export default function Pair() {
             </div>
           )}
         </main>
-        <p className="text-center text-[0.8125rem] text-muted-foreground">
+        <p className="text-center text-caption text-muted-foreground">
           Your models, your data, your hardware.
         </p>
       </div>

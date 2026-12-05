@@ -141,7 +141,7 @@ export function ModuleAuthor({
   return (
     <span
       className={cn(
-        'flex min-w-0 items-center gap-1.5 text-[0.8125rem] text-muted-foreground',
+        'flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground',
         className,
       )}
     >

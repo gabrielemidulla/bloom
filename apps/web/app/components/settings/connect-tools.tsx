@@ -150,7 +150,7 @@ function ConnectSheet({
             {made ? (
               <>
                 <CopyField value={made.token} what="Token" />
-                <p className="flex items-center gap-2 text-[0.8125rem] text-muted-foreground">
+                <p className="flex items-center gap-2 text-caption text-muted-foreground">
                   <TriangleAlertIcon className="size-3.5 shrink-0" />
                   Shown once. It’s already in the config below.
                 </p>
@@ -160,7 +160,7 @@ function ConnectSheet({
                 <div className="flex items-start justify-between gap-4 rounded-xl border p-3.5">
                   <div className="space-y-0.5">
                     <Label htmlFor="allow-write">Let it change things</Label>
-                    <p className="text-[0.8125rem] text-muted-foreground">
+                    <p className="text-caption text-muted-foreground">
                       Each change still waits for you in Activity.
                     </p>
                   </div>
@@ -234,7 +234,7 @@ function ClientCard({
       <BrandLogo name={client} size={64} />
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="font-medium">{brandLabel(client)}</p>
-        <p className="flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+        <p className="flex items-center gap-1.5 text-caption text-muted-foreground">
           {last?.last_used_at ? (
             <>
               <CheckIcon className="size-3.5 text-success" />
@@ -283,7 +283,7 @@ function TokenRow({token}: {token: AccessToken}) {
             </span>
           )}
         </p>
-        <p className="text-[0.8125rem] text-muted-foreground sm:truncate">
+        <p className="text-caption text-muted-foreground sm:truncate">
           Created {formatDate(token.created_at)} ·{' '}
           {token.last_used_at
             ? `last used ${formatRelative(token.last_used_at)}`
@@ -335,7 +335,7 @@ export function ConnectTools() {
               <BrandLogo name="mcp" />
               <div className="min-w-0 flex-1 basis-40">
                 <p className="font-medium">MCP endpoint</p>
-                <p className="text-[0.8125rem] text-muted-foreground">
+                <p className="text-caption text-muted-foreground">
                   Streamable HTTP, with a token as Bearer.
                 </p>
               </div>
@@ -349,7 +349,7 @@ export function ConnectTools() {
               <BrandLogo name="openai" />
               <div className="min-w-0 flex-1 basis-40">
                 <p className="font-medium">OpenAI-compatible API</p>
-                <p className="text-[0.8125rem] text-muted-foreground">
+                <p className="text-caption text-muted-foreground">
                   Name a model role as the model.
                 </p>
               </div>

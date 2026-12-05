@@ -377,3 +377,28 @@ class Tools:
             )
             call = Call.model_validate(response.json())
         return call
+
+    async def withdraw(self, user: users.UserInfo, call_id: str) -> Call:
+        """Takes back a call of the module's that waits for approval.
+
+        For a run that stopped: the user is no longer asked, and the call
+        never runs. It ends `denied`.
+
+        Args:
+            user: The user being served.
+            call_id: The call's id.
+
+        Returns:
+            The call as it ended.
+
+        Raises:
+            bloom_sdk.BloomError: It no longer waits (`code`
+                `not_awaiting_approval`, 409), is not the module's, or core
+                is unreachable.
+        """
+        response = await self._core.request(
+            "POST",
+            f"/tools/calls/{call_id}/withdraw",
+            headers=self._headers(user),
+        )
+        return Call.model_validate(response.json())

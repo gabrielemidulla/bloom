@@ -5,9 +5,9 @@
 PYTHON_PROJECTS := apps/core apps/models packages/sdk-py
 MODULES := modules/chat modules/hello modules/images modules/voice
 
-.PHONY: ci install lint lint-python lint-node test sandbox-test web docs api api-client compose workflows images db
+.PHONY: ci install lint lint-python lint-node test sandbox-test web e2e docs api api-client compose workflows images db
 
-ci: lint test sandbox-test web api-client compose workflows
+ci: lint test sandbox-test web e2e api-client compose workflows
 
 install:
 	for p in $(PYTHON_PROJECTS); do (cd $$p && uv sync --locked) || exit 1; done
@@ -41,6 +41,13 @@ sandbox-test:
 web:
 	pnpm --recursive typecheck
 	pnpm --recursive build
+
+# The dashboard's e2e suite, both modes, against a Bloom of its own with a
+# stand-in model manager (apps/web/e2e/stack.sh). Needs `make web` and
+# PostgreSQL; the database is filled.
+E2E_DATABASE_URL ?= postgresql+psycopg://bloom:bloom@localhost:54329/bloom_e2e
+e2e:
+	BLOOM_DATABASE_URL=$(E2E_DATABASE_URL) apps/web/e2e/stack.sh
 
 docs:
 	cd apps/docs && pnpm check:reference && pnpm typecheck && pnpm build && pnpm check:links

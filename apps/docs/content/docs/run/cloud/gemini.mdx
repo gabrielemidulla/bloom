@@ -1,0 +1,33 @@
+---
+title: Gemini
+description: Use Google's Gemini models for a role, through the Gemini API's OpenAI compatibility.
+---
+
+## The key
+
+Create an API key in [Google AI Studio](https://aistudio.google.com/apikey).
+
+## Connect
+
+| Field | Value |
+| --- | --- |
+| Kind | `gemini` |
+| Base URL | `https://generativelanguage.googleapis.com/v1beta/openai`, set for you. |
+| Key | Your Gemini API key. |
+
+Google calls its OpenAI compatibility a beta. Some fields or models may behave differently from the native Gemini API.
+
+## Models and features
+
+Bloom lists the models with their own ids, without the `models/` prefix, so a variant reads like `gemini:gemini-3.8-flash`. Bloom switches on `tools` for every Gemini model. Also switch on `vision`, `json_schema` and `reasoning` for the models that have them.
+
+With `reasoning`, Bloom sends `reasoning_effort`: `medium` when thinking is on, `low` when it is off. Gemini 3 and later models cannot stop thinking, so off means less thinking, not none.
+
+## Cost
+
+You pay per token, thinking included, on a paid tier. On the free tier, Google's [terms](https://aistudio.google.com/docs/terms) let it use what you send to improve its products, and human reviewers may read it; Google asks you not to send sensitive, confidential or personal information there. Use a key with billing for anything private.
+
+## Next
+
+- [Add a cloud model](/run/cloud)
+- [Cloud models](/concepts/cloud-models)

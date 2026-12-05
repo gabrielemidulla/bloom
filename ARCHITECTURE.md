@@ -54,7 +54,7 @@ browser / mobile app
 │ /api/modules/{id}/*  ──┐             │      │  llama-server  │
 │ /modules/{id}/ui/*     │ unix socket │      │  speech worker │
 │ /sdk/v1/*              │             │      │  sd-server     │
-│ egress proxy ◀──┐      │             │      │  external URL  │
+│ egress proxy ◀──┐      │             │      │  providers ────┼─▶ cloud
 └──────┬──────────┼──────┼─────────────┘      └────────────────┘
        │          │      ▼                postgres (core only)
        ▼      ┌───┴──── sandbox: no network ───────┐
@@ -151,9 +151,9 @@ operation id = endpoint function name.
 | devices | `GET /devices`, `DELETE /devices/{id}`, `POST /devices/pairings`, `POST /devices/pair` (public) |
 | tokens | `GET /tokens`, `POST /tokens` (`name`, `allow_write`, `expires_at`; the secret once), `DELETE /tokens/{id}` (own, signed in) |
 | modules | `GET /modules`, `GET /modules/{id}`, `POST /modules` (install), `POST /modules/{id}/enable`, `POST /modules/{id}/disable`, `DELETE /modules/{id}`, `GET /modules/{id}/plan`, `GET/PUT /modules/{id}/settings`, `GET /modules/{id}/logs`, `POST /modules/{id}/ui-token`; `GET /modules/{id}/items?q=&limit=&cursor=`, `PATCH /modules/{id}/items/{item_id}` (rename), `DELETE /modules/{id}/items/{item_id}` (the user's own items) |
-| models | `/models/*` — the model manager's API re-declared as typed endpoints (`models_*`), so the dashboard's client stays generated (`models:read`, `models:manage`) |
+| models | `/models/*` — the model manager's API re-declared as typed endpoints (`models_*`), so the dashboard's client stays generated (`models:read`, `models:manage`); providers included, never returning a key. Binding a role to a cloud model is refused for a module slot that is `local_only` (`slot_local_only`); inference marks such a slot's requests with `X-Bloom-Local-Only`, so the model manager refuses them a cloud model too. Removing a provider re-plans the enabled modules whose roles used it |
 | inference | `/inference/v1/*` — OpenAI-compatible, gateway to the model manager |
-| tools | `GET /tools?q=&limit=`, `POST /tools/{name}/calls` (200, or 202 awaiting approval), `GET /tools/calls/{id}?wait=` (user or delegated module); `POST /tools/calls/{id}/approve`, `/deny` (the user's own session only); `GET /audit` |
+| tools | `GET /tools?q=&limit=`, `POST /tools/{name}/calls` (200, or 202 awaiting approval), `GET /tools/calls/{id}?wait=` (user or delegated module); `POST /tools/calls/{id}/approve`, `/deny` (the user's own session only); `POST /tools/calls/{id}/withdraw` (the agent that asked, while it awaits approval: its run stopped); `GET /audit` |
 | agent | `GET /agent/grants`, `PUT /agent/grants` |
 | connectors | `GET /connectors`, `POST /connectors`, `PATCH /connectors/{id}`, `DELETE /connectors/{id}`, `POST /connectors/{id}/refresh` (`connectors:use`; shared and private-network ones `connectors:manage`) |
 | system | `GET /system/info`, `GET /events` (SSE: `module.state`, `module.event`, `module.items_changed` (to the user whose items changed), `tool.approval_requested`, `tool.approval_resolved`, and the model manager's `download.*`, `instance.*`, `role.*`) |
@@ -199,7 +199,13 @@ renewed on use, gone at sign-out. Its authority is the intersection of the
 user's permissions (which must include `agent:use`), the user's **agent
 grant** for the tool's permission (`allow`, `ask`, `deny`; defaults: read
 allow, write ask) and the risk: destructive always asks, and once a
-connector's result entered a run (`run_id`), its later writes ask. An asked
+connector's result entered a run (`run_id`), its later writes ask. A call
+can be riskier than its tool: `tools.CALL_RISKS` maps a tool to a check of
+its arguments that returns the call's risk and a note, which the approval
+shows after the description. Binding a role to a cloud model
+(`core.models_put_role` with a `<provider>:<model>` variant) is
+`destructive`, so it always asks, naming the provider and host; an access
+token cannot do it outside the gateway (`token_not_allowed`). An asked
 call waits as `awaiting_approval` with its arguments frozen for 10 minutes,
 then `expired`; only the user's own session approves or denies it. Arguments
 are checked against the schema (422 `invalid_arguments`). Every call,
@@ -230,6 +236,45 @@ characters, a step cap. It yields `delta`, `tool_call`, `approval_required`,
 `tools` feature answers `tools_unsupported`, and the agent falls back to plain
 chat with a `tools_unavailable` notice. The first-party Assistant (module
 `chat`) is this loop and keeps each reply's tool calls with the conversation.
+
+`run(messages, user, run_id=, steer=)`: before each step the loop awaits
+`steer()`, which returns messages the person sent meanwhile (read at that
+step boundary, so an answer it was about to end with goes on to read them)
+and the person's latest `user`, whose newer delegation the following calls
+use. Cancelling the run (stop) cancels the model's stream at once; a tool
+call core has started is let finish and reported, and one awaiting approval
+is withdrawn. A delegation that expired mid-run ends it with `error`
+`delegation_invalid`: the person continues it.
+
+**Durable chats.** A run belongs to the module process, not to the request
+that started it: `send_message` saves the message and answers 202 with its
+id (an `Idempotency-Key` makes a resend a no-op), and the reply goes on when
+the tab closes. Each conversation is a module-owned, append-only event log
+`events(conversation_id, seq, type, data, at)`: `message`, `queued` (sent
+while working; becomes a `message` when read at a step boundary), `rewind`
+(edit or try again), `state` (`queued`, `working`, `waiting` for approval,
+`done`, `stopped` with `person`, `interrupted` or `authority`, `failed`),
+`reasoning`, `delta`, `tool_call` (full arguments), `approval_required`,
+`tool_result` (what the model was told, in full), `done`, `error`, `title`.
+Text is saved in pieces of about a second; readers get each
+piece at once as a `partial` entry with the `seq` it will be saved under.
+`GET …/events?after=` (or `Last-Event-ID`) is SSE: the log after that
+point, then the live tail, so every device replays a conversation and a
+reconnect resumes. The model's history is read from the log, so Continue
+(after a stop, an interruption or a failure) goes on from it. On start the
+module marks runs it left `stopped`/`interrupted`. One run works per person
+and two in all (one GPU), a run waiting for approval leaving its turn to
+others; later ones wait as `queued`, at most three per person (429
+`too_many_waiting`). The conversation's state is the item's
+`state`; events after the last one the person read (`POST …/read`) make it
+`unread`.
+
+The delegation an unattended run acts with lives 15 minutes from its last
+use, and every tool call or approval poll renews it, as does the person's
+reopening the chat. A run that stays longer without one (a single model step
+over 15 minutes, a wait for a turn), or whose person signed out, stops at its
+next tool call as `stopped`/`authority`: the chat needs the person, who
+continues it.
 
 ### Connectors
 
@@ -280,6 +325,7 @@ slot = "summarizer"             # code says models.chat("summarizer", ...)
 capability = "chat"             # chat | embed | stt | tts | image
 features = ["json_schema"]      # optional
 required = true
+local_only = false              # true: never bound to a cloud model
 tiers = [                       # first that fits this machine wins
   { min_vram_gb = 24, model = "..." },
   { min_vram_gb = 8,  model = "..." },
@@ -312,6 +358,15 @@ idle ⇄ starting → running → idle (after idle_timeout)
 running → crashed → restart with backoff ×3 → failed
 disabled → uninstall (code + venv removed; data and roles kept unless purge)
 ```
+
+A running module is idle once nobody has used it for `idle_timeout` and it
+has no call to core open: a model's answer, an approval being waited for,
+or `app.busy()` (the SDK holds `POST /module/busy` open while work runs in
+the background) keep it up. That stops one hour past `idle_timeout` after a
+person last used it (tool calls, its own or an agent's, do not count), so a
+stuck module cannot stay up forever; its runs are then interrupted, never
+lost silently. When a module's process stops, for any reason, core denies
+its calls still awaiting approval: nothing waits for them any more.
 
 Enabling approves the module's access (`permissions` and `sandbox`, stored
 with the module). If its manifest later asks for more (a new permission or
@@ -353,8 +408,10 @@ sandbox, with this environment:
 - With its token, a module may call: `/api/v1/inference/v1/*` (its slots as the
   `model` field), `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`,
   `POST /api/v1/module/items/changed` (a user's items changed),
+  `POST /api/v1/module/busy` (held open: working in the background),
   and with a delegation `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`,
-  `GET /api/v1/tools/calls/{id}`. Nothing else. Sandboxed, the token is
+  `GET /api/v1/tools/calls/{id}`, `POST /api/v1/tools/calls/{id}/withdraw`.
+  Nothing else. Sandboxed, the token is
   valid only on core's Unix socket, from the module's own uid.
 - Module data: `BLOOM_DATA_DIR` (the SDK offers a SQLite database with numbered,
   forward-only SQL migrations in `migrations/`). No access to core's database.
@@ -422,11 +479,12 @@ options.
   that the sandbox container can reach: only the proxy and other modules
   without a network, anything with one); `uid` (no Landlock: users, limits
   and seccomp only; world-readable files are readable; same network rule).
-  If core cannot reach the launcher (the sandbox service is missing, or runs
-  without root, which the launcher refuses), modules cannot get users:
-  first-party modules run unsandboxed in core's container with a warning
-  and installs are refused (`sandbox_unavailable`). Core run outside its
-  container (development) is `unsandboxed`, and says so.
+  Core's image names the launcher's socket: if the launcher does not answer
+  within 30 s (the sandbox service is missing, slow to come back, or runs
+  without root, which the launcher refuses), core stops with the reason,
+  and Compose restarts it; it never runs modules unconfined in its own
+  container. Core run outside its container (development) has no launcher
+  and is `unsandboxed`, and says so.
 - **Later.** A container per module, behind the same `launch` seam, for
   hosts that want it; cgroup memory and CPU limits.
 
@@ -463,7 +521,10 @@ components, page layouts, chat parts, the bridge as hooks, and a Vite plugin.
   `/api/modules/{id}`, attaches a 10-minute module-scoped token minted by
   `POST /modules/{id}/ui-token`, refreshes it over the bridge), `route` +
   `navigate()`, `toast()`, `confirm()`, `setTitle()` (what the page shows;
-  the host puts it after the module's name, so it should not repeat it).
+  the host puts it after the module's name, so it should not repeat it),
+  `setStatus()` (what the page's work is doing: `working` since a time,
+  `queued`, `stopping`, `needs_you`, `done`, `stopped`, or null; the host
+  shows it as the status pill of a chat's top bar).
 - The `connect` reply lists optional host `features`. `recordAudio`: the
   host records from the microphone with its own recorder (a sandboxed page
   may not) and returns a `Blob`; offered only in secure contexts (HTTPS or
@@ -471,9 +532,14 @@ components, page layouts, chat parts, the bridge as hooks, and a Vite plugin.
   shows it, and approves or denies it with core as the user; the page only
   learns `approved`, `denied` or `expired`. `models`: `slotModels(slot)`
   answers one of the module's manifest model slots with its current model,
-  the downloaded models that fit it and `canChange` (`models:manage`);
+  the downloaded models that fit it, the cloud models offered for it (not
+  for a `local_only` slot) and `canChange` (`models:manage`);
   `setSlotModel(slot, variant)` binds `<module>.<slot>` with the person's
-  own session. `navigate(path, {host: true})` opens a
+  own session, after the host asks the person to agree when the model is a
+  cloud one, or when the request came without their click or key in the
+  page (the host reads `navigator.userActivation`, which a gesture in the
+  frame sets on its ancestors too): a page cannot repoint its slot, for
+  everyone, by itself. `navigate(path, {host: true})` opens a
   dashboard page from an allow-list (`HOST_ROUTE`: `/`, `/models`,
   `/modules`, `/modules/{id}`, `/settings`, optional `?tab=`, and a
   module's own pages, `/m/{id}/…`). A refused
@@ -482,9 +548,14 @@ components, page layouts, chat parts, the bridge as hooks, and a Vite plugin.
 - The chat's page and Home share one composer: Home sends `compose` (`text`,
   `attachmentIds`, `agentId`, `thinking`) to the chat's page, which waits
   hidden on Home at `/new?handoff=1`; the page shows the message, creates
-  the chat and answers `composed` with its route; the host then puts the
-  page in place and sends `focusComposer`. Any module may use them; only the
-  chat does.
+  the chat, sends the message and answers `composed` with its route; the
+  host then puts the page in place and sends `focusComposer`. When the chat
+  cannot start (not made, or the message refused, e.g. `too_many_waiting`)
+  the page answers `composeFailed` with why, for the person: Home stays,
+  with the message back in its composer and the reason by it, and the page
+  keeps the empty chat it made for the next try, so trying again makes no
+  second chat. A page that failed to load is loaded again by the next
+  send. Any module may use them; only the chat does.
 - The same page runs in the mobile app's WebView; only the transport differs.
 
 **Items.** A module whose UI holds a list of things, such as the Assistant's
@@ -508,11 +579,53 @@ origin; the second grows into a second framework.
 Bloom owns the files, the catalog and the scheduler, and wraps only **leaf
 engines** — never another model manager, or two things would own the VRAM.
 
-- **Engines** implement `estimate`, `spawn`, `health`, `stop`:
+- **Engines** implement `estimate`, `spawn`, `health`, `stop` and declare
+  `host_ram_mb` (RAM an instance on a GPU keeps):
   `llamacpp` (one `llama-server` per loaded model: chat, embeddings),
   `speech` (Bloom worker: faster-whisper STT, Kokoro TTS),
-  `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images),
-  `external` (any OpenAI-compatible URL).
+  `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images).
+- **Providers** (cloud models): `{id, kind, name, base_url}` and a key,
+  kinds `openai`, `gemini`, `openrouter`, `anthropic` (its OpenAI SDK
+  compatibility for now; a native adapter with prompt caching later) and
+  `openai_compatible` (vLLM, llama.cpp, Ollama: on Runpod, Modal or one's
+  own box). Only `openai_compatible` takes a base URL (`base_url_fixed`
+  otherwise). The key is AES-GCM encrypted under a key derived from
+  `BLOOM_MODELS_SECRET_KEY` (core's `BLOOM_SECRET_KEY`), bound to the
+  provider's id and base URL (associated data), never returned (`has_key`)
+  nor logged; it protects backups, not a compromised host. Changing the base
+  URL needs the key again in the same request (`provider_key_required`), so
+  a saved key is only ever sent where it was entered for. A base URL is
+  `https`, except on this machine or a private network (`private`, which the
+  dashboard warns about); link-local, cloud metadata, multicast and reserved
+  addresses never. The name is resolved and checked again at every request,
+  and a provider's redirect is never followed (`provider_error`). A provider
+  is saved only once
+  it answers `GET /models` with the key (OpenRouter's key is checked at
+  `/key`, since its list is public). An admin chooses which of its models
+  roles may use, with their features (`tools`, `reasoning`, `vision`,
+  `json_schema`; the kind's conservative defaults, OpenRouter's own list).
+  Such a model is the variant `<provider>:<model>` (catalog ids hold no
+  colon), with no engine, chat only. It is not an engine of the
+  scheduler: a request goes straight to the provider, takes no memory in
+  the ledger and never shows as loaded. Each kind forwards an allow-list of
+  request fields (so nothing turns on a provider's own web tools or
+  storage), maps `thinking` to its own control (`reasoning_effort`,
+  OpenRouter's `reasoning`, Anthropic's budget, `chat_template_kwargs`) for
+  models that declare `reasoning`, always asks a stream for usage, sends
+  OpenAI `max_completion_tokens` and OpenRouter `data_collection: deny`,
+  and names reasoning text `reasoning_content`. Its failures are problems
+  (`provider_key_rejected`, which also marks the provider `key_rejected`;
+  `provider_unreachable`; `provider_rate_limited` with `Retry-After`;
+  `provider_model_not_found`; `provider_refused`; `provider_error`) in the
+  provider's words with the key cut out. A stream that fails midway ends
+  with an `error` event and no `[DONE]`, which the SDK raises; a client
+  that leaves closes the provider's stream. A role core names in
+  `X-Bloom-Local-Only` (a `local_only` slot) is never sent to a provider
+  (`slot_local_only`). Removing a provider unbinds its roles and binds each
+  again at once to Bloom's local choice: a system role if that model is
+  downloaded, an enabled module's slots as on enable. Every signed-in
+  person whose request reaches a role bound to a cloud model spends that
+  provider account: there is no per-person quota.
 - **Why stable-diffusion.cpp for images**: like `llama-server`, it is one
   small native process per model on ggml, with quantized GGUF weights, CPU
   backends for every x86 level (picked at run time), CUDA, Vulkan and
@@ -525,8 +638,11 @@ engines** — never another model manager, or two things would own the VRAM.
   quantized weights on a CPU. `sd-server` reads the weights on its first
   job, so a load ends with a 64-pixel warm-up job: a load is then measured
   like any other, and a model that cannot run on a device fails there and
-  falls back. It is given its ledger reservation (`--max-vram`) to stay
-  within, and decodes in tiles to keep 1024-pixel pictures small. Each
+  falls back. Its `--max-vram` is its ledger reservation less 512 MiB,
+  since the budget leaves out the CUDA context (measured 0.24–0.28 GB
+  over); it offloads weights rather than exceed it. It always decodes in
+  tiles: untiled decoding is not bound by `--max-vram` (+2.3 GB at 1024²).
+  Each
   instance listens on loopback with a random API key the manager sends,
   and runs in a private empty directory, removed when it stops, that holds
   its DGL scripts and outputs: its DGL routes cannot be turned off.
@@ -547,22 +663,63 @@ engines** — never another model manager, or two things would own the VRAM.
   `image.default`; a module slot
   is the role `<module>.<slot>`. A role is bound to a catalog variant; admins
   can rebind. Sharing a role is what shares the instance.
-- **Resolution** for a slot: the admin's binding → the role's own automatic
+- **Resolution** for a slot: the admin's binding (a cloud model only when
+  the slot is not `local_only`) → the role's own automatic
   binding while it still satisfies capability + features → the slot's first
   tier that fits (best-quality variant that fits the largest single device,
   only of the tier's `device` kind when it names one);
   a slot without tiers shares `<capability>.default` → unsatisfied, with a
   reason. Defaults for the system roles are tiers too, in `catalog/roles.yaml`.
+  Resolution never picks a cloud model, keeps one as an automatic binding,
+  or lets a slot share a default role bound to one: what a module sends
+  leaves this machine only when an admin bound that module's own role. A
+  slot that becomes `local_only` loses its cloud model when its module is
+  next enabled or core restarts.
 - **Embeddings** are not interchangeable: an embed role records its model and
   dimensions, and rebinding it needs an explicit `acknowledge_reindex`.
   `POST /plan` returns this as a dry run (what will run, where, download size,
   license), which is what the install dialog shows.
-- **Hardware**: NVML for GPUs, psutil + cgroup limits for RAM; admin-overridable.
-- **Scheduler**: per-device memory ledger, single-flight loads, 10% headroom.
-  Load on demand; unload after keep-alive (default 5 min); evict idle instances
-  LRU; pinned instances stay; if only busy instances block, queue (bounded,
-  then 429 + `Retry-After`); CPU fallback if the variant allows. Estimates are
-  priors: actual usage is measured after load and remembered.
+- **Hardware**: NVML for GPUs, psutil + cgroup limits for RAM. A device's
+  capacity is live: its size, minus what other programs use now, minus a
+  fixed reserve (512 MiB per GPU, 1 GiB of RAM), at most the admin's cap
+  (`BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB`). It is read before every
+  load and on the reaper's 5 s tick. Other programs' memory is `used − ours`.
+  NVML attributes memory to our engines' PIDs, also inside the models
+  container (it reports container PIDs); each counts at most at its
+  reservation, so an engine above its estimate counts against capacity.
+  Where NVML lists none of our PIDs, each engine counts as what its device
+  grew by during its load, a figure kept only if nothing else on the device
+  started, ended or stopped meanwhile; that gives two bounds: busy and
+  loading engines at that figure for what is free now, at their whole
+  reservation for whether a model could ever fit and for the reaper. RAM is
+  private RSS per engine; a cgroup's inactive page cache is not use.
+  Engines see their GPU with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, NVML's order.
+  Resolution sizes models by each GPU's size less the reserve (what other
+  programs hold at start must not fix a smaller model or the CPU for good),
+  and by the RAM available at start.
+- **Scheduler**: per-device memory ledger, single-flight loads. A GPU
+  instance also reserves on `cpu` the RAM its engine keeps (llama-server's
+  prompt cache is capped with `--cache-ram 1024`). Load on demand; unload
+  after keep-alive (default 5 min); evict idle instances LRU; pinned
+  instances stay; if busy instances block, queue (bounded, then 429 +
+  `Retry-After`). A later placement (the CPU) is used only when the GPU can
+  never hold the variant next to pinned instances and other programs, or the
+  engine failed there: a busy GPU means waiting. An idle instance put on a
+  later device for want of memory is unloaded at its next request once an
+  earlier device could hold it again. After taking the spawn lock, a load
+  re-reads its devices and starts only once the ledger fits them (an
+  evicted engine's memory may take a moment to come back), or fails with
+  `insufficient_memory` after 30 s. `insufficient_memory` names the cause:
+  pinned models, other programs and how much they use, or a device too
+  small. The reaper also drops instances whose process exited and unloads
+  idle ones when other programs grow into ledger memory; a stop that fails
+  still leaves the ledger. Estimates are priors and stay the reservation:
+  what an engine holds after load is measured and shown, and llama-server's,
+  which allocates everything at load, becomes the next load's estimate, at
+  most 1.5× the catalog's and never below 0.6× (lower only when NVML
+  attributed it). sd-server's and the speech worker's are never learned:
+  after a load they hold less than a request needs (sd-server 0.9–2.8 GB
+  less, even after a picture).
 - **Store**: content-addressed `blobs/sha256/<hash>`; resumable downloads with
   hash verification and progress events; references are role bindings; unbound
   variants are reclaimable ("free 12 GB"), unless being downloaded. Sizes to
@@ -578,6 +735,7 @@ API (reached by clients through core at `/api/v1/models/*` and
 | Catalog, hardware | `GET /catalog`, `GET /hardware` |
 | Plan, install | `POST /plan`, `POST /downloads`, `GET /downloads`, `DELETE /downloads/{id}`, `GET /events` (SSE) |
 | Roles | `GET /roles`, `PUT /roles/{role}`, `DELETE /roles/{role}` |
+| Providers | `GET /providers`, `POST /providers`, `GET`, `PATCH`, `DELETE /providers/{id}`, `POST /providers/{id}/test`, `PUT /providers/{id}/models` |
 | Runtime | `GET /loaded`, `POST /loaded/{id}/unload`, `POST /loaded/{id}/pin` |
 | Storage | `GET /storage`, `POST /storage/reclaim`, `DELETE /storage/{variant}` |
 
@@ -609,7 +767,8 @@ in, accept invitation, home, modules (catalog, a module's page, install dialog
 with what the module may do and reach and the model plan; a module that asks
 for more than was approved says what, and only "Allow and turn on" enables
 it), a module (`/m/{id}`), models (overview of hardware and
-what is loaded, library, assignments of models to roles, storage), people (people, the roles
+what is loaded, library, assignments of models to roles, providers of cloud
+models, storage), people (people, the roles
 editor, invitations), connectors (list, add dialog, a connector), activity
 (calls waiting for approval, the audit log), settings (profile, the
 assistant's grants, devices and pairing QR, connect your tools: MCP and
@@ -619,7 +778,14 @@ public `/pair` page.
 Everything above exists in both modes. Simple keeps each screen to its
 outcome; Advanced adds, inside `<Advanced>`, ids, raw payloads, logs,
 measurements and the technical rows (the MCP and OpenAI addresses, "New
-token", "Install from Git", the sandbox tier). A module with `ui.advanced`
+token", "Install from Git", the sandbox tier, Models › Assignments and
+Providers). Wherever a cloud model is bound and answers (Models › Overview
+"Ready", Assignments, a module's Models section, the chat's composer), both
+modes say "Leaves this machine" with the provider: consent is never
+Advanced-only. Binding a role to a cloud model first confirms which
+modules will start sending data to which provider. The bridge's
+`slotModels` gives each `SlotModel` its `remote` (provider name and host)
+for the module to say so. A module with `ui.advanced`
 is listed in the sidebar, ⌘K and "Jump back in" in Advanced only; its page
 opened in Simple says it is part of Advanced, with the way to turn it on.
 The switch is in Settings › Profile, the user menu and ⌘K, and takes effect
@@ -632,8 +798,9 @@ title, rename and delete. Home is a composer, with the person's other
 modules that have a UI below it ("Jump back in"). The chat's page stays
 mounted, hidden, under Home; sending hands it the message (`compose`) and
 the composer travels to the chat's dock while the page fades in, so the
-chat starts in place, with no reload. `/?prompt=…` (the palette's "Ask
-Bloom") sends a prompt from Home.
+chat starts in place, with no reload. The palette's "Ask Bloom" opens Home
+with the prompt in the router's location state, which Home sends; a link
+from outside Bloom cannot set it, so no link sends a message as the person.
 Its suggestions follow what the person may do and has: "Make an image"
 only while the Images module is usable. A
 command palette (⌘K) reaches every page, module and common action.
@@ -650,7 +817,7 @@ Image editing and image inputs, splitting a model over
 several GPUs, AMD/Intel GPU support, a module registry and signing,
 module-to-module calls other than through tools, home-screen widgets,
 container-per-module sandboxing, remote access/VPN. For the agent: stdio and OAuth
-connectors, OAuth and elicitation for Bloom's own MCP server, background
-runs, sub-agents, memory, embedding-based tool retrieval, per-tool "always
+connectors, OAuth and elicitation for Bloom's own MCP server, runs
+without a person (schedules, triggers, run grants), sub-agents, memory, embedding-based tool retrieval, per-tool "always
 allow". A typed query layer (ORM) for module databases: isolation comes from
 each module's own database, and SQL with Pydantic models is enough for now.

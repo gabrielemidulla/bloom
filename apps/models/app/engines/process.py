@@ -12,7 +12,6 @@ import socket
 
 import httpx
 
-from app import hardware
 from app import scheduler
 
 _LOG = logging.getLogger(__name__)
@@ -28,8 +27,6 @@ class ProcessHandle:
         process: The child process.
         log_path: Where its output goes.
         device: Device id it runs on.
-        gpu_baseline_mb: GPU memory in use before it started, so its own
-            usage can be measured where NVML cannot see its PID.
         headers: Headers every request to it carries, e.g. its API key.
     """
 
@@ -37,8 +34,17 @@ class ProcessHandle:
     process: asyncio.subprocess.Process
     log_path: pathlib.Path
     device: str
-    gpu_baseline_mb: int | None = None
     headers: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    @property
+    def pid(self) -> int:
+        """Its process id."""
+        return self.process.pid
+
+    @property
+    def exited(self) -> bool:
+        """Whether the process has ended."""
+        return self.process.returncode is not None
 
 
 class Ports:
@@ -71,21 +77,18 @@ def _is_free(port: int) -> bool:
     return True
 
 
-def gpu_index(device: str) -> int | None:
-    """Returns the CUDA index of `cuda:<n>`, None for other devices."""
-    kind, _, index = device.partition(":")
-    return int(index) if kind == "cuda" else None
-
-
 def device_env(device: str) -> dict[str, str]:
     """Returns environment variables restricting a child to one device.
 
     A CPU child sees no CUDA devices at all, so it cannot allocate on one.
     """
     env = dict(os.environ)
-    index = gpu_index(device)
-    if index is not None:
-        env["CUDA_VISIBLE_DEVICES"] = str(index)
+    kind, _, index = device.partition(":")
+    if kind == "cuda":
+        # Our device ids are NVML's indexes, which follow the PCI bus; CUDA
+        # numbers the fastest card first unless told otherwise.
+        env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
+        env["CUDA_VISIBLE_DEVICES"] = index
     elif device == "cpu":
         env["CUDA_VISIBLE_DEVICES"] = ""
     return env
@@ -116,8 +119,6 @@ async def start(
         The handle of the started process.
     """
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    index = gpu_index(device)
-    baseline = hardware.gpu_used_mb(index) if index is not None else None
     _LOG.info("Starting %s", " ".join(command))
     with log_path.open("ab") as log:
         log.write(f"\n$ {' '.join(command)}\n".encode())
@@ -136,7 +137,6 @@ async def start(
         process=process,
         log_path=log_path,
         device=device,
-        gpu_baseline_mb=baseline,
         headers=headers or {},
     )
 

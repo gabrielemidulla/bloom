@@ -2,7 +2,10 @@
 
 A module process starts on its first request, is ready once it answers
 `GET /_bloom/health` on its Unix socket, stops after `idle_timeout` seconds
-without requests, and is restarted with backoff if it crashes. A module with
+without requests, and is restarted with backoff if it crashes. Its own
+calls to core count too, while they last: a module working on its own,
+e.g. a reply nobody watches, stays up, but at most `UNATTENDED` past the
+last request of a person, so a stuck one cannot stay up forever. A module with
 `idle_timeout = 0` is always on: it also starts as soon as it may run, when
 core starts or its models finish downloading. Its output is appended to
 `<data dir>/logs/<id>.log`. Each start also reads the module's settings
@@ -18,7 +21,7 @@ The supervisor keeps its state in memory, so core runs as one process.
 """
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
 import contextlib
 import dataclasses
 import datetime
@@ -47,6 +50,10 @@ Status = schemas.ModuleStatus
 
 READY_TIMEOUT = 120.0
 _STOP_TIMEOUT = 10.0
+# How long a module's own calls to core keep it up after people's last
+# request: longer than an agent's run of a few steps, each waiting up to ten
+# minutes for an approval.
+UNATTENDED = datetime.timedelta(hours=1)
 _SYNC_TIMEOUT = 900.0
 MAX_RESTARTS = 3
 # A process that ran this long before crashing starts a fresh backoff.
@@ -110,8 +117,12 @@ class _Record:
     token_hash: str | None = None
     started_at: float = 0.0
     last_activity: float = 0.0
+    # The last request of a person, which only `acquire` counts.
+    last_request: float = 0.0
     idle_timeout: int = 0
     active: int = 0
+    # The module's own calls to core, in flight.
+    calls: int = 0
     crashes: int = 0
     stopping: bool = False
     notified: (
@@ -650,13 +661,17 @@ class Supervisor:
 
         self.spawn(sync())
 
-    async def acquire(self, module: registry.Installed) -> httpx.AsyncClient:
+    async def acquire(
+        self, module: registry.Installed, *, attended: bool = True
+    ) -> httpx.AsyncClient:
         """Starts a module if needed and counts a request to it as active.
 
         Every call must be followed by `release` once the request is done.
 
         Args:
             module: The module, which must be enabled and valid.
+            attended: A person makes the request, rather than an agent's
+                tool call: it puts off `UNATTENDED`.
 
         Returns:
             A client whose requests reach the module's socket.
@@ -690,13 +705,33 @@ class Supervisor:
             assert record.client is not None
             record.active += 1
             record.last_activity = time.monotonic()
+            if attended:
+                record.last_request = record.last_activity
             return record.client
 
-    def release(self, module_id: str) -> None:
-        """Marks a request started by `acquire` as done."""
+    def release(self, module_id: str, *, attended: bool = True) -> None:
+        """Marks a request started by `acquire` as done, as it says."""
         record = self._record(module_id)
         record.active -= 1
         record.last_activity = time.monotonic()
+        if attended:
+            record.last_request = record.last_activity
+
+    @contextlib.contextmanager
+    def calling(self, module_id: str) -> Iterator[None]:
+        """Counts a module's call to core as its activity, while it lasts.
+
+        A module waiting on core, e.g. for a model's answer or a person's
+        approval, is not idle.
+        """
+        record = self._record(module_id)
+        record.calls += 1
+        record.last_activity = time.monotonic()
+        try:
+            yield
+        finally:
+            record.calls -= 1
+            record.last_activity = time.monotonic()
 
     def _policy(
         self,
@@ -823,7 +858,9 @@ class Supervisor:
         record.process, record.client = process, client
         record.token_hash = security.hash_token(token)
         self._tokens[record.token_hash] = module.id
-        record.started_at = record.last_activity = time.monotonic()
+        record.started_at = record.last_activity = record.last_request = (
+            time.monotonic()
+        )
         try:
             await self._wait_ready(process, client)
         except StartError as e:
@@ -945,18 +982,33 @@ class Supervisor:
             self._notify(record)
 
     async def stop_idle(self) -> None:
-        """Stops every module that has been idle for its `idle_timeout`."""
+        """Stops every module that has been idle for its `idle_timeout`.
+
+        Its own calls to core keep a module up, but no longer than
+        `UNATTENDED` after the last request of a person.
+        """
         now = time.monotonic()
         for record in list(self._records.values()):
             timeout = record.idle_timeout
             if (
-                record.runtime == Status.RUNNING
-                and timeout > 0
-                and record.active == 0
-                and now - record.last_activity > timeout
+                record.runtime != Status.RUNNING
+                or timeout <= 0
+                or record.active > 0
             ):
-                _logger.info("Stopping idle module %s", record.module_id)
-                await self.stop(record.module_id)
+                continue
+            unattended = (
+                now - record.last_request > timeout + UNATTENDED.total_seconds()
+            )
+            if unattended:
+                self._log(
+                    record.module_id,
+                    "[bloom] Stopping: it kept working with nobody using it "
+                    f"for {UNATTENDED} past its idle timeout",
+                )
+            elif record.calls > 0 or now - record.last_activity <= timeout:
+                continue
+            _logger.info("Stopping idle module %s", record.module_id)
+            await self.stop(record.module_id)
 
     async def remove(self, module_id: str, purge: bool) -> None:
         """Stops a module and deletes its virtualenv and, if asked, its data.

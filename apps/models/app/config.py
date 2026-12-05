@@ -15,6 +15,8 @@ class Settings(pydantic_settings.BaseSettings):
 
     Attributes:
         token: Shared secret core sends as `Authorization: Bearer <token>`.
+        secret_key: Encrypts providers' API keys (core's `BLOOM_SECRET_KEY`);
+            without it no provider with a key can be added.
         data_dir: Where blobs, the state database and engine logs live.
         catalog_dir: The curated catalog shipped with Bloom. Admins add local
             entries as YAML files in `<data_dir>/catalog`.
@@ -32,9 +34,9 @@ class Settings(pydantic_settings.BaseSettings):
         queue_timeout: Seconds a request waits for memory before giving up.
         load_timeout: Seconds an engine may take to become healthy.
         engine_port: First local port tried for engine processes.
-        ram_mb: Admin override of the RAM Bloom may use, in MiB.
-        gpu_mb: Admin override of the memory Bloom may use on each GPU, in
-            MiB, in NVML order (e.g. `[10240]`). An empty list hides all GPUs.
+        ram_mb: Admin cap on the RAM Bloom may use, in MiB.
+        gpu_mb: Admin cap on the memory Bloom may use on each GPU, in MiB,
+            in NVML order (e.g. `[10240]`). An empty list hides all GPUs.
         log_level: Level of the root logger, e.g. `INFO` or `DEBUG`.
     """
 
@@ -43,6 +45,7 @@ class Settings(pydantic_settings.BaseSettings):
     )
 
     token: pydantic.SecretStr
+    secret_key: pydantic.SecretStr | None = None
     data_dir: pathlib.Path
     catalog_dir: pathlib.Path = _REPO_CATALOG
     llama_server: str = "llama-server"

@@ -1,5 +1,6 @@
 """What a running module may call with its token, besides inference."""
 
+import asyncio
 import http
 from typing import Annotated, Any
 
@@ -13,6 +14,9 @@ from app import schemas
 from app.api.v1 import modules
 
 router = fastapi.APIRouter(prefix="/module", tags=["module"])
+
+# How often a held `stay_busy` call checks that the module still holds it.
+_BUSY_CHECK_SECONDS = 1.0
 
 
 def require_permission(
@@ -58,6 +62,22 @@ async def update_own_settings(
         modules.store_settings, session, module_id, values
     )
     return values
+
+
+@router.post("/busy", status_code=http.HTTPStatus.NO_CONTENT)
+async def stay_busy(
+    request: fastapi.Request, module_id: deps.CallingModule
+) -> None:
+    """Keeps the calling module running while it holds this call open.
+
+    For work in the background (`app.busy()` in the SDK): the module's open
+    calls to core count as use, so it is not stopped as idle. Answers only
+    once the module hangs up. Core still stops a module an hour past its
+    idle timeout after a person last used it.
+    """
+    del module_id  # Only a module may hold it; the middleware counts it.
+    while not await request.is_disconnected():
+        await asyncio.sleep(_BUSY_CHECK_SECONDS)
 
 
 @router.post("/events", status_code=http.HTTPStatus.NO_CONTENT)

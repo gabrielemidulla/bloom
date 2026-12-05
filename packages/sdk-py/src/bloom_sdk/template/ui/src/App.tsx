@@ -66,9 +66,7 @@ export function App() {
       </form>
       {poem && (
         <Card className="mt-8 motion-enter">
-          <p className="text-[0.9375rem] leading-7 whitespace-pre-line">
-            {poem}
-          </p>
+          <p className="text-body leading-7 whitespace-pre-line">{poem}</p>
         </Card>
       )}
     </Page>

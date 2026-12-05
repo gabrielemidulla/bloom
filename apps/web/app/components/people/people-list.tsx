@@ -51,11 +51,11 @@ function PersonRow({user, roles}: {user: User; roles: UserRole[]}) {
             <span className="ml-2 font-normal text-muted-foreground">You</span>
           )}
         </p>
-        <p className="truncate text-[0.8125rem] text-muted-foreground">
+        <p className="truncate text-caption text-muted-foreground">
           {user.email}
         </p>
       </div>
-      <p className="hidden text-[0.8125rem] text-muted-foreground whitespace-nowrap lg:block">
+      <p className="hidden text-caption text-muted-foreground whitespace-nowrap lg:block">
         Joined {formatDate(user.created_at)}
       </p>
       <div className="flex items-center gap-1 max-sm:w-full max-sm:pl-13">

@@ -3,9 +3,12 @@
 # `image` holds what a request does not say: the native square size, the
 # steps and the guidance the model was distilled for.
 #
-# Memory is in MiB: weights = file sizes; overhead = compute buffers at the
-# native size (and the CUDA context). Measured usage replaces these priors
-# after the first load.
+# Memory is in MiB: weights = file sizes; overhead = compute buffers for a
+# picture at the native size, decoded in tiles as `sd-server` always is,
+# and the CUDA context. The sum is the reservation; `sd-server` is given it
+# less 512 MiB as `--max-vram`. Measured peaks at 1024² on an RTX 3060:
+# klein q4_0 5,414 MiB and q8_0 7,174 MiB, against 6,388 and 8,143 here
+# (untiled, 7,756 and 9,516).
 
 models:
   - id: sdxs-512

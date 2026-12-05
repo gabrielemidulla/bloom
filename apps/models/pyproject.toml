@@ -6,6 +6,7 @@ description = "Bloom's model manager: catalog, downloads, scheduler, engines."
 # no 3.15 wheels yet, so 3.13 is the newest Python where everything installs.
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "cryptography>=51.0.1",
     "fastapi[standard]>=0.165.1",
     "httpx>=0.29.0",
     "nvidia-ml-py>=13.615.71",

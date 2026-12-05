@@ -63,7 +63,7 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
             id={id}
             name="source"
             placeholder="https://github.com/you/module@v1.0.0"
-            className="font-mono text-[0.8125rem]"
+            className="font-mono text-caption"
             autoComplete="off"
             spellCheck={false}
             required
@@ -71,7 +71,7 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
           />
         )}
       </Field>
-      <p className="flex items-center gap-3 rounded-xl bg-muted px-3.5 py-3 text-[0.8125rem] text-muted-foreground">
+      <p className="flex items-center gap-3 rounded-xl bg-muted px-3.5 py-3 text-caption text-muted-foreground">
         <ShieldAlertIcon className="size-4 shrink-0 text-foreground" />
         Modules run code on this machine. Install only what you trust.
       </p>

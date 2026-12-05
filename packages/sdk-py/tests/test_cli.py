@@ -203,6 +203,31 @@ def test_check_knows_advanced_only_uis(
     assert "tool.bloom.ui.advanced:" in output
 
 
+def test_check_knows_local_only_slots(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    cli.main(["new", "notes"])
+    pyproject = tmp_path / "notes" / "pyproject.toml"
+    slot = '\n[[tool.bloom.models]]\nslot = "writer"\ncapability = "chat"\n'
+    original = pyproject.read_text()
+    pyproject.write_text(original + slot + "local_only = true\n")
+    capsys.readouterr()
+
+    cli.main(["check", "notes"])
+    accepted = capsys.readouterr().out
+    pyproject.write_text(original + slot + 'local_only = "sometimes"\n')
+    refused = cli.main(["check", "notes"])
+
+    assert "local_only:" not in accepted
+    assert refused == 1
+    assert "].local_only: Input should be a valid boolean" in (
+        capsys.readouterr().out
+    )
+
+
 def test_check_reports_missing_files(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,

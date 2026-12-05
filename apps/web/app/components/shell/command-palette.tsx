@@ -24,8 +24,7 @@ import {
   DialogTitle,
   useAdvanced,
 } from '@bloom/ui';
-import {useInstallBlocked} from '~/components/access';
-import {CHAT, chatHref, ItemState} from '~/components/chats';
+import {CHAT, chatHref, ItemState, useDebounced} from '~/components/chats';
 import {useSwitchMode} from '~/components/mode';
 import {ModuleIcon} from '~/components/module-icon';
 import {managePages, openableModules} from '~/components/shell/sidebar';
@@ -52,10 +51,6 @@ interface Command {
   run: () => void;
 }
 
-/** Opens Home with a prompt, which it sends straight away. */
-export const askPath = (prompt: string) =>
-  `/?prompt=${encodeURIComponent(prompt)}`;
-
 function useCommands(close: () => void): Command[] {
   const me = useCurrentUser();
   const modules = useModules().data;
@@ -63,7 +58,6 @@ function useCommands(close: () => void): Command[] {
   const catalog = useCatalog();
   const navigate = useNavigate();
   const {resolved, setTheme} = useTheme();
-  const installBlocked = useInstallBlocked();
   const advanced = useAdvanced();
   const mode = useSwitchMode();
   const go = (to: string) => () => {
@@ -144,14 +138,13 @@ function useCommands(close: () => void): Command[] {
       icon: <CableIcon />,
       run: go('/connectors?add'),
     },
-    can('modules:manage') &&
-      !installBlocked && {
-        id: 'install',
-        label: 'Install from Git',
-        icon: <PlusIcon />,
-        advanced: true,
-        run: go('/modules?install'),
-      },
+    can('modules:manage') && {
+      id: 'install',
+      label: 'Install from Git',
+      icon: <PlusIcon />,
+      advanced: true,
+      run: go('/modules?install'),
+    },
     {
       id: 'pair',
       label: 'Pair a device',
@@ -196,6 +189,9 @@ function matches(command: Command, query: string): boolean {
 /** Chats show once this much is typed. */
 const CHAT_QUERY_MIN = 2;
 
+/** Chats are searched once typing pauses this long, as in All chats. */
+const SEARCH_DELAY_MS = 150;
+
 /**
  * ⌘K: a question for Bloom first, then chats, pages, modules and actions
  * matching what is typed.
@@ -225,10 +221,11 @@ function CommandPalette({
     (openableModules(me, modules, true) ?? []).some(
       module => module.id === CHAT,
     );
+  const search = useDebounced(trimmed, SEARCH_DELAY_MS);
   const chats = useModuleItems(CHAT, {
-    q: trimmed,
+    q: search,
     limit: 5,
-    enabled: open && asks && trimmed.length >= CHAT_QUERY_MIN,
+    enabled: open && asks && search.length >= CHAT_QUERY_MIN,
   });
 
   const shown = useMemo(() => {
@@ -243,7 +240,8 @@ function CommandPalette({
       icon: <SquarePenIcon />,
       run: () => {
         close();
-        void navigate(askPath(trimmed), {viewTransition: true});
+        // Home sends it; a link from outside cannot set this state.
+        void navigate('/', {state: {prompt: trimmed}, viewTransition: true});
       },
     };
     const items =
@@ -299,10 +297,7 @@ function CommandPalette({
   let last = '';
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogPanel
-        aria-describedby={undefined}
-        className="fixed top-[12dvh] left-1/2 z-50 flex max-h-[min(32rem,76dvh)] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border bg-popover shadow-lg outline-none data-[state=closed]:motion-exit data-[state=open]:motion-enter data-[state=open]:zoom-in-[0.98]"
-      >
+      <DialogPanel className="fixed top-[12dvh] left-1/2 z-50 flex max-h-[min(32rem,76dvh)] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 flex-col overflow-hidden rounded-2xl border bg-popover shadow-lg outline-none data-[state=closed]:motion-exit data-[state=open]:motion-enter data-[state=open]:zoom-in-[0.98]">
         <DialogTitle className="sr-only">Search Bloom</DialogTitle>
         <DialogDescription className="sr-only">
           Ask Bloom, open a chat, go to a page or a module, or run an action.
@@ -321,7 +316,7 @@ function CommandPalette({
             aria-activedescendant={
               shown[active] ? `${id}-${active}` : undefined
             }
-            className="h-14 min-w-0 flex-1 bg-transparent text-[0.9375rem] outline-none placeholder:text-muted-foreground"
+            className="h-14 min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-muted-foreground"
           />
         </div>
         <ul

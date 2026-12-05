@@ -1,6 +1,8 @@
 """Tests of the agent loop, against a fake core and a scripted model."""
 
+import asyncio
 from collections.abc import Callable
+import dataclasses
 import json
 import pathlib
 
@@ -87,6 +89,7 @@ async def test_a_read_tool_runs_and_its_result_reaches_the_model(
         "id": events[0]["id"],
         "status": "ok",
         "summary": '[{"id": "chat"}]',
+        "content": '[{"id": "chat"}]',
         "preview": None,
     }
     assert events[-1]["message"] == "Only chat."
@@ -383,3 +386,179 @@ async def test_reasoning_reaches_people_before_the_answer(
         "done",
     ]
     assert events[0]["text"] == "1+1"
+
+
+def _steering(*said: str, user: bloom_sdk.UserInfo | None = None):
+    """A steer hook that hands over one message per step boundary."""
+    left = list(said)
+    asked: list[int] = []
+
+    async def steer() -> agent_lib.Steering:
+        asked.append(len(asked))
+        if not left or left[0] is None:
+            if left:
+                left.pop(0)
+            return agent_lib.Steering()
+        return agent_lib.Steering(
+            [{"role": "user", "content": left.pop(0)}], user=user
+        )
+
+    return steer, asked
+
+
+async def test_steering_is_read_at_the_next_step_boundary(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    bodies = _script(core, _calls("core.list_modules", {}), _says("Only chat."))
+    newer = dataclasses.replace(testing.USER, delegation="newer-delegation")
+    steer, asked = _steering(None, "Only the enabled ones.", user=newer)
+    agent = agent_lib.Agent("assistant", "Be brief.", app=app)
+
+    with core.client():
+        events = [
+            event.type
+            async for event in agent.run(_QUESTION, testing.USER, steer=steer)
+        ]
+
+    assert events == ["tool_call", "tool_result", "delta", "done"]
+    first, second = bodies
+    assert first["messages"][-1] == _QUESTION[0]
+    assert [m["role"] for m in second["messages"][-3:]] == [
+        "assistant",
+        "tool",
+        "user",
+    ]
+    assert second["messages"][-1]["content"] == "Only the enabled ones."
+    # Before each request to the model, and before the answer ends it.
+    assert asked == [0, 1, 2]
+
+
+async def test_steering_said_during_the_answer_keeps_the_run_going(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    bodies = _script(core, _says("Chat and Hello."), _says("Just Hello."))
+    steer, _ = _steering(None, "Which is newer?")
+    agent = agent_lib.Agent("assistant", "Be brief.", app=app)
+
+    with core.client():
+        events = [
+            event.model_dump()
+            async for event in agent.run(_QUESTION, testing.USER, steer=steer)
+        ]
+
+    assert [event["type"] for event in events] == ["delta", "delta", "done"]
+    assert events[-1]["message"] == "Just Hello."
+    assert bodies[1]["messages"][-2:] == [
+        {"role": "assistant", "content": "Chat and Hello."},
+        {"role": "user", "content": "Which is newer?"},
+    ]
+
+
+async def test_a_newer_delegation_from_steering_makes_the_next_calls(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    _script(
+        core,
+        _calls("core.list_modules", {}),
+        _calls("core.list_modules", {}),
+        _says("Done."),
+    )
+    newer = dataclasses.replace(testing.USER, delegation="newer-delegation")
+    steer, _ = _steering(None, "And again.", user=newer)
+    agent = agent_lib.Agent("assistant", "Be brief.", app=app)
+
+    with core.client():
+        async for _ in agent.run(_QUESTION, testing.USER, steer=steer):
+            pass
+
+    sent = [
+        request.headers["x-bloom-delegation"]
+        for request in core.requests
+        if request.url.path.endswith("/calls")
+    ]
+    assert sent == ["fake-delegation", "newer-delegation"]
+
+
+async def test_a_delegation_that_ran_out_ends_the_run(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    core.tool("core.list_modules", [], refuse="delegation_invalid")
+    bodies = _script(core, _calls("core.list_modules", {}), _says("Never."))
+
+    events = await _run(app, core)
+
+    assert [event["type"] for event in events] == ["error"]
+    assert events[0]["code"] == "delegation_invalid"
+    assert len(bodies) == 1
+
+
+async def test_stopping_withdraws_a_call_waiting_for_approval(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    core.tool("notes.save", {"ok": True}, risk="write", approval="pending")
+    _script(core, _calls("notes.save", {}), _says("Never."))
+    agent = agent_lib.Agent("assistant", "Be brief.", ["notes.save"], app=app)
+    events: list[str] = []
+    waiting = asyncio.Event()
+
+    async def run() -> None:
+        async for event in agent.run(_QUESTION, testing.USER):
+            events.append(event.type)
+            if event.type == "approval_required":
+                waiting.set()
+
+    with core.client():
+        task = asyncio.create_task(run())
+        await waiting.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert events == ["tool_call", "approval_required"]
+    assert len(core.withdrawn) == 1
+
+
+async def test_stopping_lets_a_running_call_finish_and_reports_it(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    core.tool("images.make", title="Make an image")
+    _script(core, _calls("images.make", {}), _says("Never."))
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        started.set()
+        await release.wait()
+        return httpx.Response(
+            200,
+            json={
+                "id": "c1",
+                "tool": "images.make",
+                "title": "Make an image",
+                "description": "",
+                "risk": "read",
+                "args": {},
+                "status": "ok",
+                "result": {"made": 1},
+            },
+        )
+
+    core.on("POST", "/tools/images.make/calls", slow)
+    agent = agent_lib.Agent("assistant", "Be brief.", ["images.make"], app=app)
+    events: list[dict] = []
+
+    async def run() -> None:
+        async for event in agent.run(_QUESTION, testing.USER):
+            events.append(event.model_dump())
+
+    with core.client():
+        task = asyncio.create_task(run())
+        await started.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert [event["type"] for event in events] == ["tool_call", "tool_result"]
+    assert events[1]["status"] == "ok"
+    assert events[1]["content"] == '{"made": 1}'

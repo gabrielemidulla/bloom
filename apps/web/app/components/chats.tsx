@@ -1,4 +1,5 @@
 import {
+  CheckIcon,
   LoaderCircleIcon,
   MessageSquareIcon,
   PencilIcon,
@@ -26,6 +27,7 @@ import {
   useRenameModuleItem,
 } from '~/data/queries';
 import type {Item} from '~/data/types';
+import type {PageStatus} from '@bloom/ui/protocol';
 import {formatRelative} from '~/lib/format';
 
 /** The Assistant's module, whose items are the person's chats. */
@@ -61,7 +63,69 @@ export function ItemState({state}: {state?: Item['state']}) {
   );
 }
 
-/** Renaming and deleting a chat, from wherever it is listed. */
+/** A finished chat says so this long, then the pill fades. */
+const DONE_SHOWN_MS = 3000;
+
+/** Whole minutes since `since`, kept current. */
+function useMinutes(since?: string): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!since) return;
+    const timer = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [since]);
+  return since
+    ? Math.max(0, Math.floor((now - Date.parse(since)) / 60_000))
+    : 0;
+}
+
+/** What a chat's assistant is doing, in the top bar while it matters. */
+export function StatusPill({status}: {status: PageStatus | null}) {
+  const minutes = useMinutes(
+    status?.state === 'working' ? status.since : undefined,
+  );
+  const [faded, setFaded] = useState(false);
+  useEffect(() => {
+    setFaded(false);
+    if (status?.state !== 'done') return;
+    const timer = setTimeout(() => setFaded(true), DONE_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [status?.state]);
+  if (!status) return null;
+  const spinner = (
+    <LoaderCircleIcon className="size-3.5 animate-spin text-muted-foreground" />
+  );
+  const dot = (tone: string) => (
+    <span className="flex size-3.5 items-center justify-center">
+      <span className={cn('size-1.5 rounded-full', tone)} />
+    </span>
+  );
+  const [icon, label] = {
+    working: [spinner, minutes ? `Working · ${minutes} min` : 'Working'],
+    queued: [spinner, 'Waiting its turn'],
+    stopping: [spinner, 'Stopping…'],
+    needs_you: [dot('bg-warning'), 'Needs you'],
+    done: [<CheckIcon className="size-3.5" />, 'Done'],
+    stopped: [<XIcon className="size-3.5" />, 'Stopped'],
+  }[status.state];
+  return (
+    <span
+      role="status"
+      className={cn(
+        'flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted px-3 text-caption transition-opacity duration-(--duration-slow) ease-out motion-enter',
+        faded && 'opacity-0',
+      )}
+    >
+      {icon}
+      {label}
+    </span>
+  );
+}
+
+/**
+ * Renaming and deleting a chat, from wherever it is listed. Each resolves
+ * with whether it was done; a failure has been said in a toast already.
+ */
 export function useChatActions() {
   const rename = useRenameModuleItem(CHAT);
   const remove = useDeleteModuleItem(CHAT);
@@ -69,10 +133,13 @@ export function useChatActions() {
   const navigate = useNavigate();
   const {pathname} = useLocation();
   return {
-    rename: (item: Item, title: string) =>
+    rename: (item: Item, title: string): Promise<boolean> =>
       title === item.title
-        ? Promise.resolve()
-        : rename.mutateAsync({id: item.id, title}),
+        ? Promise.resolve(true)
+        : rename.mutateAsync({id: item.id, title}).then(
+            () => true,
+            () => false,
+          ),
     async remove(item: Item): Promise<boolean> {
       const confirmed = await confirm({
         title: 'Delete this chat?',
@@ -81,7 +148,11 @@ export function useChatActions() {
         destructive: true,
       });
       if (!confirmed) return false;
-      await remove.mutateAsync(item.id);
+      try {
+        await remove.mutateAsync(item.id);
+      } catch {
+        return false;
+      }
       if (pathname.startsWith(chatHref(item))) {
         void navigate('/', {replace: true});
       }
@@ -136,7 +207,7 @@ export function RenameInput({
 }
 
 /** `value`, once it has stopped changing for `ms`. */
-function useDebounced<T>(value: T, ms: number): T {
+export function useDebounced<T>(value: T, ms: number): T {
   const [settled, setSettled] = useState(value);
   useEffect(() => {
     const timer = setTimeout(() => setSettled(value), ms);
@@ -146,6 +217,9 @@ function useDebounced<T>(value: T, ms: number): T {
 }
 
 const DAY_MS = 86_400_000;
+
+/** Chats are searched once typing pauses this long. */
+const SEARCH_DELAY_MS = 150;
 
 /** "Today", "Yesterday", "Previous 7 days" or "Older". */
 function dayGroup(iso: string): string {
@@ -179,6 +253,7 @@ function Marked({text, query}: {text: string; query: string}) {
 }
 
 function ChatRow({
+  id,
   item,
   query,
   active,
@@ -189,6 +264,7 @@ function ChatRow({
   onRenamed,
   onDelete,
 }: {
+  id: string;
   item: Item;
   query: string;
   active: boolean;
@@ -201,6 +277,7 @@ function ChatRow({
 }) {
   return (
     <div
+      id={id}
       role="option"
       aria-selected={active}
       data-active={active || undefined}
@@ -222,7 +299,7 @@ function ChatRow({
           <span className="truncate font-medium">{item.title}</span>
         )}
         {item.snippet && (
-          <span className="truncate text-[0.8125rem] text-muted-foreground">
+          <span className="truncate text-caption text-muted-foreground">
             <Marked text={item.snippet} query={query} />
           </span>
         )}
@@ -293,7 +370,7 @@ export function AllChatsDialog({
   const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(0);
   const [renaming, setRenaming] = useState<string | null>(null);
-  const search = useDebounced(query.trim(), 150);
+  const search = useDebounced(query.trim(), SEARCH_DELAY_MS);
   const items = useModuleItems(CHAT, {q: search, limit: 100, enabled: open});
   const actions = useChatActions();
   const navigate = useNavigate();
@@ -394,6 +471,7 @@ export function AllChatsDialog({
                 </SectionLabel>
               )}
               <ChatRow
+                id={`${id}-${index}`}
                 item={item}
                 query={search}
                 active={item === current}
@@ -417,7 +495,6 @@ export function AllChatsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogPanel
-        aria-describedby={undefined}
         onKeyDown={onKeyDown}
         className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-popover outline-none data-[state=closed]:motion-exit data-[state=open]:motion-enter sm:inset-auto sm:top-[12dvh] sm:left-1/2 sm:max-h-[70dvh] sm:w-[calc(100%-2rem)] sm:max-w-[40rem] sm:-translate-x-1/2 sm:rounded-2xl sm:border sm:shadow-lg sm:data-[state=open]:zoom-in-[0.98]"
       >
@@ -433,8 +510,13 @@ export function AllChatsDialog({
             onChange={event => setQuery(event.target.value)}
             placeholder="Search chats"
             aria-label="Search chats"
+            role="combobox"
+            aria-expanded={shown.length > 0}
             aria-controls={id}
-            className="h-14 min-w-0 flex-1 bg-transparent text-[0.9375rem] outline-none placeholder:text-muted-foreground"
+            aria-activedescendant={
+              current ? `${id}-${shown.indexOf(current)}` : undefined
+            }
+            className="h-14 min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-muted-foreground"
           />
           <Button
             variant="ghost"

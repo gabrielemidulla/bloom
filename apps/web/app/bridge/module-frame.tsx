@@ -12,6 +12,7 @@ import {
   type HostMessage,
   type InitState,
   type ModuleMessage,
+  type PageStatus,
   PROTOCOL,
 } from '@bloom/ui/protocol';
 import {cn, Spinner, useAdvanced, useConfirm} from '@bloom/ui';
@@ -41,6 +42,8 @@ export interface FrameHandle {
    * a gesture of its own, and the person's was on the host.
    */
   focus(): void;
+  /** Loads the page again, after it failed to. */
+  retry(): void;
 }
 
 /**
@@ -53,7 +56,9 @@ function ModuleFrame({
   route: shownRoute,
   onTitle,
   onStatus,
+  onPageStatus,
   onComposed,
+  onComposeFailed,
   handle,
 }: {
   moduleId: string;
@@ -62,8 +67,12 @@ function ModuleFrame({
   route?: string;
   onTitle: (title: string) => void;
   onStatus?: (status: FrameStatus) => void;
+  /** What the page says its work is doing. */
+  onPageStatus?: (status: PageStatus | null) => void;
   /** The page showed a composed message and is now at `path`. */
   onComposed?: (path: string) => void;
+  /** The page could not start with a composed message, for this reason. */
+  onComposeFailed?: (message: string) => void;
   handle?: React.Ref<FrameHandle>;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -94,7 +103,9 @@ function ModuleFrame({
     confirm,
     navigate,
     onTitle,
+    onPageStatus,
     onComposed,
+    onComposeFailed,
   });
   latest.current = {
     user,
@@ -104,7 +115,9 @@ function ModuleFrame({
     confirm,
     navigate,
     onTitle,
+    onPageStatus,
     onComposed,
+    onComposeFailed,
   };
   const record = useRef(recorder.record);
   record.current = recorder.record;
@@ -196,10 +209,16 @@ function ModuleFrame({
           return now.navigate(base + message.path, {replace: message.replace});
         case 'setTitle':
           return now.onTitle(message.title);
+        case 'setStatus':
+          return now.onPageStatus?.(message.status);
         case 'composed':
-          // The page is there already: the host follows without telling it.
+          // Only a host that composed follows; it does without telling
+          // the page, which is there already.
+          if (!now.onComposed) return;
           moduleRoute.current = message.path;
-          return now.onComposed?.(message.path);
+          return now.onComposed(message.path);
+        case 'composeFailed':
+          return now.onComposeFailed?.(message.message);
         case 'toast':
           return message.kind === 'success' || message.kind === 'error'
             ? toast[message.kind](message.message)
@@ -253,6 +272,7 @@ function ModuleFrame({
   useImperativeHandle(handle, () => ({
     post,
     focus: () => frame.current?.focus(),
+    retry: () => setAttempt(count => count + 1),
   }));
 
   useEffect(() => onStatus?.(status), [onStatus, status]);

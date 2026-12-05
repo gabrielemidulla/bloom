@@ -101,7 +101,7 @@ function PresetCards({
             </span>
             <span className="min-w-0 space-y-0.5">
               <span className="block font-medium">{preset.label}</span>
-              <span className="block text-[0.8125rem] text-muted-foreground">
+              <span className="block text-caption text-muted-foreground">
                 {preset.hint}
               </span>
             </span>
@@ -160,7 +160,7 @@ function GrantRowView({
         <p className={cn('font-medium', !row.held && 'text-muted-foreground')}>
           {copy?.label ?? row.permission}
         </p>
-        <p className="text-[0.8125rem] text-muted-foreground">
+        <p className="text-caption text-muted-foreground">
           {rowHint(row, count)}
           {deletes && !onlyDestructive(row) && ' · Deleting always asks'}
         </p>

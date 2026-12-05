@@ -1,5 +1,6 @@
 """`Module`: the FastAPI app of a Bloom module."""
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 import contextlib
 import http
@@ -25,6 +26,10 @@ Lifespan = Callable[
 
 # Where a module keeps its data when it runs outside core.
 DEV_DATA_DIR = pathlib.Path(".bloom") / "data"
+
+
+# How soon `busy` holds its call to core again once core dropped it.
+_BUSY_RETRY_SECONDS = 5.0
 
 
 def _operation_id(route: routing.APIRoute) -> str:
@@ -121,6 +126,9 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         self.events = events_lib.Events(self.core)
         self.tools = tools_lib.Tools(self.core)
         self.items = items_lib.Items(self.core)
+        # One call to core holds the module up for every `busy` block.
+        self._busy = 0
+        self._holding: asyncio.Task[None] | None = None
         self.items.routes(self)
         self._offered: dict[str, tools_lib._Offered] = {}
         tools_lib.routes(self, self._offered)
@@ -149,6 +157,44 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         finally:
             await self.core.aclose()
             self.db.close()
+
+    @contextlib.asynccontextmanager
+    async def busy(self) -> AsyncIterator[None]:
+        """Keeps the module running while it works in the background.
+
+        Core stops a module nobody has used for its `idle_timeout`. Work
+        inside this block, such as a long job or a reply nobody watches,
+        counts as use: core holds a call open for it. Core still stops the
+        module an hour past its idle timeout after a person last used it,
+        so work stuck forever does not keep it up. Outside Bloom it does
+        nothing.
+
+        Example:
+            async with app.busy():
+                await render(job)
+        """
+        if not self.core.connected:
+            yield
+            return
+        self._busy += 1
+        if self._holding is None:
+            self._holding = asyncio.create_task(self._hold_busy())
+        try:
+            yield
+        finally:
+            self._busy -= 1
+            if not self._busy and self._holding is not None:
+                holding, self._holding = self._holding, None
+                holding.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await holding
+
+    async def _hold_busy(self) -> None:
+        while True:
+            # Ends only if core restarts or drops it: held again soon.
+            with contextlib.suppress(core_lib.BloomError):
+                await self.core.request("POST", "/module/busy")
+            await asyncio.sleep(_BUSY_RETRY_SECONDS)
 
     def _settings_schema(self) -> dict[str, Any]:
         if self._settings_model is None:

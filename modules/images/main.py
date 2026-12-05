@@ -13,6 +13,7 @@ import contextlib
 import datetime
 import http
 import io
+import logging
 import pathlib
 import time
 from typing import Annotated, Literal
@@ -37,6 +38,8 @@ _SIZES: dict[str, str] = {
 # the agent's 256 KB.
 _THUMBNAIL_SIDE = 640
 _PREVIEW_SIDE = 384
+
+_logger = logging.getLogger(__name__)
 
 # Generations being drawn, to wait for or cancel them, and how far they are.
 _work: dict[str, asyncio.Task[None]] = {}
@@ -193,15 +196,12 @@ async def create_generation(
     """
     generation_id = uuid.uuid4().hex
     now = datetime.datetime.now(datetime.UTC).isoformat()
-    await app.db.execute(
+    row = await app.db.fetchone(
         "INSERT INTO generations (id, user_id, status, prompt, aspect, seed, "
-        "created_at) VALUES (?, ?, 'generating', ?, ?, ?, ?)",
+        "created_at) VALUES (?, ?, 'generating', ?, ?, ?, ?) "
+        f"RETURNING {_COLUMNS}",
         (generation_id, user.id, body.prompt, body.aspect, body.seed, now),
     )
-    row = await app.db.fetchone(
-        f"SELECT {_COLUMNS} FROM generations WHERE id = ?", (generation_id,)
-    )
-    assert row is not None
     created = _generation(row)
     _start(generation_id)
     return created
@@ -301,7 +301,7 @@ async def generate_image(
         "model": generation.model,
         "preview": {
             "image": preview,
-            "href": f"/m/{app.module_id or 'images'}/g/{generation.id}",
+            "href": f"/m/{app.module_id}/g/{generation.id}",
         },
     }
 
@@ -331,33 +331,51 @@ async def _draw(generation_id: str) -> None:
         _progress[generation_id] = fraction
 
     try:
-        image = await app.models.generate_image(
-            "painter",
-            row["prompt"],
-            size=_SIZES[row["aspect"]],
-            seed=row["seed"],
-            on_progress=heard,
+        async with app.busy():
+            image = await app.models.generate_image(
+                "painter",
+                row["prompt"],
+                size=_SIZES[row["aspect"]],
+                seed=row["seed"],
+                on_progress=heard,
+            )
+        saving = asyncio.ensure_future(
+            asyncio.to_thread(_save, generation_id, image.data)
         )
+        try:
+            await asyncio.shield(saving)
+        except asyncio.CancelledError:
+            # A thread cannot be stopped: whoever cancelled, to delete the
+            # picture, waits until its files are complete.
+            await saving
+            raise
     except bloom_sdk.BloomError as e:
+        code, detail = e.code or "model_error", str(e)
+    except Exception:
+        # Anything else would leave it generating, and drawn again at
+        # every start.
+        _logger.exception("Generation %s failed.", generation_id)
+        code = "generation_failed"
+        detail = "The picture could not be made. Try again."
+    else:
         await app.db.execute(
-            "UPDATE generations SET status = 'failed', error_code = ?, "
-            "error_detail = ? WHERE id = ?",
-            (e.code or "model_error", str(e), generation_id),
+            "UPDATE generations SET status = 'ready', seed = ?, width = ?, "
+            "height = ?, steps = ?, model = ?, duration_ms = ? WHERE id = ?",
+            (
+                image.seed,
+                image.width,
+                image.height,
+                image.steps,
+                image.model,
+                int((time.monotonic() - started) * 1000),
+                generation_id,
+            ),
         )
         return
-    await asyncio.to_thread(_save, generation_id, image.data)
     await app.db.execute(
-        "UPDATE generations SET status = 'ready', seed = ?, width = ?, "
-        "height = ?, steps = ?, model = ?, duration_ms = ? WHERE id = ?",
-        (
-            image.seed,
-            image.width,
-            image.height,
-            image.steps,
-            image.model,
-            int((time.monotonic() - started) * 1000),
-            generation_id,
-        ),
+        "UPDATE generations SET status = 'failed', error_code = ?, "
+        "error_detail = ? WHERE id = ?",
+        (code, detail, generation_id),
     )
 
 

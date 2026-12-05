@@ -141,10 +141,11 @@ The page is a guest, so a few things behave differently from a normal website:
 | `toast(message, kind)` | Show a toast. `kind` is `info`, `success` or `error`. |
 | `confirm(options)` | Ask the user. Resolves to `true` or `false`. |
 | `setTitle(title)` | Name what the page shows, such as an open document. The host shows it after the module's name, so do not repeat the name. |
+| `setStatus(status)` | Say what the page's work is doing: `{state}` with `state` `working` (with `since`, an ISO time), `queued`, `stopping`, `needs_you`, `done` or `stopped`; `null` when there is nothing to say. The dashboard shows it as a chat's status pill. |
 | `recordAudio()` | Record from the microphone through the host. Absent when the host cannot. See [Recording audio](#recording-audio). |
 | `approveToolCall(id)` | Ask the person to approve a tool call that waits for them. Absent when the host cannot. See [Tool calls](#tool-calls). |
-| `slotModels(slot)` | The model one of your manifest's model slots runs, the downloaded ones it could run instead, and whether this person may change it. Absent when the host cannot. See [Choosing a model](#choosing-a-model). |
-| `setSlotModel(slot, variant)` | Bind that slot to one of those models, for everyone. Needs `models:manage`; otherwise it fails with `denied`. |
+| `slotModels(slot)` | The model one of your manifest's model slots runs, the models it could run instead, and whether this person may change it. A model that answers outside this machine has a `remote`. Absent when the host cannot. See [Choosing a model](#choosing-a-model). |
+| `setSlotModel(slot, variant)` | Bind that slot to one of those models, for everyone. Needs `models:manage`; otherwise it fails with `denied`. Call it from the person's click or key: without one, the host asks them first, as it always does for a cloud model, and fails with `cancelled` if they say no. |
 
 Connecting also applies the theme: it toggles the `dark` class on `<html>`, sets `color-scheme`, and sets `lang`. It tells the host the page is ready; the host treats a page that never connects as failed to load. `useTheme()` and `useRoute()` re-render when the theme or the route changes.
 
@@ -280,7 +281,9 @@ A module whose UI holds a list of things, such as the Assistant's chats or a not
 
 ### Handing over a message
 
-Home and the Assistant's chat share one composer. Home keeps the chat's page mounted, hidden, at `/new?handoff=1`, and when the person sends it hands the page the message with `compose`. The page shows the message, creates the chat, and answers `bloom.composed(path)` with the chat's route; the host then puts the page in place and gives it the focus with `focusComposer`.
+Home and the Assistant's chat share one composer. Home keeps the chat's page mounted, hidden, at `/new?handoff=1`, and when the person sends it hands the page the message with `compose`. The page shows the message, creates the chat, sends the message, and answers `bloom.composed(path)` with the chat's route; the host then puts the page in place and gives it the focus with `focusComposer`.
+
+When the chat cannot start (it could not be made, or the message was refused, say with `429 too_many_waiting`), the page answers `bloom.composeFailed(message)` instead, with why in a sentence for the person. The host stays where it is, with the message back in its composer and the reason by it. The person may send it again, so keep the chat you made for it and send there: trying again must not start a second chat.
 
 ```ts
 bloom.onCompose(({text, thinking}) => send(text, {thinking}));
@@ -304,7 +307,6 @@ useEffect(() => {
 {models && (
   <ModelChip
     models={models}
-    caption="Bloom’s model, for everyone"
     onChange={variant =>
       void bloom.setSlotModel?.('assistant', variant).then(setModels)
     }
@@ -314,6 +316,14 @@ useEffect(() => {
 ```
 
 The slot is the name in your manifest's `models`, not the role: the host binds `<module>.<slot>`, so the change applies to your module only.
+
+`slotModels` returns `current`, the model that answers now or `null`, and `choices`. Each is a `SlotModel`: its `variant`, `name`, `logo`, `maker` and `features`, and `remote`. For people who may choose, `choices` holds the downloaded models that fit and the [cloud models](/concepts/cloud-models) an admin exposed.
+
+```ts
+remote: {provider: string; host: string} | null;
+```
+
+When `remote` is set, what the slot is sent leaves this machine for that provider. Your UI must say so wherever it shows the model, in both modes: **Leaves this machine**, with the provider's name, as the dashboard does. A slot marked [`local_only`](/build/manifest#toolbloommodels) is never offered or bound to a cloud model.
 
 ### Host features
 
@@ -339,13 +349,14 @@ Every message is a plain object with `protocol: "bloom/1"` and a `type`. On the 
 | module → host | `slotModels` (request) | Asks for a model slot's current model, its choices and `canChange`. Only if `features` lists `models`. |
 | module → host | `setSlotModel` (request) | Binds a model slot to a `variant` among its choices; replies as `slotModels`. Only if `features` lists `models`. |
 | module → host | `ready` | The page applied the theme and can be shown. |
-| module → host | `navigate`, `setTitle`, `toast` | Events with no reply. `navigate` with `host: true` names a dashboard page. |
-| module → host | `composed` | The page took the message `compose` handed it; `path` is its new route. |
+| module → host | `navigate`, `setTitle`, `setStatus`, `toast` | Events with no reply. `navigate` with `host: true` names a dashboard page. |
+| module → host | `composed` | The page showed and sent the message `compose` handed it; `path` is its new route. |
+| module → host | `composeFailed` | The page could not start with the message `compose` handed it; `message` says why, for the person. |
 | host → module | `reply` | The answer to a request, carrying its `id`: `ok` with a `result`, or an `error` with an optional `code` (`cancelled`, `denied` or `unavailable`). |
 | host → module | `theme` | The theme changed. |
 | host → module | `mode` | The person switched between Simple and Advanced: `mode` is `simple` or `advanced`. |
 | host → module | `route` | The host's location changed. |
-| host → module | `compose` | A first message for the page to send: `text`, `attachmentIds`, `agentId` and `thinking`. |
+| host → module | `compose` | A first message for the page to send: `text`, `attachmentIds`, `agentId` and `thinking`. The page answers `composed` or `composeFailed`. |
 | host → module | `focusComposer` | The host's composer is gone; the page's takes the focus. |
 
 Requests carry a numeric `id`. The definition is `@bloom/ui/protocol` (`packages/ui/src/bridge/protocol.ts`), and both sides import it.

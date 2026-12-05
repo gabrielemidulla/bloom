@@ -126,7 +126,7 @@ function Section({label, text}: {label: string; text: string}) {
   return (
     <section className="flex flex-col gap-2">
       <h2 className="text-xs font-medium text-muted-foreground">{label}</h2>
-      <p className="text-[0.9375rem] leading-7 whitespace-pre-line">{text}</p>
+      <p className="text-body leading-7 whitespace-pre-line">{text}</p>
     </section>
   );
 }
@@ -187,7 +187,7 @@ export function NoteView({
             <ArrowLeftIcon />
             Notes
           </Button>
-          <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">
+          <h1 className="text-title leading-tight font-semibold tracking-tight">
             {title}
           </h1>
           <p className="text-muted-foreground">

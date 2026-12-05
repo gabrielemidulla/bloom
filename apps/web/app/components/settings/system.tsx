@@ -64,7 +64,7 @@ function Hardware() {
       </span>
       <Link
         to="/models"
-        className="flex shrink-0 items-center gap-1 text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground"
+        className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground transition-colors hover:text-foreground"
       >
         Models
         <ArrowUpRightIcon className="size-3.5" />
@@ -124,12 +124,10 @@ export function System() {
                   <span className="truncate font-medium">{info.name}</span>
                 </Row>
                 <Row icon={ActivityIcon} label="Version">
-                  <span className="font-mono text-[0.8125rem]">
-                    {info.version}
-                  </span>
+                  <span className="font-mono text-caption">{info.version}</span>
                 </Row>
                 <Row icon={GlobeIcon} label="Address">
-                  <span className="truncate font-mono text-[0.8125rem]">
+                  <span className="truncate font-mono text-caption">
                     {address}
                   </span>
                   <CopyButton value={address} what="Address" label={null} />

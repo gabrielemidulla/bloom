@@ -121,45 +121,6 @@ def test_same_embedding_model_rebinds_freely(
     assert response.json()["binding"]["keep_alive"] == 9
 
 
-def test_put_role_external_hides_the_key(
-    client: testclient.TestClient,
-) -> None:
-    response = client.put(
-        "/roles/notes.cloud",
-        json={
-            "external": {
-                "base_url": "https://upstream.test/v1",
-                "model": "gpt-x",
-                "api_key": "up-key",
-            },
-            "capability": "chat",
-        },
-    )
-
-    body = response.json()
-    assert body["binding"]["external"] == {
-        "base_url": "https://upstream.test/v1",
-        "model": "gpt-x",
-        "has_api_key": True,
-    }
-    assert "up-key" not in response.text
-    assert body["plan"]["engine"] == "external"
-
-
-def test_external_embedding_role_needs_dimensions(
-    client: testclient.TestClient,
-) -> None:
-    response = client.put(
-        "/roles/notes.vectors",
-        json={
-            "external": {"base_url": "https://upstream.test/v1", "model": "e"},
-            "capability": "embed",
-        },
-    )
-
-    assert response.json()["code"] == "dimensions_required"
-
-
 def test_delete_role(client: testclient.TestClient) -> None:
     client.put("/roles/notes.brain", json={"model": "tiny-chat"})
 

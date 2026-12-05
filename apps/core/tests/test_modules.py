@@ -12,7 +12,6 @@ import httpx
 import pytest
 from websockets.sync import client as ws_client
 
-from app import main
 from tests import conftest
 from tests import fake_models
 
@@ -85,6 +84,7 @@ def test_enable_binds_planned_roles_and_downloads(admin: httpx.Client) -> None:
         "capability": "stt",
         "features": [],
         "required": False,
+        "local_only": True,
         "tiers": [],
     }
     assert (
@@ -437,18 +437,6 @@ def test_module_asking_for_more_access_waits_for_approval(
     assert narrowed["access_changes"] == []
 
 
-def test_install_needs_a_sandbox_for_third_party_modules(
-    admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    info = main.app.state.supervisor.sandbox.info
-    monkeypatch.setattr(info, "third_party_allowed", False)
-
-    response = admin.post("/api/v1/modules", json={"source": "/nowhere"})
-
-    assert response.status_code == httpx.codes.CONFLICT
-    assert response.json()["code"] == "sandbox_unavailable"
-
-
 def test_builtin_modules_cannot_be_uninstalled(admin: httpx.Client) -> None:
     response = admin.delete("/api/v1/modules/hello")
 
@@ -497,6 +485,22 @@ def test_items_are_renamed_through_the_module(member: httpx.Client) -> None:
     assert member.get(f"{_PROBE}/items").json()["items"][0]["title"] == "Mine"
     assert missing.json()["code"] == "probe_not_found"
     assert deleted.json()["code"] == "not_allowed"
+
+
+def test_item_ids_reach_the_module_whole(member: httpx.Client) -> None:
+    response = member.patch(f"{_PROBE}/items/a%3Fb%23c", json={"title": "Mine"})
+
+    assert response.status_code == httpx.codes.NOT_FOUND
+    assert response.json()["detail"] == "No probe a?b#c."
+
+
+def test_a_module_failing_on_its_items_is_a_bad_gateway(
+    member: httpx.Client,
+) -> None:
+    response = member.patch(f"{_PROBE}/items/refuse", json={"title": "Mine"})
+
+    assert response.status_code == httpx.codes.BAD_GATEWAY
+    assert response.json()["code"] == "module_error"
 
 
 def test_items_need_a_module_that_lists_them(admin: httpx.Client) -> None:

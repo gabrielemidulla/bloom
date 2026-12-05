@@ -189,7 +189,7 @@ function PlanNote({id}: {id: string}) {
   return (
     <span
       className={cn(
-        'mt-1 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground [&_svg]:size-3.5',
+        'mt-1 flex items-center gap-1.5 text-caption text-muted-foreground [&_svg]:size-3.5',
         !plan.can_enable && 'text-warning',
       )}
     >
@@ -271,7 +271,7 @@ function NextStep({name, onDone}: {name: string; onDone: () => void}) {
                     />
                   )}
                 </span>
-                <span className="line-clamp-2 text-[0.8125rem] text-muted-foreground">
+                <span className="line-clamp-2 text-caption text-muted-foreground">
                   {module.description}
                 </span>
                 <PlanNote id={module.id} />
@@ -375,7 +375,7 @@ function ModelStep() {
               />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{model.name}</span>
-                <span className="block text-[0.8125rem] text-muted-foreground">
+                <span className="block text-caption text-muted-foreground">
                   {variant.downloaded
                     ? 'Downloaded'
                     : `${formatBytes(sizeOf(variant))} download`}

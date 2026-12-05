@@ -279,6 +279,8 @@ class ToolCall(db.Base):
         postgresql.JSONB(none_as_null=True), nullable=True
     )
     error: orm.Mapped[str | None] = orm.mapped_column(sqlalchemy.Text)
+    # What makes this call riskier than its tool, for the person approving.
+    note: orm.Mapped[str | None] = orm.mapped_column(sqlalchemy.Text)
     ms: orm.Mapped[int | None]
     # Of a call waiting for approval: the session it runs as once approved.
     session_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(

@@ -56,7 +56,7 @@ export default function Login() {
       <SubmitButton size="lg" pending={login.isPending}>
         Sign in
       </SubmitButton>
-      <p className="text-center text-[0.8125rem] text-muted-foreground">
+      <p className="text-center text-caption text-muted-foreground">
         No account? Ask whoever runs this Bloom for an invitation.
       </p>
     </form>

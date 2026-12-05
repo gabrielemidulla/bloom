@@ -26,6 +26,8 @@ services:
     restart: unless-stopped
     environment:
       BLOOM_MODELS_TOKEN: ${BLOOM_MODELS_TOKEN:?run ./bloom up}
+      # Encrypts cloud providers' API keys; core's own secret.
+      BLOOM_MODELS_SECRET_KEY: ${BLOOM_SECRET_KEY:?run ./bloom up}
       BLOOM_MODELS_DATA_DIR: /data
       # Optional: a Hugging Face token for gated models, and memory budgets
       # when the detected ones are wrong (see the GPU setup page).

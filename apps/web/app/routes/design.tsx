@@ -98,7 +98,7 @@ const SLOT: PlanSlot = {
   model: 'qwen3.5-4b',
   model_name: 'Qwen3.5 4B',
   variant: 'qwen3.5-4b-q4_k_m',
-  external: null,
+  remote: null,
   device: 'cuda:0',
   memory_mb: 3777,
   download_bytes: 0,
@@ -192,7 +192,7 @@ function MakerLogos() {
             <MakerLogo model={model} />
             <MakerLogo model={model} size={28} />
             <MakerLogo model={model} variant="bare" />
-            <span className="min-w-0 text-[0.8125rem]">
+            <span className="min-w-0 text-caption">
               <span className="block truncate">{model.name}</span>
               <span className="block truncate font-mono text-xs text-muted-foreground">
                 {model.logo}
@@ -208,7 +208,6 @@ function MakerLogos() {
             choices,
             canChange: true,
           }}
-          caption="Bloom’s model, for everyone"
           onChange={setChosen}
           onManage={() => toast('Manage models')}
         />
@@ -347,7 +346,7 @@ export default function Design() {
 
         <Section title="Type">
           <div className="space-y-3">
-            <p className="text-[1.75rem] leading-tight font-semibold tracking-tight">
+            <p className="text-title leading-tight font-semibold tracking-tight">
               Page title, 28 semibold
             </p>
             <p className="text-2xl font-semibold tracking-tight">
@@ -360,7 +359,7 @@ export default function Design() {
             <p className="text-muted-foreground">
               Secondary, 14 muted. Models load when a module needs them.
             </p>
-            <p className="font-mono text-[0.8125rem]">
+            <p className="font-mono text-caption">
               voice-notes.summarizer → qwen2.5-7b:q4_k_m
             </p>
           </div>
@@ -449,7 +448,7 @@ export default function Design() {
                   <span className="font-mono text-xs text-muted-foreground">
                     {scene.key}
                   </span>
-                  <span className="block text-[0.8125rem] text-muted-foreground">
+                  <span className="block text-caption text-muted-foreground">
                     {scene.story}
                   </span>
                 </figcaption>

@@ -7,6 +7,10 @@ from app import catalog
 from app import scheduler
 from app.engines import process
 
+# llama-server keeps recent prompts in RAM to reuse them, 8 GiB of it by
+# default: bounded, so that Bloom can account for it.
+_CACHE_RAM_MB = 1024
+
 
 @dataclasses.dataclass(frozen=True)
 class Config:
@@ -30,7 +34,13 @@ class LlamaCpp:
         binary: Path or name of `llama-server`.
         ports: Port allocator.
         log_dir: Where each instance's log goes.
+
+    Attributes:
+        host_ram_mb: System RAM an instance on a GPU also holds: its prompt
+            cache and the process itself.
     """
+
+    host_ram_mb = _CACHE_RAM_MB + 300
 
     def __init__(
         self, binary: str, ports: process.Ports, log_dir: pathlib.Path
@@ -72,6 +82,8 @@ class LlamaCpp:
             "--alias",
             spec.key,
             "--no-webui",
+            "--cache-ram",
+            str(_CACHE_RAM_MB),
         ]
         if config.embedding:
             # A whole input must fit in one physical batch to be embedded.

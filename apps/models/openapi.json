@@ -402,7 +402,7 @@
           "roles"
         ],
         "summary": "Put Role",
-        "description": "Binds a role to a catalog model or variant, or to an external server.\n\nRebinding an embedding role to another model needs\n`acknowledge_reindex`, because vectors from different models do not mix.",
+        "description": "Binds a role to a catalog model or variant, or a provider's model.\n\nRebinding an embedding role to another model needs\n`acknowledge_reindex`, because vectors from different models do not mix.",
         "operationId": "put_role",
         "security": [
           {
@@ -571,6 +571,726 @@
               }
             },
             "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/providers": {
+      "get": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "List Providers",
+        "description": "Lists cloud providers and the models they offer, without keys.",
+        "operationId": "list_providers",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Providers"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Create Provider",
+        "description": "Adds a provider once it answers with its model list.\n\nNothing is saved if the provider cannot be reached or refuses the key.\nIt offers no model to roles until some are chosen with\n`PUT /providers/{id}/models`. Only `openai_compatible` takes a base\nURL; the others have their provider's.",
+        "operationId": "create_provider",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderCheck"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/providers/{provider_id}": {
+      "get": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Get Provider",
+        "description": "Returns a provider and the models it offers.",
+        "operationId": "get_provider",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$",
+              "title": "Provider Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Update Provider",
+        "description": "Renames a provider, or changes its URL or key.\n\nA new URL or key is kept only once the provider answers with it. A new\nURL needs the key again, in the same request, if the provider has one:\na saved key never goes to an address it was not entered for.",
+        "operationId": "update_provider",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$",
+              "title": "Provider Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Delete Provider",
+        "description": "Removes a provider and its key; roles bound to its models unbind.\n\nA system role is bound at once to the local model Bloom would choose\nfor it, if that model is downloaded; nothing is downloaded unasked.\nCore re-plans module roles the same way.",
+        "operationId": "delete_provider",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$",
+              "title": "Provider Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/providers/{provider_id}/test": {
+      "post": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Test Provider",
+        "description": "Asks the provider for its models, which also tests its key.\n\nThe provider's status records the outcome: `key_rejected` or\n`unreachable` when it fails, `ok` again when it answers.",
+        "operationId": "test_provider",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$",
+              "title": "Provider Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderCheck"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/providers/{provider_id}/models": {
+      "put": {
+        "tags": [
+          "providers"
+        ],
+        "summary": "Set Provider Models",
+        "description": "Chooses the models a provider offers to roles, with their features.\n\nA model a role is bound to stays offered until that role is changed.",
+        "operationId": "set_provider_models",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "provider_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]*$",
+              "title": "Provider Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderModelsIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "description": "Validation Error",
@@ -1108,17 +1828,36 @@
           "inference"
         ],
         "summary": "Create Chat Completion",
-        "description": "Creates a chat completion with the role's model.\n\nA request with `tools` is refused with `tools_unsupported` if the\nrole's catalog model lacks the `tools` feature, rather than letting a\nmodel that cannot call tools make something up. An external engine is\ntrusted to know what it supports.",
+        "description": "Creates a chat completion with the role's model.\n\nA request with `tools` is refused with `tools_unsupported` if the\nrole's model lacks the `tools` feature, rather than letting a model\nthat cannot call tools make something up. A provider's model gets only\nthe fields its kind allows, and a stream ends with the usage the\nprovider reports; one that fails midway ends with an `error` event and\nno `[DONE]`. A role named in `X-Bloom-Local-Only` is never answered by\na provider (`slot_local_only`).",
         "operationId": "create_chat_completion",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Bloom-Local-Only",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Roles whose data stays on this machine, separated by commas; core names the request's role when it is a `local_only` module slot.",
+              "default": "",
+              "title": "X-Bloom-Local-Only"
+            },
+            "description": "Roles whose data stays on this machine, separated by commas; core names the request's role when it is a `local_only` module slot."
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ChatIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -1137,7 +1876,6 @@
             }
           },
           "401": {
-            "description": "Unauthorized",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1149,10 +1887,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Unauthorized"
           },
           "400": {
-            "description": "Bad Request",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1164,10 +1902,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Bad Request"
           },
           "404": {
-            "description": "Not Found",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1179,10 +1917,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Not Found"
           },
           "409": {
-            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1194,10 +1932,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Conflict"
           },
           "429": {
-            "description": "Too Many Requests",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1209,10 +1947,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Too Many Requests"
           },
           "502": {
-            "description": "Bad Gateway",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1224,10 +1962,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Bad Gateway"
           },
           "503": {
-            "description": "Service Unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1239,7 +1977,8 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Service Unavailable"
           },
           "422": {
             "description": "Validation Error",
@@ -1251,12 +1990,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/v1/embeddings": {
@@ -1911,10 +2645,10 @@
             ],
             "title": "Variant"
           },
-          "external": {
+          "remote": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ExternalOut"
+                "$ref": "#/components/schemas/Remote"
               },
               {
                 "type": "null"
@@ -1961,14 +2695,14 @@
         "required": [
           "model",
           "variant",
-          "external",
+          "remote",
           "dimensions",
           "keep_alive",
           "origin",
           "updated_at"
         ],
         "title": "BindingOut",
-        "description": "A role's binding as returned by the API.\n\nAttributes:\n    model: Catalog model id (local roles).\n    variant: Catalog variant id (local roles).\n    external: Upstream server (external roles).\n    dimensions: Embedding size (embed roles).\n    keep_alive: Seconds the instance stays loaded when idle.\n    origin: `admin` or `auto`.\n    updated_at: When it last changed."
+        "description": "A role's binding as returned by the API.\n\nAttributes:\n    model: Catalog model id; unset for a provider's model.\n    variant: Catalog variant id, or `<provider>:<model>`.\n    remote: The provider's model, when it is one.\n    dimensions: Embedding size (embed roles).\n    keep_alive: Seconds the instance stays loaded when idle.\n    origin: `admin` or `auto`.\n    updated_at: When it last changed."
       },
       "Body_create_transcription": {
         "properties": {
@@ -2126,7 +2860,7 @@
           "budget_mb"
         ],
         "title": "Device",
-        "description": "A device the scheduler places instances on.\n\nAttributes:\n    id: `cuda:<index>`, `metal` or `cpu`.\n    kind: `cuda`, `metal` or `cpu`.\n    total_mb: Total memory of the device.\n    budget_mb: What Bloom may use: free memory at start (or the admin\n        override) minus the headroom."
+        "description": "A device the scheduler places instances on.\n\nAttributes:\n    id: `cuda:<index>`, `metal` or `cpu`.\n    kind: `cuda`, `metal` or `cpu`.\n    total_mb: Total memory of the device.\n    budget_mb: What Bloom may use there, at most the admin's cap: a\n        GPU's size minus the fixed reserve, since what other programs\n        hold on a GPU comes and goes; RAM available at start minus the\n        reserve. Resolution sizes models by it; the scheduler re-reads\n        the device before every load instead."
       },
       "DeviceKind": {
         "type": "string",
@@ -2275,78 +3009,6 @@
         ],
         "title": "EmbeddingsIn",
         "description": "OpenAI embeddings request; `model` is a role name."
-      },
-      "ExternalIn": {
-        "properties": {
-          "base_url": {
-            "type": "string",
-            "maxLength": 2083,
-            "minLength": 1,
-            "format": "uri",
-            "title": "Base Url"
-          },
-          "model": {
-            "type": "string",
-            "title": "Model"
-          },
-          "api_key": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "password",
-                "writeOnly": true
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Api Key"
-          },
-          "dimensions": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "exclusiveMinimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Dimensions"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "base_url",
-          "model"
-        ],
-        "title": "ExternalIn",
-        "description": "An OpenAI-compatible server to bind a role to.\n\nAttributes:\n    base_url: Base URL up to and including `/v1`.\n    model: Model name to send upstream.\n    api_key: Bearer token, if the server needs one; never returned.\n    dimensions: Embedding size, for embed roles."
-      },
-      "ExternalOut": {
-        "properties": {
-          "base_url": {
-            "type": "string",
-            "title": "Base Url"
-          },
-          "model": {
-            "type": "string",
-            "title": "Model"
-          },
-          "has_api_key": {
-            "type": "boolean",
-            "title": "Has Api Key"
-          }
-        },
-        "type": "object",
-        "required": [
-          "base_url",
-          "model",
-          "has_api_key"
-        ],
-        "title": "ExternalOut",
-        "description": "An external target, without its key."
       },
       "FieldError": {
         "properties": {
@@ -2697,7 +3359,19 @@
           "model"
         ],
         "title": "ImagesOut",
-        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    model: The catalog model, or the external server's model name."
+        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    model: The catalog model."
+      },
+      "Kind": {
+        "type": "string",
+        "enum": [
+          "openai",
+          "gemini",
+          "openrouter",
+          "anthropic",
+          "openai_compatible"
+        ],
+        "title": "Kind",
+        "description": "Kinds of cloud provider; each speaks OpenAI's chat completions."
       },
       "License": {
         "properties": {
@@ -2850,7 +3524,7 @@
           "roles"
         ],
         "title": "Loaded",
-        "description": "A loaded (or loading) instance.\n\nAttributes:\n    id: Instance id: the variant id, or `external-<role>`.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    engine: Engine running it.\n    device: Device it runs on.\n    state: `loading`, `ready` or `stopping`.\n    estimate_mb: Memory expected before loading.\n    measured_mb: Memory measured after loading.\n    reserved_mb: Memory held in the ledger.\n    pinned: Never unloaded automatically.\n    busy: Requests in flight.\n    keep_alive: Seconds it stays loaded when idle.\n    unloads_in: Seconds until the keep-alive unloads it, if idle.\n    loaded_at: When it became ready.\n    roles: Roles bound to it."
+        "description": "A loaded (or loading) instance.\n\nAttributes:\n    id: Instance id: the variant id.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    engine: Engine running it.\n    device: Device it runs on.\n    state: `loading`, `ready` or `stopping`.\n    estimate_mb: Memory expected before loading.\n    measured_mb: Memory measured after loading.\n    reserved_mb: Memory held in the ledger.\n    pinned: Never unloaded automatically.\n    busy: Requests in flight.\n    keep_alive: Seconds it stays loaded when idle.\n    unloads_in: Seconds until the keep-alive unloads it, if idle.\n    loaded_at: When it became ready.\n    roles: Roles bound to it."
       },
       "Maker": {
         "properties": {
@@ -2899,7 +3573,7 @@
           "weights_mb"
         ],
         "title": "Memory",
-        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead. Measured usage\nreplaces this estimate once the variant has been loaded."
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak. What llama-server holds\nafter a load replaces it on the next, within bounds; other engines'\nmemory after a load is less than a request needs, so they keep it."
       },
       "ModelEntry": {
         "properties": {
@@ -3170,6 +3844,231 @@
         "title": "Problem",
         "description": "An error, for people first and programs second.\n\nAttributes:\n    type: URI of the problem type; `about:blank` when the code says it.\n    title: Short summary of the problem type.\n    status: HTTP status code.\n    detail: What happened and what to do next.\n    code: Stable machine-readable code, e.g. `model_not_downloaded`.\n    errors: The invalid fields, for a `validation_failed`."
       },
+      "ProviderCheck": {
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProviderOut"
+          },
+          "available": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteModelOut"
+            },
+            "type": "array",
+            "title": "Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "available"
+        ],
+        "title": "ProviderCheck",
+        "description": "A provider after a test: it, and every model it lists.\n\nAttributes:\n    provider: The provider, with its status.\n    available: The models it lists now, those it offers included."
+      },
+      "ProviderIn": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "ProviderIn",
+        "description": "A cloud provider to add.\n\nAttributes:\n    kind: What kind of API it is.\n    name: Its name for people; the kind's name when unset.\n    base_url: Up to and including the API version, e.g.\n        `https://host/v1`; for `openai_compatible` only, which\n        needs one (the other kinds have their provider's). `https`,\n        except on this machine or a private network; never link-local,\n        multicast or reserved.\n    api_key: Sent as a bearer token; never returned."
+      },
+      "ProviderModelsIn": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteModelIn"
+            },
+            "type": "array",
+            "title": "Models"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "models"
+        ],
+        "title": "ProviderModelsIn",
+        "description": "The models a provider offers to roles, replacing the list."
+      },
+      "ProviderOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
+          "logo": {
+            "type": "string",
+            "title": "Logo"
+          },
+          "has_key": {
+            "type": "boolean",
+            "title": "Has Key"
+          },
+          "private": {
+            "type": "boolean",
+            "title": "Private"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "key_rejected",
+              "unreachable"
+            ],
+            "title": "Status"
+          },
+          "status_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Detail"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/RemoteModelOut"
+            },
+            "type": "array",
+            "title": "Models"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "base_url",
+          "host",
+          "logo",
+          "has_key",
+          "private",
+          "status",
+          "status_detail",
+          "checked_at",
+          "models"
+        ],
+        "title": "ProviderOut",
+        "description": "A cloud provider, without its key.\n\nAttributes:\n    id: Stable id; the prefix of its models' variant ids.\n    kind: What kind of API it is.\n    name: Its name for people.\n    base_url: Where requests go.\n    host: The base URL's host.\n    logo: A `BrandLogo` name, or `cloud` for a neutral mark.\n    has_key: Whether it has an API key.\n    private: Whether the URL is on this machine or a private network.\n    status: `ok`, `key_rejected` or `unreachable`, as last learnt.\n    status_detail: The provider's own words for a failure.\n    checked_at: When the status was learnt.\n    models: The models it offers to roles."
+      },
+      "ProviderUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProviderUpdate",
+        "description": "Changes to a provider; a new URL or key is tested before it is kept.\n\nAttributes:\n    name: Its name for people.\n    base_url: A new base URL (`openai_compatible` only). A provider\n        with a key needs `api_key` in the same request: a key is only\n        sent where it was entered for.\n    api_key: A new key; an empty one removes it."
+      },
       "ReclaimOut": {
         "properties": {
           "freed_bytes": {
@@ -3188,6 +4087,167 @@
         ],
         "title": "ReclaimOut",
         "description": "What a reclaim freed."
+      },
+      "Remote": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "provider_name": {
+            "type": "string",
+            "title": "Provider Name"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "host": {
+            "type": "string",
+            "title": "Host"
+          },
+          "logo": {
+            "type": "string",
+            "title": "Logo"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "provider_name",
+          "kind",
+          "model",
+          "name",
+          "host",
+          "logo",
+          "features"
+        ],
+        "title": "Remote",
+        "description": "A provider's model as roles and plans show it.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go, e.g. `api.openai.com`.\n    logo: A `BrandLogo` name of `@bloom/ui`, or `cloud` for a neutral\n        mark (a provider whose terms allow no logo, or an unknown one).\n    features: Its declared abilities."
+      },
+      "RemoteModelIn": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Model"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "features": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "tools",
+                "reasoning",
+                "vision",
+                "json_schema"
+              ]
+            },
+            "type": "array",
+            "title": "Features",
+            "default": []
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "title": "RemoteModelIn",
+        "description": "One of a provider's models to offer to roles.\n\nAttributes:\n    model: The provider's id for it.\n    name: Its name for people; the id when unset.\n    features: Its abilities: `tools`, `reasoning`, `vision`,\n        `json_schema`.\n    context: Longest context, in tokens, if known."
+      },
+      "RemoteModelOut": {
+        "properties": {
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "exposed": {
+            "type": "boolean",
+            "title": "Exposed"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "variant",
+          "model",
+          "name",
+          "features",
+          "context",
+          "exposed",
+          "roles"
+        ],
+        "title": "RemoteModelOut",
+        "description": "A model a provider offers, or could.\n\nAttributes:\n    variant: What roles are bound to: `<provider>:<model>`.\n    model: The provider's id for it.\n    name: Its name for people.\n    features: Declared abilities.\n    context: Longest context, in tokens, if known.\n    exposed: Whether roles may be bound to it.\n    roles: Roles bound to it."
       },
       "RoleDefault": {
         "properties": {
@@ -3244,26 +4304,6 @@
             ],
             "title": "Variant"
           },
-          "external": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ExternalIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "capability": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Capability"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "keep_alive": {
             "anyOf": [
               {
@@ -3294,7 +4334,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "RoleIn",
-        "description": "A new binding for a role.\n\nGive `variant` (a catalog variant), `model` (its best variant that fits\nthis machine is chosen), or `external` with `capability`.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    external: Upstream server instead of a local model.\n    capability: Required with `external`; derived from the catalog\n        otherwise.\n    keep_alive: Seconds the instance stays loaded when idle.\n    origin: `admin` (default) is always honoured; `auto` records a\n        resolution's choice, which re-resolves when it stops fitting.\n    acknowledge_reindex: Confirms rebinding an embedding role to another\n        model, which makes existing vectors useless."
+        "description": "A new binding for a role.\n\nGive `variant` (a catalog variant, or a provider's model as\n`<provider>:<model>`) or `model` (its best variant that fits this\nmachine is chosen).\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id, or `<provider>:<model>`.\n    keep_alive: Seconds the instance stays loaded when idle.\n    origin: `admin` (default) is always honoured; `auto` records a\n        resolution's choice, which re-resolves when it stops fitting. A\n        provider's model is only ever an admin's choice.\n    acknowledge_reindex: Confirms rebinding an embedding role to another\n        model, which makes existing vectors useless."
       },
       "RoleOut": {
         "properties": {
@@ -3357,6 +4397,11 @@
             "title": "Required",
             "default": true
           },
+          "local_only": {
+            "type": "boolean",
+            "title": "Local Only",
+            "default": false
+          },
           "tiers": {
             "items": {
               "$ref": "#/components/schemas/Tier"
@@ -3373,7 +4418,7 @@
           "capability"
         ],
         "title": "SlotIn",
-        "description": "A model slot to resolve, as declared by a module or a system role.\n\nAttributes:\n    role: Role name, e.g. `voice-notes.summarizer` or `chat.default`.\n    capability: What the slot needs.\n    features: Abilities the model must have.\n    required: Whether the module cannot run without it.\n    tiers: Machine classes and models, best first; when empty the slot\n        uses the system default role of its capability."
+        "description": "A model slot to resolve, as declared by a module or a system role.\n\nAttributes:\n    role: Role name, e.g. `voice-notes.summarizer` or `chat.default`.\n    capability: What the slot needs.\n    features: Abilities the model must have.\n    required: Whether the module cannot run without it.\n    local_only: Whether its data must stay on this machine, so that it\n        is never served by a provider's model.\n    tiers: Machine classes and models, best first; when empty the slot\n        uses the system default role of its capability."
       },
       "SlotPlan": {
         "properties": {
@@ -3428,16 +4473,15 @@
             ],
             "title": "Variant"
           },
-          "external": {
+          "remote": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/Remote"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "External"
+            ]
           },
           "device": {
             "anyOf": [
@@ -3520,7 +4564,7 @@
           "reason"
         ],
         "title": "SlotPlan",
-        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id.\n    external: Upstream base URL for an external role.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to fetch; parts already on disk do not\n        count.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
+        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id, or `<provider>:<model>`.\n    remote: The provider's model, when one answers: what is sent\n        leaves this machine.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it; none for a provider's model.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to fetch; parts already on disk do not\n        count.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
       },
       "Source": {
         "properties": {

@@ -1,0 +1,608 @@
+"""Cloud providers: chat models that answer outside this machine.
+
+A provider is an OpenAI-compatible chat completions API: OpenAI, Gemini,
+OpenRouter, Anthropic (through its OpenAI SDK compatibility, for now) or any
+other server (vLLM, llama.cpp, Ollama, on Runpod, Modal or a box of one's
+own). Its models are bound to roles like catalog variants, but nothing runs
+here: a request goes straight to the provider, outside the scheduler and its
+memory ledger, and resolution never picks one by itself.
+
+What is sent is decided here, per kind: only an allow-list of request
+fields, so nothing turns on a provider's own tools that fetch the web or
+store conversations. The key is encrypted with AES-GCM under a key derived
+from `BLOOM_MODELS_SECRET_KEY` (core's `BLOOM_SECRET_KEY`), bound to the
+provider's id and base URL, which protects backups rather than a compromised
+host. No key is ever returned or logged, and no request to a provider follows
+a redirect or goes to an address its checks refuse.
+"""
+
+import asyncio
+import datetime
+import hashlib
+import http
+import ipaddress
+import json
+import os
+import socket
+from typing import Any
+import urllib.parse
+
+from cryptography.hazmat.primitives.ciphers import aead
+import httpx
+import pydantic
+
+from app import problems
+from app import state
+
+_NONCE_BYTES = 12
+# Generous reads: a model may think for minutes before its first token.
+TIMEOUT = httpx.Timeout(10, read=600)
+
+BASE_URLS = {
+    state.Kind.OPENAI: "https://api.openai.com/v1",
+    state.Kind.GEMINI: "https://generativelanguage.googleapis.com/v1beta/openai",
+    state.Kind.OPENROUTER: "https://openrouter.ai/api/v1",
+    state.Kind.ANTHROPIC: "https://api.anthropic.com/v1",
+}
+NAMES = {
+    state.Kind.OPENAI: "OpenAI",
+    state.Kind.GEMINI: "Gemini",
+    state.Kind.OPENROUTER: "OpenRouter",
+    state.Kind.ANTHROPIC: "Anthropic",
+    state.Kind.OPENAI_COMPATIBLE: "Your server",
+}
+# Features a model of each kind is assumed to have until someone says
+# otherwise: tools are near universal at the large providers; a server of
+# one's own needs flags for them (vLLM's --enable-auto-tool-choice).
+# OpenRouter's list says what each model can do.
+_DEFAULT_FEATURES = {
+    state.Kind.OPENAI: ["tools"],
+    state.Kind.GEMINI: ["tools"],
+    state.Kind.ANTHROPIC: ["tools"],
+    state.Kind.OPENAI_COMPATIBLE: [],
+}
+
+# Request fields any provider gets. Others (`store`, `plugins`, `provider`,
+# `web_search_options`, `metadata`, `user`, ...) never leave.
+_FIELDS = frozenset(
+    {
+        "messages",
+        "stream",
+        "tools",
+        "tool_choice",
+        "parallel_tool_calls",
+        "temperature",
+        "top_p",
+        "max_tokens",
+        "max_completion_tokens",
+        "stop",
+        "seed",
+        "response_format",
+        "presence_penalty",
+        "frequency_penalty",
+    }
+)
+# Samplers of llama.cpp and vLLM, which the large providers refuse.
+_SERVER_FIELDS = frozenset({"top_k", "min_p", "repeat_penalty"})
+# Anthropic wants a budget above 1,024 tokens and below `max_tokens`.
+_THINKING_BUDGET = 4096
+
+
+class Remote(pydantic.BaseModel):
+    """A provider's model as roles and plans show it.
+
+    Attributes:
+        provider: The provider's id.
+        provider_name: Its name for people.
+        kind: Its kind.
+        model: The provider's id for the model.
+        name: The model's name for people.
+        host: Where requests go, e.g. `api.openai.com`.
+        logo: A `BrandLogo` name of `@bloom/ui`, or `cloud` for a neutral
+            mark (a provider whose terms allow no logo, or an unknown one).
+        features: Its declared abilities.
+    """
+
+    provider: str
+    provider_name: str
+    kind: state.Kind
+    model: str
+    name: str
+    host: str
+    logo: str
+    features: list[str]
+
+
+def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
+    """Describes one of a provider's models."""
+    return Remote(
+        provider=provider.id,
+        provider_name=provider.name,
+        kind=provider.kind,
+        model=model.model,
+        name=model.name,
+        host=host(provider.base_url),
+        logo=logo(provider.kind, provider.base_url),
+        features=model.features,
+    )
+
+
+def host(base_url: str) -> str:
+    """Returns the host a base URL sends to."""
+    return urllib.parse.urlsplit(base_url).hostname or base_url
+
+
+def logo(kind: state.Kind, base_url: str) -> str:
+    """Returns the mark shown for a provider.
+
+    OpenAI's, OpenRouter's and Gemini's marks are shown (Bloom already
+    shows Gemini's for the Gemini models of its catalog); Anthropic's needs
+    its approval, so Claude is named in text beside a neutral mark. A
+    server of one's own shows its host's mark when it is a known one.
+    """
+    if kind in (state.Kind.OPENAI, state.Kind.OPENROUTER, state.Kind.GEMINI):
+        return kind.value
+    if kind == state.Kind.OPENAI_COMPATIBLE:
+        name = host(base_url)
+        if name.endswith((".runpod.ai", ".runpod.net")):
+            return "runpod"
+        if name.endswith((".modal.run", ".modal.direct")):
+            return "modal"
+    return "cloud"
+
+
+def _cipher(secret_key: str) -> aead.AESGCM:
+    digest = hashlib.sha256(f"bloom-providers:{secret_key}".encode())
+    return aead.AESGCM(digest.digest())
+
+
+def _bound_to(provider: state.Provider) -> bytes:
+    """What a key is bound to: it decrypts only for this id and address."""
+    return f"{provider.id}\n{provider.base_url}".encode()
+
+
+def encrypt(secret_key: str, provider: state.Provider, plaintext: str) -> bytes:
+    """Encrypts a provider's API key for its id and base URL.
+
+    Returns:
+        The nonce followed by the ciphertext.
+    """
+    nonce = os.urandom(_NONCE_BYTES)
+    return nonce + _cipher(secret_key).encrypt(
+        nonce, plaintext.encode(), _bound_to(provider)
+    )
+
+
+def decrypt(secret_key: str, provider: state.Provider, blob: bytes) -> str:
+    """Decrypts a provider's API key.
+
+    Raises:
+        problems.ProblemError: It was encrypted under another secret key,
+            or for another provider or base URL.
+    """
+    try:
+        plain = _cipher(secret_key).decrypt(
+            blob[:_NONCE_BYTES], blob[_NONCE_BYTES:], _bound_to(provider)
+        )
+    except Exception:
+        raise problems.ProblemError(
+            409,
+            "provider_key_unreadable",
+            "Key cannot be read",
+            f"{provider.name}'s key was saved under another "
+            "BLOOM_SECRET_KEY, or for another address. Enter the key again "
+            "on the provider's page.",
+        ) from None
+    return plain.decode()
+
+
+async def check_base_url(base_url: str) -> bool:
+    """Checks that a base URL may be used, and says whether it is private.
+
+    `https` is required, except for this machine and private networks (an
+    Ollama on the LAN), where traffic does not cross the internet.
+    Link-local addresses (cloud metadata among them), multicast, reserved
+    and unspecified ones are never allowed. Run before every request, so a
+    name that later resolves elsewhere is checked again.
+
+    Returns:
+        Whether the host is on this machine or a private network.
+
+    Raises:
+        problems.ProblemError: The URL is malformed, points somewhere never
+            allowed, or is plain `http` to a public or unresolvable host.
+    """
+    parts = urllib.parse.urlsplit(base_url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise _bad_url("The base URL must start with https:// and name a host.")
+    if parts.username or parts.password or parts.query or parts.fragment:
+        raise _bad_url(
+            "The base URL takes no user, password, query or fragment; put "
+            "the key in the key field."
+        )
+    found = await addresses(parts.hostname, parts.port)
+    private = None
+    if found is not None:
+        kinds = {_kind(address) for address in found}
+        if "never" in kinds:
+            raise _bad_url(
+                f"{parts.hostname} points at a link-local, multicast or "
+                "reserved address, such as a cloud's metadata service, "
+                "which Bloom never sends to."
+            )
+        private = kinds == {"private"}
+    if parts.scheme == "http" and not private:
+        raise _bad_url(
+            f"{parts.hostname} is on the internet, so the base URL must use "
+            "https://. Plain http:// is allowed only on this machine or a "
+            "private network."
+        )
+    return bool(private)
+
+
+async def addresses(hostname: str, port: int | None) -> list[str] | None:
+    """Returns the addresses a host resolves to; None if it does not."""
+    try:
+        ipaddress.ip_address(hostname)
+    except ValueError:
+        pass
+    else:
+        return [hostname]
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(
+            hostname, port or 443, type=socket.SOCK_STREAM
+        )
+    except OSError:
+        return None
+    return [info[4][0] for info in infos]
+
+
+def _kind(address: str) -> str:
+    """`public`, `private` (this machine, a LAN) or `never`.
+
+    IPv4 addresses inside IPv6 ones (mapped, 6to4, Teredo) count as
+    themselves, as core's egress proxy counts them.
+    """
+    ip = ipaddress.ip_address(address.partition("%")[0])
+    found: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [ip]
+    if isinstance(ip, ipaddress.IPv6Address):
+        found += [e for e in (ip.ipv4_mapped, ip.sixtofour) if e is not None]
+        found += list(ip.teredo or ())
+    for each in found:
+        if (
+            each.is_link_local
+            or each.is_multicast
+            or each.is_reserved
+            or each.is_unspecified
+        ):
+            return "never"
+    return "public" if all(each.is_global for each in found) else "private"
+
+
+def _bad_url(detail: str) -> problems.ProblemError:
+    return problems.ProblemError(
+        400, "provider_url_invalid", "Base URL not allowed", detail
+    )
+
+
+def headers(kind: state.Kind, api_key: str | None) -> dict[str, str]:
+    """Returns the headers that authenticate a request."""
+    if not api_key:
+        return {}
+    sent = {"Authorization": f"Bearer {api_key}"}
+    if kind == state.Kind.ANTHROPIC:
+        # Its model list is the native API's, which reads these.
+        sent |= {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+    return sent
+
+
+async def list_models(
+    client: httpx.AsyncClient,
+    provider: state.Provider,
+    api_key: str | None,
+) -> list[state.RemoteModel]:
+    """Asks a provider for its models, which also tests the key.
+
+    OpenRouter lists its models to anyone, so its key is checked first.
+    OpenRouter's list says what each model can do; elsewhere features are
+    the kind's defaults, for people to correct.
+
+    Raises:
+        problems.ProblemError: The provider is unreachable, refused the
+            key, or answered something that is not a model list.
+    """
+    sent = headers(provider.kind, api_key)
+    if provider.kind == state.Kind.OPENROUTER:
+        await _get(client, provider, f"{provider.base_url}/key", sent, api_key)
+    params = {"limit": "1000"} if provider.kind == state.Kind.ANTHROPIC else {}
+    body = await _get(
+        client, provider, f"{provider.base_url}/models", sent, api_key, params
+    )
+    entries = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(entries, list):
+        raise problems.ProblemError(
+            502,
+            "provider_unexpected",
+            "Not a model list",
+            f"{provider.name} answered GET /models with something other than "
+            "an OpenAI model list. Check that the base URL ends with the API "
+            "version, e.g. /v1.",
+        )
+    found: dict[str, state.RemoteModel] = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            continue
+        model_id = entry["id"].removeprefix("models/")
+        found[model_id] = _listed(provider.kind, model_id, entry)
+    return sorted(found.values(), key=lambda model: model.model)
+
+
+def _listed(
+    kind: state.Kind, model_id: str, entry: dict[str, Any]
+) -> state.RemoteModel:
+    name = entry.get("display_name") or entry.get("name") or model_id
+    if kind != state.Kind.OPENROUTER:
+        return state.RemoteModel(
+            model=model_id,
+            name=str(name),
+            features=list(_DEFAULT_FEATURES[kind]),
+        )
+    parameters = entry.get("supported_parameters") or []
+    modalities = (entry.get("architecture") or {}).get("input_modalities", [])
+    features = [
+        feature
+        for feature, present in (
+            ("tools", "tools" in parameters),
+            ("reasoning", "reasoning" in parameters),
+            ("vision", "image" in modalities),
+            ("json_schema", "structured_outputs" in parameters),
+        )
+        if present
+    ]
+    context = entry.get("context_length")
+    return state.RemoteModel(
+        model=model_id,
+        name=str(name),
+        features=features,
+        context=context if isinstance(context, int) else None,
+    )
+
+
+async def _get(  # noqa: PLR0913 (a request and what explains its failure)
+    client: httpx.AsyncClient,
+    provider: state.Provider,
+    url: str,
+    sent: dict[str, str],
+    api_key: str | None,
+    params: dict[str, str] | None = None,
+) -> Any:
+    await check_base_url(provider.base_url)
+    try:
+        reply = await client.get(
+            url,
+            headers=sent,
+            params=params,
+            timeout=TIMEOUT,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as error:
+        raise unreachable(provider, error) from None
+    if not reply.is_success:
+        raise refusal(provider, reply, reply.content, api_key)
+    try:
+        return reply.json()
+    except ValueError:
+        return None
+
+
+def prepare(
+    kind: state.Kind,
+    model: state.RemoteModel,
+    body: dict[str, Any],
+    thinking: bool | None,
+) -> dict[str, Any]:
+    """Builds the request a provider gets from a chat completion request.
+
+    Only allow-listed fields pass. Bloom's `thinking` becomes each kind's
+    own control, for models that declare `reasoning`; streams always ask
+    for usage.
+    """
+    allowed = _FIELDS | (
+        _SERVER_FIELDS if kind == state.Kind.OPENAI_COMPATIBLE else set()
+    )
+    payload = {key: value for key, value in body.items() if key in allowed}
+    payload["model"] = model.model
+    if payload.get("stream"):
+        payload["stream_options"] = {"include_usage": True}
+    if kind == state.Kind.OPENAI and "max_tokens" in payload:
+        # Deprecated there, and refused by its reasoning models.
+        limit = payload.pop("max_tokens")
+        payload.setdefault("max_completion_tokens", limit)
+    if kind == state.Kind.OPENROUTER:
+        payload["provider"] = {"data_collection": "deny"}
+    if thinking is not None and "reasoning" in model.features:
+        _set_thinking(kind, payload, thinking)
+    return payload
+
+
+def _set_thinking(
+    kind: state.Kind, payload: dict[str, Any], thinking: bool
+) -> None:
+    if kind == state.Kind.OPENAI:
+        payload["reasoning_effort"] = "medium" if thinking else "none"
+    elif kind == state.Kind.GEMINI:
+        # Gemini 3 cannot stop thinking; the lowest effort is the nearest.
+        payload["reasoning_effort"] = "medium" if thinking else "low"
+    elif kind == state.Kind.OPENROUTER:
+        payload["reasoning"] = {"enabled": thinking}
+    elif kind == state.Kind.ANTHROPIC:
+        if thinking:
+            payload["thinking"] = {
+                "type": "enabled",
+                "budget_tokens": _THINKING_BUDGET,
+            }
+            limit = payload.get("max_tokens") or 0
+            payload["max_tokens"] = max(limit, 2 * _THINKING_BUDGET)
+    else:
+        # vLLM and llama-server hand these to the model's chat template.
+        payload["chat_template_kwargs"] = {"enable_thinking": thinking}
+
+
+def normalize(event: dict[str, Any]) -> dict[str, Any]:
+    """Names reasoning text `reasoning_content`, as llama-server does.
+
+    OpenRouter (and some servers) call it `reasoning`.
+    """
+    for choice in event.get("choices") or []:
+        if not isinstance(choice, dict):
+            continue
+        for part in ("delta", "message"):
+            message = choice.get(part)
+            if isinstance(message, dict) and isinstance(
+                message.get("reasoning"), str
+            ):
+                message.setdefault(
+                    "reasoning_content", message.pop("reasoning")
+                )
+    return event
+
+
+def normalize_line(line: bytes) -> bytes:
+    """Applies `normalize` to one line of a server-sent event stream."""
+    if not line.startswith(b"data:"):
+        return line
+    data = line[5:].strip()
+    try:
+        event = json.loads(data)
+    except ValueError:
+        return line
+    if not isinstance(event, dict):
+        return line
+    return b"data: " + json.dumps(normalize(event)).encode()
+
+
+def unreachable(
+    provider: state.Provider, error: Exception
+) -> problems.ProblemError:
+    """The problem for a provider that did not answer."""
+    what = (
+        "took too long to answer"
+        if isinstance(error, httpx.TimeoutException)
+        else "could not be reached"
+    )
+    return problems.ProblemError(
+        502,
+        "provider_unreachable",
+        "Provider unreachable",
+        f"{provider.name} ({host(provider.base_url)}) {what}. Check the "
+        "base URL and this machine's internet connection; a server that "
+        "starts from zero may need a minute.",
+    )
+
+
+def refusal(
+    provider: state.Provider,
+    reply: httpx.Response,
+    content: bytes,
+    api_key: str | None,
+) -> problems.ProblemError:
+    """The problem for a provider's answer other than 2xx, in its words.
+
+    A redirect is never followed: it could lead the key and the request
+    anywhere. The key is cut out of the provider's message, which some
+    echo. Only 401 says the key is wrong: providers answer 403 for regions,
+    organisations and moderation too.
+    """
+    status = reply.status_code
+    said = message(content, api_key)
+    quoted = f' It said: "{said}"' if said else ""
+    name = provider.name
+    if reply.is_redirect or status < http.HTTPStatus.BAD_REQUEST:
+        where = host(reply.headers.get("location", "")) or "elsewhere"
+        return problems.ProblemError(
+            502,
+            "provider_error",
+            "Provider redirected",
+            f"{name} answered with a redirect to {where}, which Bloom does "
+            "not follow. Use the final address as the base URL.",
+        )
+    if status == http.HTTPStatus.UNAUTHORIZED:
+        return problems.ProblemError(
+            502,
+            "provider_key_rejected",
+            "Key refused",
+            f"{name} refused the API key.{quoted} Enter a valid key on the "
+            "provider's page in Models › Providers.",
+        )
+    if status == http.HTTPStatus.TOO_MANY_REQUESTS:
+        return problems.ProblemError(
+            429,
+            "provider_rate_limited",
+            "Rate limited",
+            f"{name} is limiting requests or the account is out of credit."
+            f"{quoted} Wait a little, or check the account's limits.",
+        )
+    if status == http.HTTPStatus.NOT_FOUND:
+        return problems.ProblemError(
+            404,
+            "provider_model_not_found",
+            "Model not found",
+            f"{name} does not know this model.{quoted} Test the provider "
+            "to refresh its models, and bind the role to one it offers.",
+        )
+    if status < http.HTTPStatus.INTERNAL_SERVER_ERROR:
+        return problems.ProblemError(
+            400,
+            "provider_refused",
+            "Request refused",
+            f"{name} refused the request ({status}).{quoted}",
+        )
+    return problems.ProblemError(
+        502,
+        "provider_error",
+        "Provider failed",
+        f"{name} failed to answer ({status}).{quoted} Try again later.",
+    )
+
+
+def record(
+    store: state.Store,
+    provider: state.Provider,
+    error: problems.ProblemError | None,
+) -> None:
+    """Remembers how a provider last answered: `ok`, or why it failed.
+
+    Only the status is written, so an edit made meanwhile is kept. Other
+    failures (a refused request, a missing model) say nothing about the
+    provider and leave it as it was.
+    """
+    if error is None:
+        status, detail = "ok", None
+    else:
+        status = {
+            "provider_key_rejected": "key_rejected",
+            "provider_unreachable": "unreachable",
+        }.get(error.problem.code)
+        detail = error.problem.detail
+        if status is None:
+            return
+    store.set_provider_status(
+        provider.id, status, detail, datetime.datetime.now(datetime.UTC)
+    )
+
+
+def message(content: bytes, api_key: str | None) -> str:
+    """Pulls a provider's error message out of its answer, key removed."""
+    try:
+        body = json.loads(content)
+    except ValueError:
+        body = content.decode(errors="replace")
+    if isinstance(body, list) and body:
+        body = body[0]
+    if isinstance(body, dict):
+        error = body.get("error", body)
+        body = error.get("message", "") if isinstance(error, dict) else error
+    text = " ".join(str(body).split())
+    if api_key:
+        text = text.replace(api_key, "[key]")
+    return text[:300]

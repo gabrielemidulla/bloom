@@ -205,7 +205,7 @@ function ConnectorPage({connector}: {connector: Connector}) {
             </h1>
             <Advanced>
               <p className="flex min-w-0 items-center gap-1">
-                <span className="truncate font-mono text-[0.8125rem] text-muted-foreground">
+                <span className="truncate font-mono text-caption text-muted-foreground">
                   {connector.url}
                 </span>
                 <CopyButton
@@ -285,7 +285,7 @@ function ConnectorPage({connector}: {connector: Connector}) {
             />
           ) : (
             <>
-              <p className="mb-3 text-[0.8125rem] text-muted-foreground">
+              <p className="mb-3 text-caption text-muted-foreground">
                 Tools that only read run without asking. The rest ask first.
               </p>
               <ul className="divide-y border-y">
@@ -304,11 +304,11 @@ function ConnectorPage({connector}: {connector: Connector}) {
                             </code>
                           </Advanced>
                         </span>
-                        <span className="block text-[0.8125rem] text-muted-foreground">
+                        <span className="block text-caption text-muted-foreground">
                           {tool.description}
                         </span>
                       </span>
-                      <span className="flex items-center gap-2.5 text-[0.8125rem] text-muted-foreground">
+                      <span className="flex items-center gap-2.5 text-caption text-muted-foreground">
                         <span className="max-sm:hidden">Only reads</span>
                         <Switch
                           checked={tool.read}
@@ -327,7 +327,7 @@ function ConnectorPage({connector}: {connector: Connector}) {
       </div>
 
       <aside className="lg:sticky lg:top-(--space-page) lg:self-start">
-        <dl className="divide-y border-y text-[0.8125rem]">
+        <dl className="divide-y border-y text-caption">
           <Meta icon={UsersIcon} label="Who can use it">
             <ScopeChip shared={connector.shared} />
           </Meta>

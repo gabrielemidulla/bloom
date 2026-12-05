@@ -1,11 +1,13 @@
 """A module for core's tests: it reports what it sees."""
 
+import asyncio
 import dataclasses
 import datetime
 import os
 
 import bloom_sdk
 from bloom_sdk import items
+from bloom_sdk import tools
 import fastapi
 import pydantic
 
@@ -138,9 +140,13 @@ async def probes(
 async def rename_probe(
     user: bloom_sdk.UserInfo, item_id: str, title: str
 ) -> None:
-    """Renames the item, if it is the one."""
+    """Renames the item, if it is the one; `refuse` fails as none should."""
+    if item_id == "refuse":
+        raise bloom_sdk.ProblemError(401, "probe_refused", "Not signed in.")
     if item_id != "1":
-        raise bloom_sdk.ProblemError(404, "probe_not_found", "No such probe.")
+        raise bloom_sdk.ProblemError(
+            404, "probe_not_found", f"No probe {item_id}."
+        )
     _titles[user.id] = title
 
 
@@ -148,3 +154,53 @@ async def rename_probe(
 async def touch_items(user: bloom_sdk.User) -> None:
     """Says the caller's items changed."""
     await app.items.changed(user.id)
+
+
+# Work that outlives the request that started it.
+_background: set[asyncio.Task[None]] = set()
+
+
+@app.post("/wait/{call_id}", status_code=202)
+async def wait_in_background(call_id: str, user: bloom_sdk.User) -> None:
+    """Waits for a call after answering, as a run nobody watches would.
+
+    How the call ended is written to `waited.json` in the data directory.
+    Once it answers, the module's only call to core is that wait: a test
+    sees it waiting, not between two calls.
+    """
+    response = await app.core.request(
+        "GET",
+        f"/tools/calls/{call_id}",
+        headers={"X-Bloom-Delegation": user.delegation},
+    )
+    call = tools.Call.model_validate(response.json())
+
+    async def wait() -> None:
+        ended = await app.tools.wait(user, call)
+        (app.data_dir / "waited.json").write_text(ended.model_dump_json())
+
+    task = asyncio.create_task(wait())
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+@app.post("/withdraw/{call_id}")
+async def withdraw(call_id: str, user: bloom_sdk.User) -> dict:
+    """Takes back a call of the caller's, as a stopped run would."""
+    try:
+        call = await app.tools.withdraw(user, call_id)
+    except bloom_sdk.BloomError as e:
+        return {"code": e.code, "status": e.status}
+    return call.model_dump(mode="json")
+
+
+@app.post("/busy", status_code=202)
+async def busy() -> None:
+    """Works in the background after answering, forever, as a stuck run."""
+
+    async def work_forever() -> None:
+        async with app.busy():
+            await asyncio.Event().wait()
+
+    task = asyncio.create_task(work_forever())
+    _background.add(task)

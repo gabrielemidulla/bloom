@@ -18,6 +18,11 @@ app = fastapi.FastAPI()
 
 # Requests received, as (method, path, body), oldest first.
 calls: list[tuple[str, str, Any]] = []
+# The `X-Bloom-Local-Only` header of each inference request, or None.
+local_only: list[str | None] = []
+# Roles bound besides `chat.default`, as role -> variant; a variant with a
+# colon is a provider's model.
+bound: dict[str, str] = {}
 # Roles that /plan reports as unsatisfiable.
 unsatisfiable: set[str] = set()
 # Variants whose files are in the store; others need downloading.
@@ -73,6 +78,8 @@ async def _record(request: fastapi.Request, call_next: Any) -> Any:
     if request.headers.get("content-type", "").startswith("application/json"):
         body = json.loads(body)
     calls.append((request.method, request.url.path, body))
+    if request.url.path.startswith("/v1/"):
+        local_only.append(request.headers.get("x-bloom-local-only"))
     return await call_next(request)
 
 
@@ -166,8 +173,26 @@ def catalog() -> dict[str, Any]:
 
 @app.get("/roles")
 def list_roles() -> list[dict[str, Any]]:
-    """Has the system chat role bound to the tiny model."""
-    return [put_role("chat.default", {"variant": "tiny-q4"})]
+    """Has the system chat role bound to the tiny model, and `bound`."""
+    roles = [put_role("chat.default", {"variant": "tiny-q4"})]
+    roles[0]["system"] = True
+    for role, variant in bound.items():
+        found = put_role(role, {"variant": variant})
+        provider, _colon, model = variant.partition(":")
+        if model:
+            found["binding"]["model"] = None
+            found["binding"]["remote"] = {
+                "provider": provider,
+                "provider_name": "OpenAI",
+                "kind": "openai",
+                "model": model,
+                "name": model,
+                "host": "api.openai.test",
+                "logo": "openai",
+                "features": [],
+            }
+        roles.append(found)
+    return roles
 
 
 @app.get("/storage")
@@ -274,7 +299,7 @@ def put_role(
         "binding": {
             "model": "tiny",
             "variant": body.get("variant"),
-            "external": None,
+            "remote": None,
             "dimensions": None,
             "keep_alive": None,
             "origin": body.get("origin", "admin"),
@@ -331,3 +356,67 @@ async def transcribe(
     if not size:
         return _problem(400, "unreadable_audio", "The audio is empty.")
     return {"text": f"model={form['model']} bytes={size}"}
+
+
+def _provider(provider_id: str) -> dict[str, Any]:
+    return {
+        "id": provider_id,
+        "kind": "openai",
+        "name": "OpenAI",
+        "base_url": "https://api.openai.test/v1",
+        "host": "api.openai.test",
+        "logo": "openai",
+        "has_key": True,
+        "private": False,
+        "status": "ok",
+        "status_detail": None,
+        "checked_at": _AT,
+        "models": [],
+    }
+
+
+@app.get("/providers")
+def list_providers() -> list[dict[str, Any]]:
+    """Lists one provider."""
+    return [_provider("openai")]
+
+
+@app.post("/providers", status_code=201)
+def create_provider(body: dict[str, Any]) -> dict[str, Any]:
+    """Adds any provider; never echoes the key."""
+    del body  # Unused.
+    return {"provider": _provider("openai"), "available": []}
+
+
+@app.get("/providers/{provider_id}")
+def get_provider(provider_id: str) -> dict[str, Any]:
+    """Returns the provider."""
+    return _provider(provider_id)
+
+
+@app.patch("/providers/{provider_id}")
+def update_provider(provider_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Accepts any change."""
+    del body  # Unused.
+    return _provider(provider_id)
+
+
+@app.post("/providers/{provider_id}/test")
+def test_provider(provider_id: str) -> dict[str, Any]:
+    """Reports the provider well."""
+    return {"provider": _provider(provider_id), "available": []}
+
+
+@app.put("/providers/{provider_id}/models")
+def set_provider_models(
+    provider_id: str, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Accepts any models."""
+    del body  # Unused.
+    return _provider(provider_id)
+
+
+@app.delete("/providers/{provider_id}", status_code=204)
+def delete_provider(provider_id: str) -> None:
+    """Forgets the provider."""
+    del provider_id  # Unused.
