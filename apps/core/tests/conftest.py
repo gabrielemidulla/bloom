@@ -186,7 +186,9 @@ def install_probe() -> None:
         )
         assert installed.status_code == httpx.codes.ACCEPTED, installed.text
         module = installed.json()["module"]
-        assert module["status"] == "installing"
+        # A module with nothing to install may already be `disabled` by
+        # the time the plan for its models has been drawn up.
+        assert module["status"] in ("installing", "disabled")
         assert module["source"] == str(FIXTURES / "probe")
         assert installed.json()["plan"]["can_enable"] is True
         wait_for(admin, "disabled", timeout=120)
