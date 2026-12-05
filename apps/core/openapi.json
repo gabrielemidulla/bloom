@@ -3020,7 +3020,7 @@
           "email": {
             "type": "string",
             "maxLength": 320,
-            "format": "email",
+            "pattern": "^[^@\\s]+@[^@\\s]+$",
             "title": "Email"
           },
           "password": {
@@ -3238,7 +3238,7 @@
           "email": {
             "type": "string",
             "maxLength": 320,
-            "format": "email",
+            "pattern": "^[^@\\s]+@[^@\\s]+$",
             "title": "Email"
           },
           "password": {
@@ -4032,7 +4032,7 @@
               {
                 "type": "string",
                 "maxLength": 320,
-                "format": "email"
+                "pattern": "^[^@\\s]+@[^@\\s]+$"
               },
               {
                 "type": "null"
@@ -4250,7 +4250,7 @@
           "email": {
             "type": "string",
             "maxLength": 320,
-            "format": "email",
+            "pattern": "^[^@\\s]+@[^@\\s]+$",
             "title": "Email"
           },
           "password": {

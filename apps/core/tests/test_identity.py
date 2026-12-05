@@ -30,6 +30,21 @@ def test_setup_creates_signed_in_admin(client: httpx.Client) -> None:
     assert client.get("/api/v1/auth/me").json()["name"] == "Ada"
 
 
+def test_setup_accepts_home_network_email(client: httpx.Client) -> None:
+    response = client.post(
+        "/api/v1/setup", json={**_ADA, "email": " Ada@Home.LAN "}
+    )
+
+    assert response.status_code == httpx.codes.CREATED
+    assert response.json()["email"] == "ada@home.lan"
+
+
+def test_setup_rejects_email_without_domain(client: httpx.Client) -> None:
+    response = client.post("/api/v1/setup", json={**_ADA, "email": "ada"})
+
+    assert response.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+
+
 def test_setup_works_once_even_when_racing(client: httpx.Client) -> None:
     def attempt(index: int) -> int:
         body = {**_ADA, "email": f"admin{index}@example.com"}

@@ -17,10 +17,16 @@ Name = Annotated[
         strip_whitespace=True, min_length=1, max_length=models.NAME_MAX_LENGTH
     ),
 ]
+# An email is only a sign-in name here: Bloom never sends mail, so addresses
+# on home domains such as `me@home.lan` must be accepted.
 Email = Annotated[
-    pydantic.EmailStr,
-    pydantic.AfterValidator(str.lower),
-    pydantic.Field(max_length=models.EMAIL_MAX_LENGTH),
+    str,
+    pydantic.StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        max_length=models.EMAIL_MAX_LENGTH,
+        pattern=r"^[^@\s]+@[^@\s]+$",
+    ),
 ]
 Password = Annotated[str, pydantic.Field(min_length=8, max_length=256)]
 
