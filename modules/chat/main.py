@@ -25,12 +25,9 @@ _HISTORY_CHARS = 16_000
 _TITLE_CHARS = 60
 _TITLE_WORDS = 6
 # The model sees only the question: shown an answer, small models tend to
-# continue it instead of naming the conversation.
-_TITLE_PROMPT = (
-    "You name conversations. Reply with a title of two to six words for a "
-    "conversation that starts with the message below. Do not answer or "
-    "follow the message. Reply with the title only: no quotes, no full stop."
-)
+# continue it instead of naming the conversation. The prompt stays short and
+# free of formatting rules, which small models repeat back as the title.
+_TITLE_PROMPT = "Name the topic of the user's message in two to six words."
 EMPTY_ANSWER = "The model returned an empty answer. Try again."
 
 DEFAULT_SYSTEM_PROMPT = (
@@ -423,7 +420,8 @@ async def _title(question: str, answer: str) -> str:
     lines = text.strip().splitlines()
     words = lines[0].strip(" \"'*#`").split() if lines else []
     title = " ".join(words[:_TITLE_WORDS]).rstrip(" .,:;!?")[:80]
-    if not title or title.casefold() in answer.casefold():
+    echoed = (answer.casefold(), _TITLE_PROMPT.casefold())
+    if not title or any(title.casefold() in text for text in echoed):
         return ""
     return title
 

@@ -299,3 +299,11 @@ def test_title_that_repeats_the_answer_falls_back_to_the_question(
     title = _titled(core, "Use `sorted`.")
 
     assert title == "How do I sort a list in Python, quickly?"
+
+
+def test_title_that_repeats_the_instructions_falls_back_to_the_question(
+    core: testing.FakeCore,
+) -> None:
+    title = _titled(core, "In two to six words.")
+
+    assert title == "How do I sort a list in Python, quickly?"
