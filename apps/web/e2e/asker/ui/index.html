@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Asker</title>
+    <link rel="stylesheet" href="/sdk/v1/bloom.css" />
+    <style>
+      main {
+        max-width: 32rem;
+        margin: 0 auto;
+        padding: 2rem 1.25rem;
+        display: grid;
+        gap: 1rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Ask for a tool call</h1>
+      <p class="muted">
+        Calls a tool as an assistant would. A change waits for you to allow
+        it.
+      </p>
+      <form id="ask">
+        <label>Tool <input name="tool" required /></label>
+        <label>Note title <input name="title" required /></label>
+        <button type="submit">Ask</button>
+      </form>
+      <p id="outcome" role="status"></p>
+    </main>
+    <script type="module">
+      import {connect} from '/sdk/v1/bloom.js';
+
+      const bloom = await connect();
+      const form = document.getElementById('ask');
+      const outcome = document.getElementById('outcome');
+      form.addEventListener('submit', async event => {
+        event.preventDefault();
+        const data = new FormData(form);
+        outcome.textContent = 'Asking';
+        try {
+          const call = await bloom.api.post('/ask', {
+            tool: data.get('tool'),
+            args: {title: data.get('title'), body: 'From the asker'},
+          });
+          const decision =
+            call.status === 'awaiting_approval'
+              ? await bloom.approveToolCall(call.id)
+              : call.status;
+          outcome.textContent = `${data.get('title')}: ${decision}`;
+        } catch (error) {
+          outcome.textContent = `${data.get('title')}: ${error.message}`;
+        }
+      });
+    </script>
+  </body>
+</html>

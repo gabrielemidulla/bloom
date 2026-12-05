@@ -45,10 +45,26 @@ export type ModuleState = ModuleStatus;
 export type Capability = 'chat' | 'embed' | 'stt' | 'tts' | 'image';
 export type Problem = ProblemDetails;
 
+// Problems whose detail is written for whoever runs the server, said for
+// the person in front of the dashboard instead.
+const MESSAGES: Record<string, string> = {
+  sandbox_unavailable:
+    'Bloom can’t sandbox modules here, so it runs only its own. To install ' +
+    'others, start its container as root: remove `user:` from the core ' +
+    'service.',
+  sandbox_refused:
+    'The module tried something its sandbox doesn’t allow, so Bloom ' +
+    'stopped it. Its logs say what; it may need an update.',
+};
+
 /** An API error: the problem document core sent, or one made up for it. */
 export class ApiError extends Error {
   constructor(readonly problem: Problem) {
-    super(problem.detail || problem.title);
+    super(
+      (problem.code && MESSAGES[problem.code]) ||
+        problem.detail ||
+        problem.title,
+    );
     this.name = 'ApiError';
   }
 }

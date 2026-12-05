@@ -101,28 +101,30 @@ const SCENES = {
       [50, 100, 90, 30, '#0d0912'],
     ],
   },
-  // Home, behind the composer: the bloom opening. Light unfolds from a
-  // centre, petal-warm in the middle, cooling to the page at the edges so
-  // the greeting and the composer stay calm on top of it.
+  // Home: the bloom opening. Light unfolds from a centre behind the
+  // composer, through gold and coral petals into the cool sky of the hour
+  // before sunrise; the composer is the bud the light comes from.
   home: {
     name: 'Opening',
     story: 'A bud parting at dawn, light spilling from its centre.',
-    ground: '#fbfaf8',
+    ground: '#dcdaf3',
     forms: [
-      [50, 46, 62, 44, '#efe9f6'],
-      [32, 40, 26, 30, '#f7dfe4', -30],
-      [68, 40, 26, 30, '#f9e4d2', 30],
-      [50, 58, 30, 22, '#efdcf0'],
-      [50, 44, 20, 16, '#fff1dc'],
+      [50, 66, 96, 58, '#c4bff0'],
+      [24, 58, 32, 42, '#f2a3c4', -28],
+      [76, 58, 32, 42, '#f7ae8c', 28],
+      [50, 76, 46, 28, '#f4bfd8'],
+      [50, 54, 30, 20, '#ffcf98'],
+      [50, 50, 14, 9, '#fff1d8'],
     ],
     dark: {
-      ground: '#0e0d13',
+      ground: '#0c0b17',
       forms: [
-        [50, 48, 64, 46, '#1b1830'],
-        [32, 42, 26, 30, '#3a2140', -30],
-        [68, 42, 26, 30, '#43291f', 30],
-        [50, 60, 30, 22, '#2c2148'],
-        [50, 46, 16, 12, '#6b4a3c'],
+        [50, 66, 96, 58, '#231d52'],
+        [24, 58, 32, 42, '#5c2152', -28],
+        [76, 58, 32, 42, '#6f3020', 28],
+        [50, 76, 46, 28, '#3b2066'],
+        [50, 54, 28, 18, '#a4582f'],
+        [50, 50, 12, 8, '#e09a62'],
       ],
     },
   },

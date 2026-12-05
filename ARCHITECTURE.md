@@ -481,16 +481,20 @@ core serves the built files.
 
 Screens: setup (first admin, the modules to start with, a chat model), sign
 in, accept invitation, home, modules (catalog, a module's page, install dialog
-with the model plan), a module (`/m/{id}`), models (overview of hardware and
+with what the module may do and reach and the model plan; a module that asks
+for more than was approved says what, and only "Allow and turn on" enables
+it), a module (`/m/{id}`), models (overview of hardware and
 what is loaded, library, assignments of models to roles, storage), people (people, the roles
 editor, invitations), connectors (list, add dialog, a connector), activity
 (calls waiting for approval, the audit log), settings (profile, the
 assistant's grants, devices and pairing QR, connect your tools: MCP and
-OpenAI addresses and access tokens, system), and the public `/pair` page.
+OpenAI addresses and access tokens, system, with the sandbox tier), and the
+public `/pair` page.
 
 The Assistant is the `chat` module in the frame like any other; the dashboard
 keeps no conversations. Home is a composer that opens
-`/m/chat/new?prompt=…`, and the chat UI sends the prompt it finds there. A
+`/m/chat/new?prompt=…`, and the chat UI sends the prompt it finds there,
+with the person's other modules that have a UI below it ("Jump back in"). A
 command palette (⌘K) reaches every page, module and common action.
 
 ## Mobile

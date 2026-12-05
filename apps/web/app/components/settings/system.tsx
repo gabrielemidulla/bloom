@@ -5,14 +5,18 @@ import {
   GlobeIcon,
   MemoryStickIcon,
   ServerIcon,
+  ShieldIcon,
   TagIcon,
+  TriangleAlertIcon,
 } from 'lucide-react';
 import {Link} from 'react-router';
 
 import {BrandLogo, Skeleton} from '@bloom/ui';
 import {SectionLabel} from '@bloom/ui/page';
+import {SANDBOX_TIERS} from '~/components/access';
 import {QueryView} from '~/components/states';
 import {useCan, useHardware, useSystemInfo} from '~/data/queries';
+import type {SystemInfo} from '~/data/types';
 import {formatMemory} from '~/lib/format';
 
 import {CopyButton} from './parts';
@@ -70,6 +74,31 @@ function Hardware() {
   );
 }
 
+/** How modules are confined here, and what that leaves open. */
+function Sandbox({sandbox}: {sandbox: SystemInfo['sandbox']}) {
+  const [label, meaning] = SANDBOX_TIERS[sandbox.tier];
+  return (
+    <div className="min-w-0 space-y-1">
+      <p>
+        <span className="font-medium">{label}</span>
+        {/* Warnings say it better, for the machine at hand. */}
+        {sandbox.warnings.length === 0 && (
+          <span className="text-muted-foreground"> · {meaning}</span>
+        )}
+      </p>
+      {sandbox.warnings.map(warning => (
+        <p
+          key={warning}
+          className="flex gap-2 text-[0.8125rem] text-muted-foreground"
+        >
+          <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
+          {warning}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 /** About this Bloom: its name, version, address and machine. */
 export function System() {
   const system = useSystemInfo();
@@ -108,6 +137,9 @@ export function System() {
                     Not reachable
                   </span>
                 )}
+              </Row>
+              <Row icon={ShieldIcon} label="Sandbox">
+                <Sandbox sandbox={info.sandbox} />
               </Row>
               {models && (
                 <Row icon={CpuIcon} label="Hardware">

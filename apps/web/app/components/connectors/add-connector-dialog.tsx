@@ -53,9 +53,16 @@ function Steps({current}: {current: 1 | 2}) {
 function failure(
   error: unknown,
   url: string,
-): {title: string; detail: string; field?: 'name'} {
+): {title: string; detail: string; field?: 'name' | 'secret'} {
   if (error instanceof ApiError) {
     const {code, detail, title} = error.problem;
+    if (code === 'connector_secret_rejected') {
+      return {
+        title: `${hostOf(url)} rejected the secret`,
+        detail: 'Check the token, or add one if the server needs it.',
+        field: 'secret',
+      };
+    }
     if (code === 'connector_name_taken') {
       return {
         title: 'That name is taken',
@@ -78,9 +85,6 @@ function failure(
     return {title: 'Not added', detail: detail ?? title};
   }
   const message = error instanceof Error ? error.message : String(error);
-  if (/secret|refused|401|403/i.test(message)) {
-    return {title: 'The server rejected the secret', detail: message};
-  }
   if (/reached|resolve/i.test(message)) {
     return {
       title: `Couldn’t reach ${hostOf(url)}`,
@@ -185,7 +189,15 @@ function ConnectStep({
       </Field>
       <Field
         label="Secret"
-        hint="Optional. Sent as a Bearer token, stored encrypted."
+        hint={
+          problem?.field === 'secret' ? (
+            <span role="alert" className="text-destructive">
+              {problem.title}. {problem.detail}
+            </span>
+          ) : (
+            'Optional. Sent as a Bearer token, stored encrypted.'
+          )
+        }
       >
         {id => (
           <PasswordInput
@@ -193,6 +205,7 @@ function ConnectStep({
             name="secret"
             autoComplete="off"
             placeholder="None"
+            aria-invalid={problem?.field === 'secret'}
           />
         )}
       </Field>
@@ -226,7 +239,7 @@ function ConnectStep({
           </div>
         </fieldset>
       )}
-      {problem && problem.field !== 'name' && (
+      {problem && !problem.field && (
         <div
           role="alert"
           className="flex gap-3 rounded-xl bg-destructive/10 px-4 py-3 text-destructive motion-enter"

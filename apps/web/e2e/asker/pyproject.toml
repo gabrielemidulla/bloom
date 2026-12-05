@@ -17,3 +17,8 @@ icon = "hand"
 entrypoint = "main:app"
 permissions = ["tools"]
 idle_timeout = 60
+
+# A page without a build, on the frozen /sdk/v1 bridge: the e2e asks from
+# inside a module frame, as the Assistant does.
+[tool.bloom.ui]
+entry = "ui/index.html"

@@ -195,6 +195,7 @@ def install_probe() -> None:
 
 
 # What the fake MCP server saw: the Authorization header of each request.
+# It answers 401 to the secret `wrong`.
 mcp_authorizations: list[str] = []
 
 
@@ -215,10 +216,12 @@ def _fake_mcp() -> object:
 
     async def record(scope: dict, receive: object, send: object) -> None:
         if scope["type"] == "http":
-            headers = dict(scope["headers"])
-            mcp_authorizations.append(
-                headers.get(b"authorization", b"").decode()
-            )
+            authorization = dict(scope["headers"]).get(b"authorization", b"")
+            mcp_authorizations.append(authorization.decode())
+            if authorization == b"Bearer wrong":
+                await send({"type": "http.response.start", "status": 401})
+                await send({"type": "http.response.body", "body": b""})
+                return
         await app(scope, receive, send)
 
     return record

@@ -41,6 +41,29 @@ def test_new_scaffolds_a_valid_module(
     ) in (module / "ui" / "package.json").read_text()
 
 
+@pytest.mark.parametrize(
+    ("config", "author"),
+    [("[user]\n\tname = Ada Lovelace\n", "Ada Lovelace"), ("", "Your name")],
+)
+def test_new_names_git_s_user_as_the_author(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    config: str,
+    author: str,
+) -> None:
+    (tmp_path / "gitconfig").write_text(config)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.chdir(tmp_path)
+
+    cli.main(["new", "notes"])
+    capsys.readouterr()
+
+    pyproject = (tmp_path / "notes" / "pyproject.toml").read_text()
+    assert f'authors = [{{ name = "{author}" }}]' in pyproject
+
+
 def test_the_template_is_the_hello_module() -> None:
     hello = pathlib.Path(__file__).parents[3] / "modules" / "hello"
 
@@ -48,6 +71,7 @@ def test_the_template_is_the_hello_module() -> None:
         "hello",
         '{ path = "../../packages/sdk-py", editable = true }',
         "workspace:*",
+        "Bloom team",
     )
 
     for path, text in files.items():

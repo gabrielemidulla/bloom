@@ -17,8 +17,10 @@ pnpm test:e2e     # e2e against a running Bloom (BLOOM_URL, default :4100)
 `e2e/manage.spec.ts` runs after the smoke test, as the same admin. It creates
 a role and gives it to a new person, adds a connector against a fake MCP
 server it starts on this machine (`e2e/fake-mcp.ts`, port `E2E_MCP_PORT`,
-default 4139, which core must be able to reach), and approves a call from
-Activity. That call comes from the `e2e/asker` fixture module, which the test
+default 4139, which core must be able to reach), approves a call from
+Activity, and approves and denies calls from inside a module's frame through
+the host's dialog. The calls come from the `e2e/asker` fixture module (a page
+on the frozen `/sdk/v1/bloom.js` bridge, no build), which the test
 installs from its path on first run, so core and the test must share a disk;
 the install builds the module's environment with uv and takes a minute.
 `--project manage --no-deps` runs it alone against an existing admin.

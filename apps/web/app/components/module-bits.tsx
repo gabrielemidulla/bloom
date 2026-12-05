@@ -56,7 +56,15 @@ export function ModuleStatus({
     case 'crashed':
       return <StatusDot state="warning" label="Restarting" {...shared} />;
     case 'blocked':
-      return <StatusDot state="warning" label="Can’t run yet" {...shared} />;
+      return (
+        <StatusDot
+          state="warning"
+          label={
+            module.access_changes.length ? 'Wants more access' : 'Can’t run yet'
+          }
+          {...shared}
+        />
+      );
     case 'failed':
       return <StatusDot state="failed" label="Failed" {...shared} />;
     default:

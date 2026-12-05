@@ -68,7 +68,7 @@ function SecretDialog({
         onSuccess: result => {
           onOpenChange(false);
           if (result.status === 'error') {
-            toast.error('Saved, but the server refused it', {
+            toast.error('Saved, but the server didn’t answer', {
               description: result.error ?? undefined,
             });
           } else {
@@ -232,15 +232,13 @@ function ConnectorPage({connector}: {connector: Connector}) {
         {connector.status === 'error' && (
           <div
             role="alert"
-            className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-destructive/10 px-4 py-3.5 text-destructive motion-enter"
+            className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-destructive/8 px-4 py-3.5 motion-enter"
           >
-            <CircleAlertIcon className="size-4 shrink-0" />
-            <div className="min-w-0 flex-1 basis-56">
-              <p className="font-medium">Bloom can’t connect to it</p>
-              <p className="text-[0.8125rem] break-words opacity-90">
-                {connector.error}
-              </p>
-            </div>
+            <CircleAlertIcon className="size-4 shrink-0 text-destructive" />
+            <p className="min-w-0 flex-1 basis-56 break-words">
+              <span className="font-medium">Bloom can’t connect to it</span>
+              <span className="text-muted-foreground">: {connector.error}</span>
+            </p>
             {editable && (
               <Button
                 variant="secondary"

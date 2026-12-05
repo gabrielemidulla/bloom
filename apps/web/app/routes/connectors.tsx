@@ -1,10 +1,4 @@
-import {
-  CableIcon,
-  ChevronRightIcon,
-  GlobeIcon,
-  PlusIcon,
-  UserIcon,
-} from 'lucide-react';
+import {CableIcon, ChevronRightIcon, PlusIcon} from 'lucide-react';
 import {useState} from 'react';
 import {Link, Navigate, useSearchParams} from 'react-router';
 
@@ -29,9 +23,9 @@ import {
 import type {Connector} from '~/data/types';
 
 const FILTERS = [
-  {id: 'all', label: 'All', icon: CableIcon},
-  {id: 'everyone', label: 'Everyone', icon: GlobeIcon},
-  {id: 'me', label: 'Just me', icon: UserIcon},
+  {id: 'all', label: 'All'},
+  {id: 'everyone', label: 'Everyone'},
+  {id: 'me', label: 'Just me'},
 ] as const;
 
 function ConnectorRow({connector}: {connector: Connector}) {
@@ -106,53 +100,34 @@ export default function Connectors() {
   const add = (
     <Button size="sm" onClick={() => setAdding(true)}>
       <PlusIcon />
-      <span className="max-sm:sr-only">Add connector</span>
+      Add connector
     </Button>
   );
 
   return (
     <div className="page">
-      <TopBarActions>
-        <Tooltip label="Use Bloom from your tools">
-          <Button
-            asChild
-            variant="ghost"
-            size="icon-sm"
-            className="text-muted-foreground"
-          >
-            <Link
-              to="/settings?tab=tools"
-              aria-label="Use Bloom from your tools"
-            >
-              <CableIcon />
-            </Link>
-          </Button>
-        </Tooltip>
-        {add}
-      </TopBarActions>
+      <TopBarActions>{add}</TopBarActions>
       <div
-        role="radiogroup"
+        role="group"
         aria-label="Show"
-        className="mb-5 inline-flex h-9 rounded-full bg-muted p-0.5"
+        className="mb-6 flex flex-wrap gap-1.5"
       >
         {FILTERS.map(option => (
           <button
             key={option.id}
             type="button"
-            role="radio"
-            aria-checked={filter === option.id}
+            aria-pressed={filter === option.id}
             onClick={() =>
               setParams(option.id === 'all' ? {} : {show: option.id}, {
                 replace: true,
               })
             }
             className={cn(
-              'flex items-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] font-medium text-muted-foreground transition-[color,background-color] duration-(--duration-fast) ease-out hover:text-foreground [&_svg]:size-3.5',
+              'h-8 rounded-full border px-3.5 text-[0.8125rem] text-muted-foreground transition-colors hover:text-foreground',
               filter === option.id &&
-                'bg-background text-foreground shadow-xs dark:bg-accent',
+                'border-foreground bg-foreground text-background hover:text-background',
             )}
           >
-            <option.icon aria-hidden />
             {option.label}
           </button>
         ))}

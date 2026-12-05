@@ -287,8 +287,12 @@ export const useReclaimStorage = () =>
 
 // System
 
-export const useSystemInfo = () =>
-  useQuery({queryKey: ['system'], queryFn: () => api.getSystemInfo()});
+export const useSystemInfo = (enabled = true) =>
+  useQuery({
+    queryKey: ['system'],
+    queryFn: () => api.getSystemInfo(),
+    enabled,
+  });
 
 // Events
 

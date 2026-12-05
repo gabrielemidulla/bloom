@@ -22,7 +22,7 @@ curl -b cookies.txt -H 'content-type: application/json' \
 - `secret` is optional and sent as `Authorization: Bearer <secret>`. It is **write-only**: stored encrypted with `BLOOM_SECRET_KEY` (AES-GCM) and never returned; `has_secret` says whether one is set. Send `"secret": ""` to remove it. If `BLOOM_SECRET_KEY` changes, set the secrets again.
 - `"shared": true` makes it shared, and needs `connectors:manage`.
 
-Core lists the server's tools when the connector is added. `POST /api/v1/connectors/{id}/refresh` lists them again and is the health check: `status` is `ok`, or `error` with the reason. `PATCH` changes the URL, the secret or `enabled`; `DELETE` removes it.
+Core lists the server's tools when the connector is added. `POST /api/v1/connectors/{id}/refresh` lists them again and is the health check: `status` is `ok`, or `error` with the reason. A server that answers 401 or 403 rejected the secret: adding the connector, or saving a new URL or secret, then fails with [`connector_secret_rejected`](/reference/errors#connector_secret_rejected) and nothing is saved. `PATCH` changes the URL, the secret or `enabled`; `DELETE` removes it.
 
 ## In the dashboard
 

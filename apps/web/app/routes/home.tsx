@@ -24,7 +24,9 @@ import {BloomIcon} from '~/components/brand';
 import {
   isEnabled,
   isUsable,
+  ModuleArt,
   ModuleDownloadProgress,
+  ModuleTile,
 } from '~/components/module-bits';
 import {askPath} from '~/components/shell/command-palette';
 import {useCrumbs} from '~/components/shell/crumbs';
@@ -493,6 +495,50 @@ function Glance({modules}: {modules: Module[] | undefined}) {
   );
 }
 
+/** The person's other modules, one tap away: the way back to their things. */
+function JumpBackIn({
+  modules,
+  className,
+}: {
+  modules: Module[];
+  className?: string;
+}) {
+  return (
+    <section aria-labelledby="jump-back-in" className={className}>
+      <h3
+        id="jump-back-in"
+        className="mb-3 text-[0.8125rem] text-muted-foreground"
+      >
+        Jump back in
+      </h3>
+      <ul className="flex gap-3 overflow-x-auto max-sm:-mx-(--space-page) max-sm:px-(--space-page) max-sm:[scrollbar-width:none]">
+        {modules.map(module => (
+          <li key={module.id} className="w-32 shrink-0 sm:w-36">
+            <Link
+              to={`/m/${module.id}`}
+              viewTransition
+              className="group flex flex-col gap-2 rounded-xl outline-offset-4"
+            >
+              <ModuleArt
+                module={module}
+                className="aspect-[4/3] rounded-xl shadow-xs ring-1 ring-foreground/5 transition-transform duration-(--duration-base) ease-out group-hover:-translate-y-0.5"
+              >
+                <ModuleTile
+                  module={module}
+                  className="absolute bottom-2 left-2 size-8 rounded-lg bg-background/85 backdrop-blur-sm [&>svg]:size-4"
+                />
+              </ModuleArt>
+              <span className="truncate px-0.5 text-[0.8125rem] font-medium">
+                {module.name}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export default function Home() {
   useCrumbs({label: 'New chat'});
   const me = useCurrentUser();
@@ -501,16 +547,21 @@ export default function Home() {
   const assistant = modules.data?.find(module => module.id === 'chat');
   const voice = modules.data?.find(module => module.id === 'voice');
   const ready = assistant !== undefined && isUsable(assistant);
+  const others =
+    modules.data?.filter(
+      module => module.id !== 'chat' && module.has_ui && isUsable(module),
+    ) ?? [];
   const send = (prompt: string) =>
     void navigate(askPath(prompt), {viewTransition: true});
 
   return (
     <div className="relative flex flex-1 flex-col">
+      {/* The light opens behind the composer, and fades into the page. */}
       <Art
         scene="home"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[34rem] [mask-image:radial-gradient(70%_70%_at_50%_30%,#000_20%,transparent_100%)] max-md:h-80"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[40rem] [mask-image:linear-gradient(transparent,#000_12%,#000_50%,transparent)] max-md:h-[26rem]"
       />
-      <div className="relative mx-auto flex w-full max-w-2xl flex-1 flex-col px-(--space-page) pt-[min(16dvh,9rem)] pb-8 max-md:pt-6">
+      <div className="relative mx-auto flex w-full max-w-2xl flex-1 flex-col px-(--space-page) pt-[min(13dvh,7.5rem)] pb-8 max-md:pt-8">
         <div className="mb-8 flex flex-col items-center gap-4 text-center max-md:mb-6">
           <BloomIcon className="size-10" />
           <h2 className="text-[2rem] leading-tight font-semibold tracking-tight max-md:text-2xl">
@@ -518,7 +569,14 @@ export default function Home() {
           </h2>
         </div>
 
-        <div className="flex flex-col gap-4 max-md:mt-auto max-md:flex-col-reverse">
+        {others.length > 0 && (
+          <JumpBackIn
+            modules={others}
+            className="order-1 mt-14 max-md:order-none max-md:mt-0"
+          />
+        )}
+
+        <div className="flex flex-col gap-4 max-md:mt-auto max-md:flex-col-reverse max-md:pt-8">
           {modules.isPending ? (
             <Skeleton className="h-32 rounded-2xl" />
           ) : (
@@ -553,7 +611,7 @@ export default function Home() {
         </div>
 
         {can(me, 'models:read') && (
-          <div className="mt-8 w-[min(48rem,calc(100vw-22rem))] self-center max-md:hidden">
+          <div className="order-2 mt-auto w-[min(48rem,calc(100vw-22rem))] self-center pt-12 max-md:hidden">
             <Glance modules={modules.data} />
           </div>
         )}

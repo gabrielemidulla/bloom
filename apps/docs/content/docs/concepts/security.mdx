@@ -19,20 +19,20 @@ Installing runs in the same sandbox: `git` fetches over HTTPS only, and `uv sync
 
 ### Approving what a module asks for
 
-Before you enable a module, the dashboard shows its `permissions` and its sandbox: the hosts it may reach and its limits, with warnings for anything this machine cannot enforce. Enabling approves them. If an update asks for more (a new permission, a new host, a higher limit), the module is `blocked` and its `access_changes` say what is new, until an admin enables it again.
+Before you enable a module, the dashboard shows its `permissions` and its sandbox as plain sentences ("No network access", "Can reach api.example.com", "Can reach any public address", its memory and storage), with warnings for anything this machine cannot enforce; a module's page shows the same under **Permissions**. Enabling approves them. If an update asks for more (a new permission, a new host, a higher limit), the module is `blocked` and its `access_changes` say what is new: its page and its card in **Modules** say **Wants more access**, list the changes, and offer **Allow and turn on**, which enables it again. Nothing else turns it back on.
 
 Still, install modules from sources you trust: a module sees the data people give it and may send it to the hosts it declares. `network = ["*"]` lets it send that anywhere on the internet, and Bloom warns about it.
 
 ### Tiers
 
-How much of this applies depends on the kernel. `GET /api/v1/system/info` reports it as `sandbox.tier`, and the launcher writes each module's policy at the top of its log (`[bloom] Sandbox: user …`).
+How much of this applies depends on the kernel. `GET /api/v1/system/info` reports it as `sandbox.tier`, and **Settings › System** shows it as **Sandbox**, with its warnings. The launcher writes each module's policy at the top of its log (`[bloom] Sandbox: user …`).
 
 | Tier | Kernel | What is enforced |
 | --- | --- | --- |
 | `full` | Landlock ABI 4 or later (Linux 6.7+) | Everything above. |
 | `filesystem` | Landlock ABI 1–3 (Linux 5.13–6.6) | Files, users, limits and system-call filtering; not which TCP addresses a module connects to. A module that declares `network` is refused, unless you set `BLOOM_ALLOW_UNCONFINED_NETWORK=1`: it may then connect anywhere, this machine's network included. Modules without `network` still cannot open internet sockets. |
 | `uid` | No Landlock | Users, limits and system-call filtering only: a module can read every world-readable file, though not other modules' data. Network as in `filesystem`. |
-| `unsandboxed` | Core run from source, or its container without root | No sandbox: a module can do what core's user can. Run from source, that is development, and Bloom says so. If the container runs without root (`user:` set on the `core` service), Bloom installs no modules but its own, which run with a warning, and installing answers `sandbox_unavailable`. |
+| `unsandboxed` | Core run from source, or its container without root | No sandbox: a module can do what core's user can. Run from source, that is development, and Bloom says so. If the container runs without root (`user:` set on the `core` service), Bloom installs no modules but its own, which run with a warning, and installing answers `sandbox_unavailable`; the dashboard's **Install** is then off and says why. |
 
 Docker Desktop runs its own Linux kernel; check `sandbox.tier` there rather than assuming.
 

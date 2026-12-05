@@ -1185,7 +1185,9 @@ export const listConnectors = <ThrowOnError extends boolean = true>(options?: Op
  * Adds a connector and lists its tools.
  *
  * It is added even if its server cannot be reached; `status` and
- * `error` say why, and `POST /connectors/{id}/refresh` tries again.
+ * `error` say why, and `POST /connectors/{id}/refresh` tries again. If
+ * the server rejects the secret (401 or 403), it is not added
+ * (`connector_secret_rejected`).
  */
 export const createConnector = <ThrowOnError extends boolean = true>(parameters: {
     connectorCreate: ConnectorCreate;
@@ -1225,6 +1227,9 @@ export const deleteConnector = <ThrowOnError extends boolean = true>(parameters:
  * Update Connector
  *
  * Changes a connector, or marks which of its tools only read.
+ *
+ * A new URL or secret the server rejects (401 or 403) is not saved
+ * (`connector_secret_rejected`).
  */
 export const updateConnector = <ThrowOnError extends boolean = true>(parameters: {
     connector_id: string;

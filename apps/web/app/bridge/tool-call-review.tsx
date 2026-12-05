@@ -44,6 +44,8 @@ interface Review {
  */
 export function useToolCallReview(moduleName: string) {
   const [review, setReview] = useState<Review>();
+  // The last call shown stays in the dialog while it closes.
+  const [shown, setShown] = useState<ToolCall>();
   const [deciding, setDeciding] = useState<'approve' | 'deny'>();
   const current = useRef<Review>(undefined);
   current.current = review;
@@ -68,6 +70,7 @@ export function useToolCallReview(moduleName: string) {
       throw new BridgeRefusal((error as ApiError).message, 'unavailable');
     }
     if (call.status !== 'awaiting_approval') return decided(call);
+    setShown(call);
     return new Promise((resolve, reject) => setReview({call, resolve, reject}));
   }
 
@@ -94,7 +97,7 @@ export function useToolCallReview(moduleName: string) {
     setReview(undefined);
   }
 
-  const call = review?.call;
+  const call = shown;
   const destructive = call?.risk === 'destructive';
   const args = Object.entries(call?.args ?? {});
   // Core's titles are imperatives ("Delete a model"): the verb leads.

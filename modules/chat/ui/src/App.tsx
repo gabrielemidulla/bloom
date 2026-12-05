@@ -208,7 +208,9 @@ export function App() {
           );
         } else if (event.type === 'error') {
           if (event.code === 'tools_unavailable') {
-            bloom.toast('Tools are unavailable: Chat answers without them.');
+            bloom.toast(
+              'Tools are unavailable: the Assistant answers without them.',
+            );
           } else {
             setFailure({
               problem: event,

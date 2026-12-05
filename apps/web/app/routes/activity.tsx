@@ -196,11 +196,11 @@ export default function Activity() {
   const filtered = Boolean(filters.user_id || filters.tool || filters.outcome);
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-(--space-page) pt-(--space-page) pb-(--space-section)">
+    <div className="page">
       <TopBarActions>
         <Tooltip label="Download what's shown as JSON">
           <Button
-            variant="ghost"
+            variant="secondary"
             size="sm"
             disabled={!entries.length}
             onClick={() => download(entries)}

@@ -2,6 +2,7 @@
 name = "hello"
 version = "0.1.0"
 description = "Greets you and writes a short poem."
+authors = [{ name = "Bloom team" }]
 requires-python = ">=3.12"
 dependencies = ["bloom-sdk>=0.1,<0.2"]
 

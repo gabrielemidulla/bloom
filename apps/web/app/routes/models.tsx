@@ -887,7 +887,7 @@ export default function Models() {
         setParams(next === 'overview' ? {} : {tab: next}, {replace: true})
       }
     >
-      <div className="sticky top-0 z-10 mx-auto w-full max-w-5xl bg-background px-(--space-page)">
+      <div className="sticky top-0 z-10 mx-auto w-full max-w-5xl bg-background px-(--space-page) pt-4">
         <TabsList>
           <TabsTrigger value="overview">
             <GaugeIcon />
@@ -907,7 +907,7 @@ export default function Models() {
           </TabsTrigger>
         </TabsList>
       </div>
-      <div className="page pt-0">
+      <div className="page pt-6">
         <TabsContent value="overview" className="space-y-10">
           <HardwareSection />
           <LoadedSection />

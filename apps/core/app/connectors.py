@@ -29,7 +29,16 @@ _MAX_TEXT = 100_000
 
 
 class ConnectorError(Exception):
-    """A connector cannot be used; the message says why, for people."""
+    """A connector cannot be used; the message says why, for people.
+
+    Attributes:
+        rejected: The server refused the secret (HTTP 401 or 403), so the
+            person must change it; anything else may pass by itself.
+    """
+
+    def __init__(self, message: str, rejected: bool = False) -> None:
+        super().__init__(message)
+        self.rejected = rejected
 
 
 def _key(secret_key: str) -> bytes:
@@ -111,13 +120,34 @@ async def _session(
     url: str, secret: str | None
 ) -> AsyncIterator[mcp_client.Client]:
     headers = {"Authorization": f"Bearer {secret}"} if secret else {}
-    async with (
-        httpx2.AsyncClient(headers=headers, timeout=_TIMEOUT) as http,
-        mcp_client.Client(
-            streamable_http.streamable_http_client(url, http_client=http)
-        ) as client,
-    ):
-        yield client
+    # The MCP client turns an HTTP error into a bare JSON-RPC error, so the
+    # status that says the secret was refused is caught on its way in.
+    refused: list[int] = []
+
+    async def note_refusal(response: httpx2.Response) -> None:
+        if response.status_code in (401, 403):
+            refused.append(response.status_code)
+
+    try:
+        async with (
+            httpx2.AsyncClient(
+                headers=headers,
+                timeout=_TIMEOUT,
+                event_hooks={"response": [note_refusal]},
+            ) as http,
+            mcp_client.Client(
+                streamable_http.streamable_http_client(url, http_client=http)
+            ) as client,
+        ):
+            yield client
+    except Exception as e:
+        if refused:
+            raise ConnectorError(
+                f"The server rejected the secret ({refused[0]}). Check the "
+                "token, or set one if the server needs it.",
+                rejected=True,
+            ) from e
+        raise ConnectorError(_explain(e)) from e
 
 
 def _explain(error: BaseException) -> str:
@@ -130,13 +160,10 @@ def _explain(error: BaseException) -> str:
             "is running."
         )
     if isinstance(error, httpx2.HTTPStatusError):
-        status = error.response.status_code
-        if status in (401, 403):
-            return (
-                f"The server refused the secret ({status}). Check the "
-                "token, or set one if the server needs it."
-            )
-        return f"The server answered with HTTP {status}. Check the URL."
+        return (
+            f"The server answered with HTTP {error.response.status_code}. "
+            "Check the URL."
+        )
     if isinstance(error, httpx2.TimeoutException):
         return "The server took too long to answer. Try again later."
     return (
@@ -162,11 +189,8 @@ async def list_tools(
         ConnectorError: The server cannot be used; the message says why.
     """
     await check_address(url, allow_private)
-    try:
-        async with _session(url, secret) as client:
-            listed = await client.list_tools()
-    except Exception as e:
-        raise ConnectorError(_explain(e)) from e
+    async with _session(url, secret) as client:
+        listed = await client.list_tools()
     return [
         {
             "name": tool.name,
@@ -205,11 +229,8 @@ async def call_tool(
         ConnectorError: The server cannot be used; the message says why.
     """
     await check_address(url, allow_private)
-    try:
-        async with _session(url, secret) as client:
-            result = await client.call_tool(name, args)
-    except Exception as e:
-        raise ConnectorError(_explain(e)) from e
+    async with _session(url, secret) as client:
+        result = await client.call_tool(name, args)
     if result.structured_content is not None and not result.is_error:
         return True, result.structured_content
     text = "\n".join(

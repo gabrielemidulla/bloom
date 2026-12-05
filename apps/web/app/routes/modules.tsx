@@ -14,6 +14,7 @@ import {Link, useSearchParams} from 'react-router';
 import {EmptyState} from '@bloom/ui/page';
 import {Button, cn, Input, Skeleton, Switch, Tooltip} from '@bloom/ui';
 import {capability} from '~/components/capability';
+import {AccessChanges, useInstallBlocked} from '~/components/access';
 import {InstallDialog} from '~/components/install-dialog';
 import {
   isEnabled,
@@ -104,7 +105,9 @@ function ModuleCard({
 }) {
   const manage = useCan('modules:manage');
   const disable = useDisableModule();
-  const enabled = isEnabled(module);
+  // A failed module isn't on, whether its install or its process failed:
+  // turning it on tries again.
+  const enabled = isEnabled(module) && module.status !== 'failed';
   const openable = isUsable(module) && module.has_ui;
   return (
     <li className="group relative flex flex-col overflow-hidden rounded-2xl border bg-card shadow-xs transition-[border-color,box-shadow] hover:border-foreground/15 hover:shadow-sm">
@@ -130,9 +133,12 @@ function ModuleCard({
         <p className="line-clamp-2 text-muted-foreground">
           {module.description}
         </p>
+        <AccessChanges module={module} compact />
         <div className="mt-auto flex min-h-8 items-center justify-between gap-3 pt-1 text-[0.8125rem] text-muted-foreground">
           {module.status === 'downloading' ? (
             <ModuleDownloadProgress module={module} className="flex-1" />
+          ) : module.access_changes.length ? (
+            <span />
           ) : module.status === 'failed' || module.status === 'blocked' ? (
             <span className="line-clamp-1 text-foreground/80">
               {module.status_reason}
@@ -200,7 +206,8 @@ export default function Modules() {
   const [enabling, setEnabling] = useState<Module>();
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<string>();
-  const installing = manage && params.has('install');
+  const blocked = useInstallBlocked();
+  const installing = manage && !blocked && params.has('install');
 
   const setInstalling = (open: boolean) =>
     setParams(open ? {install: ''} : {}, {replace: true});
@@ -214,10 +221,19 @@ export default function Modules() {
     <div className="page">
       {manage && (
         <TopBarActions>
-          <Button size="sm" onClick={() => setInstalling(true)}>
-            <PlusIcon />
-            Install
-          </Button>
+          <Tooltip label={blocked}>
+            {/* A disabled button gets no pointer events: its tooltip would never show. */}
+            <span tabIndex={blocked ? 0 : undefined}>
+              <Button
+                size="sm"
+                disabled={blocked !== undefined}
+                onClick={() => setInstalling(true)}
+              >
+                <PlusIcon />
+                Install
+              </Button>
+            </span>
+          </Tooltip>
         </TopBarActions>
       )}
       <QueryView query={modules} skeleton={skeleton}>
@@ -236,12 +252,15 @@ export default function Modules() {
               title="No modules yet"
               description="Modules add features to Bloom."
               action={
-                manage && (
+                manage &&
+                (blocked ? (
+                  <p className="max-w-sm text-muted-foreground">{blocked}</p>
+                ) : (
                   <Button onClick={() => setInstalling(true)}>
                     <PlusIcon />
                     Install a module
                   </Button>
-                )
+                ))
               }
             />
           ) : (

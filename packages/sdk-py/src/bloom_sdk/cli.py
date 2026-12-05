@@ -51,13 +51,30 @@ def _checkout(target: pathlib.Path) -> pathlib.Path | None:
     return None
 
 
-def render(module_id: str, sdk_source: str, ui_source: str) -> dict[str, str]:
+def _author() -> str:
+    """Returns git's user name, who is most likely writing the module."""
+    try:
+        name = subprocess.run(
+            ["git", "config", "user.name"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
+    except OSError:
+        name = ""
+    return name or "Your name"
+
+
+def render(
+    module_id: str, sdk_source: str, ui_source: str, author: str
+) -> dict[str, str]:
     """Renders the module template: `hello`, under another name.
 
     Args:
         module_id: The module id.
         sdk_source: Where uv gets `bloom-sdk`, a `[tool.uv.sources]` value.
         ui_source: Where pnpm gets `@bloom/ui`, a dependency specifier.
+        author: Who writes it, for the manifest's `authors`.
 
     Returns:
         Each file's text, by its path relative to the module directory.
@@ -75,6 +92,7 @@ def render(module_id: str, sdk_source: str, ui_source: str) -> dict[str, str]:
             .replace("__TITLE__", title)
             .replace("__SDK_SOURCE__", sdk_source)
             .replace("__UI_SOURCE__", ui_source)
+            .replace("__AUTHOR__", json.dumps(author)[1:-1])
         )
         files[(relative.parent / name).as_posix()] = text
     return files
@@ -110,7 +128,7 @@ def new(name: str) -> int:
         sdk_source = f'{{ path = "{relative}", editable = true }}'
         if target.resolve().parent == checkout / "modules":
             ui_source = "workspace:*"
-    for path, text in render(name, sdk_source, ui_source).items():
+    for path, text in render(name, sdk_source, ui_source, _author()).items():
         (target / path).parent.mkdir(parents=True, exist_ok=True)
         (target / path).write_text(text)
     (target / "migrations").mkdir()

@@ -144,3 +144,23 @@ def test_an_unreachable_connector_says_why_and_can_be_refreshed(
     assert broken.json()["error"]
     assert fixed.json()["status"] == "ok"
     assert deleted.status_code == httpx.codes.NO_CONTENT
+
+
+def test_a_rejected_secret_says_so_and_is_not_saved(
+    admin: httpx.Client, mcp_url: str
+) -> None:
+    rejected = _add(admin, mcp_url, secret="wrong")
+    connector = _add(admin, mcp_url, secret="s3cret").json()
+    url = f"/api/v1/connectors/{connector['id']}"
+    changed = admin.patch(url, json={"secret": "wrong"})
+    kept = admin.post(f"{url}/refresh")
+
+    assert rejected.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+    assert rejected.json()["code"] == "connector_secret_rejected"
+    assert "rejected the secret (401)" in rejected.json()["detail"]
+    assert changed.json()["code"] == "connector_secret_rejected"
+    assert kept.json()["status"] == "ok"
+    assert [c["id"] for c in admin.get("/api/v1/connectors").json()] == [
+        connector["id"]
+    ]
+    admin.delete(url)

@@ -55,6 +55,7 @@ Core, except where noted.
 | <span id="not_awaiting_approval" />`not_awaiting_approval` | 409 | The call was already approved, denied or expired. |
 | <span id="connector_not_found" />`connector_not_found` | 404 | No such connector that you may change. |
 | <span id="connector_address" />`connector_address` | 422 | The connector's URL is malformed, does not resolve, or points at this machine or a private network, which only people with `connectors:manage` may reach. |
+| <span id="connector_secret_rejected" />`connector_secret_rejected` | 422 | The connector's server answered 401 or 403 to the secret, so the connector (or the new URL or secret) was not saved. Check the token, or set one if the server needs it. |
 | <span id="connector_name_taken" />`connector_name_taken` | 409 | Another connector has this name. Names are part of tool names, so they are unique. |
 | <span id="connector_unusable" />`connector_unusable` | 409 | The connector's secret cannot be read, usually because `BLOOM_SECRET_KEY` changed. Set the secret again. |
 | <span id="unknown_tool" />`unknown_tool` | 422 | `read_tools` names a tool the connector does not have. Refresh it first. |

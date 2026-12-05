@@ -18,11 +18,8 @@ import {
 } from '@bloom/ui';
 import {ErrorState, SectionLabel} from '@bloom/ui/page';
 import {ModelPlanView} from '~/components/model-plan';
-import {
-  describePermission,
-  ModuleArt,
-  ModuleTile,
-} from '~/components/module-bits';
+import {AccessChanges, AccessList} from '~/components/access';
+import {ModuleArt, ModuleTile} from '~/components/module-bits';
 import {
   useEnableModule,
   useInstallModule,
@@ -140,31 +137,11 @@ function PlanStep({
         </div>
       </DialogHeader>
 
-      {module.permissions.length > 0 && (
-        <section>
-          <SectionLabel icon={<ShieldCheckIcon />}>It asks to</SectionLabel>
-          <ul className="space-y-3">
-            {module.permissions.map(permission => {
-              const {
-                label,
-                detail,
-                icon: Icon,
-              } = describePermission(permission);
-              return (
-                <li key={permission} className="flex items-center gap-3">
-                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted [&_svg]:size-4">
-                    <Icon />
-                  </span>
-                  <p>
-                    <span className="font-medium">{label}.</span>{' '}
-                    <span className="text-muted-foreground">{detail}</span>
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      )}
+      <section>
+        <SectionLabel icon={<ShieldCheckIcon />}>What it can do</SectionLabel>
+        <AccessChanges module={module} allow={false} className="mb-4" />
+        <AccessList module={module} />
+      </section>
 
       <section>
         <SectionLabel icon={<BoxesIcon />}>Models it will use</SectionLabel>
@@ -205,7 +182,9 @@ function PlanStep({
             ? 'Installing dependencies'
             : download > 0
               ? `Download ${formatBytes(download)} and turn on`
-              : 'Turn on'}
+              : module.access_changes.length
+                ? 'Allow and turn on'
+                : 'Turn on'}
         </Button>
       </DialogFooter>
     </div>

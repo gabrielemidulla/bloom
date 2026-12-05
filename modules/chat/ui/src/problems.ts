@@ -2,7 +2,7 @@
 const PROBLEMS: Record<string, [string, string]> = {
   model_not_downloaded: [
     'The chat model is still downloading.',
-    'Chat answers as soon as it is ready. You can follow the download on the Models page.',
+    'The Assistant answers as soon as it is ready. You can follow the download on the Models page.',
   ],
   role_not_bound: [
     'No chat model is set up yet.',
@@ -30,8 +30,12 @@ const PROBLEMS: Record<string, [string, string]> = {
     'Try again. Your question was not saved.',
   ],
   already_answering: [
-    'Chat is still answering in this conversation.',
+    'The Assistant is still answering in this conversation.',
     'Wait for the reply, or stop it.',
+  ],
+  sandbox_refused: [
+    'Bloom’s sandbox stopped the Assistant from doing something.',
+    'Its logs say what. An admin can find them on its page under Modules.',
   ],
   offline: [
     'Bloom cannot be reached.',
@@ -59,5 +63,8 @@ export function explain(problem: Problem): [string, string] {
   const known = problem.code ? PROBLEMS[problem.code] : undefined;
   if (known) return known;
   const detail = typeof problem.detail === 'string' ? problem.detail : '';
-  return ['Chat could not answer.', detail || 'Try again in a moment.'];
+  return [
+    'The Assistant could not answer.',
+    detail || 'Try again in a moment.',
+  ];
 }

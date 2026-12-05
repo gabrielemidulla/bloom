@@ -32,10 +32,10 @@ import {
   useConfirm,
 } from '@bloom/ui';
 import {SectionLabel} from '@bloom/ui/page';
+import {AccessChanges, AccessList} from '~/components/access';
 import {InstallDialog} from '~/components/install-dialog';
 import {ModelPlanView} from '~/components/model-plan';
 import {
-  describePermission,
   isEnabled,
   isUsable,
   ModuleArt,
@@ -96,25 +96,9 @@ function ModelsSection({id}: {id: string}) {
 }
 
 function PermissionsSection({module}: {module: Module}) {
-  if (module.permissions.length === 0) return null;
   return (
     <Section icon={<ShieldCheckIcon />} title="Permissions">
-      <ul className="grid gap-4">
-        {module.permissions.map(permission => {
-          const {label, detail, icon: Icon} = describePermission(permission);
-          return (
-            <li key={permission} className="flex gap-3">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted [&_svg]:size-4">
-                <Icon />
-              </span>
-              <div className="min-w-0">
-                <p className="font-medium">{label}</p>
-                <p className="text-muted-foreground">{detail}</p>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <AccessList module={module} />
     </Section>
   );
 }
@@ -372,7 +356,7 @@ function MetaRail({module}: {module: Module}) {
 }
 
 const PROBLEMS: Partial<Record<Module['status'], string>> = {
-  failed: 'stopped',
+  failed: 'can’t run',
   crashed: 'stopped and is restarting',
   blocked: 'can’t run yet',
 };
@@ -386,8 +370,13 @@ function Detail({module}: {module: Module}) {
   const navigate = useNavigate();
   const [enabling, setEnabling] = useState(false);
   const [logsOpen, setLogsOpen] = useState(false);
-  const enabled = isEnabled(module);
-  const problem = PROBLEMS[module.status];
+  // A failed module isn't on, whether its install or its process failed:
+  // turning it on tries again.
+  const enabled = isEnabled(module) && module.status !== 'failed';
+  // Wanting more access has its own notice, with the way to allow it.
+  const problem = module.access_changes.length
+    ? undefined
+    : PROBLEMS[module.status];
   const reason =
     module.manifest_errors.join(' ') || module.status_reason || undefined;
 
@@ -525,6 +514,7 @@ function Detail({module}: {module: Module}) {
             )}
           </div>
         )}
+        <AccessChanges module={module} className="mb-8" />
         {module.status === 'downloading' && (
           <div className="mb-8 rounded-xl bg-muted/60 px-4 py-3.5">
             <p className="mb-2 font-medium">Downloading its models</p>
@@ -532,7 +522,7 @@ function Detail({module}: {module: Module}) {
           </div>
         )}
 
-        <div className="grid gap-x-12 lg:grid-cols-[minmax(0,1fr)_15rem]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-x-12 lg:grid-cols-[minmax(0,1fr)_15rem]">
           <div className="min-w-0">
             <Section icon={<InfoIcon />} title="About">
               <p className="max-w-prose text-[0.9375rem] leading-relaxed">

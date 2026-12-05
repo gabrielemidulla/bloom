@@ -83,10 +83,8 @@ test('adds a connector and marks what it reads', async ({page}) => {
   await expect(page.getByText('Search notes')).toBeVisible();
 });
 
-test('approves a waiting call from Activity', async ({page}) => {
-  // Installing builds the fixture's environment, which takes a while.
-  test.setTimeout(180_000);
-  await signIn(page);
+/** Installs and turns on the asker fixture, once per Bloom. */
+async function enableAsker(page: Page) {
   const asker = await page.request.get('/api/v1/modules/asker');
   if (asker.status() === 404) {
     const source = url.fileURLToPath(new URL('./asker', import.meta.url));
@@ -106,14 +104,27 @@ test('approves a waiting call from Activity', async ({page}) => {
     await page.request.get('/api/v1/modules/asker')
   ).json();
   if (status === 'disabled') {
-    await page.request.post('/api/v1/modules/asker/enable');
+    const enabled = await page.request.post('/api/v1/modules/asker/enable');
+    expect(enabled.ok()).toBe(true);
   }
+}
 
+/** A connector to the fake MCP server, for tools that change things. */
+async function addNotes(page: Page): Promise<string> {
   const name = `inbox-${Date.now()}`;
   const added = await page.request.post('/api/v1/connectors', {
     data: {name, url: `${MCP}/notes/mcp`},
   });
   expect(added.ok()).toBe(true);
+  return name;
+}
+
+test('approves a waiting call from Activity', async ({page}) => {
+  // Installing builds the fixture's environment, which takes a while.
+  test.setTimeout(180_000);
+  await signIn(page);
+  await enableAsker(page);
+  const name = await addNotes(page);
 
   // A module's change waits for the person's approval.
   const title = `E2E ${Date.now()}`;
@@ -128,4 +139,32 @@ test('approves a waiting call from Activity', async ({page}) => {
   const card = waiting.getByRole('listitem').filter({hasText: title});
   await card.getByRole('button', {name: 'Allow once'}).click();
   await expect(card).toHaveCount(0);
+});
+
+test('approves and denies calls a module asks for in its frame', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await signIn(page);
+  await enableAsker(page);
+  const name = await addNotes(page);
+
+  await page.goto('/m/asker');
+  const frame = page.frameLocator('iframe');
+  for (const [choice, outcome] of [
+    ['Allow once', 'approved'],
+    ['Deny', 'denied'],
+  ]) {
+    const title = `${outcome} ${Date.now()}`;
+    await frame.getByLabel('Tool').fill(`mcp.${name}.create_note`);
+    await frame.getByLabel('Note title').fill(title);
+    await frame.getByRole('button', {name: 'Ask'}).click();
+    // Only the host may decide: the dialog is the dashboard's, not the frame's.
+    const dialog = page.getByRole('dialog', {
+      name: 'Bloom wants to create a note',
+    });
+    await expect(dialog).toContainText(title);
+    await dialog.getByRole('button', {name: choice}).click();
+    await expect(frame.getByRole('status')).toHaveText(`${title}: ${outcome}`);
+  }
 });

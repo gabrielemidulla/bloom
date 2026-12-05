@@ -20,6 +20,7 @@ import {
   DialogPanel,
   DialogTitle,
 } from '@bloom/ui';
+import {useInstallBlocked} from '~/components/access';
 import {BloomIcon} from '~/components/brand';
 import {ModuleIcon} from '~/components/module-icon';
 import {managePages, openableModules} from '~/components/shell/sidebar';
@@ -48,6 +49,7 @@ function useCommands(close: () => void): Command[] {
   const catalog = useCatalog();
   const navigate = useNavigate();
   const {resolved, setTheme} = useTheme();
+  const installBlocked = useInstallBlocked();
   const go = (to: string) => () => {
     close();
     void navigate(to, {viewTransition: true});
@@ -110,12 +112,13 @@ function useCommands(close: () => void): Command[] {
       icon: <CableIcon />,
       run: go('/connectors?add'),
     },
-    can('modules:manage') && {
-      id: 'install',
-      label: 'Install a module',
-      icon: <PlusIcon />,
-      run: go('/modules?install'),
-    },
+    can('modules:manage') &&
+      !installBlocked && {
+        id: 'install',
+        label: 'Install a module',
+        icon: <PlusIcon />,
+        run: go('/modules?install'),
+      },
     {
       id: 'pair',
       label: 'Pair a device',

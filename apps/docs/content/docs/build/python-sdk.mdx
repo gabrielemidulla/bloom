@@ -257,7 +257,7 @@ Create, build, check and run a module without Bloom. `uvx --from bloom-sdk bloom
 
 ### `bloom-module new <id>`
 
-Creates `./<id>` with a manifest, `main.py`, a React UI in `ui/` on [`@bloom/ui`](/build/module-ui), an empty `migrations/`, a test in `tests/test_main.py` that uses `FakeCore`, and a `.gitignore`. The id must match `[a-z][a-z0-9-]*`. It refuses to overwrite an existing directory.
+Creates `./<id>` with a manifest, `main.py`, a React UI in `ui/` on [`@bloom/ui`](/build/module-ui), an empty `migrations/`, a test in `tests/test_main.py` that uses `FakeCore`, and a `.gitignore`. The id must match `[a-z][a-z0-9-]*`. It refuses to overwrite an existing directory. The manifest's `authors` names you, from git's `user.name` (or `Your name` if it is not set); change it if someone else should be credited.
 
 The `pyproject.toml` has a `dev` dependency group with `pytest` and the pytest settings, so `uv run pytest` works at once. Its `[tool.uv.sources]` points `bloom-sdk` at the public repository, or, inside a Bloom checkout (such as its `modules/` directory), at the checkout's `packages/sdk-py`, editable. Likewise `ui/package.json` takes `@bloom/ui` from the repository, or from the checkout's pnpm workspace in its `modules/`.
 

@@ -88,8 +88,21 @@ async def _refresh(
     settings: config.Settings,
     connector: models.Connector,
     user: models.User,
+    saving: bool = False,
 ) -> None:
-    """Lists the connector's tools again; a failure is kept as its status."""
+    """Lists the connector's tools again; a failure is kept as its status.
+
+    Args:
+        session: The session that saves it.
+        settings: Core's settings, for the secret's key.
+        connector: The connector.
+        user: Who asks.
+        saving: The caller is saving a URL or secret: one whose server
+            rejects the secret is not saved, since only they can fix it.
+
+    Raises:
+        problems.ApiError: Saving, and the server rejected the secret.
+    """
     try:
         listed = await connectors.list_tools(
             connector.url,
@@ -97,6 +110,13 @@ async def _refresh(
             connector.owner_user_id is None or _manages(user),
         )
     except connectors.ConnectorError as e:
+        if saving and e.rejected:
+            await concurrency.run_in_threadpool(session.rollback)
+            raise problems.ApiError(
+                http.HTTPStatus.UNPROCESSABLE_CONTENT,
+                "connector_secret_rejected",
+                str(e),
+            ) from e
         connector.last_error = str(e)
     else:
         connector.tools, connector.last_error = listed, None
@@ -143,7 +163,9 @@ async def create_connector(
     """Adds a connector and lists its tools.
 
     It is added even if its server cannot be reached; `status` and
-    `error` say why, and `POST /connectors/{id}/refresh` tries again.
+    `error` say why, and `POST /connectors/{id}/refresh` tries again. If
+    the server rejects the secret (401 or 403), it is not added
+    (`connector_secret_rejected`).
     """
     if body.shared and not _manages(user):
         raise deps.forbidden("connectors:manage")
@@ -173,7 +195,7 @@ async def create_connector(
         read_tools=[],
     )
     session.add(connector)
-    await _refresh(session, settings, connector, user)
+    await _refresh(session, settings, connector, user, saving=True)
     return _view(connector)
 
 
@@ -185,7 +207,11 @@ async def update_connector(
     session: deps.DbSession,
     settings: deps.Settings,
 ) -> schemas.Connector:
-    """Changes a connector, or marks which of its tools only read."""
+    """Changes a connector, or marks which of its tools only read.
+
+    A new URL or secret the server rejects (401 or 403) is not saved
+    (`connector_secret_rejected`).
+    """
     connector = await concurrency.run_in_threadpool(
         _get, session, connector_id, user
     )
@@ -212,7 +238,7 @@ async def update_connector(
             )
         connector.read_tools = sorted(set(body.read_tools))
     if body.url is not None or body.secret is not None:
-        await _refresh(session, settings, connector, user)
+        await _refresh(session, settings, connector, user, saving=True)
     else:
         await concurrency.run_in_threadpool(session.commit)
     return _view(connector)

@@ -7,9 +7,12 @@ const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
 const DialogClose = DialogPrimitive.Close;
 
+// Below the content it dims, whatever the DOM order: Radix portals the
+// overlay and the content separately, so a dialog opened again while it is
+// still closing appends a new overlay after the content still on screen.
 function DialogOverlay() {
   return (
-    <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay data-[state=closed]:motion-exit data-[state=open]:motion-enter" />
+    <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-overlay data-[state=closed]:motion-exit data-[state=open]:motion-enter" />
   );
 }
 
