@@ -283,6 +283,14 @@ class ChatIn(pydantic.BaseModel):
     """OpenAI chat completion request; `model` is a role name.
 
     Fields other than these are passed to the engine unchanged.
+
+    Attributes:
+        model: The role to answer with.
+        messages: OpenAI-style messages.
+        stream: Whether to answer with server-sent chunks.
+        thinking: Whether a reasoning model may think before it answers;
+            unset leaves it to the model. Bloom's own field: each engine
+            gets it in its own form, or not at all if it has none.
     """
 
     model_config = pydantic.ConfigDict(extra="allow")
@@ -290,6 +298,7 @@ class ChatIn(pydantic.BaseModel):
     model: str
     messages: list[dict[str, Any]]
     stream: bool = False
+    thinking: bool | None = None
 
 
 class EmbeddingsIn(pydantic.BaseModel):

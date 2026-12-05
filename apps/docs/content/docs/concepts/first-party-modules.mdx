@@ -1,0 +1,51 @@
+---
+title: First-party modules
+description: Hello, Chat and Voice, the modules that ship with Bloom.
+---
+
+Three modules ship with Bloom, in the repository's `modules/` directory. They use the same contract and the same `bloom-sdk` as any other module, with no private doors, so they are also worked examples. They are installed from the start and disabled until an admin enables them; they cannot be uninstalled, only disabled. See [Modules](/concepts/modules).
+
+None of their model slots has tiers: each uses this machine's default model for its capability. Chat and Voice's summarizer share `chat.default`, and so one download and one loaded instance. See [Models and roles](/concepts/models-and-roles).
+
+## Hello
+
+The smallest module, to read before writing your own. It greets the signed-in person with a greeting an admin can change, and writes them a four-line poem on a topic they choose.
+
+| Slot | Capability | Used for |
+| --- | --- | --- |
+| `writer` | `chat` | The poem, with `thinking=False`. |
+
+Setting: `greeting` (default `Hello`), said before the person's name. Endpoints, under `/api/modules/hello`: `GET /hello` and `POST /poem` with `{"topic": "…"}`.
+
+## Chat
+
+Talk with the model running on this machine. Each person has their own conversations, kept in the module's SQLite database. Replies stream in as they are written, can be stopped half way, and are saved when they end. A new conversation is titled by the model after its first reply.
+
+| Slot | Capability | Used for |
+| --- | --- | --- |
+| `assistant` | `chat` | Replies and titles. |
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `system_prompt` | `""` | Sent before every conversation. |
+| `thinking` | `false` | Lets reasoning models think before they answer. Slower. Titles are always written without thinking. |
+
+Its API and the events of its reply stream are in `modules/chat/README.md`.
+
+## Voice
+
+Turns recordings into notes. Upload a voice memo or a meeting, or record one where the browser allows it, and Voice writes it down, sums it up and gives it a title, all on this machine. Any note can be read aloud.
+
+| Slot | Capability | Used for |
+| --- | --- | --- |
+| `transcriber` | `stt` | Writing the recording down. |
+| `summarizer` | `chat` | The title and summary, as JSON. Needs the `json_schema` feature. |
+| `speaker` | `tts` | Reading notes aloud. |
+
+A recording becomes a note in the background: it is `transcribing`, then `summarizing`, then `ready`, or `failed` with an error such as `no_speech` (nothing was said) or [`unreadable_audio`](/reference/errors#unreadable_audio) (the recording could not be decoded). A failed note can be tried again, keeping a transcript it already has. Its API is in `modules/voice/README.md`.
+
+## Next
+
+- [Your first module](/build/first-module)
+- [Using models](/build/using-models)
+- [The manifest](/build/manifest)

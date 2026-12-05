@@ -62,6 +62,19 @@ def test_unknown_field_in_nested_table() -> None:
     )
 
 
+def test_ui_has_no_dev_url() -> None:
+    problems = _problems(
+        _VALID.replace(
+            'entry = "ui/index.html"',
+            'entry = "ui/index.html"\ndev_url = "http://localhost:5173"',
+        )
+    )
+
+    assert problems[0].startswith(
+        "tool.bloom.ui has an unknown field 'dev_url'."
+    )
+
+
 def test_invalid_id_explains_the_rule() -> None:
     problems = _problems(_VALID.replace('"voice-notes"', '"Voice_Notes"'))
 

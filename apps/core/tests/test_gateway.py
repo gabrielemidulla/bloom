@@ -60,6 +60,18 @@ def test_model_manager_problems_pass_through(admin: httpx.Client) -> None:
     assert busy.headers["retry-after"] == "3"
 
 
+def test_model_manager_field_errors_pass_through(admin: httpx.Client) -> None:
+    response = admin.put(
+        "/api/v1/models/roles/chat.default", json={"variant": "invalid"}
+    )
+
+    assert response.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+    assert response.json()["code"] == "validation_failed"
+    assert response.json()["errors"] == [
+        {"loc": ["body", "variant"], "message": "Bad."}
+    ]
+
+
 def test_refused_models_token_is_a_bad_gateway(
     member: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -85,6 +97,19 @@ def test_inference_passes_user_requests_through(member: httpx.Client) -> None:
         "choices": [{"delta": {"content": "model=chat.default"}}]
     }
     assert chunks[-1] == "data: [DONE]"
+
+
+def test_inference_passes_problems_through(member: httpx.Client) -> None:
+    response = member.post(
+        "/api/v1/inference/v1/audio/transcriptions",
+        data={"model": "stt.default"},
+        files={"file": ("note.webm", b"", "audio/webm")},
+    )
+
+    assert response.status_code == httpx.codes.BAD_REQUEST
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json()["code"] == "unreadable_audio"
+    assert response.json()["detail"] == "The audio is empty."
 
 
 def test_inference_requires_sign_in_or_module_token(

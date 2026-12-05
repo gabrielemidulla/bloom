@@ -2,8 +2,8 @@
 
 The management endpoints mirror the model manager's own (operation id
 `models_<its operation id>`, schemas from `manager_schemas`): anyone signed
-in may read, admins may change. Its events reach dashboards through
-`GET /events` as `models.<type>`.
+in may read, admins may change. Its events (`download.*`, `instance.*`,
+`role.*`) reach dashboards through `GET /events` unchanged.
 
 Inference is OpenAI-compatible and passes through unchanged, streaming:
 use an OpenAI client with base URL `/api/v1/inference/v1`.

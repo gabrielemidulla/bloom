@@ -32,7 +32,7 @@ disabled → uninstall (code + venv removed; data kept unless purge)
 
 - **Install** takes a git URL at a ref, or a path on the server. The code is fetched before the call returns; dependencies install in the background. The result is `disabled`, or `failed` with the reason in its logs. The response includes the model plan, to show before enabling.
 - **Enable** resolves the module's model slots, binds them and starts the downloads they lack, installs dependencies, then starts the module once, which runs its migrations. If the module cannot start, it is left disabled.
-- **Idle timeout.** A running module stops after `idle_timeout` seconds without a request. `0` keeps it always on. The next request starts it again.
+- **Idle timeout.** A running module stops after `idle_timeout` seconds without a request. The next request starts it again. `0` keeps it always on: it starts without waiting for a request, as soon as it is enabled and its required models are downloaded, and again when core starts.
 - **Crashes** restart after 1, 2 and 4 seconds. A process that ran for a minute before crashing starts the count again. The fourth crash in a row makes the module `failed`: fix it, then disable and enable it.
 - **Uninstall** removes the code and the virtualenv. Data, settings and model roles are kept for a later reinstall, unless you purge. First-party modules cannot be uninstalled; disable them.
 

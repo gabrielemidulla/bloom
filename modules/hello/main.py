@@ -61,6 +61,6 @@ async def write_poem(body: PoemRequest, user: bloom_sdk.User) -> Poem:
             },
         ],
         # Thinking models would spend their answer reasoning about a poem.
-        chat_template_kwargs={"enable_thinking": False},
+        thinking=False,
     )
     return Poem(text=text.strip())

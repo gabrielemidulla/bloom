@@ -22,12 +22,7 @@ def _chat_body(
         messages = [{"role": "user", "content": messages}]
     body = {"model": slot, "messages": messages, **options}
     if thinking is not None:
-        # The switch chat templates of reasoning models (Qwen 3 and later,
-        # among others) read; other templates ignore it.
-        body["chat_template_kwargs"] = {
-            **body.get("chat_template_kwargs", {}),
-            "enable_thinking": thinking,
-        }
+        body["thinking"] = thinking
     return body
 
 
@@ -66,7 +61,8 @@ class Models:
             thinking: Whether a reasoning model may think before it
                 answers. Thinking can take longer than the answer: pass
                 False for quick tasks such as titles or summaries. None
-                leaves it to the model.
+                leaves it to the model. The model manager translates it
+                for the engine; an engine with no such switch ignores it.
             **options: Other chat completion parameters, e.g.
                 `temperature` or `response_format`.
 

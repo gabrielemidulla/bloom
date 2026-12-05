@@ -100,4 +100,11 @@ def test_plan_slots_rejects_unknown_fields(
     )
 
     assert response.status_code == 422
-    assert response.json()["code"] == "validation_error"
+    body = response.json()
+    assert body["code"] == "validation_failed"
+    assert body["errors"] == [
+        {
+            "loc": ["body", "slots", 0, "x"],
+            "message": "Extra inputs are not permitted",
+        }
+    ]

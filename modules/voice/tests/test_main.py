@@ -83,7 +83,7 @@ def test_a_recording_becomes_a_note(core: testing.FakeCore) -> None:
     assert body["model"] == "summarizer"
     assert body["messages"][1]["content"] == "Buy eggs and milk."
     assert body["response_format"]["type"] == "json_schema"
-    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+    assert body["thinking"] is False
 
 
 def test_only_recordings_are_accepted(core: testing.FakeCore) -> None:
@@ -145,6 +145,28 @@ def test_silence_makes_a_failed_note(core: testing.FakeCore) -> None:
 
     assert note["status"] == "failed"
     assert note["error"]["code"] == "no_speech"
+
+
+def test_unreadable_audio_makes_a_failed_note_that_says_why(
+    core: testing.FakeCore,
+) -> None:
+    core.on(
+        "POST",
+        _TRANSCRIBE,
+        lambda request: testing.problem(
+            http.HTTPStatus.BAD_REQUEST,
+            "unreadable_audio",
+            "The audio could not be read.",
+        ),
+    )
+    with core.client() as client:
+        note = _settled(client, _record(client)["id"])
+
+    assert note["status"] == "failed"
+    assert note["error"] == {
+        "code": "unreadable_audio",
+        "detail": "The audio could not be read.",
+    }
 
 
 def test_unfinished_notes_resume_when_the_module_starts(

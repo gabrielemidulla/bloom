@@ -1835,6 +1835,17 @@
             "type": "boolean",
             "title": "Stream",
             "default": false
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
           }
         },
         "additionalProperties": true,
@@ -1844,7 +1855,7 @@
           "messages"
         ],
         "title": "ChatIn",
-        "description": "OpenAI chat completion request; `model` is a role name.\n\nFields other than these are passed to the engine unchanged."
+        "description": "OpenAI chat completion request; `model` is a role name.\n\nFields other than these are passed to the engine unchanged.\n\nAttributes:\n    model: The role to answer with.\n    messages: OpenAI-style messages.\n    stream: Whether to answer with server-sent chunks.\n    thinking: Whether a reasoning model may think before it answers;\n        unset leaves it to the model. Bloom's own field: each engine\n        gets it in its own form, or not at all if it has none."
       },
       "Device": {
         "properties": {
@@ -2094,6 +2105,35 @@
         ],
         "title": "ExternalOut",
         "description": "An external target, without its key."
+      },
+      "FieldError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Loc"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "message"
+        ],
+        "title": "FieldError",
+        "description": "One invalid field of a request.\n\nAttributes:\n    loc: Where the field is, e.g. `[\"body\", \"role\"]`.\n    message: What is wrong with it."
       },
       "Fit": {
         "properties": {
@@ -2644,8 +2684,7 @@
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/FieldError"
                 },
                 "type": "array"
               },
@@ -2664,7 +2703,7 @@
           "code"
         ],
         "title": "Problem",
-        "description": "An error, for people first and programs second.\n\nAttributes:\n    type: URI of the problem type; `about:blank` when the code says it.\n    title: Short summary of the problem type.\n    status: HTTP status code.\n    detail: What happened and what to do next.\n    code: Stable machine-readable code, e.g. `model_not_downloaded`.\n    errors: Field errors of a `validation_error`."
+        "description": "An error, for people first and programs second.\n\nAttributes:\n    type: URI of the problem type; `about:blank` when the code says it.\n    title: Short summary of the problem type.\n    status: HTTP status code.\n    detail: What happened and what to do next.\n    code: Stable machine-readable code, e.g. `model_not_downloaded`.\n    errors: The invalid fields, for a `validation_failed`."
       },
       "ReclaimOut": {
         "properties": {

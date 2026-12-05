@@ -124,8 +124,8 @@ def test_reply_streams_is_saved_and_names_the_conversation(
     stream, title = (json.loads(r.content) for r in core.requests[1:])
     assert stream["model"] == "assistant"
     assert stream["messages"][0] == {"role": "system", "content": "Be brief."}
-    assert stream["chat_template_kwargs"] == {"enable_thinking": False}
-    assert title["chat_template_kwargs"] == {"enable_thinking": False}
+    assert stream["thinking"] is False
+    assert title["thinking"] is False
 
 
 def test_later_messages_carry_the_conversation(
@@ -152,7 +152,7 @@ def test_later_messages_carry_the_conversation(
         "Use `sorted`.",
         "Second?",
     ]
-    assert last["chat_template_kwargs"] == {"enable_thinking": True}
+    assert last["thinking"] is True
 
 
 def test_model_error_before_a_word_saves_nothing(

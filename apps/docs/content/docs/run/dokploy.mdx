@@ -6,7 +6,7 @@ description: Run the Bloom stack on a server managed by Dokploy, behind your own
 [Dokploy](https://dokploy.com) deploys Docker Compose projects and puts a reverse proxy with HTTPS in front of them. Bloom's `compose.yaml` is a normal Compose file, so it deploys as a Compose service. The same steps work with any reverse proxy: point a domain at the `core` service, port 4100.
 
 <Callout type="warn" title="Not tested on a live Dokploy">
-This page follows `compose.yaml` and Dokploy's Compose services as documented. The stack itself was tested with `./bloom up`; the Dokploy screens and their exact labels were not, and they change between versions. If something differs, the principle is the same: set three secrets, deploy the repository, route a domain to `core:4100`.
+This page follows `compose.yaml` and Dokploy's Compose services as documented. The stack itself was tested with `./bloom up`; the Dokploy screens and their exact labels were not, and they change between versions. If something differs, the principle is the same: set three secrets and `BLOOM_TRUSTED_PROXIES`, deploy the repository, route a domain to `core:4100`.
 </Callout>
 
 ## What you need
@@ -34,9 +34,12 @@ openssl rand -hex 32   # run it three times
 | `BLOOM_POSTGRES_PASSWORD` | yes | A long random string. It becomes the database password when the database volume is first created. |
 | `BLOOM_SECRET_KEY` | yes | A long random string. Core signs module UI tokens with it. |
 | `BLOOM_MODELS_TOKEN` | yes | A long random string. The shared secret between `core` and `models`. |
+| `BLOOM_TRUSTED_PROXIES` | yes, here | `*`. Whose `X-Forwarded-*` headers core believes; see [What the proxy must do](#what-the-proxy-must-do). |
 | `BLOOM_PUBLIC_URL` | recommended | Your address, such as `https://bloom.example.com`, with no trailing path. Used in invitation links and pairing codes. |
 | `BLOOM_SETUP_TOKEN` | recommended | A random string. The first admin can only be created with it. See below. |
-| `BLOOM_PORT` | no | The host port that publishes `core`. Default `4100`. |
+| `BLOOM_PORT` | recommended | Where the host publishes `core`. Default `4100`, on every address. Set `127.0.0.1:4100` so it is not published to the internet; see [Things to know](#things-to-know). |
+| `BLOOM_MODELS_HF_TOKEN` | no | A Hugging Face token, for gated models. See [GPU setup](/run/gpu#gated-models). |
+| `BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB` | no | Memory overrides for the model manager. See [GPU setup](/run/gpu#how-much-bloom-may-use). |
 
 Put them in the service's Environment tab. `./bloom up` does this for you locally by writing `.env`; on Dokploy you do it by hand, and the values stay yours.
 
@@ -61,19 +64,19 @@ Until the first admin exists, anyone who reaches your domain can create it. That
 
 ## What the proxy must do
 
-Core runs behind a proxy by design: it starts with `--proxy-headers --forwarded-allow-ips='*'`, so it trusts `X-Forwarded-*` headers.
+Core reads the `X-Forwarded-*` headers a proxy adds (it runs uvicorn with `--proxy-headers`), but by default believes them only from `127.0.0.1`. Dokploy's proxy, Traefik, reaches core over a Docker network from another address, so set `BLOOM_TRUSTED_PROXIES=*`. `compose.yaml` passes it to core as `FORWARDED_ALLOW_IPS`, which also takes a comma-separated list of addresses if you know the proxy's.
 
-- **Forward `X-Forwarded-Proto`.** Dokploy's proxy does. Core uses it to mark the session cookie `Secure` on HTTPS.
+- **Forward `X-Forwarded-Proto` and `X-Forwarded-For`.** Dokploy's proxy does. Core uses the first to mark the session cookie `Secure` on HTTPS, and the second to limit failed sign-ins per address. Without `BLOOM_TRUSTED_PROXIES`, the cookie is not marked `Secure` and every sign-in seems to come from the proxy.
 - **Do not buffer or time out streams too early.** `GET /api/v1/events`, model answers and module endpoints are streamed (server-sent events, WebSockets). A proxy that buffers responses makes streaming answers arrive all at once.
 - **Terminate TLS at the proxy.** Core speaks plain HTTP on 4100.
 
 ## Things to know
 
-- **`compose.yaml` publishes a port.** `core` is published on the host at `BLOOM_PORT` (default 4100), in addition to the domain, so `http://server-ip:4100` reaches Bloom unencrypted. Block that port in your firewall, or set `BLOOM_PORT` to an unused port you do not expose. Bloom has no setting to turn the published port off.
+- **Do not publish the port.** `compose.yaml` publishes `core` on the host at `BLOOM_PORT`, in addition to the domain, so by default `http://server-ip:4100` reaches Bloom unencrypted. With `BLOOM_TRUSTED_PROXIES=*`, a client there could also forge the forwarded headers, and with them its address. Set `BLOOM_PORT=127.0.0.1:4100`: the port is then published on the server's loopback only, and the domain keeps working, because Dokploy's proxy reaches `core` over the Docker network. A host firewall such as `ufw` does not cover ports Docker publishes, so do not rely on one alone.
 - **Data is in three Docker volumes**: `postgres`, `models` and `core`, with the project name as a prefix. See [Backups and updates](/run/backups).
 - **Updating is a redeploy.** `./bloom update` does a `git pull` and a rebuild; on Dokploy, deploy again to pull the new revision and rebuild.
 - **GPU hosts.** The base `compose.yaml` runs the model manager on the CPU. `compose.gpu.yaml` adds the NVIDIA reservation and a CUDA base image. How to include a second compose file in a Dokploy service depends on its version, and was not tested; see [GPU setup](/run/gpu) for what the file contains.
-- **Settings the file does not pass through.** The `models` service only receives `BLOOM_MODELS_TOKEN` and its data directory. Other `BLOOM_MODELS_*` variables, such as the memory overrides, are only read if you add them to the `models` service's `environment` in `compose.yaml`.
+- **What the file passes through.** Besides the variables above, `compose.yaml` reads `BLOOM_MODELS_URL`, for a model manager outside Docker (see [GPU setup](/run/gpu#a-model-manager-outside-docker)). Other `BLOOM_*` and `BLOOM_MODELS_*` settings are only read if you add them to a service's `environment` in `compose.yaml`.
 
 ## Next
 

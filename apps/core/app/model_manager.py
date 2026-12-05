@@ -10,6 +10,7 @@ import pydantic
 from app import manager_schemas
 from app import manifest
 from app import problems
+from app import registry
 from app import schemas
 from app import supervisor
 
@@ -41,7 +42,7 @@ def _problem(response: httpx.Response, method: str, path: str) -> Exception:
     try:
         body = response.json()
         errors = [
-            problems.FieldError(loc=error["loc"], message=error["msg"])
+            problems.FieldError.model_validate(error)
             for error in body.get("errors") or []
         ]
         headers = {
@@ -199,7 +200,7 @@ async def plan(
 async def fetch(
     client: httpx.AsyncClient,
     module_supervisor: supervisor.Supervisor,
-    module_id: str,
+    module: registry.Installed,
     module_plan: schemas.ModulePlan,
 ) -> None:
     """Binds the roles a plan chose and downloads what they lack.
@@ -212,7 +213,7 @@ async def fetch(
     Args:
         client: A client for the model manager.
         module_supervisor: The supervisor, told what the module waits for.
-        module_id: The module.
+        module: The module.
         module_plan: A plan from `plan` that can be enabled.
 
     Raises:
@@ -220,7 +221,7 @@ async def fetch(
     """
     # Registered first: a download may complete before its request returns.
     module_supervisor.wait_for_downloads(
-        module_id,
+        module,
         {
             slot.variant
             for slot in module_plan.slots

@@ -31,7 +31,7 @@ web:
 	cd apps/web && pnpm typecheck && pnpm build
 
 docs:
-	cd apps/docs && pnpm typecheck && pnpm build && pnpm check:links
+	cd apps/docs && pnpm check:reference && pnpm typecheck && pnpm build && pnpm check:links
 
 # Exports the OpenAPI schemas and regenerates the dashboard's client.
 api:

@@ -65,6 +65,31 @@ def test_extra_fields_reach_the_engine(
     assert json.loads(network.requests[-1].content)["temperature"] == 0.2
 
 
+def test_thinking_becomes_llama_server_template_kwargs(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    _bind(client, "chat.default", "tiny-q4")
+
+    client.post(
+        "/v1/chat/completions",
+        json={
+            **_CHAT,
+            "thinking": False,
+            "chat_template_kwargs": {"tone": "dry", "enable_thinking": True},
+        },
+    )
+    client.post("/v1/chat/completions", json=_CHAT)
+
+    sent = [json.loads(r.content) for r in network.requests[-2:]]
+    assert "thinking" not in sent[0]
+    assert sent[0]["chat_template_kwargs"] == {
+        "tone": "dry",
+        "enable_thinking": False,
+    }
+    assert "thinking" not in sent[1]
+    assert "chat_template_kwargs" not in sent[1]
+
+
 def test_not_downloaded_model_is_a_problem_not_a_download(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:
@@ -187,6 +212,31 @@ def test_external_role_forwards_model_and_key(
 
     assert response.json() == {"upstream_model": "gpt-x"}
     assert network.requests[-1].headers["authorization"] == "Bearer up-key"
+
+
+def test_external_role_gets_no_thinking_field(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    client.put(
+        "/roles/notes.cloud",
+        json={
+            "external": {
+                "base_url": "https://upstream.test/v1",
+                "model": "gpt-x",
+                "api_key": "up-key",
+            },
+            "capability": "chat",
+        },
+    )
+
+    client.post(
+        "/v1/chat/completions",
+        json={**_CHAT, "model": "notes.cloud", "thinking": True},
+    )
+
+    sent = json.loads(network.requests[-1].content)
+    assert "thinking" not in sent
+    assert "chat_template_kwargs" not in sent
 
 
 def test_external_role_with_bad_key_fails_fast(

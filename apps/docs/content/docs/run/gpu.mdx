@@ -97,18 +97,24 @@ To take less than that, or to ignore a GPU, set an override on the model manager
 
 The 10% headroom is still subtracted, and `overridden` becomes `true` in the hardware report. Tier minimums such as `min_vram_gb` still compare with the real totals; the overrides change the budgets.
 
-The `models` service of `compose.yaml` only receives its token and data directory, so these variables are not read from `.env`. Add them to that service in `compose.yaml`:
+`compose.yaml` passes both from `.env` to the `models` service. Add them to `.env`, next to the secrets `./bloom up` wrote:
 
-```yaml
-  models:
-    environment:
-      BLOOM_MODELS_TOKEN: ${BLOOM_MODELS_TOKEN:?run ./bloom up}
-      BLOOM_MODELS_DATA_DIR: /data
-      BLOOM_MODELS_GPU_MB: "[10240]"
-      BLOOM_MODELS_RAM_MB: "16384"
+```sh
+BLOOM_MODELS_GPU_MB=[10240]
+BLOOM_MODELS_RAM_MB=16384
 ```
 
-Then `./bloom up` to apply it. The value must be a JSON list: `"[10240]"`, not `"10240"`.
+Then `./bloom up` to apply them. `BLOOM_MODELS_GPU_MB` must be a JSON list: `[10240]`, not `10240`. Leave a variable out, or empty, to use what was detected.
+
+## Gated models
+
+Some models on Hugging Face are gated: you accept their terms on the model's page before you can download them. Accept them with your account, create an access token, and put it in `.env`:
+
+```sh
+BLOOM_MODELS_HF_TOKEN=hf_…
+```
+
+Then `./bloom up`. The model manager sends it only to Hugging Face, for downloads.
 
 ## Without a GPU
 
@@ -118,11 +124,28 @@ With no GPU, the CPU device is the only one. The budget is the RAM that was avai
 - Answers are slower. Prefer small models and short prompts.
 - A module that asks for something that does not fit is blocked with a reason, not left to fail at runtime. See [Using models](/build/using-models).
 
-## macOS
+## A model manager outside Docker
 
-Docker on a Mac runs Linux containers, which cannot use Apple's GPU. The architecture's answer is to run the model manager natively, where it can use Metal, and point core at it with `BLOOM_MODELS_URL`.
+Docker on a Mac runs Linux containers, which cannot use Apple's GPU. Instead, run the model manager natively, where it can use Metal, and point core at it with `BLOOM_MODELS_URL` in `.env`:
 
-What the code does today: on an Apple-silicon Mac the model manager reports a `metal` device that shares unified memory, giving it three quarters of the available RAM. What it does not do yet: `compose.yaml` fixes core's `BLOOM_MODELS_URL` to the `models` container, so there is no setting to point core elsewhere without editing the file. This path has not been tested on a Mac, so it is not documented step by step. Until then, a Mac runs Bloom on the CPU.
+```sh
+BLOOM_MODELS_URL=http://host.docker.internal:4101
+```
+
+`host.docker.internal` is the host machine as Docker Desktop's containers see it. Leave `BLOOM_MODELS_URL` out to use the `models` container, the default (`http://models:4101`). The `models` container still starts either way; core just does not call it.
+
+The native model manager needs [uv](https://docs.astral.sh/uv/), `llama-server` on the `PATH` (for example from `brew install llama.cpp`), and the same `BLOOM_MODELS_TOKEN` as in `.env`:
+
+```sh
+cd apps/models
+uv sync --extra speech
+BLOOM_MODELS_TOKEN=<the token in .env> BLOOM_MODELS_DATA_DIR=$HOME/bloom-models \
+  uv run uvicorn app.main:app --host 0.0.0.0 --port 4101
+```
+
+The `speech` extra is what transcription and speech models run on; without it, they fail to load. On an Apple-silicon Mac the model manager reports a `metal` device that shares unified memory, giving it three quarters of the available RAM. Its models and state live in `BLOOM_MODELS_DATA_DIR`, not in the `models` volume, so [back that directory up](/run/backups) instead.
+
+This path has not been tested end to end on a Mac yet. If it does not work for you, leave `BLOOM_MODELS_URL` out and Bloom runs on the CPU in Docker.
 
 ## Next
 

@@ -12,9 +12,11 @@ Bloom keeps everything in three Docker volumes and one file, `.env`. Back those 
 | Volume `postgres` | Users, sessions, invitations, paired devices, installed modules, module settings. | Small. |
 | Volume `core` at `/data` | `modules/` (module source), `venvs/`, `module-data/<id>/module.sqlite3` (each module's own data), `logs/`, and caches. | Modest. |
 | Volume `models` at `/data` | `blobs/` (downloaded model files), `models/` (links to them), `state.sqlite3`, `logs/`. | Gigabytes. |
-| `.env` | The database password, `BLOOM_SECRET_KEY` and `BLOOM_MODELS_TOKEN`. | Tiny. |
+| `.env` | The database password, `BLOOM_SECRET_KEY` and `BLOOM_MODELS_TOKEN`, and any settings you added, such as `BLOOM_MODELS_HF_TOKEN` or `BLOOM_TRUSTED_PROXIES`. | Tiny. |
 
 The volumes are named with the Compose project name as a prefix, `bloom_postgres`, `bloom_core` and `bloom_models` when you run from the `bloom` checkout. Check with `docker volume ls`.
+
+If core uses a model manager outside Docker (`BLOOM_MODELS_URL`), its files are in that manager's `BLOOM_MODELS_DATA_DIR` instead of the `models` volume.
 
 You can skip the `models` volume. Model files are downloaded again from their source, so a restore without it only costs time and bandwidth. Everything else holds data that exists nowhere else.
 

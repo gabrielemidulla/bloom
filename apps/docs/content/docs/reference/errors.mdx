@@ -46,7 +46,6 @@ Core.
 | <span id="module_unavailable" />`module_unavailable` | 503 / 409 | The module could not be started to answer. `503` on `/api/modules/{id}/…`, `409` when editing settings, which needs the module running. `detail` has the reason. |
 | <span id="module_error" />`module_error` | 502 | The module did not answer core's request for its settings schema. See its logs. |
 | <span id="no_ui" />`no_ui` | 404 | The module has no UI. |
-| <span id="validation_failed" />`validation_failed` | 422 | The body is invalid. `errors` lists each field as `{loc, message}`. Settings are checked against the module's schema and answer this too. |
 | <span id="permission_missing" />`permission_missing` | 403 | A module called something its manifest does not permit. Add the permission to `permissions` in `[tool.bloom]`. See [The manifest](/build/manifest). |
 | <span id="module_token_required" />`module_token_required` | 401 | Only a running module can call this, with its `BLOOM_MODULE_TOKEN`. |
 | <span id="unknown_slot" />`unknown_slot` | 400 | A module named a `model` that is not one of its slots. `detail` lists them. |
@@ -86,7 +85,7 @@ Model manager, passed through by core unchanged.
 | <span id="queue_full" />`queue_full` | 429 | Too many requests are waiting for a model to load. Retry after the seconds in the `Retry-After` header. |
 | <span id="engine_failed" />`engine_failed` | 503 | The model's engine failed to start. See the engine log in the models volume's `logs/`. |
 | <span id="engine_error" />`engine_error` | 502 | The engine failed to answer a request. It may have crashed; the next request loads it again. |
-| <span id="validation_error" />`validation_error` | 422 | The model manager rejected the body. Core's own routes answer `validation_failed` instead; on the model routes this one passes through. |
+| <span id="unreadable_audio" />`unreadable_audio` | 400 | A transcription upload could not be decoded as audio: it is empty, damaged or in an unsupported format. Send a recording in a common format, such as WAV, MP3, M4A, OGG or WebM. |
 | <span id="unauthorized" />`unauthorized` | 401 | The model manager's own token is missing or wrong. Only seen by a direct caller; core reports it as `models_unauthorized`. |
 
 ## Generic
@@ -97,6 +96,7 @@ Either service.
 | --- | --- | --- |
 | <span id="not_found" />`not_found` | 404 | Nothing exists at this address. |
 | <span id="method_not_allowed" />`method_not_allowed` | 405 | The path exists, but not for this method. |
+| <span id="validation_failed" />`validation_failed` | 422 | The body is invalid. `errors` lists each field as `{loc, message}`. Settings are checked against the module's schema and answer this too. |
 | <span id="bad_request" />`bad_request` | 400 | The model manager rejected the request without a more specific code. |
 | <span id="conflict" />`conflict` | 409 | The model manager refused with a conflict and no more specific code. |
 | <span id="unavailable" />`unavailable` | 503 | The model manager is not ready, with no more specific code. |

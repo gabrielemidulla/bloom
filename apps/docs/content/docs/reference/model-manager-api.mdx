@@ -31,7 +31,7 @@ Errors are problem documents like core's, with `application/problem+json`, `titl
 }
 ```
 
-A rejected body answers `422` with `validation_error`, and `errors` as a list of `{loc, msg, type}`. Core passes the manager's problems on with the status and code unchanged, and turns the `errors` entries into its own `{loc, message}`. See [Errors](/reference/errors) for every code.
+A rejected body answers `422` with `validation_failed`, and `errors` as a list of `{loc, message}`, exactly as core does. Core passes the manager's problems on unchanged. See [Errors](/reference/errors) for every code.
 
 ## Routes
 
@@ -145,15 +145,24 @@ The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `cha
 
 | Route | Role capability | Body |
 | --- | --- | --- |
-| `POST /v1/chat/completions` | chat | `model`, `messages`, optional `stream`. Other fields are passed to the engine unchanged. |
+| `POST /v1/chat/completions` | chat | `model`, `messages`, optional `stream` and `thinking`. Other fields are passed to the engine unchanged. |
 | `POST /v1/embeddings` | embed | `model`, `input` (a string or a list). |
-| `POST /v1/audio/transcriptions` | stt | A multipart form: `file`, `model`, optional `language`, `prompt`, `response_format` (default `json`), `temperature`. |
+| `POST /v1/audio/transcriptions` | stt | A multipart form: `file`, `model`, optional `language`, `prompt`, `response_format` (default `json`), `temperature`. A `file` that cannot be decoded as audio, or holds none, fails with `400` and `unreadable_audio`. |
 | `POST /v1/audio/speech` | tts | `model`, `input`, optional `voice` (default `af_heart`), `response_format` (`wav` or `pcm`), `speed`. |
 | `GET /v1/models` | any | The bound roles, in the OpenAI list shape. |
 
 ```json
 {"object": "list", "data": []}
 ```
+
+### Thinking [#thinking]
+
+`thinking` is Bloom's own field, not OpenAI's: `true` or `false` says whether a reasoning model may think before it answers; leaving it out leaves that to the model. The manager removes it and tells the engine in the engine's own terms:
+
+| Engine | What it sends |
+| --- | --- |
+| `llamacpp` | `chat_template_kwargs.enable_thinking`, merged into any `chat_template_kwargs` the caller sent; `thinking` wins over a caller's `enable_thinking`. The chat templates of reasoning models, such as Qwen 3, read it; other templates ignore it. |
+| `external` | Nothing. OpenAI-compatible servers share no field for this, so the role's server decides. |
 
 ### What happens to a request
 

@@ -61,7 +61,8 @@ On a server other people can reach, set `BLOOM_SETUP_TOKEN` in `.env` before the
 ## When you expose Bloom
 
 - **Put it behind HTTPS.** Without it, passwords and cookies cross the network in the clear, and the cookie is not marked `Secure`. See [Deploy with Dokploy](/run/dokploy).
-- **Keep port 4100 closed to the outside** if a proxy is in front. Core trusts `X-Forwarded-*` headers from anyone (`--forwarded-allow-ips='*'`), because it expects to sit behind a proxy. A client that reaches the port directly can forge them.
+- **Say which proxy to believe.** Core reads `X-Forwarded-Proto` (to mark the cookie `Secure`) and `X-Forwarded-For` (to limit failed sign-ins per address), but by default believes them only from `127.0.0.1`. Behind a proxy on another address, such as Dokploy's Traefik, set `BLOOM_TRUSTED_PROXIES=*` in `.env`, or a comma-separated list of the proxy's addresses.
+- **Then keep port 4100 closed to the outside.** With `BLOOM_TRUSTED_PROXIES=*`, a client that reaches core's port directly can forge those headers. Set `BLOOM_PORT=127.0.0.1:4100` so the port is published on the server's loopback only. A host firewall such as `ufw` does not cover ports Docker publishes. See [Deploy with Dokploy](/run/dokploy#things-to-know).
 - **Set `BLOOM_PUBLIC_URL`**, so invitation links and pairing codes carry the right address.
 - **Keep `.env` private.** It holds the database password, `BLOOM_SECRET_KEY` and `BLOOM_MODELS_TOKEN`. `./bloom up` writes it readable by you alone.
 - **There is no password reset yet.** See [Users and invitations](/run/users).

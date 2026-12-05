@@ -7,6 +7,7 @@
     "---Concepts---",
     "concepts/architecture",
     "concepts/modules",
+    "concepts/first-party-modules",
     "concepts/models-and-roles",
     "concepts/security",
     "---Build a module---",

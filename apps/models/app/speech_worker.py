@@ -8,6 +8,7 @@ Started by the `speech` engine, never by hand:
 `stt` serves `POST /v1/audio/transcriptions` with faster-whisper; `tts`
 serves `POST /v1/audio/speech` with Kokoro (kokoro-onnx). The model loads
 before the server starts listening, so `GET /health` answering means ready.
+Errors are problem documents, which the model manager passes on unchanged.
 Needs the `speech` extra.
 """
 
@@ -19,9 +20,10 @@ from typing import Annotated, Literal
 import wave
 
 import fastapi
-import numpy as np
 import pydantic
 import uvicorn
+
+from app import problems
 
 _LOG = logging.getLogger("app.speech_worker")
 # Kokoro voice ids start with a language letter; espeak names that language.
@@ -48,7 +50,10 @@ class SpeechIn(pydantic.BaseModel):
 
 def stt_app(model_dir: pathlib.Path, device: str) -> fastapi.FastAPI:
     """Builds the transcription server, loading the Whisper model first."""
-    import faster_whisper  # noqa: PLC0415 - only the stt worker needs it.
+    # The `speech` extra: only the workers need it.
+    import av  # noqa: PLC0415
+    import faster_whisper  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
 
     model = faster_whisper.WhisperModel(
         str(model_dir),
@@ -63,6 +68,7 @@ def stt_app(model_dir: pathlib.Path, device: str) -> fastapi.FastAPI:
     )
     list(segments)
     app = fastapi.FastAPI()
+    problems.install(app)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -82,8 +88,21 @@ def stt_app(model_dir: pathlib.Path, device: str) -> fastapi.FastAPI:
             raise fastapi.HTTPException(
                 400, "response_format must be json, text or verbose_json."
             )
+        try:
+            audio = faster_whisper.decode_audio(io.BytesIO(file.file.read()))
+        except av.error.FFmpegError:
+            audio = None
+        if audio is None or not audio.size:
+            raise problems.ProblemError(
+                400,
+                "unreadable_audio",
+                "Unreadable audio",
+                "The audio could not be read: it is empty, damaged or in "
+                "a format that is not supported. Send a recording in a "
+                "common format such as WAV, MP3, M4A, OGG or WebM.",
+            )
         segments, info = model.transcribe(
-            io.BytesIO(file.file.read()),
+            audio,
             language=language or None,
             initial_prompt=prompt or None,
             temperature=temperature or [0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
@@ -116,7 +135,9 @@ def stt_app(model_dir: pathlib.Path, device: str) -> fastapi.FastAPI:
 
 def tts_app(model_dir: pathlib.Path, device: str) -> fastapi.FastAPI:
     """Builds the speech server, loading the Kokoro model first."""
-    import kokoro_onnx  # noqa: PLC0415 - only the tts worker needs it.
+    # The `speech` extra: only the workers need it.
+    import kokoro_onnx  # noqa: PLC0415
+    import numpy as np  # noqa: PLC0415
 
     del device  # kokoro-onnx picks its ONNX Runtime provider itself.
     tts = kokoro_onnx.Kokoro(
@@ -125,6 +146,7 @@ def tts_app(model_dir: pathlib.Path, device: str) -> fastapi.FastAPI:
     )
     voices = set(tts.get_voices())
     app = fastapi.FastAPI()
+    problems.install(app)
 
     @app.get("/health")
     def health() -> dict[str, str]:

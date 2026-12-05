@@ -122,7 +122,6 @@ idle_timeout = 600              # seconds; 0 = always on
 
 [tool.bloom.ui]
 entry = "ui/index.html"         # static files; build step optional
-dev_url = "http://localhost:5173"   # optional, used by `bloom dev`
 
 [[tool.bloom.models]]
 slot = "summarizer"             # code says models.chat("summarizer", ...)
@@ -158,6 +157,9 @@ disabled → uninstall (code + venv removed; data and roles kept unless purge)
 Enabling always binds the module's roles and downloads what is missing; the
 module is `downloading` until its required models are on disk. A failed or
 cancelled download leaves it `blocked` with the reason; enabling again retries.
+An always-on module (`idle_timeout = 0`) starts as soon as it may run: when
+enabled with its models present, when its downloads complete, and when core
+starts.
 
 ### Process contract
 
@@ -246,7 +248,7 @@ API (reached by clients through core at `/api/v1/models/*` and
 
 | Purpose | Endpoints |
 | --- | --- |
-| Inference | `POST /v1/chat/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/speech`; `model` is a role |
+| Inference | `POST /v1/chat/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/speech`; `model` is a role; chat takes Bloom's boolean `thinking`, which the manager translates per engine |
 | Catalog, hardware | `GET /catalog`, `GET /hardware` |
 | Plan, install | `POST /plan`, `POST /downloads`, `GET /downloads`, `DELETE /downloads/{id}`, `GET /events` (SSE) |
 | Roles | `GET /roles`, `PUT /roles/{role}`, `DELETE /roles/{role}` |

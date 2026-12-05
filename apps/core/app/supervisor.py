@@ -2,8 +2,10 @@
 
 A module process starts on its first request, is ready once it answers
 `GET /_bloom/health` on its Unix socket, stops after `idle_timeout` seconds
-without requests, and is restarted with backoff if it crashes. Its output is
-appended to `<data dir>/logs/<id>.log`.
+without requests, and is restarted with backoff if it crashes. A module with
+`idle_timeout = 0` is always on: it also starts as soon as it may run, when
+core starts or its models finish downloading. Its output is appended to
+`<data dir>/logs/<id>.log`.
 
 The supervisor keeps its state in memory, so core runs as one process.
 """
@@ -167,19 +169,24 @@ class Supervisor:
             record.runtime, record.reason, record.crashes = Status.IDLE, None, 0
         self._notify(record)
 
-    def wait_for_downloads(self, module_id: str, variants: set[str]) -> None:
+    def wait_for_downloads(
+        self, module: registry.Installed, variants: set[str]
+    ) -> None:
         """Keeps a module from starting until variants are downloaded.
 
         Args:
-            module_id: The module.
+            module: The module.
             variants: Catalog variants its required slots need.
         """
-        record = self._record(module_id)
+        record = self._record(module.id)
+        record.module = module
         record.downloads = set(variants)
         self._notify(record)
 
     def download_finished(self, download: manager_schemas.Download) -> None:
         """Lets modules waiting for a download start, or blocks them.
+
+        An always-on module whose last download completed starts.
 
         Args:
             download: The download, completed, failed or cancelled.
@@ -196,7 +203,33 @@ class Supervisor:
                     f"Downloading {download.variant} failed: {why}. Enable "
                     "the module again to retry."
                 )
+            elif not record.downloads and record.module is not None:
+                self.spawn(self.start_if_always_on(record.module))
             self._notify(record)
+
+    async def start_if_always_on(self, module: registry.Installed) -> None:
+        """Starts a module with `idle_timeout = 0` if it may run now.
+
+        A module that is disabled or waits for downloads is left alone; a
+        failure to start is in its status and log.
+
+        Args:
+            module: The module.
+        """
+        record = self._record(module.id)
+        if (
+            module.manifest is None
+            or module.manifest.bloom.idle_timeout != 0
+            or not record.enabled
+            or record.downloads
+        ):
+            return
+        try:
+            await self.acquire(module)
+        except StartError as e:
+            _logger.warning("Module %s did not start: %s", module.id, e)
+            return
+        self.release(module.id)
 
     def module_for_token(self, token: str) -> str | None:
         """Returns the module a module token belongs to, if it is valid."""

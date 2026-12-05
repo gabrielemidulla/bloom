@@ -183,25 +183,19 @@ async def _resume(
     """Gets an enabled module going again after core restarts.
 
     Downloads its required models lacked, e.g. because one failed or core
-    stopped meanwhile, start again; always-on modules start.
+    stopped meanwhile, start again; always-on modules start, now or when
+    those downloads finish.
     """
     assert module.manifest is not None
     try:
         plan = await model_manager.plan(models_client, module.manifest)
         if plan.can_enable:
             await model_manager.fetch(
-                models_client, module_supervisor, module.id, plan
+                models_client, module_supervisor, module, plan
             )
     except problems.ApiError as e:
         _logger.warning("Models of %s not checked: %s", module.id, e.detail)
-    if module.manifest.bloom.idle_timeout != 0:
-        return
-    try:
-        await module_supervisor.acquire(module)
-    except supervisor.StartError as e:
-        _logger.warning("Module %s did not start: %s", module.id, e)
-        return
-    module_supervisor.release(module.id)
+    await module_supervisor.start_if_always_on(module)
 
 
 def create_app() -> fastapi.FastAPI:

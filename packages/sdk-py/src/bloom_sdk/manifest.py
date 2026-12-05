@@ -63,11 +63,9 @@ class Ui(_Strict):
 
     Attributes:
         entry: Path of its HTML page, relative to the module directory.
-        dev_url: URL of a development server for the UI, if any.
     """
 
     entry: str = "ui/index.html"
-    dev_url: str | None = None
 
 
 class Bloom(_Strict):

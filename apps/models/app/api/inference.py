@@ -59,9 +59,13 @@ async def create_chat_completion(
     body: schemas.ChatIn, rt: deps.Runtime
 ) -> responses.Response:
     """Creates a chat completion with the role's model."""
-    payload = body.model_dump(exclude_unset=False)
     return await _forward(
-        rt, body.model, catalog.Capability.CHAT, "/chat/completions", payload
+        rt,
+        body.model,
+        catalog.Capability.CHAT,
+        "/chat/completions",
+        body.model_dump(exclude={"thinking"}),
+        thinking=body.thinking,
     )
 
 
@@ -164,6 +168,7 @@ async def _forward(
     *,
     form: dict[str, str] | None = None,
     files: dict[str, tuple] | None = None,
+    thinking: bool | None = None,
 ) -> responses.Response:
     """Sends a request to the role's instance and relays the answer.
 
@@ -172,6 +177,8 @@ async def _forward(
     """
     binding = rt.binding(role, capability)
     spec = rt.spec(binding)
+    if thinking is not None and payload is not None:
+        _set_thinking(spec.engine, payload, thinking)
     stack = contextlib.AsyncExitStack()
     instance = await stack.enter_async_context(rt.acquire(spec))
     try:
@@ -217,6 +224,21 @@ async def _forward(
     return responses.Response(
         content, status_code=reply.status_code, media_type=media_type
     )
+
+
+def _set_thinking(engine: str, payload: dict[str, Any], thinking: bool) -> None:
+    """Says whether a reasoning model may think, as the engine expects it.
+
+    llama-server hands `chat_template_kwargs` to the model's chat template,
+    and the templates of reasoning models (Qwen 3 and later, among others)
+    read `enable_thinking`; other templates ignore it. OpenAI-compatible
+    servers share no such field, so an external role does not get one.
+    """
+    if engine == "llamacpp":
+        payload["chat_template_kwargs"] = {
+            **(payload.get("chat_template_kwargs") or {}),
+            "enable_thinking": thinking,
+        }
 
 
 async def _relay(

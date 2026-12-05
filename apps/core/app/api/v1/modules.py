@@ -206,7 +206,7 @@ async def enable_module(
     module_supervisor.set_enabled(module_id, True)
     try:
         await model_manager.fetch(
-            models_client, module_supervisor, module_id, plan
+            models_client, module_supervisor, module, plan
         )
         await module_supervisor.sync(module)
         status, _ = module_supervisor.status(module_id)

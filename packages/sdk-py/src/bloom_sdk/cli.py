@@ -19,6 +19,11 @@ from bloom_sdk import dev
 from bloom_sdk import manifest
 
 _SDK_REQUIREMENT = "bloom-sdk>=0.1,<0.2"
+# bloom-sdk is not on PyPI: outside a Bloom checkout, uv gets it from here.
+_SDK_GIT_SOURCE = (
+    '{ git = "https://github.com/gabrielemidulla/bloom", '
+    'subdirectory = "packages/sdk-py" }'
+)
 
 _PYPROJECT = """\
 [project]
@@ -27,7 +32,17 @@ version = "0.1.0"
 description = "{title}: describe it in one sentence."
 requires-python = ">=3.12"
 dependencies = ["{requirement}"]
-{sources}
+
+[dependency-groups]
+dev = ["pytest>=9.0"]
+
+[tool.uv.sources]
+bloom-sdk = {source}
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
 [tool.bloom]
 manifest = 1
 name = "{title}"
@@ -103,20 +118,46 @@ _UI = """\
 </html>
 """
 
-_GITIGNORE = ".venv/\n__pycache__/\n.bloom/\n"
+_TEST = '''\
+"""Tests of the module, with a fake core answering its calls."""
+
+import pathlib
+
+from bloom_sdk import testing
+
+import main
+
+
+def test_greets_and_answers(tmp_path: pathlib.Path) -> None:
+    core = testing.FakeCore(main.app, tmp_path)
+    core.on(
+        "POST",
+        "/inference/v1/chat/completions",
+        lambda request: testing.chat_reply("Hi there."),
+    )
+    with core.client() as client:
+        greeting = client.get("/hello").json()
+        answer = client.post("/ask", json={"text": "Hi?"}).json()
+
+    assert greeting == {"text": f"Hello, {testing.USER.name}!"}
+    assert answer == {"text": "Hi there."}
+'''
+
+_GITIGNORE = ".venv/\n__pycache__/\n.pytest_cache/\n.bloom/\n"
 
 
 def _sdk_source(target: pathlib.Path) -> str:
-    """Points `bloom-sdk` at the checkout's copy when inside the Bloom repo."""
+    """Returns where uv gets `bloom-sdk`, as a `[tool.uv.sources]` value.
+
+    Inside a Bloom checkout, that is the checkout's own copy, editable, so
+    the module runs against the SDK beside it.
+    """
     for parent in target.resolve().parents:
         sdk = parent / "packages" / "sdk-py"
         if (sdk / "pyproject.toml").is_file():
             relative = os.path.relpath(sdk, target.resolve())
-            return (
-                "\n[tool.uv.sources]\n"
-                f'bloom-sdk = {{ path = "{relative}", editable = true }}\n'
-            )
-    return ""
+            return f'{{ path = "{relative}", editable = true }}'
+    return _SDK_GIT_SOURCE
 
 
 def new(name: str) -> int:
@@ -142,15 +183,17 @@ def new(name: str) -> int:
     title = name.replace("-", " ").capitalize()
     (target / "ui").mkdir(parents=True)
     (target / "migrations").mkdir()
+    (target / "tests").mkdir()
     (target / "pyproject.toml").write_text(
         _PYPROJECT.format(
             id=name,
             title=title,
             requirement=_SDK_REQUIREMENT,
-            sources=_sdk_source(target),
+            source=_sdk_source(target),
         )
     )
     (target / "main.py").write_text(_MAIN.format(title=title))
+    (target / "tests" / "test_main.py").write_text(_TEST)
     (target / "ui" / "index.html").write_text(_UI.format(title=title))
     (target / ".gitignore").write_text(_GITIGNORE)
     print(
@@ -159,6 +202,7 @@ def new(name: str) -> int:
 
               cd {name}
               uv run bloom-module dev     # then open http://127.0.0.1:4199/docs
+              uv run pytest               # run its tests
 
             Add SQL migrations as migrations/0001_<name>.sql.""")
     )

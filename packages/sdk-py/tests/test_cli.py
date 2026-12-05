@@ -27,6 +27,12 @@ def test_new_scaffolds_a_valid_module(
     assert checked == 0
     assert "voice-notes 0.1.0: the module is valid." in capsys.readouterr().out
     assert (tmp_path / "voice-notes" / "ui" / "index.html").is_file()
+    assert (tmp_path / "voice-notes" / "tests" / "test_main.py").is_file()
+    pyproject = (tmp_path / "voice-notes" / "pyproject.toml").read_text()
+    assert (
+        'bloom-sdk = { git = "https://github.com/gabrielemidulla/bloom", '
+        'subdirectory = "packages/sdk-py" }'
+    ) in pyproject
 
 
 def test_new_points_at_the_repository_sdk_inside_bloom(
@@ -41,7 +47,9 @@ def test_new_points_at_the_repository_sdk_inside_bloom(
     cli.main(["new", "notes"])
 
     pyproject = (tmp_path / "modules" / "notes" / "pyproject.toml").read_text()
-    assert 'path = "../../packages/sdk-py"' in pyproject
+    assert (
+        'bloom-sdk = { path = "../../packages/sdk-py", editable = true }'
+    ) in pyproject
 
 
 def test_new_refuses_invalid_names(

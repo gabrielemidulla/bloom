@@ -31,8 +31,9 @@ All paths are under `/api/modules/voice` and act for the signed-in person only.
 Errors are problem documents with a `code`: `note_not_found`, `not_audio`
 (`415`), `empty_audio`, `note_not_failed` (`409`), or the model service's own
 code. A note that fails keeps its error as `{"code", "detail"}`; `no_speech`
-means the recording held no words. Notes left unfinished when the module stops
-are picked up again when it starts.
+means the recording held no words, and `unreadable_audio` (from the model
+manager) that it could not be decoded. Notes left unfinished when the module
+stops are picked up again when it starts.
 
 ## Develop
 

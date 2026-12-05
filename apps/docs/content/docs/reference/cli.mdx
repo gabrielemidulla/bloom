@@ -44,7 +44,7 @@ Comes with the Python SDK. It creates, checks and runs a module on your machine,
 
 | Command | What it does |
 | --- | --- |
-| `bloom-module new <id>` | Creates a module directory with a manifest, a backend and a UI. |
+| `bloom-module new <id>` | Creates a module directory with a manifest, a backend, a UI and a test that `uv run pytest` runs. |
 | `bloom-module check [directory]` | Validates the manifest and the layout. Exits non-zero on problems. |
 | `bloom-module dev [directory]` | Serves the backend on `127.0.0.1:4199` as a made-up user, reloading on changes. Options: `--port`, `--user`, `--role`, `--no-reload`. |
 

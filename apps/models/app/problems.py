@@ -14,10 +14,22 @@ _CODES = {
     404: "not_found",
     405: "method_not_allowed",
     409: "conflict",
-    422: "validation_error",
+    422: "validation_failed",
     429: "queue_full",
     503: "unavailable",
 }
+
+
+class FieldError(pydantic.BaseModel):
+    """One invalid field of a request.
+
+    Attributes:
+        loc: Where the field is, e.g. `["body", "role"]`.
+        message: What is wrong with it.
+    """
+
+    loc: list[str | int]
+    message: str
 
 
 class Problem(pydantic.BaseModel):
@@ -29,7 +41,7 @@ class Problem(pydantic.BaseModel):
         status: HTTP status code.
         detail: What happened and what to do next.
         code: Stable machine-readable code, e.g. `model_not_downloaded`.
-        errors: Field errors of a `validation_error`.
+        errors: The invalid fields, for a `validation_failed`.
     """
 
     type: str = "about:blank"
@@ -37,7 +49,7 @@ class Problem(pydantic.BaseModel):
     status: int
     detail: str
     code: str
-    errors: list[dict[str, Any]] | None = None
+    errors: list[FieldError] | None = None
 
 
 class ProblemError(Exception):
@@ -119,17 +131,14 @@ def install(app: fastapi.FastAPI) -> None:
     ) -> fastapi.Response:
         del request  # Unused.
         errors = [
-            {"loc": list(item["loc"]), "msg": item["msg"], "type": item["type"]}
+            FieldError(loc=list(item["loc"]), message=item["msg"])
             for item in error.errors()
         ]
         problem = Problem(
             title="Invalid request",
             status=422,
-            detail="; ".join(
-                f"{'.'.join(map(str, item['loc']))}: {item['msg']}"
-                for item in errors
-            ),
-            code="validation_error",
+            detail="Some fields are invalid. Correct them and try again.",
+            code="validation_failed",
             errors=errors,
         )
         return _response(problem)

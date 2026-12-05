@@ -229,9 +229,23 @@ async def events() -> AsyncIterator[sse.ServerSentEvent]:
         )
 
 
-@app.put("/roles/{role}")
-def put_role(role: str, body: dict[str, Any]) -> dict[str, Any]:
-    """Accepts any binding of a variant."""
+@app.put("/roles/{role}", response_model=None)
+def put_role(
+    role: str, body: dict[str, Any]
+) -> dict[str, Any] | fastapi.Response:
+    """Accepts any binding of a variant but `invalid`."""
+    if body.get("variant") == "invalid":
+        return fastapi.responses.JSONResponse(
+            {
+                "title": "Invalid request",
+                "status": 422,
+                "detail": "Some fields are invalid.",
+                "code": "validation_failed",
+                "errors": [{"loc": ["body", "variant"], "message": "Bad."}],
+            },
+            status_code=422,
+            media_type="application/problem+json",
+        )
     return {
         "role": role,
         "capability": "chat",
@@ -284,10 +298,15 @@ async def chat(body: dict[str, Any]) -> fastapi.Response:
     )
 
 
-@app.post("/v1/audio/transcriptions")
-async def transcribe(request: fastapi.Request) -> dict[str, str]:
-    """Answers with the model and file size it got."""
+@app.post("/v1/audio/transcriptions", response_model=None)
+async def transcribe(
+    request: fastapi.Request,
+) -> dict[str, str] | fastapi.Response:
+    """Answers with the model and file size it got; an empty file is bad."""
     form = await request.form()
     file = form["file"]
     assert not isinstance(file, str)
-    return {"text": f"model={form['model']} bytes={len(await file.read())}"}
+    size = len(await file.read())
+    if not size:
+        return _problem(400, "unreadable_audio", "The audio is empty.")
+    return {"text": f"model={form['model']} bytes={size}"}

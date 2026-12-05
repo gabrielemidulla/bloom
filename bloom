@@ -76,8 +76,10 @@ up() {
   compose up --build --detach --wait
   local port
   port="$(grep -E '^BLOOM_PORT=' .env | cut -d= -f2)"
+  port="${port:-4100}"
   echo
-  echo "Bloom is running: http://localhost:${port:-4100}"
+  # BLOOM_PORT may carry a bind address, e.g. 127.0.0.1:4100.
+  echo "Bloom is running: http://localhost:${port##*:}"
 }
 
 update() {
