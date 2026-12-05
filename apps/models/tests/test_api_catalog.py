@@ -29,7 +29,13 @@ def test_get_catalog_lists_models_and_downloads(
     body = client.get("/catalog").json()
 
     assert [m["id"] for m in body["models"]][:2] == ["tiny-chat", "big-chat"]
-    assert body["downloaded"] == ["tiny-q4"]
+    downloaded = [
+        v["id"]
+        for m in body["models"]
+        for v in m["variants"]
+        if v["downloaded"]
+    ]
+    assert downloaded == ["tiny-q4"]
     assert "chat.default" in body["roles"]
     tiny_q4 = body["models"][0]["variants"][0]
     assert tiny_q4["fit"] == {

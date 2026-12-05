@@ -101,10 +101,16 @@ class Invitation(db.Base):
     note: orm.Mapped[str] = orm.mapped_column(
         sqlalchemy.String(NAME_MAX_LENGTH), default=""
     )
+    # Kept if the inviter's account is deleted; the link still works.
+    invited_by_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(
+        sqlalchemy.ForeignKey("users.id", ondelete="SET NULL")
+    )
     created_at: orm.Mapped[datetime.datetime] = _timestamp()
     expires_at: orm.Mapped[datetime.datetime] = orm.mapped_column(
         sqlalchemy.DateTime(timezone=True)
     )
+
+    invited_by: orm.Mapped[User | None] = orm.relationship(lazy="joined")
 
 
 class Pairing(db.Base):

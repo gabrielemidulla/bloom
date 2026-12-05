@@ -627,7 +627,7 @@
           "invitations"
         ],
         "summary": "Look Up Invitation",
-        "description": "Says what an invitation link invites to, without using it.",
+        "description": "Says what an invitation link invites to and who sent it, unused.",
         "operationId": "look_up_invitation",
         "parameters": [
           {
@@ -825,7 +825,7 @@
           "devices"
         ],
         "summary": "Create Pairing",
-        "description": "Creates a single-use code, valid for ten minutes, to pair a device.",
+        "description": "Creates a single-use code, valid for ten minutes, to pair a device.\n\nThe code is eight characters without look-alikes (no 0, O, 1, I or L),\nso it can be typed as well as scanned.",
         "operationId": "create_pairing",
         "responses": {
           "201": {
@@ -867,7 +867,7 @@
           "devices"
         ],
         "summary": "Pair Device",
-        "description": "Redeems a pairing code for a device token.",
+        "description": "Redeems a pairing code for a device token.\n\nThe code may be typed with or without its dash, in any case. After five\nwrong codes from one client, or thirty from all, in ten minutes, it\nanswers 429 with `Retry-After`.",
         "operationId": "pair_device",
         "requestBody": {
           "content": {
@@ -2536,23 +2536,15 @@
             },
             "type": "object",
             "title": "Roles"
-          },
-          "downloaded": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Downloaded"
           }
         },
         "type": "object",
         "required": [
           "models",
-          "roles",
-          "downloaded"
+          "roles"
         ],
         "title": "CatalogOut",
-        "description": "The catalog with what is already downloaded.\n\nAttributes:\n    models: Every catalog model.\n    roles: How each system role picks a model when unbound.\n    downloaded: Ids of variants whose files are all in the store."
+        "description": "The catalog; each variant says whether it is downloaded.\n\nAttributes:\n    models: Every catalog model.\n    roles: How each system role picks a model when unbound."
       },
       "ComputeDevice": {
         "properties": {
@@ -2752,7 +2744,7 @@
           "data"
         ],
         "title": "Event",
-        "description": "Something that happened, pushed to dashboards over `GET /events`.\n\nAttributes:\n    type: `module.state` (data: `id`, `status`, `status_reason`),\n        `module.event` (data: `module`, `name`, `data`), or the model\n        manager's own, unchanged: `download.*`, `instance.*` and\n        `role.*` (data: the download, instance or role, as the\n        `/models/*` endpoints return it).\n    data: Details, as JSON."
+        "description": "Something that happened, pushed to dashboards over `GET /events`.\n\nAttributes:\n    type: `module.state` (data: `id`, `status`, `status_reason`,\n        `download`; sent again as download progress changes),\n        `module.event` (data: `module`, `name`, `data`), or the model\n        manager's own, unchanged: `download.*`, `instance.*` and\n        `role.*` (data: the download, instance or role, as the\n        `/models/*` endpoints return it).\n    data: Details, as JSON."
       },
       "ExternalIn": {
         "properties": {
@@ -3070,16 +3062,33 @@
             "type": "string",
             "format": "date-time",
             "title": "Expires At"
+          },
+          "invited_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invited By"
+          },
+          "instance_name": {
+            "type": "string",
+            "title": "Instance Name"
           }
         },
         "type": "object",
         "required": [
           "role",
           "note",
-          "expires_at"
+          "expires_at",
+          "invited_by",
+          "instance_name"
         ],
         "title": "InvitationLookup",
-        "description": "What someone holding an invitation link is invited as."
+        "description": "What someone holding an invitation link is invited to, and as what.\n\nAttributes:\n    role: The role the new account gets.\n    note: Who it is for, as the admin wrote it.\n    expires_at: When the link stops working.\n    invited_by: Name of the admin who created it; None if their account\n        was deleted since.\n    instance_name: Name of this Bloom (`BLOOM_INSTANCE_NAME`)."
       },
       "License": {
         "properties": {
@@ -3457,6 +3466,16 @@
             ],
             "title": "Status Reason"
           },
+          "download": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModuleDownload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "permissions": {
             "items": {
               "type": "string",
@@ -3498,13 +3517,33 @@
           "source",
           "status",
           "status_reason",
+          "download",
           "permissions",
           "has_ui",
           "models",
           "manifest_errors"
         ],
         "title": "Module",
-        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    models: The model slots it declares.\n    manifest_errors: Why its manifest is invalid, if it is."
+        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    download: While it is `downloading`, how far its models are.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    models: The model slots it declares.\n    manifest_errors: Why its manifest is invalid, if it is."
+      },
+      "ModuleDownload": {
+        "properties": {
+          "bytes_done": {
+            "type": "integer",
+            "title": "Bytes Done"
+          },
+          "bytes_total": {
+            "type": "integer",
+            "title": "Bytes Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "bytes_done",
+          "bytes_total"
+        ],
+        "title": "ModuleDownload",
+        "description": "How far the downloads a `downloading` module waits for are.\n\nAttributes:\n    bytes_done: Bytes fetched so far.\n    bytes_total: Bytes to fetch in all; 0 until the model manager says."
       },
       "ModuleEvent": {
         "properties": {
@@ -3835,7 +3874,7 @@
           "name"
         ],
         "title": "PairRequest",
-        "description": "A device redeeming a pairing code.\n\nAttributes:\n    code: The code from the QR code.\n    name: What to call the device, e.g. \"Ada's phone\"."
+        "description": "A device redeeming a pairing code.\n\nAttributes:\n    code: The code from the QR code, or as typed: with or without the\n        dash, in any case.\n    name: What to call the device, e.g. \"Ada's phone\"."
       },
       "PairedDevice": {
         "properties": {
@@ -3882,7 +3921,7 @@
           "qr"
         ],
         "title": "Pairing",
-        "description": "A single-use pairing code, to show as a QR code.\n\nAttributes:\n    code: The code; the device posts it to `POST /devices/pair`.\n    expires_at: When the code stops working.\n    qr: The text to encode in the QR code: JSON with `v`, `urls`, `code`\n        and `name`."
+        "description": "A single-use pairing code, to show as a QR code and as text.\n\nAttributes:\n    code: The code, eight characters from `A-Z` and `2-9` without\n        look-alikes; the device posts it to `POST /devices/pair`. Show it\n        as `XXXX-XXXX` for typing.\n    expires_at: When the code stops working.\n    qr: The text to encode in the QR code: JSON with `v`, `urls`, `code`\n        and `name`."
       },
       "PasswordChange": {
         "properties": {
@@ -4835,8 +4874,7 @@
           },
           "downloaded": {
             "type": "boolean",
-            "title": "Downloaded",
-            "default": false
+            "title": "Downloaded"
           },
           "fit": {
             "$ref": "#/components/schemas/VariantFit"
@@ -4850,10 +4888,11 @@
           "memory",
           "devices",
           "quality",
+          "downloaded",
           "fit"
         ],
         "title": "Variant",
-        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    downloaded: Whether all its files are in the store; added by core.\n    fit: How it fits this machine."
+        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    downloaded: Whether all its files are in the store.\n    fit: How it fits this machine."
       },
       "VariantFit": {
         "properties": {

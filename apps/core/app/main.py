@@ -64,7 +64,8 @@ async def _forward_model_events(
 ) -> None:
     """Relays the model manager's events to dashboards, under their names.
 
-    Finished downloads also let the modules waiting for them start.
+    Downloads also update the progress of the modules waiting for them,
+    and finished ones let those modules start.
     """
     while True:
         with contextlib.suppress(httpx.HTTPError):
@@ -89,6 +90,12 @@ async def _forward_model_events(
                             )
                             if name in _DOWNLOAD_ENDED:
                                 module_supervisor.download_finished(
+                                    manager_schemas.Download.model_validate(
+                                        payload
+                                    )
+                                )
+                            elif name == "download.progress":
+                                module_supervisor.download_progressed(
                                     manager_schemas.Download.model_validate(
                                         payload
                                     )
@@ -119,7 +126,10 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
     broker = events.Broker(asyncio.get_running_loop())
 
     def on_change(
-        module_id: str, status: schemas.ModuleStatus, reason: str | None
+        module_id: str,
+        status: schemas.ModuleStatus,
+        reason: str | None,
+        download: schemas.ModuleDownload | None,
     ) -> None:
         broker.publish(
             schemas.Event(
@@ -128,6 +138,7 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
                     "id": module_id,
                     "status": status,
                     "status_reason": reason,
+                    "download": download and download.model_dump(),
                 },
             )
         )

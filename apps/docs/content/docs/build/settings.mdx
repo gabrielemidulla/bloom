@@ -1,0 +1,79 @@
+---
+title: Settings
+description: Let admins configure a module with a Pydantic model that Bloom turns into a form.
+---
+
+A module declares its settings in code, not in the manifest. Define a Pydantic model and pass it to `Module`. Core stores the values, and the dashboard renders a form from the model's JSON Schema.
+
+```python
+import bloom_sdk
+import pydantic
+
+
+class Settings(pydantic.BaseModel):
+    """What an admin can change, as a form in the dashboard."""
+
+    greeting: str = pydantic.Field("Hello", description="Said before the name.")
+    max_notes: int = pydantic.Field(100, ge=1, le=1000)
+    shout: bool = False
+
+
+app = bloom_sdk.Module(settings=Settings)
+```
+
+## Read them
+
+```python
+@app.get("/hello")
+async def hello(user: bloom_sdk.User) -> dict[str, str]:
+    settings = await app.settings()
+    return {"message": f"{settings.greeting}, {user.name}!"}
+```
+
+`await app.settings()` returns an instance of your model: the values the admin saved, with your defaults for everything else. It asks core each time, so a change takes effect on the next request without a restart.
+
+Before an admin has saved anything, the stored values are empty and you get the defaults. So give **every field a default**: the module must work before anyone opens the form.
+
+Outside Bloom, under `bloom-module dev`, you always get the defaults.
+
+## Write them
+
+An admin saves settings from the module's page in the dashboard. A module can also store its own, for example after an OAuth flow:
+
+```python
+settings = await app.settings()
+settings.max_notes = 200
+await app.save_settings(settings)
+```
+
+## How the form is made
+
+`GET /_bloom/settings-schema` on the module returns `Settings.model_json_schema()`. Core asks for it every time the module starts and keeps the answer, so opening the settings of an idle module does not start it. The dashboard builds the form from it. Today that covers strings, numbers (with `ge` and `le`), booleans and enums, with `description` as the help text. Keep settings flat; anything more complex is edited as text.
+
+Saving checks the values against the schema first, and a bad value is refused with a `validation_failed` error that names the field:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unprocessable Content",
+  "status": 422,
+  "detail": "Some settings are invalid. Correct them and try again.",
+  "code": "validation_failed",
+  "errors": [{"loc": ["body", "greeting"], "message": "5 is not of type 'string'"}]
+}
+```
+
+## Things to know
+
+- **Settings belong to the module, not to a user.** Only admins edit them, and everyone who uses the module gets the same values. Keep per-user preferences in the [module's database](/build/data), keyed by `user.id`.
+- **Saving replaces all values**, it does not merge. The dashboard sends the whole form.
+- **Change the model carefully.** Stored values are validated against your current model when you read them. Add fields with defaults. If you rename a field or change its type, old stored values may stop validating and `app.settings()` will raise.
+- **The form needs the module to run.** Opening the settings starts the module to ask for its schema. If it cannot start, the request fails with `module_unavailable`.
+- **Stored in core's database**, as JSON, next to the module's enabled state. Do not keep secrets in settings that you would not keep in a config file.
+- **No `[tool.bloom]` field.** Do not look for a `settings` table in the manifest.
+
+## Next
+
+- [Python SDK](/build/python-sdk)
+- [Data and migrations](/build/data)
+- [The manifest](/build/manifest)

@@ -56,6 +56,7 @@ from app import db  # noqa: E402
 from app import main  # noqa: E402
 from app import ratelimit  # noqa: E402
 from app.api.v1 import identity  # noqa: E402
+from app.api.v1 import people  # noqa: E402
 from tests import fake_models  # noqa: E402
 
 # Idle modules stop within a second in tests.
@@ -99,6 +100,8 @@ def _clean() -> None:
     fake_models.downloaded.clear()
     fake_models.downloaded.add("tiny-q4")
     identity._login_limiter = ratelimit.FailureLimiter(10, 900)
+    people._pair_client_limiter = ratelimit.FailureLimiter(5, 600)
+    people._pair_global_limiter = ratelimit.FailureLimiter(30, 600)
 
 
 @pytest.fixture

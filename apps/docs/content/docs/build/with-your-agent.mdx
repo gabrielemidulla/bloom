@@ -1,0 +1,87 @@
+---
+title: Build a module with your agent
+description: Point a coding agent at these docs, give it a prompt and a checklist, and review what it builds.
+---
+
+A module is small, typed and checkable, so a coding agent can write one in a single session. These docs are written for that: short pages, one idea each, and nothing hidden in images.
+
+## Give the agent the docs
+
+Every page has a Markdown twin, and the site publishes an index for agents.
+
+| What | Where |
+| --- | --- |
+| One page as Markdown | The page's URL plus `.md`: `/build/manifest.md`, `/build/python-sdk.md`. `/index.md` is the home page. |
+| The index | `/llms.txt`: one line per page with its summary, grouped like the sidebar. |
+| Everything in one file | `/llms-full.txt`: every page, in sidebar order. Large; prefer the index and fetch what you need. |
+| Copy page | The button on every page copies it as Markdown to paste into a chat. |
+
+If you have a checkout of the Bloom repository, the same pages are plain files in `apps/docs/content/docs/`, and `modules/hello` is a complete small module.
+
+For a module, an agent needs five pages: [Your first module](/build/first-module), [The manifest](/build/manifest), [Python SDK](/build/python-sdk), [Using models](/build/using-models) and, if there is a UI, [Module UI and the bridge](/build/module-ui). Add [Data and migrations](/build/data) and [Settings](/build/settings) when it stores data or has options.
+
+## A prompt to start from
+
+Paste this, edit the last paragraph, and replace `<docs>` with the address of this site (or with `apps/docs/content/docs` in a checkout):
+
+```text
+You are building a Bloom module: a small Python project that Bloom installs,
+runs as its own process and shows in its dashboard.
+
+Read these first and follow them exactly. Fetch each as Markdown (add .md):
+<docs>/build/first-module, <docs>/build/manifest, <docs>/build/python-sdk,
+<docs>/build/using-models, <docs>/build/module-ui, <docs>/build/data,
+<docs>/build/settings. The index of all pages is <docs>/llms.txt.
+
+Rules:
+- Start with `bloom-module new <id>`. Do not write the manifest from memory.
+- Models: declare a slot in [[tool.bloom.models]] and call it with
+  app.models.chat/embed/transcribe/speak. Never name, download or load a model,
+  and never import torch, transformers, llama_cpp or similar.
+- Every endpoint is an async function with a return type, so the OpenAPI
+  schema is exact. The function name is the operation id: make it a verb phrase
+  (list_notes, create_note). Declare request and response bodies as Pydantic
+  models.
+- Identity: take `user: bloom_sdk.User` and key every row by user.id. Never
+  trust a user id sent in a request body.
+- Data: SQLite through app.db, schema in migrations/0001_<name>.sql, forward
+  only. Never edit a migration that exists; add the next number.
+- Settings: a Pydantic model with a default for every field, passed to Module.
+- UI: static files under ui/. Load /sdk/v1/bloom.css and
+  `import {connect} from "/sdk/v1/bloom.js"`, and call the backend only with
+  bloom.api or bloom.fetch. No cookies, no localStorage, no external scripts, no
+  absolute URLs to Bloom, no framework runtime loaded from Bloom.
+- Only the sdk: do not import anything from Bloom's apps/ directories.
+- Write tests with bloom_sdk.testing.FakeCore.
+- Done means: `uv run bloom-module check` prints "the module is valid", the
+  tests pass, and `uv run bloom-module dev` serves /docs with every endpoint.
+
+The module to build: <describe it here: what it does, who uses it, what it
+stores, which models it needs>.
+```
+
+## The checklist for the agent, and for you
+
+An agent's work is not done until each of these holds. They are also what to look for in a review.
+
+1. **`bloom-module check` passes.** It validates the manifest, the entrypoint file, the UI entry, the `bloom-sdk` dependency and migration names. Run it after every change to `pyproject.toml`.
+2. **Operation ids are meaningful.** `GET /openapi.json` on `bloom-module dev` lists them. Generated clients are named after them, so `create_note` beats `post_notes_notes_post`. Every endpoint has a response type.
+3. **No model loading.** The module has a slot per need and calls `app.models`. There are no model files, no ML libraries and no model names in code.
+4. **Permissions match the code.** `models` if it calls `app.models`, `events` if it publishes events. Nothing more.
+5. **Per-user data is keyed by `user.id`**, and no endpoint returns another user's rows.
+6. **Migrations are forward-only**, numbered, and each runs on an empty database.
+7. **Every settings field has a default.**
+8. **The UI uses the bridge.** `connect()` first, then `bloom.api`. It builds the DOM with `textContent`, not `innerHTML`, for anything a user wrote. It works in light and dark, at desktop and phone width.
+9. **Failures are handled.** Model calls can fail: catch `bloom_sdk.BloomError` and say what to do. See [Errors](/reference/errors).
+10. **Tests pass** with `FakeCore`, with model replies faked.
+11. **It runs inside Bloom.** Install it by path or git URL, read the plan, enable it, open it. Standalone `dev` does not serve the UI or answer model calls.
+
+## Review what it built
+
+Read three files: `pyproject.toml` for permissions and slots, `main.py` for the endpoints, and `migrations/` for what is stored. A module is isolation, not a sandbox, so read it as you would read any code you run on your machine. See [Security and trust](/concepts/security).
+
+## Next
+
+- [Your first module](/build/first-module)
+- [Python SDK](/build/python-sdk)
+- [Security and trust](/concepts/security)

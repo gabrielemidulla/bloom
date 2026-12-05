@@ -12,6 +12,7 @@ from sqlalchemy import orm
 from app import deps
 from app import models
 from app import problems
+from app import ratelimit
 from app import schemas
 from app import security
 from app.api.v1 import identity
@@ -20,6 +21,15 @@ router = fastapi.APIRouter()
 
 INVITATION_TTL = datetime.timedelta(days=7)
 PAIRING_TTL = datetime.timedelta(minutes=10)
+# A pairing code is short enough to type, so guesses are limited per client
+# and, against many clients, for everyone: a few live codes among 31^8 stay
+# out of reach.
+_pair_client_limiter = ratelimit.FailureLimiter(
+    max_failures=5, window_seconds=600
+)
+_pair_global_limiter = ratelimit.FailureLimiter(
+    max_failures=30, window_seconds=600
+)
 
 
 def _now() -> datetime.datetime:
@@ -138,7 +148,7 @@ def list_invitations(
 def create_invitation(
     body: schemas.InvitationCreate,
     request: fastapi.Request,
-    _: deps.AdminUser,
+    user: deps.AdminUser,
     session: deps.DbSession,
     settings: deps.Settings,
 ) -> schemas.CreatedInvitation:
@@ -153,6 +163,7 @@ def create_invitation(
         token_hash=security.hash_token(token),
         role=body.role,
         note=body.note,
+        invited_by_id=user.id,
         expires_at=_now() + INVITATION_TTL,
     )
     session.add(invitation)
@@ -199,14 +210,16 @@ def _find_invitation(session: orm.Session, token: str) -> models.Invitation:
 
 @router.get("/invitations/lookup/{token}", tags=["invitations"])
 def look_up_invitation(
-    token: str, session: deps.DbSession
+    token: str, session: deps.DbSession, settings: deps.Settings
 ) -> schemas.InvitationLookup:
-    """Says what an invitation link invites to, without using it."""
+    """Says what an invitation link invites to and who sent it, unused."""
     invitation = _find_invitation(session, token)
     return schemas.InvitationLookup(
         role=invitation.role,
         note=invitation.note,
         expires_at=invitation.expires_at,
+        invited_by=invitation.invited_by and invitation.invited_by.name,
+        instance_name=settings.instance_name,
     )
 
 
@@ -284,13 +297,17 @@ def create_pairing(
     session: deps.DbSession,
     settings: deps.Settings,
 ) -> schemas.Pairing:
-    """Creates a single-use code, valid for ten minutes, to pair a device."""
+    """Creates a single-use code, valid for ten minutes, to pair a device.
+
+    The code is eight characters without look-alikes (no 0, O, 1, I or L),
+    so it can be typed as well as scanned.
+    """
     session.execute(
         sqlalchemy.delete(models.Pairing).where(
             models.Pairing.expires_at < _now()
         )
     )
-    code = security.new_token()
+    code = security.new_pairing_code()
     pairing = models.Pairing(
         code_hash=security.hash_token(code),
         user_id=user.id,
@@ -315,24 +332,47 @@ def create_pairing(
     "/devices/pair", status_code=http.HTTPStatus.CREATED, tags=["devices"]
 )
 def pair_device(
-    body: schemas.PairRequest, session: deps.DbSession
+    body: schemas.PairRequest,
+    request: fastapi.Request,
+    session: deps.DbSession,
 ) -> schemas.PairedDevice:
-    """Redeems a pairing code for a device token."""
+    """Redeems a pairing code for a device token.
+
+    The code may be typed with or without its dash, in any case. After five
+    wrong codes from one client, or thirty from all, in ten minutes, it
+    answers 429 with `Retry-After`.
+    """
+    client = f"ip:{request.client.host}" if request.client else "ip:unknown"
+    retry_after = max(
+        _pair_client_limiter.retry_after(client),
+        _pair_global_limiter.retry_after("all"),
+    )
+    if retry_after:
+        raise problems.ApiError(
+            http.HTTPStatus.TOO_MANY_REQUESTS,
+            "too_many_attempts",
+            f"Too many wrong pairing codes. Try again in {retry_after} "
+            "seconds.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    code = security.normalize_pairing_code(body.code)
     user_id = session.scalar(
         sqlalchemy.delete(models.Pairing)
         .where(
-            models.Pairing.code_hash == security.hash_token(body.code),
+            models.Pairing.code_hash == security.hash_token(code),
             models.Pairing.expires_at > _now(),
         )
         .returning(models.Pairing.user_id)
     )
     if user_id is None:
         session.rollback()
+        _pair_client_limiter.fail(client)
+        _pair_global_limiter.fail("all")
         raise problems.ApiError(
             http.HTTPStatus.NOT_FOUND,
             "pairing_invalid",
-            "This pairing code is invalid, used or expired. Show a new QR "
-            "code and scan it again.",
+            "This pairing code is invalid, used or expired. Show a new code "
+            "and try again.",
         )
     user = _get_user(session, user_id)
     token, device = deps.create_session(session, user, device_name=body.name)

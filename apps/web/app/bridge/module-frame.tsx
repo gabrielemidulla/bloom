@@ -208,9 +208,10 @@ function ModuleFrame({
           src={`/modules/${moduleId}/ui/`}
           title="Module"
           onLoad={onLoad}
-          // The response's CSP sandboxes the page too; this covers a server
-          // that forgets the header.
-          // Popups let links with target=_blank open in a normal tab.
+          // The response's CSP sandboxes the page too and wins, so keep this
+          // in sync with `_UI_HEADERS` in apps/core/app/api/module_proxy.py;
+          // this covers a server that forgets the header. Popups let links
+          // with target=_blank open in a normal tab.
           sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
           // Copy buttons; the microphone goes through `recordAudio` instead,
           // as an opaque origin may not have it even when allowed.

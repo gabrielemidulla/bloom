@@ -31,14 +31,7 @@ async def models_get_catalog(
     _: deps.CurrentUser, client: deps.ModelsClient
 ) -> ms.CatalogOut:
     """Returns the model catalog and which variants are downloaded."""
-    catalog = ms.CatalogOut.model_validate(
-        await model_manager.call(client, "GET", "/catalog")
-    )
-    downloaded = set(catalog.downloaded)
-    for model in catalog.models:
-        for variant in model.variants:
-            variant.downloaded = variant.id in downloaded
-    return catalog
+    return await model_manager.call(client, "GET", "/catalog")
 
 
 @models_router.get("/hardware")

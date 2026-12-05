@@ -1,0 +1,191 @@
+---
+title: Module UI and the bridge
+description: A module's UI is a static web app in a sandboxed iframe that talks to Bloom through the bridge.
+---
+
+A module's UI is a static web app. The dashboard shows it in a sandboxed iframe that fills the content area at `/m/{id}/*`. The mobile app shows the same page in a WebView, over the same bridge; only the transport differs.
+
+```html
+<link rel="stylesheet" href="/sdk/v1/bloom.css" />
+<script type="module">
+  import { connect } from "/sdk/v1/bloom.js";
+
+  const bloom = await connect();
+  const { text } = await bloom.api.get("/hello");
+  document.body.textContent = text;
+</script>
+```
+
+## How it is served
+
+- Declare it in the manifest with `[tool.bloom.ui]` and an `entry`, by default `ui/index.html`. See [The manifest](/build/manifest).
+- Files come from `/modules/{id}/ui/*`, from the directory that holds `entry`, with the header `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox`. The page always has an opaque origin and can never read the dashboard's session. The iframe carries the same `sandbox` list.
+- UI files are public. A sandboxed page cannot send cookies, and its code is no secret. What it does with the API is authenticated.
+- Relative URLs work: `<script src="app.js">` loads `/modules/{id}/ui/app.js`.
+- Two files are shared and frozen per major version:
+  - `/sdk/v1/bloom.css`: Bloom's design tokens and base components.
+  - `/sdk/v1/bloom.js`: the bridge.
+
+### What the sandbox means
+
+The page is a guest, so a few things behave differently from a normal website:
+
+- **No cookies or storage of the dashboard's.** Do not rely on `localStorage` or cookies. Keep state in your backend, keyed by user.
+- **No modal dialogs or top-level navigation.** `alert()` and `confirm()` do not work. Use `bloom.confirm()` and `bloom.toast()`. To send people to a dashboard page, use `bloom.navigate(path, {host: true})`.
+- **Forms, downloads and new tabs work.** A link with `target="_blank"` opens a normal tab, outside the sandbox.
+- **No microphone of its own.** Browsers refuse it to an opaque origin. Use `bloom.recordAudio()`, which records through the host.
+- **The sandbox does not restrict where the page may fetch from.** Bloom sets no other Content-Security-Policy directive, so a page's own `fetch` to another site is allowed if that site allows it. Do not load third-party scripts you would not run in the module's backend.
+
+## `bloom.js`
+
+`connect()` performs the handshake once and returns the same `bloom` object every time. After it resolves, the page has:
+
+| Member | What it gives you |
+| --- | --- |
+| `user` | The signed-in user: `{id, name, email, role}`, with `role` either `admin` or `member`. |
+| `theme` | `light` or `dark`. `onThemeChange(listener)` fires when it changes and returns an unsubscribe function. |
+| `locale` | The user's locale as a BCP 47 tag, such as `en-GB`. |
+| `platform` | `web`, `ios` or `android`. |
+| `route` | The module's current route, starting with `/`. |
+| `fetch(path, init)` | `fetch` for the module's own backend. `path` is relative to `/api/modules/{id}`. Returns a `Response`. |
+| `api.get/post/put/patch/delete` | JSON helpers over `fetch`. They throw `BloomApiError` on a non-2xx answer. |
+| `navigate(path, {replace, host})` | Change the module's route, or with `host: true` open a dashboard page. See [Routes](#routes). |
+| `onRouteChange(listener)` | Called when the host's location changes (back, forward, a link). |
+| `toast(message, kind)` | Show a toast. `kind` is `info`, `success` or `error`. |
+| `confirm(options)` | Ask the user. Resolves to `true` or `false`. |
+| `setTitle(title)` | Name what the page shows, such as an open document. The host shows it after the module's name, so do not repeat the name. |
+| `recordAudio()` | Record from the microphone through the host. Absent when the host cannot. See [Recording audio](#recording-audio). |
+
+`connect()` also applies the theme for you: it toggles the `dark` class on `<html>`, sets `color-scheme`, and sets `lang`. It tells the host the page is ready, so call it early; the host treats a page that never connects as failed to load.
+
+### Calling your backend
+
+```js
+const notes = await bloom.api.get("/notes");
+await bloom.api.post("/notes", { text: "buy milk" });
+await bloom.api.put("/notes/7", { text: "buy oat milk" });
+await bloom.api.patch("/notes/7", { done: true });
+await bloom.api.delete("/notes/7");
+```
+
+The paths are your module's own routes, so `/notes` means `GET /api/modules/{id}/notes`. A request carries `Authorization: Bearer` with a module-scoped token. The token lasts 10 minutes and is minted by `POST /modules/{id}/ui-token`. The bridge refreshes it before it expires and retries once on a 401, so your code never handles it.
+
+For a body that is not JSON, or a stream, use `bloom.fetch`:
+
+```js
+const response = await bloom.fetch("/export", { method: "POST", body: formData });
+const reader = response.body.getReader(); // read a streamed answer piece by piece
+```
+
+### Errors
+
+`api.*` throws a `BloomApiError`, with `status` and, if the response had one, the `problem` document:
+
+```js
+try {
+  await bloom.api.post("/summary");
+} catch (error) {
+  bloom.toast(error.problem?.detail ?? error.message, "error");
+}
+```
+
+Errors raised by Bloom itself, such as a module that is not enabled, are [problem documents](/reference/core-api#errors) with a `code`. Your own endpoints return whatever FastAPI returns; a validation error is `{"detail": [...]}`, so read `problem.detail` defensively.
+
+When the host turns a bridge request down, the promise rejects with a `BloomBridgeError`. Its `code`, when set, says why:
+
+| `code` | Meaning |
+| --- | --- |
+| `cancelled` | The person said no, for example closed the recorder. |
+| `denied` | The browser or the person refused a permission. |
+| `unavailable` | This host or device cannot do it right now. |
+
+### Confirm
+
+```js
+const ok = await bloom.confirm({
+  title: "Delete this note?",
+  message: "This cannot be undone.",
+  confirmLabel: "Delete",
+  destructive: true,
+});
+```
+
+Only `title` is required. `message`, `confirmLabel`, `cancelLabel` and `destructive` are optional.
+
+### Routes
+
+The module owns the part of the URL after `/m/{id}`. `bloom.route` is that part, `bloom.navigate("/notes/7")` changes it, and `onRouteChange` tells you when the user went back or forward. A route is a path that may carry a query and a hash. The host keeps its own history in step with yours.
+
+With `host: true`, `navigate` opens a dashboard page instead, for example to send an admin to the model roles:
+
+```js
+bloom.navigate("/models?tab=roles", { host: true });
+```
+
+Only these pages are allowed, optionally with `?tab=<name>`: `/`, `/models`, `/modules`, `/modules/{id}` and `/settings`. The host ignores any other path and logs a warning in the browser console. The allow-list is `HOST_ROUTE` in `packages/sdk-js/src/protocol.ts`.
+
+### Recording audio
+
+A sandboxed page cannot use the microphone, so the host records for it: it shows its own recorder, asks for the microphone, and hands the page the recording as a `Blob`, in whatever container the browser makes (WebM or MP4).
+
+```js
+if (bloom.recordAudio) {
+  try {
+    const recording = await bloom.recordAudio();
+    await bloom.fetch("/notes", { method: "POST", body: recording });
+  } catch (error) {
+    if (error.code !== "cancelled") bloom.toast("Could not record.", "error");
+  }
+}
+```
+
+`recordAudio` is only there when the host offers it. Browsers allow the microphone in secure contexts only, so the dashboard offers it over HTTPS or on `localhost`, not over plain HTTP from another machine. Check for it and offer an upload instead.
+
+### Host features
+
+The `connect` reply lists what the host can do beyond the basics in `features`. Today the only one is `recordAudio`. `bloom.js` reads it for you: a member such as `recordAudio` is absent when its feature is not listed. Hosts older than a feature leave it out, or send no `features` at all.
+
+## `bloom.css`
+
+Plain HTML looks native in Bloom, in both themes, without a build step. The file holds the design tokens as CSS custom properties, styles for headings, text, links, `pre`, `table`, `label` and `textarea`, and a few classes:
+
+| Class | What it is |
+| --- | --- |
+| `button`, `.button` | The primary button. Add `.secondary`, `.ghost` or `.destructive` for the others. |
+| `.card` | A bordered, padded surface. |
+| `.badge` | A small pill. |
+| `.stack` | A vertical flex column with a gap. |
+| `.row` | A wrapping flex row with a gap. |
+| `.muted` | Muted text. |
+
+Use the tokens, such as `var(--foreground)`, `var(--border)`, `var(--radius-card)` and `var(--duration-fast)`, instead of hard-coding colours, radii or durations. The page background is transparent, so the dashboard's surface shows through.
+
+## The protocol
+
+The bridge protocol is `bloom/1`. You rarely need it; use `bloom.js`. A host such as the mobile app implements it.
+
+Every message is a plain object with `protocol: "bloom/1"` and a `type`. On the web the transport is `window.postMessage` between the iframe and the dashboard; in a React Native WebView it is `ReactNativeWebView.postMessage` with JSON strings.
+
+| Direction | Type | Meaning |
+| --- | --- | --- |
+| module → host | `connect` (request) | Asks for the initial state: module id, user, theme, locale, platform, route, a token and the host's `features`. |
+| module → host | `token` (request) | Asks for a fresh token. |
+| module → host | `confirm` (request) | Asks the host to show a confirmation. |
+| module → host | `recordAudio` (request) | Asks the host to record from the microphone. Only if `features` lists it. |
+| module → host | `ready` | The page applied the theme and can be shown. |
+| module → host | `navigate`, `setTitle`, `toast` | Events with no reply. `navigate` with `host: true` names a dashboard page. |
+| host → module | `reply` | The answer to a request, carrying its `id`: `ok` with a `result`, or an `error` with an optional `code` (`cancelled`, `denied` or `unavailable`). |
+| host → module | `theme` | The theme changed. |
+| host → module | `route` | The host's location changed. |
+
+Requests carry a numeric `id`. The definition is `packages/sdk-js/src/protocol.ts`, and both sides import it.
+
+## What is deliberately out
+
+Runtime-loaded React components and server-driven UI. The first makes React a permanent ABI and puts third-party code in the admin's origin. The second grows into a second framework.
+
+## Next
+
+- [The manifest](/build/manifest)
+- [Security and trust](/concepts/security)
+- [Design language](/project/design-language)

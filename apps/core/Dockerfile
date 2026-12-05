@@ -70,5 +70,7 @@ EXPOSE 4100
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4100/healthz')"]
 # One process: the module supervisor, sessions of modules and the event
-# broker live in its memory.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 4100 --proxy-headers"]
+# broker live in its memory. uvicorn waits for open responses before the app's
+# shutdown runs, and a dashboard's `/events` stream never ends by itself: the
+# timeout cuts such streams (browsers reconnect) instead of hanging the stop.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 4100 --proxy-headers --timeout-graceful-shutdown 5"]

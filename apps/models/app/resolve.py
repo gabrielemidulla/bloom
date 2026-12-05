@@ -60,7 +60,8 @@ class SlotPlan(pydantic.BaseModel):
         device: Device it would load on, e.g. `cuda:0` or `cpu`.
         engine: Engine that runs it.
         downloaded: Whether every file is already in the store.
-        download_bytes: Bytes still to download.
+        download_bytes: Bytes still to fetch; parts already on disk do not
+            count.
         memory_mb: Expected memory use on `device`.
         license: License of the model.
         dimensions: Embedding size, for embed slots.

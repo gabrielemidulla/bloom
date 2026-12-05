@@ -1,0 +1,97 @@
+---
+title: Data and migrations
+description: Keep a module's data in its own SQLite database, built by numbered, forward-only SQL migrations.
+---
+
+Every module gets a private directory and a SQLite database in it. The module owns its schema, and builds it with SQL migrations that Bloom applies when the module starts. A module has no access to core's database.
+
+## The database
+
+`app.db` is a SQLite database at `app.data_dir / "module.sqlite3"`. It opens on first use in WAL mode, with foreign keys on and a 5 second busy timeout. Queries run one at a time in a worker thread, so they never block your event loop.
+
+```python
+rows = await app.db.fetchall("SELECT id, text FROM notes WHERE user_id = ?", [user.id])
+note = await app.db.fetchone("SELECT * FROM notes WHERE id = ?", [note_id])
+changed = await app.db.execute("DELETE FROM notes WHERE id = ?", [note_id])
+```
+
+`fetchall` and `fetchone` return dicts. `execute` returns the number of rows changed. Use `?` placeholders with a list, or `:name` with a dict. Never build SQL by formatting strings.
+
+To insert and read the new row back, use `RETURNING`:
+
+```python
+row = await app.db.fetchone(
+    "INSERT INTO notes (user_id, text) VALUES (?, ?) RETURNING id, created_at",
+    [user.id, text],
+)
+```
+
+### Several statements, all or nothing
+
+`transaction` runs a function in one transaction, in the database's thread. The function gets a `sqlite3.Connection`, must not `await`, and is rolled back if it raises.
+
+```python
+def move(db):
+    db.execute("UPDATE accounts SET balance = balance - 5 WHERE id = 1")
+    db.execute("UPDATE accounts SET balance = balance + 5 WHERE id = 2")
+
+
+await app.db.transaction(move)
+```
+
+### Key data by user
+
+`user.id` is stable. Put it in a column and filter by it in every query, so one user never sees another's rows. The database is shared by everyone who uses the module.
+
+## Migrations
+
+Migrations are the `.sql` files in the module's `migrations/` directory:
+
+```text
+migrations/
+├── 0001_create_notes.sql
+└── 0002_add_pinned.sql
+```
+
+```sql
+-- migrations/0002_add_pinned.sql
+ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+```
+
+The rules:
+
+- **Name** each file `<number>_<name>.sql`: digits, an underscore, then letters, digits, `_` or `-`. Use zero-padded numbers, such as `0001`.
+- **Numbers are unique.** Two files with the same number are an error.
+- **Order** is by number.
+- **Each runs once**, in a transaction, together with its record in the `bloom_migrations` table. If the SQL fails, nothing of that file is applied. Do not put `BEGIN` or `COMMIT` in the file.
+- **They run at startup**, from the `migrations/` directory of the working directory, which is the module directory. This happens before the first request, and your own `lifespan` starts after it.
+- **Forward-only.** Never edit or renumber a migration that has shipped: add another. If the database has a migration that is no longer in `migrations/`, the module refuses to start.
+
+Enabling a module in Bloom starts it once, so a broken migration shows up right then, in the enable error and in the module's logs. A failing migration looks like this:
+
+```text
+0002_bad.sql failed: near "SELEC": syntax error
+```
+
+`bloom-module check` catches misnamed and duplicate-number migrations before that. `bloom-module new` creates an empty `migrations/` for you.
+
+### Changing a table in SQLite
+
+SQLite can `ADD COLUMN` and `RENAME`, but not much else in place. To change a column, create a new table, copy the rows, drop the old one and rename the new one, all in one migration file.
+
+## Where the data lives
+
+| Where | Path |
+| --- | --- |
+| Inside Bloom | `module-data/<id>/module.sqlite3` in core's data volume, with the `-wal` and `-shm` files next to it. |
+| `bloom-module dev` | `.bloom/data/module.sqlite3` in the module directory. |
+
+Uninstalling a module keeps its data unless you purge it, so a reinstall finds its notes again. Backing up the core volume backs up every module's data. See [Backups and updates](/run/backups).
+
+Files that are not rows, such as uploads or exports, go in `app.data_dir` too.
+
+## Next
+
+- [Python SDK](/build/python-sdk)
+- [Settings](/build/settings)
+- [Backups and updates](/run/backups)

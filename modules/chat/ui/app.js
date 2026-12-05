@@ -55,6 +55,10 @@ const PROBLEMS = {
     'The chat model stopped while answering.',
     'Try again. If it keeps failing, an admin can look at the Models page.',
   ],
+  empty_answer: [
+    'The model returned an empty answer.',
+    'Try again. Your question was not saved.',
+  ],
   already_answering: [
     'Chat is still answering in this conversation.',
     'Wait for the reply, or stop it.',
@@ -549,7 +553,7 @@ async function send(text) {
   }
 
   if (saved && !failure) return;
-  if (!saved && !reply.text) {
+  if (!saved && !reply.text.trim()) {
     // Nothing was saved: offer to send the same question again.
     answer.remove();
     const notice = noticeElement(failure ?? {code: 'offline'}, () => {

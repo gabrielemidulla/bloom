@@ -1,5 +1,7 @@
 """Tests of storage reporting and reclaiming."""
 
+import asyncio
+import hashlib
 import pathlib
 
 from fastapi import testclient
@@ -41,3 +43,41 @@ def test_reclaim_keeps_bound_variants_and_frees_the_rest(
     variants = [v["variant"] for v in client.get("/storage").json()["variants"]]
     assert variants == ["tiny-q4"]
     assert not (data_dir / "models" / "whisper-ct2").exists()
+
+
+def test_storage_counts_unfinished_downloads_as_partial(
+    client: testclient.TestClient,
+    data_dir: pathlib.Path,
+    network: conftest.FakeNetwork,
+) -> None:
+    files = conftest.FILES["org/whisper"]
+    blobs = data_dir / "blobs" / "sha256"
+    config = hashlib.sha256(files["config.json"]).hexdigest()
+    model = hashlib.sha256(files["model.bin"]).hexdigest()
+    (blobs / config).write_bytes(files["config.json"])
+    (blobs / f"{model}.partial").write_bytes(files["model.bin"][:100])
+
+    idle = client.get("/storage").json()
+    network.gate = asyncio.Event()  # Never set: the download hangs.
+    client.post("/downloads", json={"variant": "whisper-ct2"})
+    downloading = client.get("/storage").json()
+
+    whisper = idle["variants"][0]
+    size = len(files["config.json"]) + 100
+    assert (whisper["complete"], whisper["bytes"]) == (False, size)
+    assert idle["partial_bytes"] == size
+    assert whisper["reclaimable"] is True
+    assert idle["reclaimable_bytes"] == size
+    assert downloading["variants"][0]["reclaimable"] is False
+    assert downloading["reclaimable_bytes"] == 0
+
+
+def test_storage_lists_no_space_for_files_shared_with_complete_variants(
+    client: testclient.TestClient,
+) -> None:
+    conftest.download(client, "whisper-ct2")
+
+    body = client.get("/storage").json()
+
+    assert [v["variant"] for v in body["variants"]] == ["whisper-ct2"]
+    assert body["partial_bytes"] == 0

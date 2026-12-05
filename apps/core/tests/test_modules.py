@@ -164,6 +164,26 @@ def test_enable_waits_for_required_downloads(admin: httpx.Client) -> None:
     assert started.status_code == httpx.codes.OK
 
 
+def test_members_see_download_progress(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    fake_models.downloaded.clear()
+
+    admin.post(f"{_PROBE}/enable")
+    started = member.get(_PROBE).json()["download"]
+    fake_models.progress_download("tiny-q4", 4)
+    deadline = time.monotonic() + 10
+    while (progress := member.get(_PROBE).json()["download"]) == started:
+        assert time.monotonic() < deadline, progress
+        time.sleep(0.1)
+    fake_models.finish_download("tiny-q4")
+    _wait_for(member, "idle")
+
+    assert started == {"bytes_done": 0, "bytes_total": 10}
+    assert progress == {"bytes_done": 4, "bytes_total": 10}
+    assert member.get(_PROBE).json()["download"] is None
+
+
 def test_failed_download_blocks_module(admin: httpx.Client) -> None:
     fake_models.downloaded.clear()
 
@@ -267,13 +287,28 @@ def test_ui_files_are_sandboxed(client: httpx.Client) -> None:
     missing = client.get("/modules/probe/ui/nothing.js")
 
     assert index.text.startswith("<!doctype html>")
+    # Must match the iframe's `sandbox` in apps/web/app/bridge/module-frame.tsx.
     assert index.headers["content-security-policy"] == (
-        "sandbox allow-scripts allow-forms allow-downloads"
+        "sandbox allow-scripts allow-forms allow-downloads allow-popups"
+        " allow-popups-to-escape-sandbox"
     )
     assert index.headers["access-control-allow-origin"] == "*"
     assert root.status_code == httpx.codes.TEMPORARY_REDIRECT
     assert escape.status_code == httpx.codes.NOT_FOUND
     assert missing.status_code == httpx.codes.NOT_FOUND
+
+
+def test_settings_of_an_idle_module_do_not_start_it(
+    admin: httpx.Client,
+) -> None:
+    # Enabling installs the code and starts the module once.
+    admin.post(f"{_PROBE}/enable")
+    _wait_for(admin, "idle")
+
+    settings = admin.get(f"{_PROBE}/settings").json()
+
+    assert settings["schema"]["properties"]["count"]["minimum"] == 0
+    assert _status(admin) == "idle"
 
 
 def test_settings_are_validated_and_reach_the_module(

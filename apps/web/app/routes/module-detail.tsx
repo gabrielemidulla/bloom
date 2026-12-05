@@ -38,7 +38,8 @@ import {cn} from '~/lib/utils';
 const block = <Skeleton className="h-64 rounded-xl" />;
 
 function SettingsTab({module}: {module: Module}) {
-  // Core asks a running module for its settings form; it starts an idle one.
+  // The form comes from the module, which core asks at every start; a module
+  // that cannot run may never have answered.
   if (!isUsable(module)) {
     return (
       <EmptyState

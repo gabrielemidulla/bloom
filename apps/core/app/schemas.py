@@ -139,11 +139,22 @@ class CreatedInvitation(pydantic.BaseModel):
 
 
 class InvitationLookup(pydantic.BaseModel):
-    """What someone holding an invitation link is invited as."""
+    """What someone holding an invitation link is invited to, and as what.
+
+    Attributes:
+        role: The role the new account gets.
+        note: Who it is for, as the admin wrote it.
+        expires_at: When the link stops working.
+        invited_by: Name of the admin who created it; None if their account
+            was deleted since.
+        instance_name: Name of this Bloom (`BLOOM_INSTANCE_NAME`).
+    """
 
     role: models.Role
     note: str
     expires_at: datetime.datetime
+    invited_by: str | None
+    instance_name: str
 
 
 class InvitationAccept(pydantic.BaseModel):
@@ -165,10 +176,12 @@ class Device(_Orm):
 
 
 class Pairing(pydantic.BaseModel):
-    """A single-use pairing code, to show as a QR code.
+    """A single-use pairing code, to show as a QR code and as text.
 
     Attributes:
-        code: The code; the device posts it to `POST /devices/pair`.
+        code: The code, eight characters from `A-Z` and `2-9` without
+            look-alikes; the device posts it to `POST /devices/pair`. Show it
+            as `XXXX-XXXX` for typing.
         expires_at: When the code stops working.
         qr: The text to encode in the QR code: JSON with `v`, `urls`, `code`
             and `name`.
@@ -183,7 +196,8 @@ class PairRequest(pydantic.BaseModel):
     """A device redeeming a pairing code.
 
     Attributes:
-        code: The code from the QR code.
+        code: The code from the QR code, or as typed: with or without the
+            dash, in any case.
         name: What to call the device, e.g. "Ada's phone".
     """
 
@@ -226,6 +240,18 @@ class ModuleStatus(enum.StrEnum):
     FAILED = "failed"
 
 
+class ModuleDownload(pydantic.BaseModel):
+    """How far the downloads a `downloading` module waits for are.
+
+    Attributes:
+        bytes_done: Bytes fetched so far.
+        bytes_total: Bytes to fetch in all; 0 until the model manager says.
+    """
+
+    bytes_done: int
+    bytes_total: int
+
+
 class Module(pydantic.BaseModel):
     """An installed module.
 
@@ -240,6 +266,7 @@ class Module(pydantic.BaseModel):
             on the server; None for first-party modules.
         status: Where it is in its lifecycle.
         status_reason: Why it is blocked or failed, for people.
+        download: While it is `downloading`, how far its models are.
         permissions: What it may do, shown to the admin.
         has_ui: Whether it has a UI at `/modules/{id}/ui/`.
         models: The model slots it declares.
@@ -255,6 +282,7 @@ class Module(pydantic.BaseModel):
     source: str | None
     status: ModuleStatus
     status_reason: str | None
+    download: ModuleDownload | None
     permissions: list[manifest.Permission]
     has_ui: bool
     models: list[manifest.ModelSlot]
@@ -419,7 +447,8 @@ class Event(pydantic.BaseModel):
     """Something that happened, pushed to dashboards over `GET /events`.
 
     Attributes:
-        type: `module.state` (data: `id`, `status`, `status_reason`),
+        type: `module.state` (data: `id`, `status`, `status_reason`,
+            `download`; sent again as download progress changes),
             `module.event` (data: `module`, `name`, `data`), or the model
             manager's own, unchanged: `download.*`, `instance.*` and
             `role.*` (data: the download, instance or role, as the

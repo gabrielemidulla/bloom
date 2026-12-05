@@ -61,7 +61,13 @@ export default function Invite() {
     );
   }
 
-  const {role, note, expires_at: expiresAt} = lookup.data;
+  const {
+    role,
+    note,
+    expires_at: expiresAt,
+    invited_by: invitedBy,
+    instance_name: instance,
+  } = lookup.data;
   return (
     <form onSubmit={submit} className="flex flex-col gap-6">
       <title>Join · Bloom</title>
@@ -70,9 +76,14 @@ export default function Invite() {
           You’re invited
         </h1>
         <p className="text-muted-foreground">
-          Create your account to join this Bloom as{' '}
-          {role === 'admin' ? 'an admin' : 'a member'}. The invitation works
-          once and expires {formatRelative(expiresAt)}.
+          {invitedBy ? `${invitedBy} invited you` : 'You’re invited'} to{' '}
+          <span className="font-medium text-foreground">{instance}</span> on{' '}
+          <span className="font-medium break-all text-foreground">
+            {window.location.host}
+          </span>{' '}
+          as {role === 'admin' ? 'an admin' : 'a member'}. Create your account
+          to join. The invitation works once and expires{' '}
+          {formatRelative(expiresAt)}.
         </p>
         {note && (
           <p className="rounded-lg bg-muted px-3.5 py-2.5 text-[0.8125rem] break-words">

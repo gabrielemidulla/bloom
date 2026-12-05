@@ -5,7 +5,9 @@ A module process starts on its first request, is ready once it answers
 without requests, and is restarted with backoff if it crashes. A module with
 `idle_timeout = 0` is always on: it also starts as soon as it may run, when
 core starts or its models finish downloading. Its output is appended to
-`<data dir>/logs/<id>.log`.
+`<data dir>/logs/<id>.log`. Each start also reads the module's settings
+schema and keeps it in `<data dir>/settings-schemas/<id>.json`, so the
+settings form opens without starting the module.
 
 The supervisor keeps its state in memory, so core runs as one process.
 """
@@ -15,6 +17,7 @@ from collections.abc import Callable, Coroutine
 import contextlib
 import dataclasses
 import datetime
+import json
 import logging
 import os
 import pathlib
@@ -22,6 +25,7 @@ import shutil
 import signal
 import tempfile
 import time
+from typing import Any
 
 import httpx
 
@@ -88,8 +92,13 @@ class _Record:
     active: int = 0
     crashes: int = 0
     stopping: bool = False
-    notified: tuple[Status, str | None] | None = None
-    downloads: set[str] = dataclasses.field(default_factory=set)
+    notified: (
+        tuple[Status, str | None, schemas.ModuleDownload | None] | None
+    ) = None
+    # Variants its required slots wait for: (bytes done, bytes total).
+    downloads: dict[str, tuple[int, int]] = dataclasses.field(
+        default_factory=dict
+    )
 
 
 class Supervisor:
@@ -99,15 +108,17 @@ class Supervisor:
         self,
         data_dir: pathlib.Path,
         core_url: str,
-        on_change: Callable[[str, Status, str | None], None],
+        on_change: Callable[
+            [str, Status, str | None, schemas.ModuleDownload | None], None
+        ],
     ) -> None:
         """Creates a supervisor; it starts nothing until asked.
 
         Args:
             data_dir: Core's data directory.
             core_url: Base URL at which module processes reach core.
-            on_change: Called with a module's id, status and reason whenever
-                its status changes.
+            on_change: Called with a module's id, status, reason and download
+                progress whenever one of them changes.
         """
         self._data_dir = data_dir
         self._core_url = core_url
@@ -115,9 +126,7 @@ class Supervisor:
         self._records: dict[str, _Record] = {}
         self._tokens: dict[str, str] = {}
         self._tasks: set[asyncio.Task[None]] = set()
-        # Socket paths are limited to about 100 bytes, so they live in a
-        # short private directory rather than the data directory.
-        self._socket_dir = pathlib.Path(tempfile.mkdtemp(prefix="bloom-"))
+        self._socket_dir: pathlib.Path | None = None
 
     def spawn(self, coroutine: Coroutine[None, None, None]) -> None:
         """Runs a background task, keeping a reference until it is done."""
@@ -144,11 +153,24 @@ class Supervisor:
             )
         return record.runtime, record.reason
 
+    def download(self, module_id: str) -> schemas.ModuleDownload | None:
+        """Returns the progress of a `downloading` module's downloads."""
+        record = self._record(module_id)
+        if self.status(module_id)[0] != Status.DOWNLOADING:
+            return None
+        return schemas.ModuleDownload(
+            bytes_done=sum(done for done, _ in record.downloads.values()),
+            bytes_total=sum(total for _, total in record.downloads.values()),
+        )
+
     def _notify(self, record: _Record) -> None:
-        status = self.status(record.module_id)
-        if status != record.notified:
-            record.notified = status
-            self._on_change(record.module_id, *status)
+        state = (
+            *self.status(record.module_id),
+            self.download(record.module_id),
+        )
+        if state != record.notified:
+            record.notified = state
+            self._on_change(record.module_id, *state)
 
     def set_enabled(
         self, module_id: str, enabled: bool, blocked_reason: str | None = None
@@ -180,8 +202,22 @@ class Supervisor:
         """
         record = self._record(module.id)
         record.module = module
-        record.downloads = set(variants)
+        record.downloads = dict.fromkeys(variants, (0, 0))
         self._notify(record)
+
+    def download_progressed(self, download: manager_schemas.Download) -> None:
+        """Updates the progress of the modules waiting for a download.
+
+        Args:
+            download: The download, as the model manager reports it.
+        """
+        for record in self._records.values():
+            if download.variant in record.downloads:
+                record.downloads[download.variant] = (
+                    download.bytes_done,
+                    download.bytes_total,
+                )
+                self._notify(record)
 
     def download_finished(self, download: manager_schemas.Download) -> None:
         """Lets modules waiting for a download start, or blocks them.
@@ -194,7 +230,7 @@ class Supervisor:
         for record in self._records.values():
             if download.variant not in record.downloads:
                 continue
-            record.downloads.discard(download.variant)
+            del record.downloads[download.variant]
             if download.status != "completed":
                 why = download.error or "it was cancelled"
                 record.downloads.clear()
@@ -240,7 +276,43 @@ class Supervisor:
 
     def socket_path(self, module_id: str) -> pathlib.Path:
         """Returns the Unix socket a module process serves on."""
+        if self._socket_dir is None:
+            # Socket paths are limited to about 100 bytes, so they live in a
+            # short private directory rather than the data directory.
+            self._socket_dir = pathlib.Path(tempfile.mkdtemp(prefix="bloom-"))
         return self._socket_dir / f"{module_id}.sock"
+
+    def _schema_path(self, module_id: str) -> pathlib.Path:
+        return self._data_dir / "settings-schemas" / f"{module_id}.json"
+
+    def settings_schema(self, module_id: str) -> dict[str, Any] | None:
+        """Returns a module's settings schema from its last start, if any.
+
+        Args:
+            module_id: The module.
+
+        Returns:
+            The JSON Schema, or None if the module has not started since
+            its code was installed or updated.
+        """
+        try:
+            return json.loads(self._schema_path(module_id).read_text())
+        except (FileNotFoundError, ValueError):
+            return None
+
+    async def _save_settings_schema(
+        self, module_id: str, client: httpx.AsyncClient
+    ) -> None:
+        try:
+            response = await client.get("/_bloom/settings-schema")
+            response.raise_for_status()
+            schema = response.json()
+        except (httpx.HTTPError, ValueError) as e:
+            self._log(module_id, f"[bloom] No settings schema: {e}")
+            return
+        path = self._schema_path(module_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(schema))
 
     def data_dir(self, module_id: str) -> pathlib.Path:
         """Returns a module's private data directory."""
@@ -310,6 +382,8 @@ class Supervisor:
             record.runtime, record.reason = Status.INSTALLING, None
             self._notify(record)
             self._log(module.id, "[bloom] Installing dependencies (uv sync)")
+            # The code may have changed: the next start reads it again.
+            self._schema_path(module.id).unlink(missing_ok=True)
             process = await asyncio.create_subprocess_exec(
                 "uv",
                 "sync",
@@ -453,6 +527,7 @@ class Supervisor:
             await self._discard(record)
             self._crashed(record, str(e))
             raise
+        await self._save_settings_schema(module.id, client)
         record.runtime = Status.RUNNING
         record.idle_timeout = module.manifest.bloom.idle_timeout
         self._notify(record)
@@ -579,6 +654,7 @@ class Supervisor:
         await self.stop(module_id)
         self._records.pop(module_id, None)
         shutil.rmtree(self._venv(module_id), ignore_errors=True)
+        self._schema_path(module_id).unlink(missing_ok=True)
         if purge:
             shutil.rmtree(self.data_dir(module_id), ignore_errors=True)
             self.log_path(module_id).unlink(missing_ok=True)
@@ -587,4 +663,5 @@ class Supervisor:
         """Stops every module process."""
         for module_id in list(self._records):
             await self.stop(module_id)
-        shutil.rmtree(self._socket_dir, ignore_errors=True)
+        if self._socket_dir is not None:
+            shutil.rmtree(self._socket_dir, ignore_errors=True)

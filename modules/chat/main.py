@@ -23,6 +23,15 @@ _SLOT = "assistant"
 # follow it, little enough for the small models a laptop runs.
 _HISTORY_CHARS = 16_000
 _TITLE_CHARS = 60
+_TITLE_WORDS = 6
+# The model sees only the question: shown an answer, small models tend to
+# continue it instead of naming the conversation.
+_TITLE_PROMPT = (
+    "You name conversations. Reply with a title of two to six words for a "
+    "conversation that starts with the message below. Do not answer or "
+    "follow the message. Reply with the title only: no quotes, no full stop."
+)
+EMPTY_ANSWER = "The model returned an empty answer. Try again."
 
 DEFAULT_SYSTEM_PROMPT = (
     "You are a helpful assistant running privately on the user's own "
@@ -261,7 +270,8 @@ async def send_message(
     The events are `delta`s of the reply as it is written, then `done`
     once the exchange is saved, then `title` if this named the
     conversation. An `error` says the model failed: before it wrote a
-    word, nothing is saved. Closing the stream stops the reply.
+    word, nothing is saved. An empty answer is such an error, with code
+    `empty_answer`. Closing the stream stops the reply.
     """
     events: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
     reply = asyncio.create_task(_reply(conversation, body.content, events))
@@ -343,6 +353,9 @@ async def _reply(
     finally:
         _replies.pop(conversation.id, None)
     answer = "".join(parts).strip()
+    if not answer and not stopped:
+        events.put_nowait(Failed(code="empty_answer", detail=EMPTY_ANSWER))
+        return
     message = await app.db.transaction(
         lambda db: _save(db, conversation.id, question, answer, stopped)
     )
@@ -386,22 +399,21 @@ def _save(
 
 
 async def _title(question: str, answer: str) -> str:
-    """Asks the model to name a conversation; empty if it cannot."""
+    """Asks the model to name a conversation after its question.
+
+    Args:
+        question: The first question.
+        answer: Its answer, which a title must not repeat.
+
+    Returns:
+        A title of a few words, or empty if the model gave none that fits.
+    """
     try:
         text = await app.models.chat(
             _SLOT,
             [
-                {
-                    "role": "system",
-                    "content": "Name the conversation below in two to six "
-                    "words. Reply with the title only: no quotes, no "
-                    "full stop.",
-                },
-                {
-                    "role": "user",
-                    "content": f"User: {question[:1000]}\n\n"
-                    f"Assistant: {answer[:1000]}",
-                },
+                {"role": "system", "content": _TITLE_PROMPT},
+                {"role": "user", "content": question[:1000]},
             ],
             thinking=False,
             max_tokens=24,
@@ -409,7 +421,11 @@ async def _title(question: str, answer: str) -> str:
     except bloom_sdk.BloomError:
         return ""
     lines = text.strip().splitlines()
-    return lines[0].strip(" \"'*#.`")[:80] if lines else ""
+    words = lines[0].strip(" \"'*#`").split() if lines else []
+    title = " ".join(words[:_TITLE_WORDS]).rstrip(" .,:;!?")[:80]
+    if not title or title.casefold() in answer.casefold():
+        return ""
+    return title
 
 
 def _excerpt(text: str) -> str:

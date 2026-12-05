@@ -10,8 +10,14 @@ from app import resolve
 
 
 class VariantOut(catalog.Variant):
-    """A catalog variant and how it fits this machine."""
+    """A catalog variant, whether it is on disk and how it fits this machine.
 
+    Attributes:
+        downloaded: Whether all its files are in the store.
+        fit: How it fits this machine.
+    """
+
+    downloaded: bool
     fit: resolve.Fit
 
 
@@ -22,17 +28,15 @@ class ModelOut(catalog.Model):
 
 
 class CatalogOut(pydantic.BaseModel):
-    """The catalog with what is already downloaded.
+    """The catalog; each variant says whether it is downloaded.
 
     Attributes:
         models: Every catalog model.
         roles: How each system role picks a model when unbound.
-        downloaded: Ids of variants whose files are all in the store.
     """
 
     models: list[ModelOut]
     roles: dict[str, catalog.RoleDefault]
-    downloaded: list[str]
 
 
 class PlanIn(pydantic.BaseModel):
@@ -48,7 +52,9 @@ class PlanOut(pydantic.BaseModel):
 
     Attributes:
         slots: One plan per slot, in request order.
-        download_bytes: Bytes to download for all of them (shared files once).
+        download_bytes: Bytes still to fetch for all of them (shared files
+            once, parts already on disk not counted); what the downloads
+            started by enabling them report as `bytes_total`.
         satisfied: Whether every required slot resolved.
     """
 
@@ -222,10 +228,12 @@ class StoredVariant(pydantic.BaseModel):
     Attributes:
         model: Catalog model id.
         variant: Catalog variant id.
-        bytes: Bytes on disk (complete files only).
+        bytes: Bytes on disk, partial files included. For a variant not
+            fully downloaded, only the files no complete variant shares.
         complete: Whether every file is present.
         roles: Roles bound to it.
-        reclaimable: Whether `POST /storage/reclaim` would delete it.
+        reclaimable: Whether `POST /storage/reclaim` would delete it: it is
+            neither bound, loaded nor being downloaded.
     """
 
     model: str
@@ -243,7 +251,8 @@ class StorageOut(pydantic.BaseModel):
         disk_total_bytes: Size of the disk holding the data directory.
         disk_free_bytes: Free space on it.
         used_bytes: Bytes in the store, partial downloads included.
-        partial_bytes: Bytes of unfinished downloads.
+        partial_bytes: Bytes of variants not fully downloaded: their
+            partial files and the files no complete variant shares.
         reclaimable_bytes: Bytes `POST /storage/reclaim` would free.
         variants: Variants with files in the store.
     """

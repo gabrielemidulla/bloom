@@ -75,7 +75,7 @@ class Variant(pydantic.BaseModel):
     """One runnable form of a model (a quantization, a file format).
 
     Attributes:
-        downloaded: Whether all its files are in the store; added by core.
+        downloaded: Whether all its files are in the store.
         fit: How it fits this machine.
     """
 
@@ -85,7 +85,7 @@ class Variant(pydantic.BaseModel):
     memory: Memory
     devices: list[DeviceKind]
     quality: int
-    downloaded: bool = False
+    downloaded: bool
     fit: VariantFit
 
 
@@ -112,17 +112,15 @@ class RoleDefault(pydantic.BaseModel):
 
 
 class CatalogOut(pydantic.BaseModel):
-    """The catalog with what is already downloaded.
+    """The catalog; each variant says whether it is downloaded.
 
     Attributes:
         models: Every catalog model.
         roles: How each system role picks a model when unbound.
-        downloaded: Ids of variants whose files are all in the store.
     """
 
     models: list[Model]
     roles: dict[str, RoleDefault]
-    downloaded: list[str]
 
 
 class Gpu(pydantic.BaseModel):

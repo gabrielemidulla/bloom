@@ -20,7 +20,7 @@ Core.
 | <span id="not_authenticated" />`not_authenticated` | 401 | You are not signed in, or the session ended. Sign in again. Also answers a request with a wrong or revoked device token. |
 | <span id="admin_required" />`admin_required` | 403 | The route is for admins. Ask an admin, or sign in as one. |
 | <span id="invalid_credentials" />`invalid_credentials` | 401 / 403 | `401` on sign-in: the email or password is wrong. `403` when changing a password: the current password is wrong. |
-| <span id="too_many_attempts" />`too_many_attempts` | 429 | Ten failed sign-ins for an email, or from an address, within 15 minutes. `detail` says how many seconds to wait. |
+| <span id="too_many_attempts" />`too_many_attempts` | 429 | Ten failed sign-ins for an email, or from an address, within 15 minutes; or, on `POST /devices/pair`, five wrong pairing codes from an address, or thirty from everyone, within ten minutes. `detail` and `Retry-After` say how many seconds to wait. |
 | <span id="invalid_setup_token" />`invalid_setup_token` | 403 | `BLOOM_SETUP_TOKEN` is set and the one sent is wrong. See [First run](/start/first-run). |
 | <span id="already_set_up" />`already_set_up` | 409 | The first admin exists. Sign in instead. |
 | <span id="email_taken" />`email_taken` | 409 | Another account has this email. |
@@ -29,7 +29,7 @@ Core.
 | <span id="invitation_not_found" />`invitation_not_found` | 404 | No such invitation. It may be used, expired or withdrawn. |
 | <span id="device_not_found" />`device_not_found` | 404 | No such device among yours. |
 | <span id="invitation_invalid" />`invitation_invalid` | 404 | An invitation link is invalid, used or expired. Ask an admin for a new one. |
-| <span id="pairing_invalid" />`pairing_invalid` | 404 | A pairing code is invalid, used or expired. Show a new QR code and scan it again. See [Pair a phone](/run/pair-phone). |
+| <span id="pairing_invalid" />`pairing_invalid` | 404 | A pairing code is invalid, used or expired. Show a new code and try again. See [Pair a phone](/run/pair-phone). |
 
 ## Modules
 

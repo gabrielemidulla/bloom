@@ -44,4 +44,6 @@ EXPOSE 4101
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4101/healthz')"]
 ENTRYPOINT []
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "4101"]
+# Core's `/events` stream to this one never ends by itself, and uvicorn waits
+# for open responses before shutting down: the timeout cuts it.
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "4101", "--timeout-graceful-shutdown", "5"]

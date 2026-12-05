@@ -1,0 +1,178 @@
+---
+title: Using models
+description: Declare model slots in the manifest, call them by name, and let Bloom decide which model runs on each machine.
+---
+
+A module never names, downloads or loads a model. It declares **slots** (what it needs) and calls them by name. The model manager decides which model serves each slot on the machine it runs on, and Bloom shows the admin exactly what that is before the module is enabled.
+
+## Declare a slot
+
+```toml
+[tool.bloom]
+permissions = ["models"]
+
+[[tool.bloom.models]]
+slot = "summarizer"
+capability = "chat"
+features = ["json_schema"]
+```
+
+```python
+summary = await app.models.chat("summarizer", f"Summarize: {text}")
+```
+
+The module needs the `models` permission to call any slot. The slot's role is `<module>.<slot>`, here `voice-notes.summarizer`. Two modules never share a slot, but they can share a model: see [shared instances](#shared-instances).
+
+## Capabilities
+
+| Capability | SDK calls | Notes |
+| --- | --- | --- |
+| `chat` | `chat`, `chat_stream` | Text generation. |
+| `embed` | `embed` | Vectors. See [embeddings](#embeddings). |
+| `stt` | `transcribe` | Speech to text. |
+| `tts` | `speak` | Text to speech. |
+| `image` | none | Reserved. Nothing serves it yet. |
+
+A call whose kind does not match the slot's capability fails with `capability_mismatch`.
+
+**Features** are abilities a model must have, such as `tools`, `json_schema` or `reasoning`. A slot that lists `features` is only given a model that has all of them. Ask for a feature when your code depends on it, instead of testing for a model name.
+
+## Thinking
+
+Reasoning models, such as Qwen 3, can think before they answer, and the thinking can take longer than the answer. Say whether they may with `thinking`:
+
+```python
+title = await app.models.chat("writer", prompt, thinking=False)
+```
+
+`thinking=False` is right for quick tasks such as titles, summaries and structured output; `thinking=True` for hard questions; leaving it out leaves it to the model. Only the answer is returned, never the thinking. The model manager tells each engine in its own terms, and a model or server without such a switch ignores it: see [Thinking](/reference/model-manager-api#thinking). Calling the gateway directly, send `"thinking": false` in the request body.
+
+## Tiers
+
+Without `tiers`, a slot uses the system default for its capability. That is right for most modules. Add tiers when your module needs a particular size of model on a particular class of machine.
+
+```toml
+[[tool.bloom.models]]
+slot = "summarizer"
+capability = "chat"
+tiers = [
+  { min_vram_gb = 24, model = "qwen3.8-27b" },
+  { min_vram_gb = 8,  model = "qwen3.5-9b" },
+  { device = "cpu", min_ram_gb = 8, model = "qwen3.5-4b" },
+]
+```
+
+Tiers are tried in order, best first. A tier fits when:
+
+- the model is in the catalog and has the slot's capability and features,
+- the machine meets `min_vram_gb` (the total memory of its largest GPU) and `min_ram_gb` (its total RAM) if given, and has a `device` of the kind named (`cuda`, `metal` or `cpu`) if given,
+- and one of the model's variants fits in the memory Bloom may use.
+
+`model` is a catalog model id, listed in [Model catalog format](/reference/model-catalog). Bloom picks the best-quality variant of that model that fits.
+
+## How a slot resolves
+
+For each slot, the model manager takes the first rule that applies:
+
+1. **An admin's binding** of the role, used as is.
+2. **The role's existing binding**, if it still satisfies the capability and features.
+3. **The first tier that fits.** A slot without tiers uses the tiers of `<capability>.default`, from `catalog/roles.yaml`, or shares that role if an admin has bound it.
+4. **Otherwise the slot is unsatisfied**, with the reason of the closest miss.
+
+The `source` field of a plan says which rule applied: `admin`, `binding`, `tier` or `default`.
+
+When you enable a module, Bloom binds each slot's role to the variant it chose (unless the role is already bound), so the choice stays stable. An admin can rebind a role to a different model later; the module keeps calling the same slot.
+
+## The plan
+
+Before enabling, Bloom dry-runs resolution. Installing a module returns the plan, and `GET /api/v1/modules/{id}/plan` (admin) returns it again. This is what the dashboard shows before an admin enables a module.
+
+```json
+{
+  "can_enable": true,
+  "download_bytes": 6975879296,
+  "disk_free_bytes": 16004493312,
+  "slots": [
+    {
+      "slot": "assistant",
+      "role": "notes.assistant",
+      "capability": "chat",
+      "required": true,
+      "status": "download",
+      "source": "default",
+      "model": "gemma-4-12b",
+      "model_name": "Gemma 4 12B",
+      "variant": "gemma-4-12b-qat-q4_0",
+      "device": "cuda:0",
+      "memory_mb": 8085,
+      "download_bytes": 6975879296,
+      "license": {"spdx": "Apache-2.0", "commercial": true, "gated": false},
+      "shared_with": [],
+      "reason": "Fits cuda:0: needs 7.9 GB of the 8.7 GB Bloom may use there."
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `can_enable` | Whether every required slot can be served. |
+| `download_bytes` | What is still to fetch, shared files counted once and parts already on disk not counted. The downloads that enabling starts report the same in `bytes_total`. |
+| `disk_free_bytes` | Free space where models are stored. |
+| `slots[].status` | `ready` (files present), `download` (enabling downloads it first) or `unsatisfied`. |
+| `slots[].source` | Why this model: `admin`, `binding`, `tier` or `default`. |
+| `slots[].device` | Where it would load, such as `cuda:0` or `cpu`. |
+| `slots[].shared_with` | Other roles bound to the same variant. |
+| `slots[].reason` | A sentence for people. |
+
+## What happens on a weak machine
+
+CPU-only is a first-class case. The same slot resolves to a smaller model, or to the CPU:
+
+```text
+Fits cuda:0: needs 7.9 GB of the 8.7 GB Bloom may use there.     (12 GB GPU)
+Fits cpu: needs 1.5 GB of the 1.8 GB Bloom may use there.        (no GPU, little RAM)
+```
+
+If no tier fits, the slot is `unsatisfied` and says why, for example:
+
+```text
+Qwen3.5 4B needs 3.7 GB; the largest device it can use has 1.8 GB free for models.
+```
+
+What that means for your module:
+
+- **A required slot** (`required = true`, the default) that cannot be served stops the module from being enabled. It becomes `blocked`, with the reason as `status_reason`.
+- **An optional slot** (`required = false`) does not block it. Calls to that slot fail with the code `role_not_bound`, so handle `bloom_sdk.BloomError` and degrade: hide a feature, say it is unavailable.
+- **Do not assume a model.** Your code may get a 0.8B model on a laptop and a 27B one on a workstation. Keep prompts short and results checked, and write tiers for the machines you care about.
+- Chat models run with a context of 8192 tokens by default, capped at the model's own maximum.
+
+## Module statuses around models
+
+| Status | Meaning |
+| --- | --- |
+| `downloading` | Enabled, waiting for its required models. It starts when they finish. |
+| `blocked` | Cannot run, with a reason: a required slot is unsatisfied, or a download failed or was cancelled. Fix the cause and enable it again. |
+| `idle` | Enabled and ready. The process starts on the first request, or at once if the module is always on (`idle_timeout = 0`). |
+
+Nothing downloads without being asked. Enabling a module is the request; calling a model whose files are missing fails with `model_not_downloaded`.
+
+## At runtime
+
+- **Models load on demand**, on the first call, so the first call is slow. They unload after a keep-alive (5 minutes by default).
+- **Memory is shared.** If a call needs memory, idle models are evicted, least recently used first. If only busy models are in the way, the request waits in a queue of at most 8, for up to 5 minutes, then fails with `queue_full` (HTTP 429, with `Retry-After`).
+- **Calls can fail**: `insufficient_memory`, `engine_failed` (the engine did not start) or `engine_error` (it crashed while answering). From a module these are a `BloomError` whose `code` is the same. See [Errors](/reference/errors).
+
+### Shared instances
+
+Instances are keyed by model variant. If two roles are bound to the same variant, say your slot and another module's slot, they share one download and one loaded instance. `shared_with` in the plan lists them.
+
+### Embeddings
+
+Vectors from different models do not mix. An embed role records its model and the vector size, and rebinding it to another model needs an explicit `acknowledge_reindex`. Store the vector size next to your vectors, and expect to re-embed if an admin rebinds the slot.
+
+## Next
+
+- [Python SDK](/build/python-sdk)
+- [Models and roles](/concepts/models-and-roles)
+- [Model catalog format](/reference/model-catalog)

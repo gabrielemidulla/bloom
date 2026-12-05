@@ -37,6 +37,11 @@ FILES = {
     "org/embedder": {"embedder.gguf": b"embedder " * 100},
     "org/other-embedder": {"other.gguf": b"other " * 100},
     "org/whisper": {"model.bin": b"whisper " * 100, "config.json": b"{}"},
+    # Shares `config.json` with org/whisper, as model sizes of a family do.
+    "org/whisper-big": {
+        "model.bin": b"big whisper " * 100,
+        "config.json": b"{}",
+    },
 }
 
 
@@ -155,6 +160,20 @@ CATALOG = {
                     "org/whisper",
                     ["model.bin", "config.json"],
                     200,
+                    ["cpu"],
+                    engine="speech",
+                )
+            ],
+        ),
+        _model(
+            "whisper-big",
+            "stt",
+            [
+                _variant(
+                    "whisper-big-ct2",
+                    "org/whisper-big",
+                    ["model.bin", "config.json"],
+                    400,
                     ["cpu"],
                     engine="speech",
                 )

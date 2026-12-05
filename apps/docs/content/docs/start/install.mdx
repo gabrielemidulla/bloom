@@ -62,6 +62,7 @@ You can add these too. `compose.yaml` reads them from `.env`; leave them out for
 
 | Variable | What it is |
 | --- | --- |
+| `BLOOM_INSTANCE_NAME` | The name of this Bloom, shown on invitations and to a phone that pairs. Default `Bloom`. |
 | `BLOOM_TRUSTED_PROXIES` | Whose `X-Forwarded-*` headers core believes. Default `127.0.0.1`. Behind a reverse proxy such as Dokploy's, set `*` and do not publish the port; see [Security and trust](/concepts/security#when-you-expose-bloom). |
 | `BLOOM_MODELS_HF_TOKEN` | A Hugging Face token, for gated models. See [GPU setup](/run/gpu#gated-models). |
 | `BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB` | How much GPU memory and RAM the model manager may use, when the detected amounts are wrong. See [GPU setup](/run/gpu#how-much-bloom-may-use). |

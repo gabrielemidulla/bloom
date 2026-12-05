@@ -19,7 +19,7 @@ Setting: `greeting` (default `Hello`), said before the person's name. Endpoints,
 
 ## Chat
 
-Talk with the model running on this machine. Each person has their own conversations, kept in the module's SQLite database. Replies stream in as they are written, can be stopped half way, and are saved when they end. A new conversation is titled by the model after its first reply.
+Talk with the model running on this machine. Each person has their own conversations, kept in the module's SQLite database. Replies stream in as they are written, can be stopped half way, and are saved when they end. If the model answers nothing, Chat says so, saves nothing and offers to try again. A new conversation is titled by the model after its first question, in a few words, or with the start of that question if the model offers nothing fit.
 
 | Slot | Capability | Used for |
 | --- | --- | --- |
@@ -27,14 +27,16 @@ Talk with the model running on this machine. Each person has their own conversat
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `system_prompt` | `""` | Sent before every conversation. |
+| `system_prompt` | A short helpful-assistant prompt | Sent before every conversation. |
 | `thinking` | `false` | Lets reasoning models think before they answer. Slower. Titles are always written without thinking. |
 
 Its API and the events of its reply stream are in `modules/chat/README.md`.
 
 ## Voice
 
-Turns recordings into notes. Upload a voice memo or a meeting, or record one where the browser allows it, and Voice writes it down, sums it up and gives it a title, all on this machine. Any note can be read aloud.
+Turns recordings into notes. Upload a voice memo or a meeting, or record one, and Voice writes it down, sums it up and gives it a title, all on this machine. Any note can be read aloud.
+
+Recording goes through the dashboard with [`bloom.recordAudio()`](/build/module-ui#recording-audio): the dashboard shows its own recorder, since a sandboxed page may not use the microphone. Browsers allow the microphone only over HTTPS or on `localhost`, so elsewhere Voice offers an upload only.
 
 | Slot | Capability | Used for |
 | --- | --- | --- |

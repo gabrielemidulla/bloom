@@ -1,0 +1,301 @@
+---
+title: Python SDK
+description: Everything a module's Python backend imports from bloom_sdk, and the bloom-module command.
+---
+
+`bloom-sdk` is the Python side of a module. It gives you a FastAPI app that knows who is calling, reads its settings, calls models by slot, keeps a SQLite database and pushes events. Requires Python 3.12 or newer.
+
+```python
+import bloom_sdk
+import pydantic
+
+
+class Settings(pydantic.BaseModel):
+    greeting: str = "Hello"
+
+
+app = bloom_sdk.Module(settings=Settings)
+
+
+@app.get("/hello")
+async def hello(user: bloom_sdk.User) -> dict[str, str]:
+    settings = await app.settings()
+    return {"message": f"{settings.greeting}, {user.name}!"}
+```
+
+## What it exports
+
+| Name | What it is |
+| --- | --- |
+| `bloom_sdk.Module` | The app: FastAPI plus everything below. |
+| `bloom_sdk.User` | An endpoint parameter type that resolves to the calling user. |
+| `bloom_sdk.UserInfo` | The user object: `id`, `name`, `email`, `role`, `is_admin`. |
+| `bloom_sdk.BloomError` | Raised when a call to core fails. |
+| `bloom_sdk.ProblemError` | Raise it to answer a request with a problem document. |
+| `bloom_sdk.testing` | A fake core for tests. |
+
+## Depending on it
+
+Declare it in `[project].dependencies` as `"bloom-sdk>=0.1,<0.2"`. It is not on PyPI, so tell `uv` where to find it:
+
+```toml
+[tool.uv.sources]
+bloom-sdk = { git = "https://github.com/gabrielemidulla/bloom", subdirectory = "packages/sdk-py" }
+```
+
+Modules inside a Bloom checkout, such as the first-party ones in `modules/`, use the checkout's copy instead: `bloom-sdk = { path = "../../packages/sdk-py", editable = true }`. `bloom-module new` writes the right one for where you run it. `bloom-module check` fails if `bloom-sdk` is not in the dependencies.
+
+## Module
+
+```python
+app = bloom_sdk.Module(settings=Settings, title="Notes")
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `settings` | A Pydantic model class for the module's settings. Give every field a default. Optional. |
+| `lifespan` | Your own startup and shutdown, as in FastAPI. Migrations run first, either way. |
+| anything else | Passed to `fastapi.FastAPI`, such as `title`. |
+
+Operation ids are the function names of your endpoints, unless you set your own `generate_unique_id_function`.
+
+Attributes:
+
+| Attribute | Meaning |
+| --- | --- |
+| `app.module_id` | The module id, from `BLOOM_MODULE_ID`. |
+| `app.data_dir` | A `pathlib.Path`: the module's private, persistent directory. |
+| `app.db` | The module's SQLite database. |
+| `app.models` | Model calls, by slot. |
+| `app.events` | Events to push to dashboards. |
+| `app.core` | The client for calls back to core. `await app.core.request("GET", "/module/settings")` calls a path under `/api/v1` with the module's token. |
+
+`Module` also serves two routes that Bloom uses and that are left out of your OpenAPI schema: `GET /_bloom/health` and `GET /_bloom/settings-schema`.
+
+Your own routes are served by Bloom under `/api/modules/{id}/`. A module's validation errors are FastAPI's default shape, `{"detail": [...]}`. A `ProblemError` you raise, and a failed call to core, become problem documents: see [Errors](#errors).
+
+## The calling user
+
+```python
+@app.get("/me")
+async def me(user: bloom_sdk.User) -> dict[str, str]:
+    return {"id": user.id, "role": user.role}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | A stable id. Key per-user data by it. |
+| `name` | The display name. |
+| `email` | The email address. |
+| `role` | `admin` or `member`. |
+| `is_admin` | `True` for an admin. |
+
+Core puts the user in the headers `X-Bloom-User-Id`, `-Name`, `-Email` and `-Role` of every proxied request. Only core can reach the module's socket, so the module trusts them. A request without them answers 401 with "No Bloom user".
+
+## Settings
+
+```python
+settings = await app.settings()          # your Settings model, validated
+await app.save_settings(settings)        # store new values, as an admin would
+```
+
+`app.settings()` returns the values the admin saved, filled with your defaults. It raises `TypeError` if you gave `Module` no `settings`. Under `bloom-module dev` it returns the defaults. See [Settings](/build/settings).
+
+## Models
+
+All model calls take a slot name, the `slot` of a `[[tool.bloom.models]]` table, and need the `models` permission. See [Using models](/build/using-models).
+
+```python
+answer = await app.models.chat("writer", "A haiku about rain.")
+```
+
+| Method | Returns |
+| --- | --- |
+| `await models.chat(slot, messages, *, thinking=None, **options)` | The answer, as `str`. |
+| `models.chat_stream(slot, messages, *, thinking=None, **options)` | An async iterator of pieces of the answer. |
+| `await models.embed(slot, texts, **options)` | `list[list[float]]`, one vector per text, in order. |
+| `await models.transcribe(slot, audio, filename="audio.wav", **options)` | The text, as `str`. |
+| `await models.speak(slot, text, **options)` | The audio file's bytes. |
+
+- `messages` is a list of OpenAI-style messages, or a single string, which is sent as one user message.
+- `options` are passed to the OpenAI-compatible request: `temperature`, `response_format`, `max_tokens` and so on for chat; `language` for `transcribe`; `voice`, `response_format` (`wav` or `pcm`) and `speed` for `speak`.
+- `thinking=False` keeps a reasoning model from thinking before it answers, which saves time on short tasks; `True` lets it think. `None`, the default, leaves it to the model. It is sent as Bloom's own `thinking` field, which the model manager translates for the engine; see [Thinking](/build/using-models#thinking). `chat_stream` yields only the answer, never the thinking.
+- `embed` takes one text or a list.
+- `transcribe` takes the recording as bytes. The extension of `filename` tells the format.
+
+Stream an answer to the browser:
+
+```python
+import fastapi.responses
+
+
+@app.post("/stream")
+async def stream(topic: str) -> fastapi.responses.StreamingResponse:
+    pieces = app.models.chat_stream("writer", f"A poem about {topic}.")
+    return fastapi.responses.StreamingResponse(pieces, media_type="text/plain")
+```
+
+### Any OpenAI client
+
+The gateway is OpenAI-compatible. Give an OpenAI client these two values, and your slot as `model`:
+
+```python
+client = openai.AsyncOpenAI(
+    base_url=app.models.base_url,   # {core}/api/v1/inference/v1
+    api_key=app.models.api_key,     # the module's token
+)
+reply = await client.chat.completions.create(
+    model="writer", messages=[{"role": "user", "content": "Hi"}]
+)
+```
+
+`openai` is not a dependency of `bloom-sdk`; add it to yours.
+
+## Events
+
+```python
+await app.events.publish("note.created", {"id": 7}, user_id=user.id)
+```
+
+Pushes an event to dashboards. It needs the `events` permission. The name matches `[a-z][a-z0-9_.-]*`. Omit `user_id` to deliver to everyone. Listeners receive it as a `module.event` on core's `GET /api/v1/events` stream, with `{"module", "name", "data"}`.
+
+## Database
+
+`app.db` is a SQLite database in `app.data_dir`. Queries run in a worker thread, so they never block the event loop.
+
+```python
+rows = await app.db.fetchall("SELECT id, text FROM notes WHERE user_id = ?", [user.id])
+row = await app.db.fetchone("SELECT * FROM notes WHERE id = :id", {"id": 7})
+changed = await app.db.execute("DELETE FROM notes WHERE id = ?", [7])
+```
+
+| Method | Returns |
+| --- | --- |
+| `await db.fetchall(sql, params=())` | A list of dicts. |
+| `await db.fetchone(sql, params=())` | The first row as a dict, or `None`. |
+| `await db.execute(sql, params=())` | The number of rows changed. |
+| `await db.transaction(function)` | What `function(connection)` returns. All or nothing. |
+
+Parameters are a sequence for `?` or a dict for `:name`. Migrations build the schema; see [Data and migrations](/build/data).
+
+## Files
+
+`app.data_dir` is a `pathlib.Path` to the module's directory. Under Bloom it is `module-data/<id>` inside core's data volume. It survives restarts and updates. Under `bloom-module dev` it is `.bloom/data` in the module directory.
+
+## Errors
+
+Answer a request with an error by raising `ProblemError(status, code, detail)`. The module answers with a problem document, as core does: a stable `code` for programs, a `detail` for people that says what happened and what to do next.
+
+```python
+@app.get("/notes/{note_id}")
+async def get_note(note_id: int, user: bloom_sdk.User) -> Note:
+    row = await app.db.fetchone("SELECT * FROM notes WHERE id = ?", [note_id])
+    if row is None:
+        raise bloom_sdk.ProblemError(
+            404, "note_not_found", "There is no such note. It may have been deleted."
+        )
+    return Note(**row)
+```
+
+A call to core that fails raises `BloomError`:
+
+```python
+try:
+    await app.events.publish("note.created")
+except bloom_sdk.BloomError as error:
+    print(error.status, error.code)
+```
+
+`BloomError` has the message, `status` (the HTTP status, `0` if core was not reached) and `code` (core's stable [error code](/reference/errors), if it sent one). If your endpoint lets it escape, the module answers 502 with that `code`, or `bloom_unavailable` if there is none. Without core, as under `bloom-module dev`, model and event calls fail that way.
+
+## Test without Bloom
+
+`bloom_sdk.testing.FakeCore` answers the module's calls to core and calls the module as a signed-in user.
+
+```python
+from bloom_sdk import testing
+
+import main
+
+
+def test_poem(tmp_path):
+    core = testing.FakeCore(main.app, tmp_path)
+    core.on(
+        "POST",
+        "/inference/v1/chat/completions",
+        lambda request: testing.chat_reply("Roses are red..."),
+    )
+    with core.client() as client:
+        poem = client.post("/poem", json={"topic": "roses"}).json()
+    assert poem["text"] == "Roses are red..."
+```
+
+| Name | What it does |
+| --- | --- |
+| `FakeCore(app, data_dir)` | Points the module at a fake core and an empty data directory, such as `tmp_path`. |
+| `core.on(method, path, handler)` | Answers `method path` (a path under `/api/v1`) with a handler that takes the request and returns an `httpx.Response`. |
+| `core.client(user=testing.USER)` | A test client that calls the module as `user`. Use it as a context manager so the module starts and runs its migrations. |
+| `testing.USER` | The default user: a member named Ada Lovelace, `ada@example.com`. |
+| `core.requests` | Every request the module sent to core. |
+| `core.settings` | What `app.settings()` returns, as a dict. `app.save_settings` updates it. |
+| `testing.chat_reply(text)`, `testing.chat_stream_reply(pieces)` | Chat completion responses to return from a handler. |
+| `testing.problem(status, code, detail)` | A problem document response, as core sends one, for testing error paths, such as `testing.problem(409, "model_not_downloaded", "Not yet.")`. |
+| `testing.headers(user)` | The `X-Bloom-User-*` headers for a user. |
+
+Run tests from the module directory, where `migrations/` is. A module made with `bloom-module new` is set up for it: `uv run pytest`. Otherwise add `pytest` to a `dev` dependency group and `pythonpath = ["."]` to `[tool.pytest.ini_options]`, so tests can `import main`.
+
+## The `bloom-module` command
+
+Create, check and run a module without Bloom. `uvx --from bloom-sdk bloom-module` works once the SDK is on PyPI; before that, run it from the SDK's project with `uv run --project <bloom>/packages/sdk-py bloom-module`. Inside a module that depends on `bloom-sdk`, `uv run bloom-module` is enough.
+
+### `bloom-module new <id>`
+
+Creates `./<id>` with a manifest, `main.py`, `ui/index.html`, an empty `migrations/`, a test in `tests/test_main.py` that uses `FakeCore`, and a `.gitignore`. The id must match `[a-z][a-z0-9-]*`. It refuses to overwrite an existing directory.
+
+The `pyproject.toml` has a `dev` dependency group with `pytest` and the pytest settings, so `uv run pytest` works at once. Its `[tool.uv.sources]` points `bloom-sdk` at the public repository, or, inside a Bloom checkout (such as its `modules/` directory), at the checkout's `packages/sdk-py`, editable.
+
+### `bloom-module check [directory]`
+
+Validates the module in a directory (default `.`) and exits non-zero on problems.
+
+```text
+notes 0.1.0: the module is valid.
+```
+
+It checks the manifest, that the entrypoint's file exists, that `ui.entry` exists if you declared a UI, that `bloom-sdk` is a dependency and that migrations are named correctly. A broken manifest looks like this:
+
+```text
+/home/you/notes: 1 problem(s).
+  - tool.bloom.permissions[0]: Input should be 'models' or 'events' (got 'files').
+```
+
+### `bloom-module dev [directory]`
+
+Serves the module's API on `http://127.0.0.1:4199` as a made-up signed-in user, reloading on changes. It runs `check` first.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--port` | `4199` | The port. |
+| `--user` | `Dev` | The fake user's name. |
+| `--role` | `admin` | `admin` or `member`. |
+| `--no-reload` | reload on | Do not reload on changes. |
+
+`/docs` shows the interactive API. Settings are the defaults, data is in `.bloom/data`, model and event calls fail without core, and the UI is not served.
+
+## Environment
+
+Core sets these for a module process. You rarely read them directly; the SDK does.
+
+| Variable | Meaning |
+| --- | --- |
+| `BLOOM_MODULE_ID` | The module id. |
+| `BLOOM_SOCKET` | The Unix socket to serve on. |
+| `BLOOM_CORE_URL` | Base URL of core. |
+| `BLOOM_MODULE_TOKEN` | Bearer token for calls to core, valid for this run only. |
+| `BLOOM_DATA_DIR` | The module's data directory. |
+
+## Next
+
+- [Using models](/build/using-models)
+- [Data and migrations](/build/data)
+- [Build a module with your agent](/build/with-your-agent)

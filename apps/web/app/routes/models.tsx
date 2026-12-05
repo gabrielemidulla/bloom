@@ -280,13 +280,12 @@ const FITS: Record<
 function VariantRow({
   model,
   variant,
-  downloaded,
 }: {
   model: string;
   variant: CatalogVariant;
-  downloaded: boolean;
 }) {
   const admin = useIsAdmin();
+  const {downloaded} = variant;
   // Newest first: the one that says what is happening now.
   const latest = useDownloads().data?.find(item => item.variant === variant.id);
   const running = latest?.status === 'running' ? latest : undefined;
@@ -366,13 +365,7 @@ function VariantRow({
   );
 }
 
-function ModelCard({
-  model,
-  downloaded,
-}: {
-  model: CatalogModel;
-  downloaded: string[];
-}) {
+function ModelCard({model}: {model: CatalogModel}) {
   return (
     <Card className="flex flex-col gap-5">
       <div className="space-y-1.5">
@@ -396,12 +389,7 @@ function ModelCard({
       </div>
       <ul className="mt-auto divide-y border-t pt-3.5">
         {model.variants.map(variant => (
-          <VariantRow
-            key={variant.id}
-            model={model.id}
-            variant={variant}
-            downloaded={variant.downloaded ?? downloaded.includes(variant.id)}
-          />
+          <VariantRow key={variant.id} model={model.id} variant={variant} />
         ))}
       </ul>
     </Card>
@@ -412,7 +400,7 @@ function LibraryTab() {
   const catalog = useCatalog();
   return (
     <QueryView query={catalog} skeleton={rows(3, 'h-40')}>
-      {({models, downloaded}) =>
+      {({models}) =>
         models.length === 0 ? (
           <EmptyState
             title="The catalog is empty"
@@ -427,11 +415,7 @@ function LibraryTab() {
                   {models
                     .filter(model => model.capability === group)
                     .map(model => (
-                      <ModelCard
-                        key={model.id}
-                        model={model}
-                        downloaded={downloaded}
-                      />
+                      <ModelCard key={model.id} model={model} />
                     ))}
                 </div>
               </section>
@@ -462,11 +446,7 @@ function RoleRow({
     .filter(model => model.capability === role.capability)
     .flatMap(model =>
       model.variants
-        .filter(
-          variant =>
-            variant.id === chosen ||
-            (variant.downloaded ?? catalog?.downloaded.includes(variant.id)),
-        )
+        .filter(variant => variant.id === chosen || variant.downloaded)
         .map(variant => ({
           id: variant.id,
           label: `${model.name} · ${shortVariant(model.id, variant.id)}`,

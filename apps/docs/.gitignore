@@ -1,4 +1,4 @@
 .source
 .react-router
-build
+/build
 node_modules

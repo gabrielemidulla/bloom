@@ -447,8 +447,8 @@ function PairDialog({
         <DialogHeader>
           <DialogTitle>Pair a device</DialogTitle>
           <DialogDescription>
-            Open the Bloom app on your phone and scan this code. It works once
-            and expires in ten minutes.
+            Open the Bloom app on your phone and scan the QR code, or type the
+            code under it. It works once and expires in ten minutes.
           </DialogDescription>
         </DialogHeader>
         <div className="flex aspect-square items-center justify-center rounded-xl border bg-muted/40 p-6">
@@ -465,6 +465,16 @@ function PairDialog({
             </p>
           )}
         </div>
+        {pairing.data && (
+          <p className="text-center motion-enter">
+            <span className="block text-[0.8125rem] text-muted-foreground">
+              Or type
+            </span>
+            <span className="font-mono text-2xl font-semibold tracking-[0.15em] select-all">
+              {pairing.data.code.slice(0, 4)}-{pairing.data.code.slice(4)}
+            </span>
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -76,12 +76,16 @@ operation id = endpoint function name.
   `POST /setup` creates the first admin. The claim is atomic (a single
   transaction that fails if any user exists). If `BLOOM_SETUP_TOKEN` is set, it
   must be supplied. After that, registration is closed: admins create
-  **invitations** (single-use links) for other users.
+  **invitations** (single-use links) for other users. Looking one up says
+  who sent it and the instance's name.
 - **Devices** (mobile pairing): a signed-in user creates a pairing
   (`POST /devices/pairings`) and is shown a QR code encoding
   `{"v":1,"urls":[...],"code":"<single-use, 10 min>","name":"<instance>"}`.
-  The app posts the code to `POST /devices/pair` and receives a device token
-  (stored hashed, listed and revocable per device).
+  The code is 8 characters without look-alikes (no 0/O/1/I/L), also shown as
+  `XXXX-XXXX` to type in. The app posts the code to `POST /devices/pair`
+  (dash and case ignored) and receives a device token (stored hashed, listed
+  and revocable per device). Wrong codes are limited per client and globally
+  (5 and 30 per 10 minutes, then 429).
 
 ### API surface (v1)
 
@@ -96,6 +100,10 @@ operation id = endpoint function name.
 | models | `/models/*` — the model manager's API re-declared as typed endpoints (`models_*`), so the dashboard's client stays generated (reads: any user; changes: admin) |
 | inference | `/inference/v1/*` — OpenAI-compatible, gateway to the model manager |
 | system | `GET /system/info`, `GET /events` (SSE: `module.state`, `module.event`, and the model manager's `download.*`, `instance.*`, `role.*`) |
+
+A `downloading` module carries `download` (bytes done and total of the
+downloads it waits for), so every user sees its progress; plan, settings and
+logs stay admin-only. `module.state` is sent again as that progress moves.
 
 Errors are RFC 9457 problem documents with a stable `code`.
 
@@ -141,7 +149,8 @@ capability = "stt"              # no tiers: use the system default for stt
 
 Settings are not declared in the manifest: the module defines a Pydantic model
 (`app = Module(settings=Settings)`); core stores values and the dashboard
-renders the form from its JSON Schema.
+renders the form from its JSON Schema. Core reads the schema at every start of
+the module and keeps it, so reading settings does not start an idle module.
 
 ### Lifecycle
 
@@ -190,17 +199,28 @@ and this environment:
 A module's UI is a static web app shown in a **sandboxed iframe** that fills
 the dashboard's content area at `/m/{id}/*`.
 
-- Served from `/modules/{id}/ui/*` with
-  `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads`,
-  so it always has an opaque origin and can never read the host session.
+- Served from `/modules/{id}/ui/*` with `Content-Security-Policy: sandbox
+  allow-scripts allow-forms allow-downloads allow-popups
+  allow-popups-to-escape-sandbox` (the iframe's `sandbox` matches), so it
+  always has an opaque origin and can never read the host session; links
+  with `target=_blank` open a normal tab.
 - It loads `/sdk/v1/bloom.css` (Bloom's design tokens and base components) and
   `/sdk/v1/bloom.js` (the bridge). Both are frozen per major version.
 - Bridge protocol `bloom/1` over `postMessage`. After `connect()` the page has:
   `user`, `theme` (+ change events), `locale`, `platform`
-  (`web|ios|android`), `fetch`/`api` (prefixes `/api/modules/{id}`, attaches a
-  10-minute module-scoped token minted by `POST /modules/{id}/ui-token`,
-  refreshes it over the bridge), `route` + `navigate()`, `toast()`,
-  `confirm()`, `setTitle()`.
+  (`web|ios|android`), `fetch`/`api` (`get/post/put/patch/delete`; prefixes
+  `/api/modules/{id}`, attaches a 10-minute module-scoped token minted by
+  `POST /modules/{id}/ui-token`, refreshes it over the bridge), `route` +
+  `navigate()`, `toast()`, `confirm()`, `setTitle()` (what the page shows;
+  the host puts it after the module's name, so it should not repeat it).
+- The `connect` reply lists optional host `features`. Today: `recordAudio`,
+  where the host records from the microphone with its own recorder (a
+  sandboxed page may not) and returns a `Blob`; offered only in secure
+  contexts (HTTPS or localhost). `navigate(path, {host: true})` opens a
+  dashboard page from an allow-list (`HOST_ROUTE`: `/`, `/models`,
+  `/modules`, `/modules/{id}`, `/settings`, optional `?tab=`). A refused
+  request rejects with `BloomBridgeError`, `code` `cancelled`, `denied` or
+  `unavailable`.
 - The same page runs in the mobile app's WebView; only the transport differs.
 
 Runtime-loaded React components and server-driven UI are deliberately out:
@@ -241,7 +261,9 @@ engines** — never another model manager, or two things would own the VRAM.
   priors: actual usage is measured after load and remembered.
 - **Store**: content-addressed `blobs/sha256/<hash>`; resumable downloads with
   hash verification and progress events; references are role bindings; unbound
-  variants are reclaimable ("free 12 GB").
+  variants are reclaimable ("free 12 GB"), unless being downloaded. Sizes to
+  download (`download_bytes` of a plan, `bytes_total` of a download) are what
+  is still to fetch when asked: files and partial files on disk do not count.
 
 API (reached by clients through core at `/api/v1/models/*` and
 `/api/v1/inference/v1/*`):

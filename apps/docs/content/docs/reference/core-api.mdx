@@ -104,7 +104,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `GET` | `/api/v1/invitations` | Admin | Lists the invitations that can still be accepted, newest first. |
 | `POST` | `/api/v1/invitations` | Admin | Creates a single-use invitation link, valid for seven days. |
 | `DELETE` | `/api/v1/invitations/{invitation_id}` | Admin | Withdraws an invitation. |
-| `GET` | `/api/v1/invitations/lookup/{token}` | Public | Says what an invitation link invites to, without using it. |
+| `GET` | `/api/v1/invitations/lookup/{token}` | Public | Says what an invitation link invites to and who sent it, unused. |
 | `POST` | `/api/v1/invitations/accept` | Public | Creates an account with an invitation and signs it in. |
 
 ### Devices
@@ -174,12 +174,12 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 
 ```text
 event: module.state
-data: {"type":"module.state","data":{"id":"hello","status":"running","status_reason":null}}
+data: {"type":"module.state","data":{"id":"hello","status":"running","status_reason":null,"download":null}}
 ```
 
 | Event | `data` holds |
 | --- | --- |
-| `module.state` | `id`, `status` and `status_reason` of a module whose status changed. |
+| `module.state` | `id`, `status`, `status_reason` and `download` of a module whose status changed. While it is `downloading`, `download` is `{"bytes_done", "bytes_total"}` of the models it waits for, and the event is sent again as they progress; otherwise it is `null`. |
 | `module.event` | `module`, `name` and `data`, from a module that called `POST /api/v1/module/events`. Sent to the user the module named, or to everyone. |
 | `download.progress`, `download.completed`, `download.failed`, `download.cancelled` | The [download](/reference/model-manager-api#downloads), as `GET /api/v1/models/downloads` returns it. |
 | `instance.loading`, `instance.loaded`, `instance.failed`, `instance.unloaded`, `instance.pinned` | The loaded instance. |

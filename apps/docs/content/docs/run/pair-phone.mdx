@@ -1,6 +1,6 @@
 ---
 title: Pair a phone
-description: How a phone pairs with your Bloom by scanning a QR code, and what the code contains.
+description: How a phone pairs with your Bloom by scanning a QR code or typing its code, and what the code contains.
 ---
 
 <Callout type="warn" title="The mobile app is planned">
@@ -9,8 +9,8 @@ The server side of pairing is built and tested. The mobile app that scans the co
 
 ## The flow
 
-1. **A signed-in user asks for a pairing.** The dashboard shows a QR code.
-2. **The phone scans it.** The code holds Bloom's addresses and a one-time secret.
+1. **A signed-in user asks for a pairing.** The dashboard shows a QR code, and under it the same code as text, such as `K7PQ-M3XW`.
+2. **The phone scans it**, or the person types the code. The QR code holds Bloom's addresses and the one-time code.
 3. **The phone redeems the secret** and receives a device token.
 4. **From then on** the phone calls Bloom with that token, as that user.
 
@@ -20,13 +20,13 @@ The server side of pairing is built and tested. The mobile app that scans the co
 
 ```json
 {
-  "code": "6PFgGPO0xhgaTEgOxQBf-A8_usTIyw8ru3Mce4b9fJk",
+  "code": "K7PQM3XW",
   "expires_at": "2026-12-05T12:04:55.412929Z",
-  "qr": "{\"v\":1,\"urls\":[\"http://localhost:4110\"],\"code\":\"6PFgGPO0xhgaTEgOxQBf-A8_usTIyw8ru3Mce4b9fJk\",\"name\":\"Bloom\"}"
+  "qr": "{\"v\":1,\"urls\":[\"http://localhost:4110\"],\"code\":\"K7PQM3XW\",\"name\":\"Bloom\"}"
 }
 ```
 
-`qr` is the exact text to encode in the QR code.
+`qr` is the exact text to encode in the QR code. Show `code` next to it as `XXXX-XXXX` for typing.
 
 ### The QR payload
 
@@ -34,15 +34,15 @@ The server side of pairing is built and tested. The mobile app that scans the co
 | --- | --- |
 | `v` | The payload version. Currently `1`. |
 | `urls` | The addresses the phone may try, in order. `BLOOM_PUBLIC_URL` comes first if set, then the address the dashboard was opened at. |
-| `code` | The single-use secret. 256 bits of randomness, valid for 10 minutes. Only its hash is stored. |
+| `code` | The single-use code: 8 characters from `A`–`Z` and `2`–`9` without look-alikes (no `0`, `O`, `1`, `I` or `L`), valid for 10 minutes. Only its hash is stored. |
 | `name` | The instance name, `Bloom` unless core's `BLOOM_INSTANCE_NAME` says otherwise. |
 
 ### 2. Redeem it
 
-The phone posts the code and a name for itself to `POST /api/v1/devices/pair`. This call needs no sign-in: the code is the credential.
+The phone posts the code and a name for itself to `POST /api/v1/devices/pair`. This call needs no sign-in: the code is the credential. A typed code may keep its dash and be in any case.
 
 ```json
-{"code": "6PFg…", "name": "Ada's phone"}
+{"code": "k7pq-m3xw", "name": "Ada's phone"}
 ```
 
 It answers `201` with the device token, shown once, plus the device and the user:
@@ -55,7 +55,7 @@ It answers `201` with the device token, shown once, plus the device and the user
 }
 ```
 
-The code is used up by this call. A used, expired or unknown code fails with [`pairing_invalid`](/reference/errors#pairing_invalid): show a new QR code and scan again.
+The code is used up by this call. A used, expired or unknown code fails with [`pairing_invalid`](/reference/errors#pairing_invalid): show a new code and try again. Because the code is short, wrong guesses are limited: after five wrong codes from one address, or thirty from everyone, within ten minutes, the call fails with [`too_many_attempts`](/reference/errors#too_many_attempts) and a `Retry-After` header.
 
 ### 3. Use the token
 

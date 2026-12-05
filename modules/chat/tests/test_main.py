@@ -240,3 +240,62 @@ def test_stopping_keeps_what_was_written(core: testing.FakeCore) -> None:
     assert messages.json()[1]["content"] == "Once upon"
     assert messages.json()[1]["stopped"]
     assert not main._replies
+
+
+def test_empty_answer_saves_nothing_and_says_so(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _CHAT, lambda request: testing.chat_stream_reply([" "]))
+    with core.client() as client:
+        conversation = _start(client)
+        response = client.post(
+            f"/conversations/{conversation}/messages", json={"content": "Hi"}
+        )
+        messages = client.get(f"/conversations/{conversation}/messages")
+
+    assert _events(response)[-1] == {
+        "type": "error",
+        "code": "empty_answer",
+        "detail": "The model returned an empty answer. Try again.",
+    }
+    assert messages.json() == []
+
+
+def _titled(core: testing.FakeCore, title: str) -> str:
+    """Asks a question whose title the model answers with `title`."""
+
+    def model(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content).get("stream"):
+            return testing.chat_stream_reply(["Use `sorted`", "."])
+        return testing.chat_reply(title)
+
+    core.on("POST", _CHAT, model)
+    with core.client() as client:
+        conversation = _start(client)
+        client.post(
+            f"/conversations/{conversation}/messages",
+            json={"content": "How do I sort a list in Python, quickly?"},
+        )
+        return client.get("/conversations").json()[0]["title"]
+
+
+def test_title_is_asked_from_the_question_alone(
+    core: testing.FakeCore,
+) -> None:
+    title = _titled(core, "**Sorting lists in Python with the sorted builtin**")
+
+    request = json.loads(core.requests[-1].content)
+    assert title == "Sorting lists in Python with the"
+    assert request["thinking"] is False
+    assert request["messages"][1] == {
+        "role": "user",
+        "content": "How do I sort a list in Python, quickly?",
+    }
+
+
+def test_title_that_repeats_the_answer_falls_back_to_the_question(
+    core: testing.FakeCore,
+) -> None:
+    title = _titled(core, "Use `sorted`.")
+
+    assert title == "How do I sort a list in Python, quickly?"

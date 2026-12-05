@@ -248,7 +248,7 @@ export const deleteInvitation = <ThrowOnError extends boolean = true>(parameters
 /**
  * Look Up Invitation
  *
- * Says what an invitation link invites to, without using it.
+ * Says what an invitation link invites to and who sent it, unused.
  */
 export const lookUpInvitation = <ThrowOnError extends boolean = true>(parameters: {
     token: string;
@@ -316,6 +316,9 @@ export const revokeDevice = <ThrowOnError extends boolean = true>(parameters: {
  * Create Pairing
  *
  * Creates a single-use code, valid for ten minutes, to pair a device.
+ *
+ * The code is eight characters without look-alikes (no 0, O, 1, I or L),
+ * so it can be typed as well as scanned.
  */
 export const createPairing = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<CreatePairingResponses, CreatePairingErrors, ThrowOnError, 'data'> => (options?.client ?? client).post<CreatePairingResponses, CreatePairingErrors, ThrowOnError, 'data'>({
     responseStyle: 'data',
@@ -327,6 +330,10 @@ export const createPairing = <ThrowOnError extends boolean = true>(options?: Opt
  * Pair Device
  *
  * Redeems a pairing code for a device token.
+ *
+ * The code may be typed with or without its dash, in any case. After five
+ * wrong codes from one client, or thirty from all, in ten minutes, it
+ * answers 429 with `Retry-After`.
  */
 export const pairDevice = <ThrowOnError extends boolean = true>(parameters: {
     pairRequest: PairRequest;

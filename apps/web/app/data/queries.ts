@@ -167,7 +167,7 @@ export const useModuleSettings = (id: string) =>
   useQuery({
     queryKey: ['modules', id, 'settings'],
     queryFn: () => api.getModuleSettings({module_id: id}),
-    // Reading them starts the module; a stopped one answers with a problem.
+    // A module that never ran since it was enabled answers with a problem.
     retry: false,
   });
 export const useUpdateModuleSettings = (id: string) =>
@@ -288,6 +288,7 @@ function patchModule(client: QueryClient, data: ServerEvent['data']) {
           ...module,
           status: data.status as Module['status'],
           status_reason: (data.status_reason as string | null) ?? null,
+          download: (data.download as Module['download']) ?? null,
         }
       : module;
   client.setQueryData<Module[]>(['modules'], list => list?.map(patch));

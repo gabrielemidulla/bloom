@@ -27,17 +27,33 @@ _pending: queue.SimpleQueue[sse.ServerSentEvent] = queue.SimpleQueue()
 _AT = "2026-12-05T12:00:00Z"
 
 
-def _download(variant: str, status: str, error: str | None = None) -> dict:
+def _download(
+    variant: str, status: str, error: str | None = None, done: int = 0
+) -> dict:
     return {
         "id": f"download-{variant}",
         "model": "tiny",
         "variant": variant,
         "status": status,
         "bytes_total": 10,
-        "bytes_done": 10 if status == "completed" else 0,
+        "bytes_done": 10 if status == "completed" else done,
         "error": error,
         "started_at": _AT,
     }
+
+
+def _send(kind: str, download: dict) -> None:
+    _pending.put(
+        sse.ServerSentEvent(
+            event=f"download.{kind}",
+            data={"type": f"download.{kind}", "at": _AT, "data": download},
+        )
+    )
+
+
+def progress_download(variant: str, done: int) -> None:
+    """Reports progress of a running download on the event stream."""
+    _send("progress", _download(variant, "running", done=done))
 
 
 def finish_download(
@@ -46,16 +62,7 @@ def finish_download(
     """Ends a download, which the event stream then reports."""
     if status == "completed":
         downloaded.add(variant)
-    _pending.put(
-        sse.ServerSentEvent(
-            event=f"download.{status}",
-            data={
-                "type": f"download.{status}",
-                "at": _AT,
-                "data": _download(variant, status, error),
-            },
-        )
-    )
+    _send(status, _download(variant, status, error))
 
 
 @app.middleware("http")
@@ -134,6 +141,7 @@ def catalog() -> dict[str, Any]:
         "memory": {"weights_mb": 100},
         "devices": ["cpu"],
         "quality": 1,
+        "downloaded": "tiny-q4" in downloaded,
         "fit": {
             "kind": "cpu",
             "device": "cpu",
@@ -150,7 +158,7 @@ def catalog() -> dict[str, Any]:
         "description": "A tiny model.",
         "variants": [variant],
     }
-    return {"models": [model], "roles": {}, "downloaded": sorted(downloaded)}
+    return {"models": [model], "roles": {}}
 
 
 @app.get("/roles")

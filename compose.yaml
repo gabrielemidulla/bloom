@@ -45,6 +45,7 @@ services:
       BLOOM_MODELS_URL: ${BLOOM_MODELS_URL:-http://models:4101}
       BLOOM_MODELS_TOKEN: ${BLOOM_MODELS_TOKEN}
       BLOOM_PUBLIC_URL: ${BLOOM_PUBLIC_URL:-}
+      BLOOM_INSTANCE_NAME: ${BLOOM_INSTANCE_NAME:-Bloom}
       BLOOM_SETUP_TOKEN: ${BLOOM_SETUP_TOKEN:-}
       BLOOM_DATA_DIR: /data
       # Whose X-Forwarded-* headers to believe. Behind a reverse proxy

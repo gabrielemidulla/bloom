@@ -6,6 +6,8 @@ import httpx
 import sqlalchemy
 
 from app import db
+from app import security
+from app.api.v1 import people
 from tests import conftest
 
 
@@ -86,6 +88,8 @@ def test_invitation_lifecycle(admin: httpx.Client) -> None:
     assert created["url"].endswith(f"/invite/{token}")
     assert [i["note"] for i in listed] == ["For Grace"]
     assert lookup["role"] == "admin"
+    assert lookup["invited_by"] == "Ada"
+    assert lookup["instance_name"] == "Bloom"
     assert accepted.status_code == httpx.codes.CREATED
     assert me["role"] == "admin"
     assert reused.json()["code"] == "invitation_invalid"
@@ -117,6 +121,26 @@ def test_deleted_invitation_stops_working(admin: httpx.Client) -> None:
 
     assert deleted.status_code == httpx.codes.NO_CONTENT
     assert lookup.status_code == httpx.codes.NOT_FOUND
+
+
+def test_invitation_outlives_its_inviter(admin: httpx.Client) -> None:
+    with httpx.Client(base_url=conftest.CORE_URL) as grace:
+        token = admin.post("/api/v1/invitations", json={"role": "admin"})
+        grace_user = grace.post(
+            "/api/v1/invitations/accept",
+            json={
+                "token": token.json()["token"],
+                "name": "Grace",
+                "email": "grace@example.com",
+                "password": conftest.PASSWORD,
+            },
+        ).json()
+        created = grace.post("/api/v1/invitations", json={}).json()
+    admin.delete(f"/api/v1/users/{grace_user['id']}")
+
+    lookup = admin.get(f"/api/v1/invitations/lookup/{created['token']}")
+
+    assert lookup.json()["invited_by"] is None
 
 
 def test_members_cannot_invite(member: httpx.Client) -> None:
@@ -157,6 +181,39 @@ def test_device_pairing_lifecycle(
     assert [device["name"] for device in devices] == ["Ada's phone"]
     assert revoked.status_code == httpx.codes.NO_CONTENT
     assert after.status_code == httpx.codes.UNAUTHORIZED
+
+
+def test_pairing_code_can_be_typed(admin: httpx.Client) -> None:
+    code = admin.post("/api/v1/devices/pairings").json()["code"]
+    typed = f" {code[:4].lower()}-{code[4:].lower()} "
+
+    response = _pair(admin, typed)
+
+    assert len(code) == security.PAIRING_CODE_LENGTH
+    assert set(code) <= set(security.PAIRING_CODE_ALPHABET)
+    assert response.status_code == httpx.codes.CREATED
+
+
+def test_wrong_pairing_codes_lock_the_client_out(admin: httpx.Client) -> None:
+    code = admin.post("/api/v1/devices/pairings").json()["code"]
+
+    wrong = [_pair(admin, "AAAA-AAAA") for _ in range(5)]
+    locked = _pair(admin, code)
+
+    assert {r.json()["code"] for r in wrong} == {"pairing_invalid"}
+    assert locked.status_code == httpx.codes.TOO_MANY_REQUESTS
+    assert locked.json()["code"] == "too_many_attempts"
+    assert int(locked.headers["retry-after"]) > 0
+
+
+def test_wrong_pairing_codes_lock_everyone_out(admin: httpx.Client) -> None:
+    code = admin.post("/api/v1/devices/pairings").json()["code"]
+    for _ in range(30):
+        people._pair_global_limiter.fail("all")
+
+    response = _pair(admin, code)
+
+    assert response.json()["code"] == "too_many_attempts"
 
 
 def test_expired_pairing_code_is_refused(admin: httpx.Client) -> None:

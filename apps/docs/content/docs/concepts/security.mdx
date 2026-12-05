@@ -35,7 +35,9 @@ Only core can reach a module's Unix socket, so the `X-Bloom-User-*` headers core
 
 ## Module UIs are sandboxed
 
-A module's UI is a guest in the dashboard. It runs in an iframe served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads`, so it always has an opaque origin. It can never read the dashboard's cookies or storage, and never sends them.
+A module's UI is a guest in the dashboard. It runs in an iframe served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox`, so it always has an opaque origin. It can never read the dashboard's cookies or storage, and never sends them. It may open a link in a new tab, which is an ordinary tab outside the sandbox, but it cannot navigate the dashboard itself: `bloom.navigate` with `host: true` opens only an allow-listed set of dashboard pages.
+
+It cannot use the microphone either. `bloom.recordAudio()` asks the dashboard, which shows its own recorder, so the person always sees when they are being recorded and can cancel.
 
 It reaches its backend through the bridge, with a UI token: signed with `BLOOM_SECRET_KEY`, good for ten minutes, for one user and one module, and accepted only on `/api/modules/{id}/`. A UI cannot use it on any other module or on core.
 
@@ -50,6 +52,7 @@ The sandbox does not restrict where a UI may fetch from. See [Module UI and the 
 - Roles are `admin` and `member`. Only admins install and configure modules, manage users, and change models.
 - Device tokens, invitation links and pairing codes are stored hashed, and each is shown once. A device can be revoked at any time.
 - After ten failed sign-ins for an email, or from an address, within 15 minutes, further attempts are refused. A sign-in for an unknown email costs the same as for a known one.
+- A pairing code is eight characters, so it can be typed, and lasts ten minutes. After five wrong codes from one address, or thirty from everyone, within ten minutes, `POST /api/v1/devices/pair` refuses further attempts with `429 too_many_attempts`.
 - The model manager trusts core through a shared secret, `BLOOM_MODELS_TOKEN`. It is not published to the host.
 
 ### The first run

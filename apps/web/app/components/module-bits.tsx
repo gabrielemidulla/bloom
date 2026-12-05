@@ -2,7 +2,6 @@ import {ModuleIcon} from '~/components/module-icon';
 import {Spinner} from '~/components/form';
 import {Badge} from '~/components/ui/badge';
 import {Progress} from '~/components/ui/progress';
-import {useDownloads, useIsAdmin, useModulePlan} from '~/data/queries';
 import type {Module, ModuleState} from '~/data/types';
 import {formatBytes} from '~/lib/format';
 import {cn} from '~/lib/utils';
@@ -51,9 +50,8 @@ export function ModuleStateBadge({state}: {state: ModuleState}) {
 }
 
 /**
- * How far along the downloads a `downloading` module waits for are. Admins
- * see a bar (the plan, which says which variants, is theirs to read);
- * everyone sees the reason core gives.
+ * How far along the downloads a `downloading` module waits for are, as core
+ * reports them on the module, so everyone sees it, not only admins.
  */
 export function ModuleDownloadProgress({
   module,
@@ -62,17 +60,8 @@ export function ModuleDownloadProgress({
   module: Module;
   className?: string;
 }) {
-  const admin = useIsAdmin();
-  const downloading = module.status === 'downloading';
-  const plan = useModulePlan(module.id, admin && downloading).data;
-  const downloads = useDownloads().data ?? [];
-  if (!downloading) return null;
-  const variants = new Set(plan?.slots.map(slot => slot.variant));
-  const mine = downloads.filter(
-    download => download.status === 'running' && variants.has(download.variant),
-  );
-  const done = mine.reduce((sum, download) => sum + download.bytes_done, 0);
-  const total = mine.reduce((sum, download) => sum + download.bytes_total, 0);
+  if (module.status !== 'downloading') return null;
+  const {bytes_done: done = 0, bytes_total: total = 0} = module.download ?? {};
   return (
     <div className={cn('space-y-2', className)}>
       {total > 0 && (

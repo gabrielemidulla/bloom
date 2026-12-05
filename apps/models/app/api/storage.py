@@ -14,43 +14,66 @@ router = fastapi.APIRouter(prefix="/storage", tags=["storage"])
 
 @router.get("")
 def get_storage(rt: deps.Runtime) -> schemas.StorageOut:
-    """Reports disk usage per variant and what reclaiming would free."""
+    """Reports disk usage per variant and what reclaiming would free.
+
+    A variant not fully downloaded is listed with the files only it has: one
+    whose files on disk all belong to complete variants takes no space.
+    """
     sizes = rt.store.sizes()
     keep = _referenced(rt)
-    kept_files = _files(rt, keep)
-    variants = []
-    for model in rt.catalog.models.values():
-        for variant in model.variants:
-            present = [f for f in variant.source.files if f.sha256 in sizes]
-            if not present:
-                continue
-            variants.append(
-                schemas.StoredVariant(
-                    model=model.id,
-                    variant=variant.id,
-                    bytes=sum(sizes[f.sha256] for f in present),
-                    complete=rt.store.missing_bytes(variant) == 0,
-                    roles=sorted(
-                        role
-                        for role, binding in rt.state.bindings().items()
-                        if binding.variant == variant.id
-                    ),
-                    reclaimable=variant.id not in keep,
-                )
-            )
-    disk = shutil.disk_usage(rt.store.root)
     active = rt.downloader.active_files()
+    kept_files = _files(rt, keep) | active
+    stored = [
+        (model, variant, rt.store.missing_bytes(variant) == 0)
+        for model in rt.catalog.models.values()
+        for variant in model.variants
+    ]
+    complete_names = {
+        file.sha256
+        for _, variant, complete in stored
+        if complete
+        for file in variant.source.files
+    }
+    partial_names: set[str] = set()
+    variants = []
+    for model, variant, complete in stored:
+        names = {
+            name
+            for file in variant.source.files
+            for name in (file.sha256, f"{file.sha256}.partial")
+            if name in sizes
+        }
+        if not complete:
+            names -= complete_names
+            partial_names |= names
+        if not names:
+            continue
+        variants.append(
+            schemas.StoredVariant(
+                model=model.id,
+                variant=variant.id,
+                bytes=sum(sizes[name] for name in names),
+                complete=complete,
+                roles=sorted(
+                    role
+                    for role, binding in rt.state.bindings().items()
+                    if binding.variant == variant.id
+                ),
+                # A running download keeps its files, so it is not.
+                reclaimable=variant.id not in keep
+                and not any(f.sha256 in active for f in variant.source.files),
+            )
+        )
+    disk = shutil.disk_usage(rt.store.root)
     return schemas.StorageOut(
         disk_total_bytes=disk.total,
         disk_free_bytes=disk.free,
         used_bytes=sum(sizes.values()),
-        partial_bytes=sum(
-            size for name, size in sizes.items() if name.endswith(".partial")
-        ),
+        partial_bytes=sum(sizes[name] for name in partial_names),
         reclaimable_bytes=sum(
             size
             for name, size in sizes.items()
-            if name.removesuffix(".partial") not in kept_files | active
+            if name.removesuffix(".partial") not in kept_files
         ),
         variants=variants,
     )

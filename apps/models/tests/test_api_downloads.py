@@ -47,6 +47,28 @@ def test_download_resumes_a_partial_file(
     assert (data_dir / "blobs" / "sha256" / sha).read_bytes() == content
 
 
+def test_plan_and_download_count_only_what_is_left_to_fetch(
+    client: testclient.TestClient, data_dir: pathlib.Path
+) -> None:
+    files = conftest.FILES["org/whisper"]
+    blobs = data_dir / "blobs" / "sha256"
+    (blobs / _sha("org/whisper", "config.json")).write_bytes(
+        files["config.json"]
+    )
+    (blobs / f"{_sha('org/whisper', 'model.bin')}.partial").write_bytes(
+        files["model.bin"][:100]
+    )
+    left = len(files["model.bin"]) - 100
+
+    plan = client.post(
+        "/plan", json={"slots": [{"role": "a.ears", "capability": "stt"}]}
+    ).json()
+    result = conftest.download(client, "whisper-ct2")
+
+    assert plan["download_bytes"] == plan["slots"][0]["download_bytes"] == left
+    assert result["bytes_done"] == result["bytes_total"] == left
+
+
 def test_download_with_wrong_hash_fails_and_discards(
     client: testclient.TestClient,
     data_dir: pathlib.Path,

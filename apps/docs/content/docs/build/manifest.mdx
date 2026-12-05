@@ -1,0 +1,115 @@
+---
+title: The manifest
+description: Every [tool.bloom] field that tells Bloom how to install, run and show a module.
+---
+
+A module's manifest is the `[project]` and `[tool.bloom]` tables of its `pyproject.toml`. Bloom reads it without running any code. Unknown fields in `[tool.bloom]` and its sub-tables are errors, so a typo cannot go unnoticed.
+
+## Full example
+
+```toml
+[project]
+name = "voice-notes"            # module id: [a-z][a-z0-9-]*, also the URL segment
+version = "0.1.0"
+description = "Record a thought, get a summary."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk>=0.1,<0.2"]
+
+[tool.bloom]
+manifest = 1
+name = "Voice notes"            # display name
+icon = "mic"                    # lucide icon name
+entrypoint = "main:app"         # ASGI app built with bloom_sdk.Module
+permissions = ["models", "events"]   # shown to the admin at install
+idle_timeout = 600              # seconds; 0 = always on
+
+[tool.bloom.ui]
+entry = "ui/index.html"         # static files; build step optional
+
+[[tool.bloom.models]]
+slot = "summarizer"             # code says models.chat("summarizer", ...)
+capability = "chat"             # chat | embed | stt | tts | image
+features = ["json_schema"]      # optional
+required = true
+tiers = [                       # first that fits this machine wins
+  { min_vram_gb = 24, model = "qwen3.8-27b" },
+  { min_vram_gb = 8,  model = "qwen3.5-9b" },
+  { device = "cpu", min_ram_gb = 8, model = "qwen3.5-4b" },
+]
+
+[[tool.bloom.models]]
+slot = "transcriber"
+capability = "stt"              # no tiers: use the system default for stt
+```
+
+## `[project]`
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | The module id, matching `[a-z][a-z0-9-]*`. Also the URL segment, and it must equal the module's directory name. |
+| `version` | yes | The module version, shown in the dashboard. |
+| `description` | no | A one-line description. Default empty. |
+| `requires-python` | for `uv` | The Python versions the module supports. Bloom does not read it; `uv` does. |
+| `dependencies` | for `uv` | Python dependencies, including `bloom-sdk`. `bloom-module check` requires `bloom-sdk`. |
+
+## `[tool.bloom]`
+
+| Field | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `manifest` | yes | | The manifest format version. Must be `1`. |
+| `name` | yes | | Display name. At least one character. |
+| `icon` | no | `"box"` | A [lucide](https://lucide.dev/icons) icon name. |
+| `entrypoint` | yes | | The ASGI app, built with `bloom_sdk.Module`, as `module:attribute`, such as `main:app` or `pkg.api:app`. |
+| `permissions` | no | `[]` | What the module may do, shown to the admin at install. `models` lets it call model slots; `events` lets it publish events. Any other value is an error. |
+| `idle_timeout` | no | `600` | Seconds without a request before the process stops. `0` keeps it always on: it starts as soon as it is enabled and its models are downloaded, and when core starts. Must not be negative. |
+
+## `[tool.bloom.ui]`
+
+Present means the module has a UI. Leave the table out for a module with no UI.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `entry` | `"ui/index.html"` | The UI's entry file, relative to the module directory. Bloom serves the files in its directory, and the files below it, at `/modules/{id}/ui/`. A build step is optional: build into that directory. |
+
+## `[[tool.bloom.models]]`
+
+One table per model slot. See [Using models](/build/using-models) for how slots resolve.
+
+| Field | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `slot` | yes | | The slot name, matching `[a-z][a-z0-9_-]*`. Code refers to it, as in `models.chat("summarizer", ...)`. The role is `<module>.<slot>`. |
+| `capability` | yes | | One of `chat`, `embed`, `stt`, `tts`, `image`. `image` is reserved. |
+| `features` | no | `[]` | Features the model must support, such as `json_schema`. |
+| `required` | no | `true` | Whether the module is blocked when this slot cannot be served. |
+| `tiers` | no | `[]` | A list of choices, best first; the first that fits this machine wins. Without tiers, the system default for the capability is used. |
+
+### Tiers
+
+Each tier is an inline table:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `model` | yes | A model id from the [catalog](/reference/model-catalog). |
+| `min_vram_gb` | no | The machine's largest GPU must have at least this much total memory. |
+| `min_ram_gb` | no | The machine must have at least this much total RAM. |
+| `device` | no | `cuda`, `metal` or `cpu`: the machine must have a device of that kind, and the model runs on it. |
+
+Settings are not declared in the manifest. The module defines a Pydantic model, `app = Module(settings=Settings)`. Core stores the values and the dashboard renders the form from its JSON Schema. See [Settings](/build/settings).
+
+## Validation
+
+Check a manifest any time with `bloom-module check`. Core runs the same validation when you install a module, and refuses it with the problems listed. Messages say what to fix:
+
+```text
+tool.bloom has an unknown field 'permisions'. Did you mean 'permissions'?
+tool.bloom.permissions[0]: Input should be 'models' or 'events' (got 'files').
+pyproject.toml has no [tool.bloom] table, so this is not a Bloom module. Add one with at least manifest = 1, name and entrypoint.
+```
+
+A module whose directory name differs from `[project].name` is also refused: the two must match.
+
+## Next
+
+- [Models and roles](/concepts/models-and-roles)
+- [Module UI and the bridge](/build/module-ui)
+- [Settings](/build/settings)

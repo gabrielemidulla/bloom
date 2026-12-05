@@ -247,5 +247,7 @@ async def fetch(
                     manager_schemas.DownloadIn(variant=slot.variant),
                 )
             )
-            if download.status != "running":
+            if download.status == "running":
+                module_supervisor.download_progressed(download)
+            else:
                 module_supervisor.download_finished(download)

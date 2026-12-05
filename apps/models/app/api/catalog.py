@@ -17,7 +17,6 @@ def get_catalog(rt: deps.Runtime) -> schemas.CatalogOut:
     Each variant says whether it fits this machine, ignoring what is loaded.
     """
     facts = rt.facts()
-    models = list(rt.catalog.models.values())
     return schemas.CatalogOut(
         models=[
             schemas.ModelOut(
@@ -25,20 +24,15 @@ def get_catalog(rt: deps.Runtime) -> schemas.CatalogOut:
                 variants=[
                     schemas.VariantOut(
                         **variant.model_dump(),
+                        downloaded=rt.store.missing_bytes(variant) == 0,
                         fit=resolve.fit(facts, model, variant),
                     )
                     for variant in model.variants
                 ],
             )
-            for model in models
+            for model in rt.catalog.models.values()
         ],
         roles=rt.catalog.roles,
-        downloaded=[
-            variant.id
-            for model in models
-            for variant in model.variants
-            if rt.store.missing_bytes(variant) == 0
-        ],
     )
 
 
@@ -63,8 +57,7 @@ def plan_slots(body: schemas.PlanIn, rt: deps.Runtime) -> schemas.PlanOut:
         if found is None:
             continue
         for file in found[1].source.files:
-            if not rt.store.has(file):
-                missing[file.sha256] = file.bytes
+            missing[file.sha256] = rt.store.file_missing_bytes(file)
     return schemas.PlanOut(
         slots=slots,
         download_bytes=sum(missing.values()),

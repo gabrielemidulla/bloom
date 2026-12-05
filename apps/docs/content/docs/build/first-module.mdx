@@ -1,0 +1,363 @@
+---
+title: Your first module
+description: Scaffold a module, run it on its own, then install it in Bloom.
+---
+
+You will build `notes`, a notebook with one list of notes per user. It uses a manifest, a Python backend, a SQLite database, a model slot and a small UI. You need [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
+
+## 1. Scaffold it
+
+`bloom-module` is the command line that ships with the Python SDK. `bloom-sdk` is not on PyPI, so run it from a checkout of Bloom:
+
+```sh
+git clone https://github.com/gabrielemidulla/bloom.git
+uv run --project bloom/packages/sdk-py bloom-module new notes
+```
+
+```text
+Created notes/. Next:
+
+  cd notes
+  uv run bloom-module dev     # then open http://127.0.0.1:4199/docs
+  uv run pytest               # run its tests
+
+Add SQL migrations as migrations/0001_<name>.sql.
+```
+
+`new` also tells `uv` where to get `bloom-sdk`, in `[tool.uv.sources]`. Outside a Bloom checkout, as here, that is the public repository:
+
+```toml
+[tool.uv.sources]
+bloom-sdk = { git = "https://github.com/gabrielemidulla/bloom", subdirectory = "packages/sdk-py" }
+```
+
+Inside a checkout, such as in its `modules/` directory, it is the checkout's own copy, so the module runs against the SDK beside it: `bloom-sdk = { path = "../../packages/sdk-py", editable = true }`.
+
+Now check it:
+
+```sh
+cd notes
+uv run bloom-module check
+```
+
+```text
+notes 0.1.0: the module is valid.
+```
+
+## 2. What you got
+
+```text
+notes/
+├── .gitignore         .venv/, __pycache__/, .pytest_cache/ and .bloom/
+├── pyproject.toml     the manifest, and the module's Python dependencies
+├── main.py            the backend: an ASGI app built with bloom_sdk.Module
+├── migrations/        SQL files that build the module's database
+├── tests/
+│   └── test_main.py   a test with a fake core
+└── ui/
+    └── index.html     the UI, a static page
+```
+
+### `pyproject.toml`
+
+```toml
+[project]
+name = "notes"
+version = "0.1.0"
+description = "Notes: describe it in one sentence."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk>=0.1,<0.2"]
+
+[dependency-groups]
+dev = ["pytest>=9.0"]
+
+[tool.uv.sources]
+bloom-sdk = { git = "https://github.com/gabrielemidulla/bloom", subdirectory = "packages/sdk-py" }
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.bloom]
+manifest = 1
+name = "Notes"
+icon = "box"
+entrypoint = "main:app"
+permissions = ["models"]
+
+[tool.bloom.ui]
+entry = "ui/index.html"
+
+[[tool.bloom.models]]
+slot = "assistant"
+capability = "chat"
+```
+
+The `[tool.bloom]` tables are the whole manifest; the rest is ordinary Python packaging and test setup. `[project].name` is the module id and its URL segment. `entrypoint` says where the ASGI app is. `permissions` is shown to the admin. The `[[tool.bloom.models]]` table declares one model slot: the module asks for `assistant`, never for a particular model. Every field is in [The manifest](/build/manifest).
+
+Rename the description and pick an icon (any [lucide](https://lucide.dev/icons) icon name) before you share it.
+
+### `main.py`
+
+Replace the scaffold's endpoints with a small notebook:
+
+```python
+"""Notes: a small notebook for every user."""
+
+from typing import Annotated
+
+import bloom_sdk
+import pydantic
+
+
+class Settings(pydantic.BaseModel):
+    """What an admin can change, as a form in the dashboard."""
+
+    greeting: str = pydantic.Field("Hello", description="How to greet.")
+
+
+app = bloom_sdk.Module(settings=Settings, title="Notes")
+
+
+class Greeting(pydantic.BaseModel):
+    """A greeting for the signed-in user."""
+
+    text: str
+
+
+class NoteIn(pydantic.BaseModel):
+    """A note to save."""
+
+    text: Annotated[
+        str, pydantic.StringConstraints(min_length=1, max_length=2000)
+    ]
+
+
+class Note(pydantic.BaseModel):
+    """A saved note."""
+
+    id: int
+    text: str
+    created_at: str
+
+
+class Summary(pydantic.BaseModel):
+    """A short summary of the user's notes."""
+
+    text: str
+
+
+@app.get("/hello")
+async def hello(user: bloom_sdk.User) -> Greeting:
+    """Greets the user."""
+    settings = await app.settings()
+    return Greeting(text=f"{settings.greeting}, {user.name}!")
+
+
+@app.get("/notes")
+async def list_notes(user: bloom_sdk.User) -> list[Note]:
+    """Lists the user's notes, newest first."""
+    rows = await app.db.fetchall(
+        "SELECT id, text, created_at FROM notes "
+        "WHERE user_id = ? ORDER BY id DESC",
+        [user.id],
+    )
+    return [Note(**row) for row in rows]
+
+
+@app.post("/notes", status_code=201)
+async def create_note(body: NoteIn, user: bloom_sdk.User) -> Note:
+    """Saves a note for the user."""
+    row = await app.db.fetchone(
+        "INSERT INTO notes (user_id, text) VALUES (?, ?) "
+        "RETURNING id, text, created_at",
+        [user.id, body.text],
+    )
+    assert row is not None
+    return Note(**row)
+
+
+@app.post("/summary")
+async def summarize(user: bloom_sdk.User) -> Summary:
+    """Summarizes the user's notes with the module's chat model."""
+    notes = await list_notes(user)
+    text = "\n".join(f"- {note.text}" for note in notes)
+    answer = await app.models.chat(
+        "assistant", f"Summarize these notes in two sentences:\n{text}"
+    )
+    return Summary(text=answer)
+```
+
+What to notice:
+
+- `bloom_sdk.Module` is a FastAPI app. Operation ids are the function names (`hello`, `list_notes`), so a generated client calls them by those names.
+- `user: bloom_sdk.User` gives you the signed-in user. Core adds the identity to every request; the module never handles passwords or sessions.
+- `app.settings()` reads what the admin saved; `Settings` becomes a form in the dashboard. See [Settings](/build/settings).
+- `app.db` is the module's own SQLite database. See [Data and migrations](/build/data).
+- `app.models.chat("assistant", ...)` asks the slot declared in the manifest. See [Using models](/build/using-models).
+
+### `migrations/0001_create_notes.sql`
+
+```sql
+CREATE TABLE notes (
+    id INTEGER PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX notes_by_user ON notes (user_id, created_at);
+```
+
+Migrations run when the module starts: the numbered files in `migrations/`, each once, in order.
+
+### `ui/index.html`
+
+The UI is a static page that loads Bloom's styles and bridge from `/sdk/v1/`, and talks to your backend through `bloom.api`:
+
+```html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Notes</title>
+    <link rel="stylesheet" href="/sdk/v1/bloom.css" />
+  </head>
+  <body>
+    <main class="stack">
+      <h1 id="greeting">Notes</h1>
+      <form id="form" class="row">
+        <textarea id="text" name="text" required maxlength="2000"></textarea>
+        <button type="submit">Save</button>
+      </form>
+      <ul id="notes"></ul>
+    </main>
+    <script type="module">
+      import { connect } from "/sdk/v1/bloom.js";
+
+      const bloom = await connect();
+      bloom.setTitle("Notes");
+
+      const { text } = await bloom.api.get("/hello");
+      document.querySelector("#greeting").textContent = text;
+
+      const list = document.querySelector("#notes");
+      async function load() {
+        const notes = await bloom.api.get("/notes");
+        list.replaceChildren(
+          ...notes.map((note) => {
+            const item = document.createElement("li");
+            item.textContent = note.text;
+            return item;
+          }),
+        );
+      }
+
+      const form = document.querySelector("#form");
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        try {
+          await bloom.api.post("/notes", { text: form.text.value });
+          form.reset();
+          await load();
+        } catch (error) {
+          bloom.toast(error.message, "error");
+        }
+      });
+
+      await load();
+    </script>
+  </body>
+</html>
+```
+
+Build the DOM with `textContent`, as above: a note is user input. Everything about the bridge is in [Module UI and the bridge](/build/module-ui).
+
+## 3. Run it on its own
+
+```sh
+uv run bloom-module dev
+```
+
+```text
+Serving notes as Dev (admin).
+INFO:     Uvicorn running on http://127.0.0.1:4199 (Press CTRL+C to quit)
+```
+
+`dev` runs your backend without Bloom, as a made-up signed-in user, and reloads when you change a file. Open `http://127.0.0.1:4199/docs` for the interactive API, or use curl:
+
+```sh
+curl http://127.0.0.1:4199/hello
+curl -X POST http://127.0.0.1:4199/notes \
+  -H 'content-type: application/json' -d '{"text":"buy milk"}'
+```
+
+```json
+{"text":"Hello, Dev!"}
+{"id":1,"text":"buy milk","created_at":"2026-12-05 11:57:25"}
+```
+
+Standalone mode has limits:
+
+- **Settings** are the defaults of your `Settings` model.
+- **Data** lives in `.bloom/data/` inside the module directory.
+- **Model calls fail.** `POST /summary` answers 502 with the code `bloom_unavailable`, because there is no core to call. [Test them with a fake core](/build/python-sdk#test-without-bloom) or run the module inside Bloom.
+- **The UI is not served.** `dev` serves the API only. The UI needs `/sdk/v1/` and the dashboard's bridge, so see it inside Bloom.
+
+Options: `--port`, `--user` (the fake user's name), `--role admin|member` and `--no-reload`. See [CLI](/reference/cli).
+
+## 4. Install it in Bloom
+
+Open the dashboard and go to Modules, then Install module. You can install from:
+
+- **A git URL** and an optional ref (a branch, tag or commit). Core fetches that one revision with `git`. This is the way to install on a normal Docker setup.
+- **An absolute path on the server**, such as `/home/you/notes`. Core links the directory rather than copying it, so edits show up the next time the module restarts. The path must exist **where core runs**. With the Docker stack that is inside the `core` container, which cannot see your home directory. A path install is for when you run core from source, as described in [Contributing](/project/contributing).
+
+Either way, core installs the module's dependencies with `uv sync` in a virtualenv of its own. The module is `installing`, then `disabled`. If installing fails it is `failed`, and the module's logs say why.
+
+Before you enable it, Bloom shows the plan for its model slots: what would run for `assistant`, where, the download size and the licence. The module's `permissions` are shown too. Enable it, and Bloom:
+
+1. Resolves each slot and starts the downloads the module lacks. Until its required models are downloaded the module is `downloading`.
+2. Starts the module once, which runs its migrations.
+3. Leaves it `idle`. The process starts on the first request, and stops again after `idle_timeout` seconds without one. A module with `idle_timeout = 0` is always on instead: it starts as soon as its models are downloaded, and again whenever core starts.
+
+Open the module in the dashboard to see its UI. [Using models](/build/using-models) explains the statuses.
+
+### Iterating
+
+- Change code, then enable the module again: that restarts it with the current code and dependencies.
+- Read what it printed with `GET /api/v1/modules/notes/logs` (admins only), which returns the last lines of its log.
+- A module that crashes is restarted with a delay, three times. After that it is `failed`; fix it, then disable and enable it.
+
+## 5. Test it
+
+The scaffold's `tests/test_main.py` already runs: `uv run pytest`. Replace it with a test of your endpoints. `bloom_sdk.testing.FakeCore` stands in for core, so a test can call the module's endpoints and answer its model calls:
+
+```python
+from bloom_sdk import testing
+
+import main
+
+
+def test_notes_are_saved_per_user(tmp_path):
+    core = testing.FakeCore(main.app, tmp_path)
+    core.on(
+        "POST",
+        "/inference/v1/chat/completions",
+        lambda request: testing.chat_reply("Milk and mum."),
+    )
+    with core.client() as client:
+        client.post("/notes", json={"text": "buy milk"})
+        notes = client.get("/notes").json()
+        summary = client.post("/summary").json()
+    assert [note["text"] for note in notes] == ["buy milk"]
+    assert summary == {"text": "Milk and mum."}
+```
+
+Run it from the module directory with `uv run pytest`. The calls go out as `testing.USER`, a member; pass another `bloom_sdk.UserInfo` to `core.client` to test as someone else, and return `testing.problem(...)` from a handler to test how the module handles a failed model call. See [Test without Bloom](/build/python-sdk#test-without-bloom).
+
+## Next
+
+- [The manifest](/build/manifest)
+- [Python SDK](/build/python-sdk)
+- [Build a module with your agent](/build/with-your-agent)

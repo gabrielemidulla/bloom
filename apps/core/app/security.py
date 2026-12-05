@@ -11,6 +11,9 @@ import argon2
 from argon2 import exceptions as argon2_exceptions
 
 UI_TOKEN_PREFIX = "ui."
+# Pairing codes are typed by people: no 0/O, 1/I/L to confuse.
+PAIRING_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+PAIRING_CODE_LENGTH = 8
 
 _hasher = argon2.PasswordHasher()
 # Verified against when the email is unknown, so that a failed sign-in takes
@@ -46,6 +49,26 @@ def verify_password(password_hash: str | None, password: str) -> bool:
 def new_token() -> str:
     """Returns a new random, URL-safe token with 256 bits of entropy."""
     return secrets.token_urlsafe(32)
+
+
+def new_pairing_code() -> str:
+    """Returns a new random pairing code, short enough to type."""
+    return "".join(
+        secrets.choice(PAIRING_CODE_ALPHABET)
+        for _ in range(PAIRING_CODE_LENGTH)
+    )
+
+
+def normalize_pairing_code(code: str) -> str:
+    """Returns a typed pairing code as issued: no dashes or spaces, upper case.
+
+    Args:
+        code: The code as typed, e.g. "abcd-efgh".
+
+    Returns:
+        The code to look up, e.g. "ABCDEFGH".
+    """
+    return "".join(code.split()).replace("-", "").upper()
 
 
 def hash_token(token: str) -> str:

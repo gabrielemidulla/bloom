@@ -62,20 +62,22 @@ class BlobStore:
             return False
 
     def missing_bytes(self, variant: catalog.Variant) -> int:
-        """Returns how many bytes of a variant are still to download."""
-        return sum(
-            file.bytes for file in variant.source.files if not self.has(file)
-        )
+        """Returns how many bytes of a variant are still to fetch.
 
-    def present_bytes(self, variant: catalog.Variant) -> int:
-        """Returns the bytes of a variant on disk, partial files included."""
-        total = 0
-        for file in variant.source.files:
-            if self.has(file):
-                total += file.bytes
-            elif (partial := self.partial(file.sha256)).exists():
-                total += partial.stat().st_size
-        return total
+        A partial file counts for what it lacks, since a download resumes it.
+        """
+        return sum(self.file_missing_bytes(f) for f in variant.source.files)
+
+    def file_missing_bytes(self, file: catalog.SourceFile) -> int:
+        """Returns how many bytes of one file are still to fetch."""
+        if self.has(file):
+            return 0
+        try:
+            partial = self.partial(file.sha256).stat().st_size
+        except FileNotFoundError:
+            partial = 0
+        # A partial file longer than the file is discarded when resumed.
+        return file.bytes - partial if partial <= file.bytes else file.bytes
 
     def variant_dir(self, variant: catalog.Variant) -> pathlib.Path:
         """Returns the directory presenting a variant's files by name.
@@ -138,8 +140,10 @@ class Download(pydantic.BaseModel):
         model: Catalog model id.
         variant: Catalog variant id.
         status: Lifecycle state.
-        bytes_total: Size of the variant.
-        bytes_done: Bytes stored so far, including files already present.
+        bytes_total: Bytes this download fetches: what the variant still
+            lacked when it started (files and parts of files already on disk
+            do not count), as `POST /plan` reports it.
+        bytes_done: Bytes fetched so far, out of `bytes_total`.
         error: What went wrong, for failed downloads.
         started_at: When it started.
         finished_at: When it completed, failed or was cancelled.
@@ -229,8 +233,8 @@ class Downloader:
             model=model.id,
             variant=variant.id,
             status=DownloadStatus.RUNNING,
-            bytes_total=variant.bytes,
-            bytes_done=self._store.present_bytes(variant),
+            bytes_total=self._store.missing_bytes(variant),
+            bytes_done=0,
             started_at=_now(),
         )
         job = _Job(record, variant)
@@ -309,7 +313,9 @@ class Downloader:
         headers = {"Range": f"bytes={offset}-"} if offset else {}
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
-        base = job.record.bytes_done - offset
+        record = job.record
+        base = record.bytes_done
+        fetched = 0
         last = 0.0
         if offset < file.bytes:
             async with self._client.stream(
@@ -331,10 +337,15 @@ class Downloader:
                         output.write(chunk)
                         digest.update(chunk)
                         offset += len(chunk)
-                        job.record.bytes_done = base + offset
+                        fetched += len(chunk)
+                        # Capped: a server ignoring the range resends what
+                        # was already counted as present.
+                        record.bytes_done = min(
+                            base + fetched, record.bytes_total
+                        )
                         if time.monotonic() - last >= _PROGRESS_INTERVAL:
                             last = time.monotonic()
-                            self._on_event("progress", job.record)
+                            self._on_event("progress", record)
         if offset != file.bytes or digest.hexdigest() != file.sha256:
             partial.unlink(missing_ok=True)
             raise DownloadError(
@@ -343,7 +354,6 @@ class Downloader:
                 "and report it if it happens again."
             )
         partial.rename(self._store.blob(file.sha256))
-        job.record.bytes_done = base + file.bytes
 
 
 def _hash_into(digest: "hashlib._Hash", path: pathlib.Path) -> None:

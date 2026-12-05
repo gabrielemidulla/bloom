@@ -30,10 +30,13 @@ from app import supervisor
 router = fastapi.APIRouter(include_in_schema=False)
 
 # A module UI always gets an opaque origin, so it can never read the
-# dashboard's cookies or storage.
+# dashboard's cookies or storage. Popups let links with target=_blank open in
+# a normal tab. Keep in sync with the iframe's `sandbox` attribute in
+# apps/web/app/bridge/module-frame.tsx: this header overrides it.
 _UI_HEADERS = {
     "Content-Security-Policy": (
-        "sandbox allow-scripts allow-forms allow-downloads"
+        "sandbox allow-scripts allow-forms allow-downloads allow-popups"
+        " allow-popups-to-escape-sandbox"
     ),
     "Cache-Control": "no-cache",
 }

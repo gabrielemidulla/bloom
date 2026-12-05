@@ -32,6 +32,7 @@ def view(
 ) -> schemas.Module:
     """Describes an installed module for the API."""
     status, reason = module_supervisor.status(module.id)
+    download = module_supervisor.download(module.id)
     manifest = module.manifest
     if manifest is None:
         return schemas.Module(
@@ -44,6 +45,7 @@ def view(
             source=module.source,
             status=status,
             status_reason=reason,
+            download=download,
             permissions=[],
             has_ui=False,
             models=[],
@@ -59,6 +61,7 @@ def view(
         source=module.source,
         status=status,
         status_reason=reason,
+        download=download,
         permissions=manifest.bloom.permissions,
         has_ui=manifest.bloom.ui is not None,
         models=manifest.bloom.models,
@@ -316,7 +319,14 @@ async def get_module_plan(
 async def _settings_schema(
     module_supervisor: supervisor.Supervisor, module: registry.Installed
 ) -> dict[str, Any]:
-    """Asks a module for the JSON Schema of its settings, starting it."""
+    """Returns the JSON Schema of a module's settings.
+
+    It is read at every start of the module, so this starts the module only
+    if it has not run since its code was installed or updated.
+    """
+    schema = module_supervisor.settings_schema(module.id)
+    if schema is not None:
+        return schema
     try:
         client = await module_supervisor.acquire(module)
     except supervisor.StartError as e:

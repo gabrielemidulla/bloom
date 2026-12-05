@@ -3,7 +3,8 @@
 Talk with a local language model. Each person has their own conversations,
 kept in the module's SQLite database. Replies stream in as they are written,
 can be stopped half way, and are saved when they end. A new conversation is
-titled by the model after its first reply.
+titled by the model after its first question (a few words, never the
+answer), or with the start of that question if the model offers nothing fit.
 
 ## Slots
 
@@ -15,7 +16,7 @@ titled by the model after its first reply.
 
 | Setting         | Default | Meaning                                                    |
 | --------------- | ------- | ---------------------------------------------------------- |
-| `system_prompt` | `""`    | Sent before every conversation.                            |
+| `system_prompt` | a short helpful-assistant prompt | Sent before every conversation. |
 | `thinking`      | `false` | Lets thinking models reason before they answer. Slower.     |
 
 ## Endpoints
@@ -39,7 +40,9 @@ All paths are under `/api/modules/chat` and act for the signed-in person only.
   was cut short).
 - `title` — `{"title": "…"}`, the new title, after the first reply.
 - `error` — `{"code": "…", "detail": "…"}`, when the model could not answer,
-  for example `model_downloading` or `model_not_bound`.
+  for example `model_not_downloaded` or `role_not_bound`, or `empty_answer`
+  when it answered nothing. If no word was written, nothing is saved: send the
+  question again to retry.
 
 Closing the stream stops the reply as `stop` does. While a reply is being
 written, another message to the same conversation gets `409 already_answering`.

@@ -811,7 +811,7 @@
           "storage"
         ],
         "summary": "Get Storage",
-        "description": "Reports disk usage per variant and what reclaiming would free.",
+        "description": "Reports disk usage per variant and what reclaiming would free.\n\nA variant not fully downloaded is listed with the files only it has: one\nwhose files on disk all belong to complete variants takes no space.",
         "operationId": "get_storage",
         "responses": {
           "200": {
@@ -1799,23 +1799,15 @@
             },
             "type": "object",
             "title": "Roles"
-          },
-          "downloaded": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Downloaded"
           }
         },
         "type": "object",
         "required": [
           "models",
-          "roles",
-          "downloaded"
+          "roles"
         ],
         "title": "CatalogOut",
-        "description": "The catalog with what is already downloaded.\n\nAttributes:\n    models: Every catalog model.\n    roles: How each system role picks a model when unbound.\n    downloaded: Ids of variants whose files are all in the store."
+        "description": "The catalog; each variant says whether it is downloaded.\n\nAttributes:\n    models: Every catalog model.\n    roles: How each system role picks a model when unbound."
       },
       "ChatIn": {
         "properties": {
@@ -1961,7 +1953,7 @@
           "started_at"
         ],
         "title": "Download",
-        "description": "A download of one variant.\n\nAttributes:\n    id: Download id.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    status: Lifecycle state.\n    bytes_total: Size of the variant.\n    bytes_done: Bytes stored so far, including files already present.\n    error: What went wrong, for failed downloads.\n    started_at: When it started.\n    finished_at: When it completed, failed or was cancelled."
+        "description": "A download of one variant.\n\nAttributes:\n    id: Download id.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    status: Lifecycle state.\n    bytes_total: Bytes this download fetches: what the variant still\n        lacked when it started (files and parts of files already on disk\n        do not count), as `POST /plan` reports it.\n    bytes_done: Bytes fetched so far, out of `bytes_total`.\n    error: What went wrong, for failed downloads.\n    started_at: When it started.\n    finished_at: When it completed, failed or was cancelled."
       },
       "DownloadIn": {
         "properties": {
@@ -2655,7 +2647,7 @@
           "satisfied"
         ],
         "title": "PlanOut",
-        "description": "What would run, where, and what must be downloaded first.\n\nAttributes:\n    slots: One plan per slot, in request order.\n    download_bytes: Bytes to download for all of them (shared files once).\n    satisfied: Whether every required slot resolved."
+        "description": "What would run, where, and what must be downloaded first.\n\nAttributes:\n    slots: One plan per slot, in request order.\n    download_bytes: Bytes still to fetch for all of them (shared files\n        once, parts already on disk not counted); what the downloads\n        started by enabling them report as `bytes_total`.\n    satisfied: Whether every required slot resolved."
       },
       "Problem": {
         "properties": {
@@ -3055,7 +3047,7 @@
           "reason"
         ],
         "title": "SlotPlan",
-        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id.\n    external: Upstream base URL for an external role.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to download.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
+        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id.\n    external: Upstream base URL for an external role.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to fetch; parts already on disk do not\n        count.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
       },
       "Source": {
         "properties": {
@@ -3194,7 +3186,7 @@
           "variants"
         ],
         "title": "StorageOut",
-        "description": "Disk usage of the store.\n\nAttributes:\n    disk_total_bytes: Size of the disk holding the data directory.\n    disk_free_bytes: Free space on it.\n    used_bytes: Bytes in the store, partial downloads included.\n    partial_bytes: Bytes of unfinished downloads.\n    reclaimable_bytes: Bytes `POST /storage/reclaim` would free.\n    variants: Variants with files in the store."
+        "description": "Disk usage of the store.\n\nAttributes:\n    disk_total_bytes: Size of the disk holding the data directory.\n    disk_free_bytes: Free space on it.\n    used_bytes: Bytes in the store, partial downloads included.\n    partial_bytes: Bytes of variants not fully downloaded: their\n        partial files and the files no complete variant shares.\n    reclaimable_bytes: Bytes `POST /storage/reclaim` would free.\n    variants: Variants with files in the store."
       },
       "StoredVariant": {
         "properties": {
@@ -3236,7 +3228,7 @@
           "reclaimable"
         ],
         "title": "StoredVariant",
-        "description": "A variant with files in the store.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    bytes: Bytes on disk (complete files only).\n    complete: Whether every file is present.\n    roles: Roles bound to it.\n    reclaimable: Whether `POST /storage/reclaim` would delete it."
+        "description": "A variant with files in the store.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    bytes: Bytes on disk, partial files included. For a variant not\n        fully downloaded, only the files no complete variant shares.\n    complete: Whether every file is present.\n    roles: Roles bound to it.\n    reclaimable: Whether `POST /storage/reclaim` would delete it: it is\n        neither bound, loaded nor being downloaded."
       },
       "Tier": {
         "properties": {
@@ -3361,6 +3353,10 @@
             "type": "integer",
             "title": "Quality"
           },
+          "downloaded": {
+            "type": "boolean",
+            "title": "Downloaded"
+          },
           "fit": {
             "$ref": "#/components/schemas/Fit"
           }
@@ -3374,10 +3370,11 @@
           "memory",
           "devices",
           "quality",
+          "downloaded",
           "fit"
         ],
         "title": "VariantOut",
-        "description": "A catalog variant and how it fits this machine."
+        "description": "A catalog variant, whether it is on disk and how it fits this machine.\n\nAttributes:\n    downloaded: Whether all its files are in the store.\n    fit: How it fits this machine."
       }
     },
     "securitySchemes": {
