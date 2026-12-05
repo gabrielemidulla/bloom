@@ -77,7 +77,9 @@ export const test = base.extend<
     await use(page);
     // A request a route was still passing on when the test ended is no
     // failure of the next test.
-    await page.unrouteAll({behavior: 'ignoreErrors'});
+    if (!page.isClosed()) {
+      await page.unrouteAll({behavior: 'ignoreErrors'});
+    }
   },
 });
 
