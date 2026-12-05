@@ -33,11 +33,6 @@
     "typescript": "^5.9.3",
     "vite": "^8"
   },
-  "pnpm": {
-    "ignoredBuiltDependencies": [
-      "esbuild"
-    ]
-  },
   "engines": {
     "node": ">=22.18.0"
   },
