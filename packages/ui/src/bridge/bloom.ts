@@ -18,11 +18,13 @@ import {
   type ConfirmOptions,
   type HostMessage,
   type InitState,
+  type Mode,
   type ModuleEvent,
   type ModuleMessage,
   type ModuleRequest,
   type Platform,
   type RequestResults,
+  type SlotModels,
   type Theme,
   type ToastKind,
   type ToolCallDecision,
@@ -33,7 +35,10 @@ export type {
   BridgeUser,
   Compose,
   ConfirmOptions,
+  Mode,
   Platform,
+  SlotModel,
+  SlotModels,
   Theme,
   ToastKind,
   ToolCallDecision,
@@ -84,6 +89,11 @@ export interface BloomApi {
 export interface Bloom {
   readonly user: BridgeUser;
   readonly theme: Theme;
+  /**
+   * `simple` or `advanced`, kept current; `simple` from hosts that do not
+   * say. React pages use `<Advanced>` and `useAdvanced()` instead.
+   */
+  readonly mode: Mode;
   readonly locale: string;
   readonly platform: Platform;
   /** The module's current route, starting with `/`. */
@@ -102,6 +112,7 @@ export interface Bloom {
   navigate(path: string, options?: {replace?: boolean; host?: boolean}): void;
   onRouteChange(listener: (route: string) => void): Unsubscribe;
   onThemeChange(listener: (theme: Theme) => void): Unsubscribe;
+  onModeChange(listener: (mode: Mode) => void): Unsubscribe;
   toast(message: string, kind?: ToastKind): void;
   confirm(options: ConfirmOptions): Promise<boolean>;
   /**
@@ -136,6 +147,21 @@ export interface Bloom {
    * the call cannot be found. Absent from hosts that cannot.
    */
   readonly approveToolCall?: (id: string) => Promise<ToolCallDecision>;
+  /**
+   * The model behind one of the module's slots (its manifest's `slot`), as
+   * the person may see it, with the models they may switch it to. Absent
+   * from hosts that cannot.
+   */
+  readonly slotModels?: (slot: string) => Promise<SlotModels>;
+  /**
+   * Assigns a catalog variant (one of `slotModels().choices`) to the slot,
+   * for everyone. Rejects with a `BloomBridgeError` (`denied`) without
+   * `models:manage`. Resolves with the slot as it is now.
+   */
+  readonly setSlotModel?: (
+    slot: string,
+    variant: string,
+  ) => Promise<SlotModels>;
 }
 
 /** Refresh this long before the token expires. */
@@ -207,6 +233,7 @@ async function open(): Promise<Bloom> {
   >();
   const routeListeners = listeners<string>();
   const themeListeners = listeners<Theme>();
+  const modeListeners = listeners<Mode>();
   const composeListeners = listeners<Compose>();
   const focusListeners = listeners<void>();
   let nextId = 1;
@@ -221,6 +248,9 @@ async function open(): Promise<Bloom> {
       state.theme = message.theme;
       applyTheme(message.theme);
       themeListeners.emit(message.theme);
+    } else if (message.type === 'mode') {
+      state.mode = message.mode;
+      modeListeners.emit(message.mode);
     } else if (message.type === 'route') {
       state.route = message.path;
       routeListeners.emit(message.path);
@@ -294,6 +324,9 @@ async function open(): Promise<Bloom> {
     get theme() {
       return state.theme;
     },
+    get mode() {
+      return state.mode ?? 'simple';
+    },
     get locale() {
       return state.locale;
     },
@@ -323,6 +356,7 @@ async function open(): Promise<Bloom> {
     },
     onRouteChange: routeListeners.add,
     onThemeChange: themeListeners.add,
+    onModeChange: modeListeners.add,
     toast: (message, kind) => send({type: 'toast', message, kind}),
     confirm: options => request<'confirm'>({type: 'confirm', options}),
     setTitle: title => send({type: 'setTitle', title}),
@@ -338,6 +372,13 @@ async function open(): Promise<Bloom> {
       : undefined,
     approveToolCall: state.features?.includes('approveToolCall')
       ? callId => request<'approveToolCall'>({type: 'approveToolCall', callId})
+      : undefined,
+    slotModels: state.features?.includes('models')
+      ? slot => request<'slotModels'>({type: 'slotModels', slot})
+      : undefined,
+    setSlotModel: state.features?.includes('models')
+      ? (slot, variant) =>
+          request<'setSlotModel'>({type: 'setSlotModel', slot, variant})
       : undefined,
   };
 

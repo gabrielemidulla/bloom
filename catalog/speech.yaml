@@ -7,10 +7,14 @@
 models:
   - id: whisper-tiny
     name: Whisper tiny
+    maker: {id: openai, name: OpenAI}
+    logo: openai
     capability: stt
     features: [multilingual]
     license: {spdx: MIT, commercial: true}
     description: Fastest transcription; rough on accents and noise.
+    details: >-
+      Fastest transcription; rough on accents and noise.
     variants:
       - id: whisper-tiny-ct2
         engine: speech
@@ -36,10 +40,14 @@ models:
 
   - id: whisper-base
     name: Whisper base
+    maker: {id: openai, name: OpenAI}
+    logo: openai
     capability: stt
     features: [multilingual]
     license: {spdx: MIT, commercial: true}
-    description: Quick transcription for clear speech on modest machines.
+    description: Quick transcription for clear speech.
+    details: >-
+      Quick transcription for clear speech on modest machines.
     variants:
       - id: whisper-base-ct2
         engine: speech
@@ -65,10 +73,14 @@ models:
 
   - id: whisper-small
     name: Whisper small
+    maker: {id: openai, name: OpenAI}
+    logo: openai
     capability: stt
     features: [multilingual]
     license: {spdx: MIT, commercial: true}
-    description: Good accuracy at CPU speed; the default without a GPU.
+    description: Good accuracy for everyday transcription.
+    details: >-
+      Good accuracy at CPU speed; the default without a GPU.
     variants:
       - id: whisper-small-ct2
         engine: speech
@@ -94,10 +106,13 @@ models:
 
   - id: whisper-large-v3-turbo
     name: Whisper large-v3 turbo
+    maker: {id: openai, name: OpenAI}
+    logo: openai
     capability: stt
     features: [multilingual]
     license: {spdx: MIT, commercial: true}
-    description: >-
+    description: Near large-v3 accuracy, several times faster.
+    details: >-
       Near large-v3 accuracy at several times its speed; best on a GPU.
       Transcribes only (no translation).
     variants:
@@ -128,9 +143,12 @@ models:
 
   - id: kokoro-82m
     name: Kokoro 82M
+    maker: {id: hexgrad, name: hexgrad}
+    logo: huggingface
     capability: tts
     license: {spdx: Apache-2.0, commercial: true}
-    description: >-
+    description: Natural speech in English and five more languages.
+    details: >-
       Natural speech from a tiny model, in American and British English plus
       Spanish, French, Hindi, Italian and Portuguese voices.
     variants:

@@ -12,6 +12,7 @@ import {useSearchParams} from 'react-router';
 import {toast} from 'sonner';
 
 import {
+  Advanced,
   Avatar,
   Button,
   cn,
@@ -169,6 +170,7 @@ function ToggleRow({
   icon,
   label,
   hint,
+  id,
   checked,
   disabled,
   onChange,
@@ -176,6 +178,8 @@ function ToggleRow({
   icon: React.ReactNode;
   label: string;
   hint?: string;
+  /** The permission it stands for, as the API names it. */
+  id?: string;
   checked: boolean;
   disabled: boolean;
   onChange: (on: boolean) => void;
@@ -194,6 +198,13 @@ function ToggleRow({
           <span className="block text-[0.8125rem] text-muted-foreground">
             {hint}
           </span>
+        )}
+        {id && (
+          <Advanced>
+            <code className="block font-mono text-xs text-muted-foreground">
+              {id}
+            </code>
+          </Advanced>
         )}
       </span>
       <Switch
@@ -413,6 +424,7 @@ function RoleEditor({
                       icon={<copy.icon />}
                       label={copy.label}
                       hint={copy.hint}
+                      id={permission}
                       checked={draft.permissions.includes(permission)}
                       disabled={readOnly}
                       onChange={value =>

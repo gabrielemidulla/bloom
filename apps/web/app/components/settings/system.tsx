@@ -7,12 +7,11 @@ import {
   ServerIcon,
   ShieldIcon,
   TagIcon,
-  TriangleAlertIcon,
 } from 'lucide-react';
 import {Link} from 'react-router';
 
-import {BrandLogo, Skeleton} from '@bloom/ui';
-import {SectionLabel} from '@bloom/ui/page';
+import {Advanced, BrandLogo, Skeleton} from '@bloom/ui';
+import {Notice, SectionLabel} from '@bloom/ui/page';
 import {SANDBOX_TIERS} from '~/components/access';
 import {QueryView} from '~/components/states';
 import {useCan, useHardware, useSystemInfo} from '~/data/queries';
@@ -74,27 +73,31 @@ function Hardware() {
   );
 }
 
-/** How modules are confined here, and what that leaves open. */
-function Sandbox({sandbox}: {sandbox: SystemInfo['sandbox']}) {
-  const [label, meaning] = SANDBOX_TIERS[sandbox.tier];
+/**
+ * What needs the admin, in both modes: modules not fully isolated, and a
+ * model manager that does not answer.
+ */
+function Problems({info}: {info: SystemInfo}) {
+  const {tier, warnings} = info.sandbox;
+  const weak = tier !== 'full' || warnings.length > 0;
+  if (!weak && info.models_reachable) return null;
   return (
-    <div className="min-w-0 space-y-1">
-      <p>
-        <span className="font-medium">{label}</span>
-        {/* Warnings say it better, for the machine at hand. */}
-        {sandbox.warnings.length === 0 && (
-          <span className="text-muted-foreground"> · {meaning}</span>
-        )}
-      </p>
-      {sandbox.warnings.map(warning => (
-        <p
-          key={warning}
-          className="flex gap-2 text-[0.8125rem] text-muted-foreground"
-        >
-          <TriangleAlertIcon className="mt-0.5 size-3.5 shrink-0 text-warning" />
-          {warning}
-        </p>
-      ))}
+    <div className="mb-6 space-y-3">
+      {weak && (
+        <Notice
+          title="Modules aren’t fully isolated on this machine."
+          // Warnings say it better, for the machine at hand.
+          description={
+            warnings.length ? warnings.join(' ') : SANDBOX_TIERS[tier][1]
+          }
+        />
+      )}
+      {!info.models_reachable && (
+        <Notice
+          title="The model manager isn’t responding."
+          description="Nothing can load a model until it’s back."
+        />
+      )}
     </div>
   );
 }
@@ -112,41 +115,53 @@ export function System() {
       >
         {info => {
           const address = info.public_url ?? location.origin;
+          const [tier, meaning] = SANDBOX_TIERS[info.sandbox.tier];
           return (
-            <dl className="divide-y border-y">
-              <Row icon={TagIcon} label="Name">
-                <span className="truncate font-medium">{info.name}</span>
-              </Row>
-              <Row icon={ActivityIcon} label="Version">
-                <span className="font-mono text-[0.8125rem]">
-                  {info.version}
-                </span>
-              </Row>
-              <Row icon={GlobeIcon} label="Address">
-                <span className="truncate font-mono text-[0.8125rem]">
-                  {address}
-                </span>
-                <CopyButton value={address} what="Address" label={null} />
-              </Row>
-              <Row icon={MemoryStickIcon} label="Model manager">
-                {info.models_reachable ? (
-                  <span>Connected</span>
-                ) : (
-                  <span className="flex items-center gap-2 text-destructive">
-                    <span className="size-1.5 rounded-full bg-destructive" />
-                    Not reachable
-                  </span>
-                )}
-              </Row>
-              <Row icon={ShieldIcon} label="Sandbox">
-                <Sandbox sandbox={info.sandbox} />
-              </Row>
-              {models && (
-                <Row icon={CpuIcon} label="Hardware">
-                  <Hardware />
+            <>
+              <Problems info={info} />
+              <dl className="divide-y border-y">
+                <Row icon={TagIcon} label="Name">
+                  <span className="truncate font-medium">{info.name}</span>
                 </Row>
-              )}
-            </dl>
+                <Row icon={ActivityIcon} label="Version">
+                  <span className="font-mono text-[0.8125rem]">
+                    {info.version}
+                  </span>
+                </Row>
+                <Row icon={GlobeIcon} label="Address">
+                  <span className="truncate font-mono text-[0.8125rem]">
+                    {address}
+                  </span>
+                  <CopyButton value={address} what="Address" label={null} />
+                </Row>
+                {models && (
+                  <Row icon={CpuIcon} label="Hardware">
+                    <Hardware />
+                  </Row>
+                )}
+                <Advanced>
+                  <Row icon={MemoryStickIcon} label="Model manager">
+                    {info.models_reachable ? (
+                      <span>Connected</span>
+                    ) : (
+                      <span className="flex items-center gap-2 text-destructive">
+                        <span className="size-1.5 rounded-full bg-destructive" />
+                        Not reachable
+                      </span>
+                    )}
+                  </Row>
+                  <Row icon={ShieldIcon} label="Sandbox">
+                    <p className="min-w-0">
+                      <span className="font-medium">{tier}</span>
+                      <span className="text-muted-foreground">
+                        {' '}
+                        · {meaning}
+                      </span>
+                    </p>
+                  </Row>
+                </Advanced>
+              </dl>
+            </>
           );
         }}
       </QueryView>

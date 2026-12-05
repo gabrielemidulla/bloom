@@ -50,10 +50,10 @@ export function ThemeProvider({children}: {children: React.ReactNode}) {
     };
     if (!document.startViewTransition) return apply();
     // Cross-fade the whole page instead of letting each colour animate.
-    root.classList.add('theme-transition');
+    root.classList.add('fade-transition');
     void document
       .startViewTransition(apply)
-      .finished.finally(() => root.classList.remove('theme-transition'));
+      .finished.finally(() => root.classList.remove('fade-transition'));
   }
 
   return (

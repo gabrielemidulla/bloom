@@ -5,8 +5,10 @@ import shutil
 
 import fastapi
 
+from app import problems
 from app import runtime
 from app import schemas
+from app import store
 from app.api import deps
 
 router = fastapi.APIRouter(prefix="/storage", tags=["storage"])
@@ -89,6 +91,66 @@ async def reclaim_storage(rt: deps.Runtime) -> schemas.ReclaimOut:
     keep = _referenced(rt)
     files = _files(rt, keep) | rt.downloader.active_files()
     freed, removed = await asyncio.to_thread(rt.store.reclaim, keep, files)
+    return schemas.ReclaimOut(freed_bytes=freed, removed_files=removed)
+
+
+@router.delete("/{variant_id}", responses=problems.responses(404, 409))
+async def delete_stored_variant(
+    variant_id: str, rt: deps.Runtime
+) -> schemas.ReclaimOut:
+    """Deletes one variant's files: a downloaded model, or a partial one.
+
+    Refused while a role is bound to it, it is loaded or it is downloading.
+    Files another downloaded variant shares stay. Its finished downloads
+    are forgotten, so it reads as never downloaded.
+    """
+    found = rt.catalog.variant(variant_id)
+    if found is None:
+        raise problems.ProblemError(
+            404,
+            "variant_not_found",
+            "Unknown variant",
+            f"No catalog variant is called {variant_id!r}; see GET /catalog.",
+        )
+    model, variant = found
+    roles = sorted(
+        role
+        for role, binding in rt.state.bindings().items()
+        if binding.variant == variant_id
+    )
+    if roles:
+        raise problems.ProblemError(
+            409,
+            "variant_in_use",
+            "Model in use",
+            f"{model.name} is assigned to {', '.join(roles)}. Assign "
+            "another model there first, then remove it.",
+        )
+    if rt.scheduler.get(variant_id) is not None:
+        raise problems.ProblemError(
+            409,
+            "variant_loaded",
+            "Model loaded",
+            f"{model.name} is loaded. Unload it first, then remove it.",
+        )
+    downloads = [d for d in rt.downloader.list() if d.variant == variant_id]
+    if any(d.status is store.DownloadStatus.RUNNING for d in downloads):
+        raise problems.ProblemError(
+            409,
+            "variant_downloading",
+            "Model downloading",
+            f"{model.name} is downloading. Cancel the download first.",
+        )
+    others = {
+        other.id
+        for other_model in rt.catalog.models.values()
+        for other in other_model.variants
+        if other.id != variant_id and rt.store.missing_bytes(other) == 0
+    }
+    keep = _files(rt, others | _referenced(rt)) | rt.downloader.active_files()
+    freed, removed = await asyncio.to_thread(rt.store.remove, variant, keep)
+    for download in downloads:
+        await rt.downloader.cancel(download.id)
     return schemas.ReclaimOut(freed_bytes=freed, removed_files=removed)
 
 

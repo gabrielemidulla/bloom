@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {useSearchParams} from 'react-router';
 
 import {
+  Advanced,
   Avatar,
   Button,
   Select,
@@ -13,6 +14,7 @@ import {
   Skeleton,
   Spinner,
   Tooltip,
+  useAdvanced,
 } from '@bloom/ui';
 import {EmptyState, ErrorState} from '@bloom/ui/page';
 import {
@@ -124,8 +126,12 @@ function Row({
           <Via actor={entry.actor} />
         </span>
         <span className="min-w-0 truncate max-md:font-medium">
-          <span className="md:hidden">{title}</span>
-          <code className="font-mono text-xs max-md:hidden">{entry.tool}</code>
+          <Advanced fallback={title}>
+            <span className="md:hidden">{title}</span>
+            <code className="font-mono text-xs max-md:hidden">
+              {entry.tool}
+            </code>
+          </Advanced>
         </span>
         <span className="truncate text-[0.8125rem] text-muted-foreground max-md:hidden">
           {target}
@@ -152,9 +158,11 @@ export default function Activity() {
   const people = useCan('users:manage');
   const [params, setParams] = useSearchParams();
   const [open, setOpen] = useState<AuditEntry>();
+  const advanced = useAdvanced();
   const filters: AuditFilters = {
     user_id: params.get('who') ?? undefined,
-    tool: params.get('source') ?? undefined,
+    // A filter Simple has no control for must not narrow what it shows.
+    tool: (advanced && params.get('source')) || undefined,
     outcome: (params.get('result') as AuditFilters['outcome']) ?? undefined,
   };
   const audit = useAudit(filters);
@@ -231,20 +239,22 @@ export default function Activity() {
             ))}
           </Filter>
         )}
-        <Filter
-          label="Source"
-          value={filters.tool ?? ALL}
-          onChange={v => set('source', v)}
-        >
-          <SelectItem value={ALL}>All tools</SelectItem>
-          <SelectItem value="core.">Bloom</SelectItem>
-          <SelectItem value="mcp.">All connectors</SelectItem>
-          {(connectors.data ?? []).map(connector => (
-            <SelectItem key={connector.id} value={`mcp.${connector.name}.`}>
-              {connector.name}
-            </SelectItem>
-          ))}
-        </Filter>
+        <Advanced>
+          <Filter
+            label="Source"
+            value={filters.tool ?? ALL}
+            onChange={v => set('source', v)}
+          >
+            <SelectItem value={ALL}>All tools</SelectItem>
+            <SelectItem value="core.">Bloom</SelectItem>
+            <SelectItem value="mcp.">All connectors</SelectItem>
+            {(connectors.data ?? []).map(connector => (
+              <SelectItem key={connector.id} value={`mcp.${connector.name}.`}>
+                {connector.name}
+              </SelectItem>
+            ))}
+          </Filter>
+        </Advanced>
         <Filter
           label="Result"
           value={filters.outcome ?? ALL}

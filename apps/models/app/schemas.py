@@ -14,10 +14,13 @@ class VariantOut(catalog.Variant):
 
     Attributes:
         downloaded: Whether all its files are in the store.
+        missing_bytes: Bytes still to fetch; files and parts of files on
+            disk do not count.
         fit: How it fits this machine.
     """
 
     downloaded: bool
+    missing_bytes: int
     fit: resolve.Fit
 
 

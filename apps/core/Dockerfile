@@ -51,7 +51,8 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     PYTHONUNBUFFERED=1 \
     BLOOM_DATA_DIR=/data \
     BLOOM_WEB_DIR=/srv/web \
-    BLOOM_SDK_JS_DIR=/srv/sdk-js
+    BLOOM_SDK_JS_DIR=/srv/sdk-js \
+    BLOOM_LAUNCHER_SOCKET=/run/bloom/launcher/launcher.sock
 
 WORKDIR /srv/bloom/apps/core
 COPY apps/core/pyproject.toml apps/core/uv.lock apps/core/.python-version ./
@@ -70,14 +71,16 @@ COPY apps/core/app ./app
 # compiled here.
 RUN python -m compileall -q /srv/bloom/modules /srv/bloom/packages/sdk-py \
     && useradd --system --create-home bloom \
-    && mkdir /data \
-    && chown bloom /data
+    && mkdir /data /run/bloom \
+    && chown bloom /data /run/bloom
 VOLUME /data
 EXPOSE 4100
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4100/healthz')"]
-# The image starts as root, but only the launcher (PID 1, standard library
-# only) keeps root: it runs core as `bloom` and each module as a user of its
-# own, in its sandbox. Core is one process: the module supervisor, sessions
-# of modules and the event broker live in its memory.
-CMD ["python", "-m", "app.launcher", "sh", "-c", "alembic upgrade head && exec python -m app.serve"]
+# The image runs core, as `bloom`: one process, with the module supervisor,
+# sessions of modules and the event broker in its memory. What it writes is
+# its own (umask 027): modules run as other users. The same image is the
+# sandbox service (compose.yaml): `python -m app.launcher` as root, with no
+# network, starting each module as a user of its own for core.
+USER bloom
+CMD ["sh", "-c", "umask 027 && alembic upgrade head && exec python -m app.serve"]

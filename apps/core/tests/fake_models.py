@@ -142,6 +142,7 @@ def catalog() -> dict[str, Any]:
         "devices": ["cpu"],
         "quality": 1,
         "downloaded": "tiny-q4" in downloaded,
+        "missing_bytes": 0 if "tiny-q4" in downloaded else 10,
         "fit": {
             "kind": "cpu",
             "device": "cpu",
@@ -152,6 +153,8 @@ def catalog() -> dict[str, Any]:
     model = {
         "id": "tiny",
         "name": "Tiny",
+        "maker": {"id": "bloom", "name": "Bloom"},
+        "logo": "huggingface",
         "capability": "chat",
         "license": {"spdx": "MIT", "commercial": True},
         "context_max": 4096,
@@ -178,6 +181,16 @@ def storage() -> dict[str, Any]:
         "reclaimable_bytes": 0,
         "variants": [],
     }
+
+
+@app.delete("/storage/{variant_id}")
+def delete_stored_variant(variant_id: str) -> fastapi.Response:
+    """Refuses the bound tiny model; frees anything else."""
+    if variant_id == "tiny-q4":
+        return _problem(409, "variant_in_use", "Tiny is assigned to chat.")
+    return fastapi.responses.JSONResponse(
+        {"freed_bytes": 10, "removed_files": 1}
+    )
 
 
 @app.post("/plan")

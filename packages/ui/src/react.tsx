@@ -17,16 +17,18 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import {connect, type Bloom, type Theme} from './bridge/bloom';
+import {connect, type Bloom, type Mode, type Theme} from './bridge/bloom';
 import {Toaster} from './components/sonner';
 import {TooltipProvider} from './components/tooltip';
+import {ModeProvider} from './mode';
 
 const BloomContext = createContext<Bloom | null>(null);
 
 /**
  * Connects to the host and renders its children once it has answered. The
- * bridge applies the theme to `<html>`; this adds the outlet for toasts
- * shown inside the page, and what tooltips need.
+ * bridge applies the theme to `<html>`; this adds the person's mode for
+ * `<Advanced>`, the outlet for toasts shown inside the page, and what
+ * tooltips need.
  */
 export function BloomProvider({children}: {children: React.ReactNode}) {
   const [bloom, setBloom] = useState<Bloom>();
@@ -36,10 +38,23 @@ export function BloomProvider({children}: {children: React.ReactNode}) {
   if (!bloom) return null;
   return (
     <BloomContext value={bloom}>
-      <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
+      <BridgeMode bloom={bloom}>
+        <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
+      </BridgeMode>
       <PageToaster bloom={bloom} />
     </BloomContext>
   );
+}
+
+function BridgeMode({
+  bloom,
+  children,
+}: {
+  bloom: Bloom;
+  children: React.ReactNode;
+}) {
+  const mode: Mode = useSyncExternalStore(bloom.onModeChange, () => bloom.mode);
+  return <ModeProvider of={{mode}}>{children}</ModeProvider>;
 }
 
 function PageToaster({bloom}: {bloom: Bloom}) {

@@ -7,11 +7,11 @@ Bloom runs every module in a sandbox, says what each one may reach before you en
 
 ## Modules run in a sandbox
 
-A module is code that runs on your server. In the Docker stack, core's container starts a small launcher as root, which runs core as an ordinary user and starts each module as **a user of its own**, confined by the kernel. A module process:
+A module is code that runs on your server. In the Docker stack, modules run in a container of their own, `sandbox`, which has **no network**: a small launcher there, as root, starts each module as **a user of its own**, confined by the kernel. Core runs in its own container, as an ordinary user. A module process:
 
 - **Reads** only the system's files, its own code and virtualenv (read-only), and Python itself.
 - **Writes** only its own data directory, `BLOOM_DATA_DIR`, and the socket core reaches it on. Other modules' data, code and sockets, core's code, logs and secrets are out of reach.
-- **Has no network**, unless its manifest declares hosts in [`[tool.bloom.sandbox]`](/build/manifest#toolbloomsandbox) `network`. It reaches core over a Unix socket. With declared hosts it may connect to them over HTTPS, through Bloom's egress proxy, and nothing else: never this machine, core's database or the model manager, the local network or a cloud's metadata address, whatever a name resolves to. It cannot listen for connections, send UDP or open raw sockets.
+- **Has no network**, unless its manifest declares hosts in [`[tool.bloom.sandbox]`](/build/manifest#toolbloomsandbox) `network`. The sandbox container has no network interface but loopback, so nothing a module sends can leave it except through Bloom's egress proxy, whatever address it tries. It reaches core over a Unix socket. With declared hosts it may connect to them over HTTPS, through the proxy, and nothing else: never this machine, core's database or the model manager, the local network or a cloud's metadata address, whatever a name resolves to. It cannot listen for connections, send UDP, open raw sockets or use TCP Fast Open.
 - **Is limited** in memory per process, processes and threads, and disk space, by the manifest's `memory_mb`, `pids` and `disk_mb` (1 GB, 256 and 2 GB by default). It cannot make new user namespaces, signal other processes or gain privileges.
 - **Does not get core's environment**: only its own variables and a few ordinary ones (`LANG`, `TZ`, certificate settings).
 
@@ -25,16 +25,24 @@ Still, install modules from sources you trust: a module sees the data people giv
 
 ### Tiers
 
-How much of this applies depends on the kernel. `GET /api/v1/system/info` reports it as `sandbox.tier`, and **Settings › System** shows it as **Sandbox**, with its warnings. The launcher writes each module's policy at the top of its log (`[bloom] Sandbox: user …`).
+How much of this applies depends on the kernel and on the `sandbox` container having no network. `GET /api/v1/system/info` reports it as `sandbox.tier`, and **Settings › System** shows it as **Sandbox**, with its warnings. The launcher writes each module's policy at the top of its log (`[bloom] Sandbox: user …`).
 
 | Tier | Kernel | What is enforced |
 | --- | --- | --- |
-| `full` | Landlock ABI 4 or later (Linux 6.7+) | Everything above. |
-| `filesystem` | Landlock ABI 1–3 (Linux 5.13–6.6) | Files, users, limits and system-call filtering; not which TCP addresses a module connects to. A module that declares `network` is refused, unless you set `BLOOM_ALLOW_UNCONFINED_NETWORK=1`: it may then connect anywhere, this machine's network included. Modules without `network` still cannot open internet sockets. |
+| `full` | Landlock ABI 4 or later (Linux 6.7+), and a `sandbox` container without a network | Everything above. |
+| `filesystem` | Landlock ABI 1–3 (Linux 5.13–6.6), or a `sandbox` container that was given a network | Files, users, limits and system-call filtering; not which TCP addresses a module connects to. A module that declares `network` is refused, unless you set `BLOOM_ALLOW_UNCONFINED_NETWORK=1`: it may then connect to anything the sandbox container can reach. Without a network, that is the egress proxy and other modules; with one, anywhere, this machine's network included. Modules without `network` still cannot open internet sockets. |
 | `uid` | No Landlock | Users, limits and system-call filtering only: a module can read every world-readable file, though not other modules' data. Network as in `filesystem`. |
-| `unsandboxed` | Core run from source, or its container without root | No sandbox: a module can do what core's user can. Run from source, that is development, and Bloom says so. If the container runs without root (`user:` set on the `core` service), Bloom installs no modules but its own, which run with a warning, and installing answers `sandbox_unavailable`; the dashboard's **Install** is then off and says why. |
+| `unsandboxed` | Core run from source, or core without its `sandbox` service | No sandbox: a module can do what core's user can. Run from source, that is development, and Bloom says so. If core cannot reach the `sandbox` service (it is missing, or runs without root, which it refuses), Bloom installs no modules but its own, which run in core's container with a warning, and installing answers `sandbox_unavailable`; the dashboard's **Install** is then off and says why. |
 
-Docker Desktop runs its own Linux kernel; check `sandbox.tier` there rather than assuming.
+The `sandbox` service in `compose.yaml` has `network_mode: none`; keep it so. A platform that attaches a network to every service would give it one: Bloom then reports `filesystem` and says why, rather than claiming a wall that is not there. Docker Desktop runs its own Linux kernel; check `sandbox.tier` there rather than assuming.
+
+### What the sandbox does not stop
+
+- A module sends what people give it, and anything it can read, to the hosts it declares.
+- Modules share the sandbox container: each can see the others' process list, though not their files, memory or environment.
+- Through its socket a module reaches core's public routes as anyone on your network can (signing in, pairing, invitations), with failed attempts counted against it.
+- Below Landlock ABI 6 (Linux 6.12), modules can reach each other's abstract Unix sockets.
+- CPU time is not limited; memory is limited per process, not per module.
 
 ### When the sandbox says no
 
@@ -59,7 +67,9 @@ With its per-run token, `BLOOM_MODULE_TOKEN`, a module can call:
 | `/api/v1/inference/v1/*` | The `models` permission, and it can only name its own slots. |
 | `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`, `GET /api/v1/tools/calls/{id}` | The `tools` permission, and a user's delegation: see below. |
 
-Nothing else accepts a module token. It is valid for one run of the process, and a new one is made the next time the module starts. Models are reached only through the model manager, never directly.
+Nothing else accepts a module token. It is valid for one run of the process, and a new one is made the next time the module starts. It works only on core's Unix socket and only from the module's own user, so a token that leaks is of no use to another module or over the network. Models are reached only through the model manager, never directly.
+
+A module reaches core through a link to core's socket in its own socket directory. Core's socket itself is in a directory only core may enter, so a process given no link cannot reach core at all. Nothing on that socket is trusted for being local: core ignores forwarded headers there and counts failed sign-ins against the module's user.
 
 Only core can reach a module's Unix socket, which belongs to the module's own user and core's group, so the `X-Bloom-User-*` headers core adds can be trusted by the module. Core never forwards a request to a module's `/_bloom` paths, which are for core alone.
 

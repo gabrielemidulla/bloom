@@ -58,13 +58,13 @@ export function ScopeChip({
   );
 }
 
-/** `12 tools · 4 ask`: how many tools, and how many ask before running. */
+/** `12 tools · 4 write`: how many tools, and how many change something. */
 export function toolSummary(connector: Connector): string {
   const total = connector.tools.length;
   if (!total) return 'No tools';
-  const asks = connector.tools.filter(tool => !tool.read).length;
+  const writes = connector.tools.filter(tool => !tool.read).length;
   const tools = total === 1 ? '1 tool' : `${total} tools`;
-  return asks ? `${tools} · ${asks} ask first` : tools;
+  return writes ? `${tools} · ${writes} write` : tools;
 }
 
 /** `GitHub Tools` → `github-tools`: a name core accepts. */

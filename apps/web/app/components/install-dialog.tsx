@@ -15,6 +15,7 @@ import {
   Input,
   Spinner,
   SubmitButton,
+  useAdvanced,
 } from '@bloom/ui';
 import {ErrorState, SectionLabel} from '@bloom/ui/page';
 import {ModelPlanView} from '~/components/model-plan';
@@ -98,6 +99,10 @@ function PlanStep({
   const installing = module.status === 'installing';
   const download = plan.data?.download_bytes ?? 0;
 
+  // Simple says what it downloads and whether it fits; Advanced, which
+  // model fills each slot.
+  const advanced = useAdvanced();
+
   function confirm() {
     enable.mutate(module.id, {
       onSuccess: enabled => {
@@ -153,7 +158,7 @@ function PlanStep({
         ) : plan.isError ? (
           <ErrorState error={plan.error} onRetry={() => plan.refetch()} />
         ) : (
-          <ModelPlanView plan={plan.data} />
+          <ModelPlanView plan={plan.data} slots={advanced} />
         )}
         {module.status === 'failed' && (
           <p role="alert" className="mt-3 break-words text-destructive">

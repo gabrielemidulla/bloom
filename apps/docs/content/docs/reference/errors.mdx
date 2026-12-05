@@ -71,7 +71,7 @@ Core.
 | <span id="module_not_found" />`module_not_found` | 404 | No usable module has this id: it is not installed, or its manifest is invalid. |
 | <span id="invalid_manifest" />`invalid_manifest` | 409 | The module is installed but its manifest is invalid. `detail` says which field. Fix it and install again. See [The manifest](/build/manifest). |
 | <span id="install_failed" />`install_failed` | 422 | Core could not fetch the module, or the source has no valid manifest. `detail` says why. See [Build your first module](/build/first-module#4-install-it-in-bloom). |
-| <span id="sandbox_unavailable" />`sandbox_unavailable` | 409 | Bloom cannot sandbox modules here, so it installs none but its own. Its container runs without root: remove `user:` from the `core` service and restart. See [Security and trust](/concepts/security#tiers). |
+| <span id="sandbox_unavailable" />`sandbox_unavailable` | 409 | Bloom cannot sandbox modules here, so it installs none but its own. Core cannot reach the `sandbox` service: start it, as root (without `user:`), as `compose.yaml` does, and restart core. See [Security and trust](/concepts/security#tiers). |
 | <span id="builtin_module" />`builtin_module` | 409 | The module ships with Bloom and cannot be uninstalled. Disable it instead. |
 | <span id="module_start_failed" />`module_start_failed` | 409 | The module did not start when enabled. It is left disabled. Read its logs, fix it and enable it again. |
 | <span id="module_not_enabled" />`module_not_enabled` | 409 | The module is disabled, blocked or still installing. Ask an admin to enable it. |

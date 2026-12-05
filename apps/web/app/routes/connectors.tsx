@@ -2,7 +2,15 @@ import {CableIcon, ChevronRightIcon, PlusIcon} from 'lucide-react';
 import {useState} from 'react';
 import {Link, Navigate, useSearchParams} from 'react-router';
 
-import {BrandLogo, Button, cn, Skeleton, Switch, Tooltip} from '@bloom/ui';
+import {
+  Advanced,
+  BrandLogo,
+  Button,
+  cn,
+  Skeleton,
+  Switch,
+  Tooltip,
+} from '@bloom/ui';
 import {EmptyState} from '@bloom/ui/page';
 import {AddConnectorDialog} from '~/components/connectors/add-connector-dialog';
 import {
@@ -53,17 +61,19 @@ function ConnectorRow({connector}: {connector: Connector}) {
             <span className="shrink-0 text-xs text-muted-foreground">Off</span>
           )}
         </p>
-        <p className="flex min-w-0 items-center gap-2 text-[0.8125rem] text-muted-foreground">
-          <span className="truncate font-mono text-xs">
-            {hostOf(connector.url)}
-          </span>
-          <span aria-hidden className="max-sm:hidden">
-            ·
-          </span>
-          <span className="shrink-0 max-sm:hidden">
-            {toolSummary(connector)}
-          </span>
-        </p>
+        <Advanced>
+          <p className="flex min-w-0 items-center gap-2 text-[0.8125rem] text-muted-foreground">
+            <span className="truncate font-mono text-xs">
+              {hostOf(connector.url)}
+            </span>
+            <span aria-hidden className="max-sm:hidden">
+              ·
+            </span>
+            <span className="shrink-0 max-sm:hidden">
+              {toolSummary(connector)}
+            </span>
+          </p>
+        </Advanced>
       </div>
       <ScopeChip shared={connector.shared} className="max-md:hidden" />
       {editable && (

@@ -12,7 +12,15 @@ import {useState} from 'react';
 import {Link, useSearchParams} from 'react-router';
 
 import {EmptyState} from '@bloom/ui/page';
-import {Button, cn, Input, Skeleton, Switch, Tooltip} from '@bloom/ui';
+import {
+  Button,
+  cn,
+  Input,
+  Skeleton,
+  Switch,
+  Tooltip,
+  useAdvanced,
+} from '@bloom/ui';
 import {capability} from '~/components/capability';
 import {AccessChanges, useInstallBlocked} from '~/components/access';
 import {InstallDialog} from '~/components/install-dialog';
@@ -207,7 +215,11 @@ export default function Modules() {
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<string>();
   const blocked = useInstallBlocked();
-  const installing = manage && !blocked && params.has('install');
+  // Installing from a Git URL or a path is Advanced; Simple turns on what
+  // ships with Bloom.
+  const advanced = useAdvanced();
+  const install = manage && advanced;
+  const installing = install && !blocked && params.has('install');
 
   const setInstalling = (open: boolean) =>
     setParams(open ? {install: ''} : {}, {replace: true});
@@ -219,7 +231,7 @@ export default function Modules() {
 
   return (
     <div className="page">
-      {manage && (
+      {install && (
         <TopBarActions>
           <Tooltip label={blocked}>
             {/* A disabled button gets no pointer events: its tooltip would never show. */}
@@ -230,7 +242,7 @@ export default function Modules() {
                 onClick={() => setInstalling(true)}
               >
                 <PlusIcon />
-                Install
+                Install from Git
               </Button>
             </span>
           </Tooltip>
@@ -252,13 +264,13 @@ export default function Modules() {
               title="No modules yet"
               description="Modules add features to Bloom."
               action={
-                manage &&
+                install &&
                 (blocked ? (
                   <p className="max-w-sm text-muted-foreground">{blocked}</p>
                 ) : (
                   <Button onClick={() => setInstalling(true)}>
                     <PlusIcon />
-                    Install a module
+                    Install from Git
                   </Button>
                 ))
               }

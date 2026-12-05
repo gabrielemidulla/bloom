@@ -47,7 +47,7 @@ Bloom wraps only **leaf engines**, never another model manager, or two things wo
 
 ## The store
 
-Files live in a content-addressed store at `blobs/sha256/<hash>`. Downloads resume and are hash-verified, with progress events; a cancelled download keeps its partial files. Role bindings are the references: `POST /storage/reclaim` deletes variants no role uses, and partial downloads.
+Files live in a content-addressed store at `blobs/sha256/<hash>`. Downloads resume and are hash-verified, with progress events; a cancelled download keeps its partial files. Role bindings are the references: `POST /storage/reclaim` deletes variants no role uses, and partial downloads. `DELETE /storage/{variant_id}` deletes one, downloaded or partial; it refuses while a role uses it, it is loaded or it is downloading, and keeps files another variant shares.
 
 Hardware comes from NVML for GPUs and psutil plus cgroup limits for RAM. An admin can override what is available. See [GPU setup](/run/gpu).
 

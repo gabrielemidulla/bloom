@@ -75,6 +75,7 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 | --- | --- | --- | --- |
 | `GET` | `/storage` | Bearer token | Reports disk usage per variant and what reclaiming would free. |
 | `POST` | `/storage/reclaim` | Bearer token | Deletes what no role references (mark and sweep). |
+| `DELETE` | `/storage/{variant_id}` | Bearer token | Deletes one variant's files: a downloaded model, or a partial one. |
 
 ### Events
 

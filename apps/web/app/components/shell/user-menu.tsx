@@ -4,6 +4,7 @@ import {
   MonitorIcon,
   MoonIcon,
   SettingsIcon,
+  SlidersHorizontalIcon,
   SunIcon,
 } from 'lucide-react';
 import {Link} from 'react-router';
@@ -12,6 +13,7 @@ import {
   Avatar,
   cn,
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -19,7 +21,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  useAdvanced,
 } from '@bloom/ui';
+import {useSwitchMode} from '~/components/mode';
 import {useTheme, type ThemeChoice} from '~/components/theme';
 import {useCurrentUser, useLogout} from '~/data/queries';
 
@@ -27,6 +31,8 @@ function UserMenu({collapsed}: {collapsed: boolean}) {
   const user = useCurrentUser();
   const logout = useLogout();
   const {theme, setTheme} = useTheme();
+  const advanced = useAdvanced();
+  const mode = useSwitchMode();
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -68,6 +74,14 @@ function UserMenu({collapsed}: {collapsed: boolean}) {
             System
           </DropdownMenuRadioItem>
         </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={advanced}
+          onCheckedChange={checked => mode.switchTo(checked)}
+        >
+          <SlidersHorizontalIcon />
+          Advanced mode
+        </DropdownMenuCheckboxItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
           <Link to="/settings" viewTransition>

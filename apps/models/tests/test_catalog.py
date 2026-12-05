@@ -32,6 +32,17 @@ def test_shipped_catalog_loads_with_defaults_for_every_capability() -> None:
     )
 
 
+def test_shipped_catalog_names_makers_and_describes_in_one_clause() -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+
+    for model in shipped.models.values():
+        assert model.maker is not None, model.id
+        assert len(model.description) <= 70, model.id
+        assert model.details, model.id
+
+
 def _write(directory: pathlib.Path, name: str, data: object) -> None:
     directory.mkdir(exist_ok=True)
     (directory / name).write_text(json.dumps(data))

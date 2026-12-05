@@ -1,0 +1,77 @@
+---
+title: Simple and Advanced
+description: Two ways to see Bloom. Simple shows outcomes; Advanced adds the machinery. Neither changes what anyone may do.
+---
+
+Bloom has two modes, **Simple** and **Advanced**. Simple shows what Bloom does for you and the choices you can make without knowing how a model works. Advanced adds what names or tunes the machinery: ids, raw payloads, logs, measurements and the technical settings.
+
+The mode is a view preference, like the theme. It changes what is **shown**, never what is **allowed**.
+
+## Who sets it
+
+- **Each person, for themself.** The mode is stored on their account, so it follows them to every browser and device.
+- **Everyone starts in Simple**: the first admin and everyone invited after. Setup does not ask.
+- **There is no admin lever.** An admin cannot pin someone's mode. What a person may do is decided by their [role](/concepts/roles-and-permissions), in both modes.
+
+## Where the switch is
+
+- **Settings › Profile**, the **Mode** row under Theme: Simple ("Bloom picks the models and settings.") or Advanced ("Choose models, tune parameters, see the details."). It saves at once.
+- **The user menu**, under the theme: **Advanced mode**.
+- **⌘K**: "Turn on Advanced mode" or "Turn off Advanced mode".
+
+The page does not reload. Advanced parts fade in or out, and open module pages follow at once. The first time someone turns Advanced on, Bloom says what it adds.
+
+## The rule
+
+> Simple shows outcomes and the choices a person can make without knowing how a model works. Advanced adds anything that names or tunes the machinery: a model to pick, a parameter, an identifier, a raw payload, a measurement.
+>
+> Never Advanced-only: a warning, a consent, an error's next step, or the way to undo something Advanced set.
+
+| It is… | Shown in |
+| --- | --- |
+| What to make, its shape, how many, "think longer", who may use it, allow or deny, on or off, delete | Both |
+| Tool ids, permission ids, module ids, hostnames, JSON, logs, tokens per second, memory per loaded model, versions, hashes | Advanced |
+| "This module can reach the internet", "Out of disk space", a failed module and how to restart it | Both |
+
+When in doubt: if hiding something would leave a Simple admin unable to fix a broken Bloom, it is shown in Simple, in plain words.
+
+Some examples of what Advanced adds today:
+
+- **Home**: the full glance at the machine (GPU and memory, what is loaded, free disk), and suggestions about models. Simple shows only problems, such as a module that failed or a disk that is almost full. Without a chat model, both offer to download the one that fits best; Advanced adds **Choose one**.
+- **Modules**: "Install from Git", a module's logs, its id, version and source, the raw `permissions` and `sandbox` of its manifest, and its settings marked advanced.
+- **Connectors, Activity and roles**: hosts, tool names and permission ids, and the raw arguments and results of a tool call.
+- **Settings › Connect your tools**: the MCP and OpenAI addresses. Tokens are always listed and revocable, in both modes.
+- **System**: the model manager and the sandbox tier. A sandbox that cannot fully isolate modules, and a model manager that does not answer, are warnings shown in both.
+
+## Pages that are part of Advanced
+
+A module can be meant for Advanced only (`advanced = true` in its [manifest](/build/manifest#toolbloomui)). In Simple it is not listed in the sidebar, in ⌘K or in Home's "Jump back in". Its address still works for everyone whose role may open it: opened in Simple, the page says **This is part of Advanced**, with **Turn on Advanced** and **Go home**. It is not a "Page not found", because people share links. If the person's role may not open it at all, they see that instead.
+
+## Modes and permissions
+
+The mode never stands in for a permission. Every control Advanced reveals still checks the person's permission, and the endpoint behind it checks again, the same way in either mode. A member in Advanced sees a module's id but still cannot read its logs without `modules:manage`.
+
+One permission belongs with the mode: **`models:choose`**, "Choose models and parameters". It is in the built-in `admin` role only, not in `member`: a model one person picks can be large enough to unload the models everyone else is using. Give it to a role of your own if its people should choose. Without it, the choosers are absent in either mode. Picking the model behind a role needs it on top of `models:manage`; letting Bloom choose again needs `models:manage` alone, so a person who manages models but does not choose them can still undo a choice.
+
+Model choice stays where Bloom keeps it: a module names a slot, and the model behind a slot is its [role's binding](/concepts/models-and-roles), the same for everyone. Choosing a model does not change per chat.
+
+## In your own module
+
+- A module UI reads the mode through the bridge and marks its advanced parts with `<Advanced>` from `@bloom/ui`. See [Module UI and the bridge](/build/module-ui#simple-and-advanced).
+- A settings field can be shown in Advanced only with `x-bloom-advanced`. See [Settings](/build/settings#advanced-settings).
+- A whole module can be listed in Advanced only with `[tool.bloom.ui] advanced = true`. See [The manifest](/build/manifest#toolbloomui).
+
+## The API
+
+`GET /api/v1/auth/me` returns the person's `mode`, `simple` or `advanced`. They change it with `PATCH /api/v1/auth/me`:
+
+```json
+{"mode": "advanced"}
+```
+
+Any other value is refused with `422`. See [Core API](/reference/core-api).
+
+## Next
+
+- [Roles and permissions](/concepts/roles-and-permissions)
+- [Module UI and the bridge](/build/module-ui)

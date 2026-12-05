@@ -5,6 +5,7 @@
  */
 
 import {
+  Advanced,
   Button,
   cn,
   Dialog,
@@ -183,7 +184,7 @@ export function PictureTile({
           <CopyIcon />
         </OverlayButton>
         <OverlayButton
-          label="Reuse settings"
+          label="Use this prompt"
           onClick={() => actions.onReuse(generation)}
         >
           <RotateCcwIcon />
@@ -219,9 +220,11 @@ export function DevelopingTile({generation}: {generation: Generation}) {
             <Spinner className="size-3.5" />
             {percent ? 'Developing' : 'Starting'}
           </span>
-          <span className="font-mono text-[0.8125rem] text-muted-foreground tabular-nums">
-            {percent}%
-          </span>
+          <Advanced>
+            <span className="font-mono text-[0.8125rem] text-muted-foreground tabular-nums">
+              {percent}%
+            </span>
+          </Advanced>
         </div>
         <Progress value={generation.progress} label="Progress" />
         <figcaption className="line-clamp-2 text-[0.8125rem] text-muted-foreground">
@@ -252,6 +255,13 @@ export function FailedTile({
         <TriangleAlertIcon className="mb-1 size-4 text-destructive" />
         <p className="font-medium">{title}</p>
         <p className="text-[0.8125rem] text-muted-foreground">{hint}</p>
+        <Advanced>
+          {generation.error?.code && (
+            <p className="font-mono text-xs text-muted-foreground">
+              {generation.error.code}
+            </p>
+          )}
+        </Advanced>
       </div>
       <div className="flex flex-wrap gap-2">
         {fixable && bloom.user.role === 'admin' ? (
@@ -286,9 +296,7 @@ function Detail({label, children}: {label: string; children: React.ReactNode}) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-2">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="truncate text-right font-mono text-[0.8125rem]">
-        {children}
-      </dd>
+      <dd className="truncate text-right tabular-nums">{children}</dd>
     </div>
   );
 }
@@ -328,20 +336,30 @@ export function Viewer({
               <Spinner className="text-muted-foreground" />
             )}
           </div>
-          <aside className="flex max-h-[45dvh] w-full shrink-0 flex-col gap-6 overflow-y-auto border-t p-6 md:max-h-none md:w-88 md:border-t-0 md:border-l">
+          <aside className="flex max-h-[45dvh] w-full shrink-0 flex-col gap-6 overflow-y-auto border-t p-6 md:max-h-none md:w-96 md:border-t-0 md:border-l">
             <div className="flex items-start justify-between gap-3">
               <DialogTitle className="text-base leading-relaxed font-medium">
                 {ready.prompt}
               </DialogTitle>
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Close"
-                onClick={onClose}
-                className="-mt-1 -mr-2"
-              >
-                <XIcon />
-              </Button>
+              <div className="-mt-1 -mr-2 flex shrink-0">
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Copy prompt"
+                  title="Copy prompt"
+                  onClick={() => void copy(ready.prompt)}
+                >
+                  <CopyIcon />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  variant="ghost"
+                  aria-label="Close"
+                  onClick={onClose}
+                >
+                  <XIcon />
+                </Button>
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" onClick={() => void download(ready)}>
@@ -354,16 +372,7 @@ export function Viewer({
                 onClick={() => actions.onReuse(ready)}
               >
                 <RotateCcwIcon />
-                Reuse
-              </Button>
-              <Button
-                size="icon-sm"
-                variant="secondary"
-                aria-label="Copy prompt"
-                title="Copy prompt"
-                onClick={() => void copy(ready.prompt)}
-              >
-                <CopyIcon />
+                Use this prompt
               </Button>
               <Button
                 size="icon-sm"
@@ -376,24 +385,29 @@ export function Viewer({
               </Button>
             </div>
             <dl className="divide-y text-[0.8125rem]">
-              <Detail label="Size">
-                {ready.width} × {ready.height}
-              </Detail>
-              <Detail label="Seed">{ready.seed}</Detail>
-              <Detail label="Steps">{ready.steps}</Detail>
-              <Detail label="Model">{ready.model}</Detail>
-              <Detail label="Took">
-                {(ready.duration_ms / 1000).toLocaleString(bloom.locale, {
-                  maximumFractionDigits: 1,
-                })}{' '}
-                s
-              </Detail>
+              <Detail label="Shape">{ASPECTS[ready.aspect].label}</Detail>
               <Detail label="Made">
                 {new Date(ready.created_at).toLocaleString(bloom.locale, {
                   dateStyle: 'medium',
                   timeStyle: 'short',
                 })}
               </Detail>
+              <Advanced>
+                <Detail label="Model">{ready.model}</Detail>
+                <Detail label="Size">
+                  {ready.width} × {ready.height}
+                </Detail>
+                <Detail label="Steps">{ready.steps}</Detail>
+                <Detail label="Seed">
+                  <span className="font-mono">{ready.seed}</span>
+                </Detail>
+                <Detail label="Took">
+                  {(ready.duration_ms / 1000).toLocaleString(bloom.locale, {
+                    maximumFractionDigits: 1,
+                  })}{' '}
+                  s
+                </Detail>
+              </Advanced>
             </dl>
           </aside>
         </DialogPanel>

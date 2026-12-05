@@ -11,10 +11,12 @@ Every person has one role, which decides what they may do. Two ship with Bloom a
 
 | Role | Can |
 | --- | --- |
-| `admin` | Every permission: manage people, roles and invitations, install, enable, configure and uninstall modules, read module logs, change models, manage shared connectors, read everyone's audit log. |
-| `member` | Use the modules, see the installed modules, the model catalog and hardware, add personal connectors, let the assistant act for them, and manage their own profile, password and paired devices. |
+| `admin` | Every permission: manage people, roles and invitations, install, enable, configure and uninstall modules, read module logs, change models, manage shared connectors, read everyone's audit log, choose models and parameters (`models:choose`). |
+| `member` | Use the modules, see the installed modules, the model catalog and hardware, add personal connectors, let the assistant act for them, and manage their own profile, password and paired devices. Not choose models: one person's large model could unload everyone else's. |
 
 Someone with `users:manage` can create more under **People**, **Roles**, such as a role that may use only some modules, or one that may manage models but not people. See [Roles and permissions](/concepts/roles-and-permissions).
+
+Everyone starts in [Simple mode](/concepts/modes) and can turn on Advanced for themself; the mode changes what they see, never what their role allows.
 
 An admin is trusted with the machine: installing a module runs its code. See [Security and trust](/concepts/security).
 

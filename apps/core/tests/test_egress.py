@@ -136,7 +136,7 @@ def _through_proxy(
         proxy.grant("secret", ["*.example.com"], refusals.append)
         if revoke:
             proxy.revoke("secret")
-        await proxy.start(0)
+        await proxy.start(socket.create_server(("127.0.0.1", 0)))
         reader, writer = await asyncio.open_connection("127.0.0.1", proxy.port)
         where = target.format(port=port)
         head = f"CONNECT {where} HTTP/1.1\r\nHost: {where}\r\n"

@@ -7,6 +7,7 @@ import {useEffect, useRef, useState} from 'react';
 import {stepIntent, useExpiry} from '@bloom/ui/chat';
 import {type ToolCallDecision} from '@bloom/ui/protocol';
 import {
+  Advanced,
   Button,
   cn,
   Dialog,
@@ -15,6 +16,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  humanise,
   RiskMark,
   Spinner,
 } from '@bloom/ui';
@@ -141,13 +143,19 @@ export function useToolCallReview(moduleName: string) {
             <details className="group rounded-xl bg-muted">
               <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-[0.8125rem] text-muted-foreground [&::-webkit-details-marker]:hidden">
                 <ChevronRightIcon className="size-3.5 transition-transform group-open:rotate-90" />
-                Details
-                <code className="ml-auto font-mono text-xs">{call?.tool}</code>
+                What it used
+                <Advanced>
+                  <code className="ml-auto font-mono text-xs">
+                    {call?.tool}
+                  </code>
+                </Advanced>
               </summary>
               <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-4 pb-3 font-mono text-xs">
                 {args.map(([name, value]) => (
                   <div key={name} className="contents">
-                    <dt className="text-muted-foreground">{name}</dt>
+                    <dt className="font-sans text-muted-foreground">
+                      {humanise(name)}
+                    </dt>
                     <dd className="break-words whitespace-pre-wrap">
                       {typeof value === 'string'
                         ? value

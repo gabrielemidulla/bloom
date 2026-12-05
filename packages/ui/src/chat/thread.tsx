@@ -301,17 +301,25 @@ export function ReasoningRow({
 /** Why a turn ended without an answer, and the way on. */
 export function ErrorRow({
   message,
+  detail,
   action,
   onAction,
 }: {
   message: string;
+  /** A muted second line, such as the problem's code in Advanced. */
+  detail?: React.ReactNode;
   action?: string;
   onAction?: () => void;
 }) {
   return (
     <div role="alert" className="flex items-center gap-2.5 motion-enter">
       <CircleAlertIcon className="size-4 shrink-0 text-destructive" />
-      <p className="min-w-0 text-sm">{message}</p>
+      <div className="min-w-0 text-sm">
+        <p>{message}</p>
+        {detail && (
+          <p className="font-mono text-xs text-muted-foreground">{detail}</p>
+        )}
+      </div>
       {action && onAction && (
         <Button variant="ghost" size="sm" onClick={onAction}>
           {action}

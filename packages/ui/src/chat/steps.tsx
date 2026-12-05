@@ -1,5 +1,6 @@
 import {
   BanIcon,
+  BracesIcon,
   ChevronRightIcon,
   ClockIcon,
   EyeIcon,
@@ -13,7 +14,8 @@ import {useEffect, useState} from 'react';
 
 import {cn} from '../cn';
 import {Button} from '../components/button';
-import {Spinner} from '../components/form';
+import {humanise, Spinner} from '../components/form';
+import {Advanced, useAdvanced} from '../mode';
 
 /** How risky a tool is, as core describes it. */
 export type ToolRisk = 'read' | 'write' | 'destructive';
@@ -35,7 +37,7 @@ export interface ToolCallView {
   title: string;
   risk: ToolRisk;
   status: ToolCallStatus;
-  /** The tool's id, e.g. `core.list_modules`, shown only in its details. */
+  /** The tool's id, e.g. `core.list_modules`, shown in Advanced only. */
   name?: string;
   /** What it was called with. */
   args?: Record<string, unknown>;
@@ -183,51 +185,148 @@ function stepBrief(title: string, summary: string | undefined): string {
   return summary.split('\n')[0];
 }
 
-function Details({call}: {call: ToolCallView}) {
+/** A value as people read it: text as it is, anything else as JSON. */
+function readable(value: unknown): string {
+  if (value === null) return '—';
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+/** Its key/value rows; keys in sentence case, `top_k` → "Top k". */
+function Pairs({entries}: {entries: Array<[string, unknown]>}) {
+  return (
+    <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-1">
+      {entries.map(([key, value], index) => (
+        <div key={`${key}-${index}`} className="contents">
+          <dt className="truncate text-muted-foreground">{humanise(key)}</dt>
+          <dd className="break-words whitespace-pre-wrap">{readable(value)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const SCALAR_FIELD =
+  /"(\w+)": ?("(?:[^"\\]|\\.)*"|-?\d[\d.]*|true|false|null)/g;
+
+/**
+ * What a result says, without its JSON: text as it is, a list as its
+ * names, a record as its fields. A result cut short still gives what it
+ * holds. Raw JSON is in Advanced.
+ */
+function readResult(summary: string): {
+  fields?: Array<[string, unknown]>;
+  text?: string;
+} {
+  const data = parsed(summary);
+  if (Array.isArray(data)) {
+    const names = data.map(entry =>
+      entry && typeof entry === 'object'
+        ? readable(entry.name ?? entry.title ?? entry.id ?? entry)
+        : readable(entry),
+    );
+    return {text: names.join('\n')};
+  }
+  if (data && typeof data === 'object') {
+    return {
+      fields: Object.entries(data).filter(
+        ([, value]) => value === null || typeof value !== 'object',
+      ),
+    };
+  }
+  if (data !== undefined) return {text: readable(data)};
+  if (summary.startsWith('[')) {
+    const names = [...summary.matchAll(/"(?:name|title)": ?"([^"]+)"/g)];
+    return {text: names.map(match => match[1]).join('\n')};
+  }
+  if (summary.startsWith('{')) {
+    return {
+      fields: [...summary.matchAll(SCALAR_FIELD)].map(([, key, value]) => [
+        key,
+        JSON.parse(value),
+      ]),
+    };
+  }
+  return {text: summary};
+}
+
+function Clipped({text}: {text: string}) {
   const [all, setAll] = useState(false);
-  const args = Object.entries(call.args ?? {});
-  const data = call.summary ? parsed(call.summary) : undefined;
-  const result =
-    data !== undefined && typeof data === 'object'
-      ? JSON.stringify(data, null, 2)
-      : (call.summary ?? '');
-  const lines = result.split('\n');
+  const lines = text.split('\n');
   const long = lines.length > MAX_RESULT_LINES;
   return (
+    <div>
+      <p className="leading-[1.6] break-words whitespace-pre-wrap text-muted-foreground">
+        {(all || !long ? lines : lines.slice(0, MAX_RESULT_LINES)).join('\n')}
+      </p>
+      {long && !all && (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-ml-3"
+          onClick={() => setAll(true)}
+        >
+          Show all
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Arguments and result as JSON, for Advanced. */
+function Raw({call, data}: {call: ToolCallView; data: unknown}) {
+  const raw = {arguments: call.args ?? {}, result: data ?? call.summary};
+  return (
+    <pre className="max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-[1.6] break-words whitespace-pre-wrap">
+      {JSON.stringify(raw, null, 2)}
+    </pre>
+  );
+}
+
+function Details({call}: {call: ToolCallView}) {
+  const [raw, setRaw] = useState(false);
+  const advanced = useAdvanced();
+  // Raw stays open only while Advanced is on.
+  const showRaw = raw && advanced;
+  const args = Object.entries(call.args ?? {});
+  const data = call.summary ? parsed(call.summary) : undefined;
+  const {fields, text} = call.summary ? readResult(call.summary) : {};
+  return (
     <div className="mt-1 mb-2 ml-7 flex flex-col gap-3 text-[0.8125rem] motion-enter">
-      {args.length > 0 && (
-        <dl className="grid grid-cols-[minmax(0,auto)_minmax(0,1fr)] gap-x-4 gap-y-1">
-          {args.map(([key, value]) => (
-            <div key={key} className="contents">
-              <dt className="truncate text-muted-foreground">{key}</dt>
-              <dd className="font-mono break-words whitespace-pre-wrap">
-                {typeof value === 'string' ? value : JSON.stringify(value)}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {call.summary && (
-        <div>
-          <pre className="font-mono text-[0.8125rem] leading-[1.6] break-words whitespace-pre-wrap text-muted-foreground">
-            {(all || !long ? lines : lines.slice(0, MAX_RESULT_LINES)).join(
-              '\n',
-            )}
-          </pre>
-          {long && !all && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="-ml-3"
-              onClick={() => setAll(true)}
-            >
-              Show all
-            </Button>
+      <Advanced>
+        <div className="flex items-center gap-3">
+          {call.name && (
+            <code className="min-w-0 truncate font-mono text-xs text-muted-foreground">
+              {call.name}
+            </code>
           )}
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={showRaw}
+            className="-my-1 ml-auto text-muted-foreground"
+            onClick={() => setRaw(value => !value)}
+          >
+            <BracesIcon />
+            Raw
+          </Button>
         </div>
-      )}
-      {call.name && (
-        <p className="font-mono text-xs text-muted-foreground">{call.name}</p>
+      </Advanced>
+      {showRaw ? (
+        <Raw call={call} data={data} />
+      ) : (
+        <>
+          {args.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <p className="text-xs font-medium text-muted-foreground">
+                What it used
+              </p>
+              <Pairs entries={args} />
+            </div>
+          )}
+          {fields && fields.length > 0 && <Pairs entries={fields} />}
+          {text && <Clipped text={text} />}
+        </>
       )}
     </div>
   );
@@ -235,7 +334,8 @@ function Details({call}: {call: ToolCallView}) {
 
 /**
  * One step the assistant took, on one line: what it did, and what came of
- * it. Clicking it shows the details: arguments, result and the tool's id.
+ * it. Clicking it shows what it used and what came of it; in Advanced also
+ * the tool's id and the raw JSON.
  */
 export function StepRow({
   call,

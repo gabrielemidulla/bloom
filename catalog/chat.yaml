@@ -8,11 +8,14 @@
 models:
   - id: qwen3.5-0.8b
     name: Qwen3.5 0.8B
+    maker: {id: alibaba, name: Alibaba}
+    logo: qwen
     capability: chat
     features: [tools, json_schema, reasoning]
     license: {spdx: Apache-2.0, commercial: true}
     context_max: 262144
-    description: >-
+    description: Tiny and quick; for short replies and tagging.
+    details: >-
       Tiny and quick; runs on any CPU. Good for short replies, routing and
       tagging, weak at long reasoning.
     variants:
@@ -43,11 +46,14 @@ models:
 
   - id: qwen3.5-4b
     name: Qwen3.5 4B
+    maker: {id: alibaba, name: Alibaba}
+    logo: qwen
     capability: chat
     features: [tools, json_schema, reasoning]
     license: {spdx: Apache-2.0, commercial: true}
     context_max: 262144
-    description: >-
+    description: "Everyday assistant: summaries, drafting, tool use."
+    details: >-
       Capable everyday assistant in about 4 GB: summaries, drafting, tool
       use. Usable on a fast CPU.
     variants:
@@ -66,11 +72,14 @@ models:
 
   - id: qwen3.5-9b
     name: Qwen3.5 9B
+    maker: {id: alibaba, name: Alibaba}
+    logo: qwen
     capability: chat
     features: [tools, json_schema, reasoning]
     license: {spdx: Apache-2.0, commercial: true}
     context_max: 262144
-    description: >-
+    description: Stronger reasoning, writing and languages.
+    details: >-
       Strong general model for an 8 GB GPU: better reasoning, writing and
       multilingual answers than the small ones.
     variants:
@@ -89,11 +98,14 @@ models:
 
   - id: gemma-4-12b
     name: Gemma 4 12B
+    maker: {id: google, name: Google}
+    logo: google
     capability: chat
     features: [tools, json_schema, reasoning]
     license: {spdx: Apache-2.0, commercial: true}
     context_max: 262144
-    description: >-
+    description: Careful writing, broad knowledge, 140 languages.
+    details: >-
       Google's mid-size Gemma 4 for 12-16 GB GPUs: careful writing, broad
       knowledge, over 140 languages.
     variants:
@@ -124,11 +136,14 @@ models:
 
   - id: qwen3.8-27b
     name: Qwen3.8 27B
+    maker: {id: alibaba, name: Alibaba}
+    logo: qwen
     capability: chat
     features: [tools, json_schema, reasoning]
     license: {spdx: Apache-2.0, commercial: true}
     context_max: 262144
-    description: >-
+    description: "The best here: reasoning, code and agent work."
+    details: >-
       The best model here, for a 24 GB GPU: strong reasoning, coding and
       agentic tool use.
     variants:

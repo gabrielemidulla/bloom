@@ -1,4 +1,4 @@
-import {Art, Button, cn} from '@bloom/ui';
+import {Advanced, Art, Button, cn, useAdvanced} from '@bloom/ui';
 import {
   ApprovalRequest,
   Composer,
@@ -10,13 +10,14 @@ import {
   ReasoningRow,
   Steps,
   StoppedRow,
+  ModelChip,
   ThinkingMark,
   ThinkToggle,
   Thread,
   usePhoneWidth,
   type ToolCallView,
 } from '@bloom/ui/chat';
-import {BloomBridgeError} from '@bloom/ui/bridge';
+import {BloomBridgeError, type SlotModels} from '@bloom/ui/bridge';
 import {EmptyState, Notice} from '@bloom/ui/page';
 import {useApi, useBloom, useRoute} from '@bloom/ui/react';
 import {MessageSquareOffIcon, PencilIcon, RefreshCwIcon} from 'lucide-react';
@@ -138,6 +139,9 @@ const isHandoff = (route: string) =>
   route.startsWith('/new') &&
   new URLSearchParams(route.split('?')[1] ?? '').has('handoff');
 
+/** The manifest's model slot this page answers with. */
+const SLOT = 'assistant';
+
 /** A new chat's title is its first line, this long at most. */
 const TITLE_CHARS = 40;
 
@@ -174,6 +178,7 @@ export function App() {
   // one composer is on screen at a time.
   const [handedOver, setHandedOver] = useState(false);
   const [reviewing, setReviewing] = useState<string | null>(null);
+  const [models, setModels] = useState<SlotModels>();
   const composer = useRef<HTMLTextAreaElement>(null);
   // The conversation a reply streams into, whose turns are already here.
   const streaming = useRef<string | null>(null);
@@ -183,6 +188,11 @@ export function App() {
   // A message typed while the reply was written, sent once it stops.
   const queued = useRef<string | null>(null);
   const reviewed = useRef(new Set<string>());
+
+  // Read again as the page changes: Home's chip may have changed the model.
+  useEffect(() => {
+    bloom.slotModels?.(SLOT).then(setModels, () => setModels(undefined));
+  }, [bloom, route]);
 
   // Neither a chat nor a handoff: the new-chat page is Bloom's Home.
   useEffect(() => {
@@ -418,6 +428,7 @@ export function App() {
   const lastAssistant = lastOf(turns, 'assistant');
   const lastQuestion = turns[lastUser]?.content;
   const explained = failure && explain(failure.problem);
+  const advanced = useAdvanced();
 
   if (gone) {
     return (
@@ -459,9 +470,23 @@ export function App() {
                 : undefined
             }
             tools={
-              thinking !== null && (
-                <ThinkToggle on={thinking} onChange={setThinking} />
-              )
+              <>
+                {models && (
+                  <Advanced>
+                    <ModelChip
+                      models={models}
+                      caption="Bloom’s model, for everyone"
+                      onChange={variant =>
+                        void bloom.setSlotModel?.(SLOT, variant).then(setModels)
+                      }
+                      onManage={() => bloom.navigate('/models', {host: true})}
+                    />
+                  </Advanced>
+                )}
+                {thinking !== null && (
+                  <ThinkToggle on={thinking} onChange={setThinking} />
+                )}
+              </>
             }
           />
         }
@@ -592,23 +617,40 @@ export function App() {
         })}
         {noTools && (
           <li>
-            <Notice title="This model can't use tools, so Bloom is only chatting.">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  bloom.navigate('/models?tab=assignments', {host: true})
-                }
-              >
-                Choose another
-              </Button>
-            </Notice>
+            <Advanced
+              fallback={
+                <Notice title="Bloom can only chat right now, not act.">
+                  {bloom.user.role === 'admin' && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => bloom.navigate('/models', {host: true})}
+                    >
+                      Open Models
+                    </Button>
+                  )}
+                </Notice>
+              }
+            >
+              <Notice title="This model can't use tools, so Bloom is only chatting.">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    bloom.navigate('/models?tab=assignments', {host: true})
+                  }
+                >
+                  Choose another
+                </Button>
+              </Notice>
+            </Advanced>
           </li>
         )}
         {explained && (
           <li>
             <ErrorRow
               message={explained.message}
+              detail={advanced ? failure.problem.code : undefined}
               action={
                 explained.action === 'models' ? 'Open Models' : 'Try again'
               }

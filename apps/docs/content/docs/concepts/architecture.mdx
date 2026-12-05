@@ -1,9 +1,9 @@
 ---
 title: Architecture
-description: Three containers, one published port, and narrow HTTP seams between the parts.
+description: Four containers, one published port, and narrow HTTP seams between the parts.
 ---
 
-Bloom is three containers: `postgres`, `core` and `models`. Only core is published, on one origin, by default port 4100. Core starts last: Compose waits until `postgres` and `models` are healthy.
+Bloom is four containers: `postgres`, `core`, `models` and `sandbox`, where modules run. Only core is published, on one origin, by default port 4100. Core starts last: Compose waits until the others are healthy.
 
 ```text
 browser / mobile app
@@ -16,11 +16,14 @@ browser / mobile app
 │ /api/v1/inference/v1/* (OpenAI) ────────────▶ engines         │
 │ /api/modules/{id}/*  ──┐             │      └────────────────┘
 │ /modules/{id}/ui/*     │ unix socket │
-│ /sdk/v1/*              ▼             │
-│   module processes (uv venv each)    │
-└──────────────────────────────────────┘
-        │
-     postgres (core only)
+│ /sdk/v1/*              │             │
+│ egress proxy ◀──┐      │             │
+└──────┬──────────┼──────┼─────────────┘
+       │          │      ▼                postgres (core only)
+       ▼      ┌───┴──── sandbox: no network ───────┐
+  internet    │ module processes (uv venv each)    │
+  (declared   │ and the launcher that starts them  │
+   hosts)     └────────────────────────────────────┘
 ```
 
 ## The parts
@@ -32,7 +35,7 @@ browser / mobile app
 | Dashboard (`apps/web`) | A React Router single-page app. In production core serves the built files. |
 | Modules (`modules/`) | Separate processes that core starts and proxies. |
 
-Module processes are children of core, inside the `core` container. Engines are children of the model manager. Each part keeps its data in its own place:
+Module processes run in the `sandbox` container, which has no network, started for core by a small launcher; they reach core, and core reaches them, over Unix sockets, and the internet only through core's egress proxy. Engines are children of the model manager. Each part keeps its data in its own place:
 
 | Part | Stores | Where |
 | --- | --- | --- |
@@ -56,7 +59,7 @@ On macOS the model manager could run natively, to use Metal, with core pointed a
 
 1. **Modules never touch models.** One download, one loaded instance, however many modules use it.
 2. **Everything is OpenAPI.** Clients are generated.
-3. **Modules are sandboxed, and say what they need.** A module is its own process, as its own user, confined by the kernel to its code, its data and core's socket. Network and larger limits are declared in the manifest and approved by an admin. Where the kernel cannot enforce part of it, Bloom says so. See [Security and trust](/concepts/security#modules-run-in-a-sandbox).
+3. **Modules are sandboxed, and say what they need.** A module is its own process, as its own user, in a container without a network, confined by the kernel to its code, its data and core's socket. Network and larger limits are declared in the manifest and approved by an admin. Where the kernel cannot enforce part of it, Bloom says so. See [Security and trust](/concepts/security#modules-run-in-a-sandbox).
 4. **Small core, narrow seams.** Each seam is HTTP with a schema, so any side can be replaced without touching the other.
 5. **Works on a laptop, scales to a workstation.** CPU-only is the default path.
 

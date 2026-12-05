@@ -38,6 +38,7 @@ def test_modules_lists_builtin_and_installed(member: httpx.Client) -> None:
 
     assert modules["hello"]["builtin"] is True
     assert modules["hello"]["has_ui"] is True
+    assert modules["hello"]["advanced"] is False
     assert modules["probe"]["builtin"] is False
     assert modules["probe"]["permissions"] == ["models", "events", "tools"]
     assert [s["slot"] for s in modules["probe"]["models"]] == [

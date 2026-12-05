@@ -88,11 +88,15 @@ class Ui(_Strict):
         sdk: Major version of the bridge and tokens it was built against;
             this Bloom serves version 1 only.
         items: Its items, if the dashboard should list them.
+        advanced: Whether it is for people in Advanced mode only: the
+            dashboard lists it in its sidebar, search and Home in Advanced,
+            and only there. People who may open it still can, in either.
     """
 
     entry: str = "ui/dist/index.html"
     sdk: Literal[1] = 1
     items: Items | None = None
+    advanced: bool = False
 
 
 class Sandbox(_Strict):

@@ -11,6 +11,7 @@ Layout under the data directory:
 
 import asyncio
 from collections.abc import Callable
+import contextlib
 import dataclasses
 import datetime
 import enum
@@ -116,6 +117,32 @@ class BlobStore:
         for directory in self.models.iterdir():
             if directory.name not in keep:
                 shutil.rmtree(directory)
+        return freed, removed
+
+    def remove(
+        self, variant: catalog.Variant, keep_files: set[str]
+    ) -> tuple[int, int]:
+        """Deletes a variant's files, complete or partial, and its directory.
+
+        Args:
+            variant: The variant.
+            keep_files: Blob hashes that stay because something else uses
+                them (another variant that has them, a running download).
+
+        Returns:
+            Bytes freed and files deleted.
+        """
+        freed = removed = 0
+        for file in variant.source.files:
+            if file.sha256 in keep_files:
+                continue
+            for path in (self.blob(file.sha256), self.partial(file.sha256)):
+                with contextlib.suppress(FileNotFoundError):
+                    size = path.stat().st_size
+                    path.unlink()
+                    freed += size
+                    removed += 1
+        shutil.rmtree(self.models / variant.id, ignore_errors=True)
         return freed, removed
 
     def sizes(self) -> dict[str, int]:

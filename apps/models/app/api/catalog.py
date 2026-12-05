@@ -2,8 +2,10 @@
 
 import fastapi
 
+from app import catalog
 from app import hardware
 from app import resolve
+from app import runtime
 from app import schemas
 from app.api import deps
 
@@ -22,17 +24,28 @@ def get_catalog(rt: deps.Runtime) -> schemas.CatalogOut:
             schemas.ModelOut(
                 **model.model_dump(exclude={"variants"}),
                 variants=[
-                    schemas.VariantOut(
-                        **variant.model_dump(),
-                        downloaded=rt.store.missing_bytes(variant) == 0,
-                        fit=resolve.fit(facts, model, variant),
-                    )
+                    _variant(rt, facts, model, variant)
                     for variant in model.variants
                 ],
             )
             for model in rt.catalog.models.values()
         ],
         roles=rt.catalog.roles,
+    )
+
+
+def _variant(
+    rt: runtime.Runtime,
+    facts: resolve.Facts,
+    model: catalog.Model,
+    variant: catalog.Variant,
+) -> schemas.VariantOut:
+    missing = rt.store.missing_bytes(variant)
+    return schemas.VariantOut(
+        **variant.model_dump(),
+        downloaded=missing == 0,
+        missing_bytes=missing,
+        fit=resolve.fit(facts, model, variant),
     )
 
 

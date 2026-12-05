@@ -31,25 +31,25 @@
   animation: content-in var(--duration-slow) var(--ease) both;
 }
 
-/* A theme switch cross-fades the whole page instead. */
-.theme-transition::view-transition-old(root),
-.theme-transition::view-transition-new(root) {
+/* A theme or mode switch cross-fades the whole page instead. */
+.fade-transition::view-transition-old(root),
+.fade-transition::view-transition-new(root) {
   animation-name: -ua-view-transition-fade-out;
   animation-duration: var(--duration-slow);
   animation-timing-function: var(--ease);
   animation-fill-mode: both;
 }
 
-.theme-transition::view-transition-new(root) {
+.fade-transition::view-transition-new(root) {
   animation-name: -ua-view-transition-fade-in;
 }
 
-.theme-transition::view-transition-group(content) {
+.fade-transition::view-transition-group(content) {
   animation: none;
 }
 
-.theme-transition::view-transition-old(content),
-.theme-transition::view-transition-new(content) {
+.fade-transition::view-transition-old(content),
+.fade-transition::view-transition-new(content) {
   animation: none;
 }
 

@@ -333,7 +333,7 @@ Options: `--port`, `--user` (the fake user's name), `--role admin|member` and `-
 Open the dashboard and go to Modules, then Install module. You can install from:
 
 - **A git URL** and an optional ref (a branch, tag or commit). Core fetches that one revision with `git`. This is the way to install on a normal Docker setup.
-- **An absolute path on the server**, such as `/home/you/notes`. Core links the directory rather than copying it, so edits show up the next time the module restarts. The path must exist **where core runs**. With the Docker stack that is inside the `core` container, which cannot see your home directory. A path install is for when you run core from source, as described in [Contributing](/project/contributing).
+- **An absolute path on the server**, such as `/home/you/notes`. Core links the directory rather than copying it, so edits show up the next time the module restarts. The path must exist **where core runs**. With the Docker stack that is inside the `core` and `sandbox` containers, which cannot see your home directory. A path install is for when you run core from source, as described in [Contributing](/project/contributing).
 
 Either way, core installs the module's dependencies with `uv sync` in a virtualenv of its own. The module is `installing`, then `disabled`. If installing fails it is `failed`, and the module's logs say why.
 

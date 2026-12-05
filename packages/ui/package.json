@@ -14,6 +14,7 @@
     "./bridge": "./src/bridge/bloom.ts",
     "./protocol": "./src/bridge/protocol.ts",
     "./react": "./src/react.tsx",
+    "./eslint": "./src/eslint.js",
     "./theme.css": "./src/theme.css",
     "./tokens.css": "./src/tokens.css",
     "./vite": {

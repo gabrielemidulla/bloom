@@ -186,24 +186,43 @@ class ImageDefaults(_Strict):
     cfg_scale: Annotated[float, pydantic.Field(ge=1, le=30)] = 1.0
 
 
+class Maker(_Strict):
+    """Who made a model.
+
+    Attributes:
+        id: A stable id, e.g. `alibaba`.
+        name: Its name for people, e.g. `Alibaba`.
+    """
+
+    id: Id
+    name: str
+
+
 class Model(_Strict):
     """A catalog entry.
 
     Attributes:
         id: Unique model id, referenced by tiers.
         name: Display name.
+        maker: Who made it; unknown when unset.
+        logo: The mark shown beside it: a `BrandLogo` name of `@bloom/ui`
+            (the family's mark, else its maker's), `huggingface` otherwise.
         capability: What it does.
         features: Optional abilities, e.g. `tools`, `json_schema`.
         license: License terms.
         context_max: Longest context it supports, in tokens.
         dimensions: Embedding size; required for `embed` models.
         image: Generation defaults; required for `image` models.
-        description: One or two sentences for people choosing a model.
+        description: One clause for people choosing a model, at most 70
+            characters, without hardware advice (the fit says that).
+        details: The longer description, shown with its builds.
         variants: Runnable forms, at least one.
     """
 
     id: Id
     name: str
+    maker: Maker | None = None
+    logo: Id = "huggingface"
     capability: Capability
     features: list[str] = []
     license: License
@@ -211,6 +230,7 @@ class Model(_Strict):
     dimensions: pydantic.PositiveInt | None = None
     image: ImageDefaults | None = None
     description: str
+    details: str | None = None
     variants: Annotated[list[Variant], pydantic.Field(min_length=1)]
 
     @pydantic.model_validator(mode="after")

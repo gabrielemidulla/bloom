@@ -69,6 +69,11 @@ class User(db.Base):
     )
     role_id: orm.Mapped[uuid.UUID] = _role_id()
     password_hash: orm.Mapped[str] = orm.mapped_column(sqlalchemy.String(255))
+    # `simple` or `advanced`: what the dashboard shows them, never what
+    # they may do.
+    mode: orm.Mapped[str] = orm.mapped_column(
+        sqlalchemy.String(16), server_default="simple"
+    )
     created_at: orm.Mapped[datetime.datetime] = _timestamp()
 
     role: orm.Mapped[Role] = orm.relationship(lazy="joined")

@@ -6,10 +6,12 @@ import {
   PlusIcon,
   SearchIcon,
   SettingsIcon,
+  SlidersHorizontalIcon,
   SmartphoneIcon,
   SquarePenIcon,
   SunIcon,
   UserPlusIcon,
+  WaypointsIcon,
 } from 'lucide-react';
 import {useEffect, useId, useMemo, useRef, useState} from 'react';
 import {useNavigate} from 'react-router';
@@ -20,9 +22,11 @@ import {
   DialogDescription,
   DialogPanel,
   DialogTitle,
+  useAdvanced,
 } from '@bloom/ui';
 import {useInstallBlocked} from '~/components/access';
 import {CHAT, chatHref, ItemState} from '~/components/chats';
+import {useSwitchMode} from '~/components/mode';
 import {ModuleIcon} from '~/components/module-icon';
 import {managePages, openableModules} from '~/components/shell/sidebar';
 import {useTheme} from '~/components/theme';
@@ -43,6 +47,8 @@ interface Command {
   /** Shown at the right end. */
   trailing?: React.ReactNode;
   keywords?: string;
+  /** Offered in Advanced only. */
+  advanced?: boolean;
   run: () => void;
 }
 
@@ -58,6 +64,8 @@ function useCommands(close: () => void): Command[] {
   const navigate = useNavigate();
   const {resolved, setTheme} = useTheme();
   const installBlocked = useInstallBlocked();
+  const advanced = useAdvanced();
+  const mode = useSwitchMode();
   const go = (to: string) => () => {
     close();
     void navigate(to, {viewTransition: true});
@@ -88,7 +96,7 @@ function useCommands(close: () => void): Command[] {
     },
   ];
   // The Assistant is New chat, above.
-  const apps: Command[] = (openableModules(me, modules) ?? [])
+  const apps: Command[] = (openableModules(me, modules, advanced) ?? [])
     .filter(module => module.id !== CHAT)
     .map(module => ({
       id: `m/${module.id}`,
@@ -98,6 +106,20 @@ function useCommands(close: () => void): Command[] {
       keywords: module.description,
       run: go(`/m/${module.id}`),
     }));
+  // Which model each role uses is Advanced's: Simple lets Bloom choose.
+  const assignments: Command[] =
+    canModels && advanced
+      ? [
+          {
+            id: 'models/assignments',
+            group: 'Models',
+            label: 'Assignments',
+            icon: <WaypointsIcon />,
+            keywords: 'models roles bindings',
+            run: go('/models?tab=assignments'),
+          },
+        ]
+      : [];
   const models: Command[] = canModels
     ? (catalog.data?.models ?? []).map(model => ({
         id: `model/${model.id}`,
@@ -125,8 +147,9 @@ function useCommands(close: () => void): Command[] {
     can('modules:manage') &&
       !installBlocked && {
         id: 'install',
-        label: 'Install a module',
+        label: 'Install from Git',
         icon: <PlusIcon />,
+        advanced: true,
         run: go('/modules?install'),
       },
     {
@@ -145,10 +168,21 @@ function useCommands(close: () => void): Command[] {
         setTheme(resolved === 'dark' ? 'light' : 'dark');
       },
     },
+    {
+      id: 'mode',
+      label: advanced ? 'Turn off Advanced mode' : 'Turn on Advanced mode',
+      icon: <SlidersHorizontalIcon />,
+      keywords: 'simple advanced mode details',
+      run: () => {
+        close();
+        mode.switchTo(!advanced);
+      },
+    },
   ]
     .filter(command => command !== false)
+    .filter(command => advanced || !command.advanced)
     .map(command => ({...command, group: 'Actions'}));
-  return [...pages, ...apps, ...actions, ...models];
+  return [...pages, ...apps, ...actions, ...assignments, ...models];
 }
 
 function matches(command: Command, query: string): boolean {
@@ -188,7 +222,9 @@ function CommandPalette({
   const trimmed = query.trim();
   const asks =
     me.permissions.includes('modules:use') &&
-    (openableModules(me, modules) ?? []).some(module => module.id === CHAT);
+    (openableModules(me, modules, true) ?? []).some(
+      module => module.id === CHAT,
+    );
   const chats = useModuleItems(CHAT, {
     q: trimmed,
     limit: 5,

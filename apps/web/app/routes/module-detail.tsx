@@ -1,6 +1,7 @@
 import {
   ArrowUpRightIcon,
   BoxesIcon,
+  BracesIcon,
   CircleAlertIcon,
   CopyIcon,
   EllipsisIcon,
@@ -18,8 +19,10 @@ import {Link, useNavigate, useParams} from 'react-router';
 import {toast} from 'sonner';
 
 import {
+  Advanced,
   BrandLogo,
   Button,
+  changedAdvanced,
   cn,
   DropdownMenu,
   DropdownMenuContent,
@@ -29,10 +32,11 @@ import {
   SchemaForm,
   Skeleton,
   Switch,
+  useAdvanced,
   useConfirm,
 } from '@bloom/ui';
 import {SectionLabel} from '@bloom/ui/page';
-import {AccessChanges, AccessList} from '~/components/access';
+import {AccessChanges, AccessList, SANDBOX_TIERS} from '~/components/access';
 import {InstallDialog} from '~/components/install-dialog';
 import {ModelPlanView} from '~/components/model-plan';
 import {
@@ -44,6 +48,7 @@ import {
   ModuleStatus,
   ModuleTile,
 } from '~/components/module-bits';
+import {CopyButton} from '~/components/settings/parts';
 import {useCrumbs} from '~/components/shell/crumbs';
 import {QueryView} from '~/components/states';
 import {
@@ -95,10 +100,50 @@ function ModelsSection({id}: {id: string}) {
   );
 }
 
+/** What the manifest declares, as it says it, behind a "Raw" toggle. */
+function RawAccess({module}: {module: Module}) {
+  const [open, setOpen] = useState(false);
+  const tier = module.sandbox && SANDBOX_TIERS[module.sandbox.tier];
+  return (
+    <div className="mt-5 space-y-3 border-t pt-4">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        {tier && (
+          <p className="min-w-0 flex-1 text-[0.8125rem] text-muted-foreground">
+            <span className="text-foreground">Sandbox: {tier[0]}.</span>{' '}
+            {tier[1]}
+          </p>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={open}
+          onClick={() => setOpen(value => !value)}
+          className="ml-auto"
+        >
+          <BracesIcon />
+          Raw
+        </Button>
+      </div>
+      {open && (
+        <pre className="overflow-x-auto rounded-xl bg-muted/60 p-4 font-mono text-xs leading-5 motion-enter">
+          {JSON.stringify(
+            {permissions: module.permissions, sandbox: module.sandbox},
+            null,
+            2,
+          )}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 function PermissionsSection({module}: {module: Module}) {
   return (
     <Section icon={<ShieldCheckIcon />} title="Permissions">
       <AccessList module={module} />
+      <Advanced>
+        <RawAccess module={module} />
+      </Advanced>
     </Section>
   );
 }
@@ -118,9 +163,11 @@ function ToolsSection({id}: {id: string}) {
                 {tool.description}
               </p>
             </div>
-            <code className="hidden font-mono text-xs text-muted-foreground sm:block">
-              {tool.name}
-            </code>
+            <Advanced>
+              <code className="hidden font-mono text-xs text-muted-foreground sm:block">
+                {tool.name}
+              </code>
+            </Advanced>
             <RiskMark risk={tool.risk} />
           </li>
         ))}
@@ -132,10 +179,17 @@ function ToolsSection({id}: {id: string}) {
 function SettingsSection({id}: {id: string}) {
   const settings = useModuleSettings(id);
   const update = useUpdateModuleSettings(id);
+  const advanced = useAdvanced();
   const schema = settings.data?.schema as JsonSchema | undefined;
   // The form comes from the module, which core asks at every start; one
-  // that never answered, or defines nothing, has no section.
-  if (!schema || Object.keys(schema.properties ?? {}).length === 0) {
+  // that never answered, or shows nothing in this mode, has no section.
+  const shown = Object.values(schema?.properties ?? {}).some(
+    property => advanced || !property['x-bloom-advanced'],
+  );
+  if (
+    !schema ||
+    (!shown && changedAdvanced(schema, settings.data!.values).length === 0)
+  ) {
     return null;
   }
   return (
@@ -322,44 +376,58 @@ function Fact({label, children}: {label: string; children: React.ReactNode}) {
   );
 }
 
-function MetaRail({module}: {module: Module}) {
-  const github = module.source?.match(/github\.com[/:]([^/]+\/[^/@.]+)/)?.[1];
-  return (
-    <dl className="divide-y lg:divide-y-0">
-      <Fact label="Status">
-        <ModuleStatus module={module} className="text-sm" />
-        {['running', 'idle'].includes(module.status) && 'On'}
-      </Fact>
-      <Fact label="Version">{module.version}</Fact>
-      <Fact label="Made by">
-        <ModuleAuthor module={module} className="text-sm text-foreground" />
-      </Fact>
-      {module.source && (
-        <Fact label="Source">
-          {github ? (
-            <a
-              href={`https://github.com/${github}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex max-w-full items-center gap-2 underline-offset-4 hover:underline"
-            >
-              <BrandLogo name="github" size={20} />
-              <span className="truncate">{github}</span>
-            </a>
-          ) : (
-            <span className="font-mono text-xs break-all">{module.source}</span>
-          )}
-        </Fact>
-      )}
-    </dl>
-  );
-}
-
 const PROBLEMS: Partial<Record<Module['status'], string>> = {
-  failed: 'can’t run',
+  failed: 'stopped working',
   crashed: 'stopped and is restarting',
   blocked: 'can’t run yet',
 };
+
+function MetaRail({module}: {module: Module}) {
+  const github = module.source?.match(/github\.com[/:]([^/]+\/[^/@.]+)/)?.[1];
+  const status = (
+    <Fact label="Status">
+      <ModuleStatus module={module} className="text-sm" />
+      {['running', 'idle'].includes(module.status) && 'On'}
+    </Fact>
+  );
+  return (
+    <dl className="divide-y lg:divide-y-0">
+      <Fact label="Made by">
+        <ModuleAuthor module={module} className="text-sm text-foreground" />
+      </Fact>
+      {/* In Simple only when something is wrong; the switch says the rest. */}
+      {PROBLEMS[module.status] ? status : <Advanced>{status}</Advanced>}
+      <Advanced>
+        <Fact label="Version">{module.version}</Fact>
+        <Fact label="Id">
+          <span className="inline-flex max-w-full items-center gap-1">
+            <code className="truncate font-mono text-xs">{module.id}</code>
+            <CopyButton value={module.id} what="Module id" label={null} />
+          </span>
+        </Fact>
+        {module.source && (
+          <Fact label="Source">
+            {github ? (
+              <a
+                href={`https://github.com/${github}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex max-w-full items-center gap-2 underline-offset-4 hover:underline"
+              >
+                <BrandLogo name="github" size={20} />
+                <span className="truncate">{github}</span>
+              </a>
+            ) : (
+              <span className="font-mono text-xs break-all">
+                {module.source}
+              </span>
+            )}
+          </Fact>
+        )}
+      </Advanced>
+    </dl>
+  );
+}
 
 function Detail({module}: {module: Module}) {
   const manage = useCan('modules:manage');
@@ -379,6 +447,13 @@ function Detail({module}: {module: Module}) {
     : PROBLEMS[module.status];
   const reason =
     module.manifest_errors.join(' ') || module.status_reason || undefined;
+  // Why it is blocked is a next step; why it failed is its last error line,
+  // which only Advanced shows.
+  const advanced = useAdvanced();
+  const shownReason =
+    advanced || (module.status === 'blocked' && !module.manifest_errors.length)
+      ? reason
+      : undefined;
 
   async function remove() {
     const confirmed = await confirm({
@@ -442,7 +517,7 @@ function Detail({module}: {module: Module}) {
                 </Link>
               </Button>
             )}
-            {manage && (
+            {manage && (advanced || !module.builtin) && (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="secondary" size="icon" aria-label="More">
@@ -450,10 +525,12 @@ function Detail({module}: {module: Module}) {
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
-                  <DropdownMenuItem onSelect={showLogs}>
-                    <TerminalIcon />
-                    View logs
-                  </DropdownMenuItem>
+                  <Advanced>
+                    <DropdownMenuItem onSelect={showLogs}>
+                      <TerminalIcon />
+                      View logs
+                    </DropdownMenuItem>
+                  </Advanced>
                   {!module.builtin && (
                     <DropdownMenuItem
                       variant="destructive"
@@ -494,15 +571,19 @@ function Detail({module}: {module: Module}) {
                   ? `${module.name} ${problem}`
                   : 'Its manifest has problems'}
               </span>
-              {reason && (
-                <span className="text-muted-foreground">: {reason}</span>
+              {shownReason ? (
+                <span className="text-muted-foreground">: {shownReason}</span>
+              ) : (
+                '.'
               )}
             </p>
             {manage && (
               <span className="flex gap-2">
-                <Button variant="secondary" size="sm" onClick={showLogs}>
-                  View logs
-                </Button>
+                <Advanced>
+                  <Button variant="secondary" size="sm" onClick={showLogs}>
+                    View logs
+                  </Button>
+                </Advanced>
                 {(module.status === 'failed' ||
                   module.status === 'blocked') && (
                   <Button size="sm" onClick={() => setEnabling(true)}>
@@ -534,7 +615,11 @@ function Detail({module}: {module: Module}) {
             <ToolsSection id={module.id} />
             {manage && isUsable(module) && <SettingsSection id={module.id} />}
             {seeRoles && <AccessSection id={module.id} />}
-            {manage && <LogsSection id={module.id} open={logsOpen} />}
+            {manage && (
+              <Advanced>
+                <LogsSection id={module.id} open={logsOpen} />
+              </Advanced>
+            )}
           </div>
           <aside
             aria-label="Details"

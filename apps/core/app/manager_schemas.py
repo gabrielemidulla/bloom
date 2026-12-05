@@ -85,6 +85,7 @@ class Variant(pydantic.BaseModel):
 
     Attributes:
         downloaded: Whether all its files are in the store.
+        missing_bytes: Bytes still to fetch; what is on disk does not count.
         fit: How it fits this machine.
     """
 
@@ -95,6 +96,7 @@ class Variant(pydantic.BaseModel):
     devices: list[DeviceKind]
     quality: int
     downloaded: bool
+    missing_bytes: int
     fit: VariantFit
 
 
@@ -112,11 +114,27 @@ class ImageDefaults(pydantic.BaseModel):
     cfg_scale: float = 1.0
 
 
-class Model(pydantic.BaseModel):
-    """A catalog entry."""
+class Maker(pydantic.BaseModel):
+    """Who made a model, e.g. `alibaba`, "Alibaba"."""
 
     id: str
     name: str
+
+
+class Model(pydantic.BaseModel):
+    """A catalog entry.
+
+    Attributes:
+        maker: Who made it; unknown when unset.
+        logo: The `BrandLogo` of `@bloom/ui` shown beside it.
+        description: One clause for people choosing a model.
+        details: The longer description.
+    """
+
+    id: str
+    name: str
+    maker: Maker | None = None
+    logo: str = "huggingface"
     capability: manifest.Capability
     features: list[str] = []
     license: License
@@ -124,6 +142,7 @@ class Model(pydantic.BaseModel):
     dimensions: int | None = None
     image: ImageDefaults | None = None
     description: str
+    details: str | None = None
     variants: list[Variant]
 
 

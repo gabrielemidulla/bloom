@@ -80,6 +80,7 @@ def view(
         download=download,
         permissions=manifest.bloom.permissions,
         has_ui=manifest.bloom.ui is not None,
+        advanced=manifest.bloom.ui is not None and manifest.bloom.ui.advanced,
         items=manifest.bloom.ui.items if manifest.bloom.ui else None,
         models=manifest.bloom.models,
         sandbox=sandbox.describe(manifest, module_supervisor.sandbox.info),

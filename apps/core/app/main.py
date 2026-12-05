@@ -174,7 +174,7 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
         )
 
     module_sandbox = await sandbox.start(
-        settings.egress_port, settings.allow_unconfined_network
+        settings.launcher_socket, settings.allow_unconfined_network
     )
     for warning in module_sandbox.info.warnings:
         _logger.warning("Sandbox (%s): %s", module_sandbox.info.tier, warning)

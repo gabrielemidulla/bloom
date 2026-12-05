@@ -59,7 +59,7 @@ To pin a version, name a tag or commit before the path: `github:gabrielemidulla/
 
 | Import | What it has |
 | --- | --- |
-| `@bloom/ui` | The components: `Button`, `Input`, `Select`, `Switch`, `Card`, `Badge`, `Avatar`, `Dialog`, `DropdownMenu`, `Tabs`, `Tooltip`, `Progress`, `Skeleton`, `Field`, `Spinner`, `StatusDot`, `Art`, `SchemaForm` and the rest of the dashboard's set, and `cn` to merge class names. |
+| `@bloom/ui` | `<Advanced>` and `useAdvanced()` (see [Simple and Advanced](#simple-and-advanced)), and the components: `Button`, `Input`, `Select`, `Switch`, `Card`, `Badge`, `Avatar`, `Dialog`, `DropdownMenu`, `Tabs`, `Tooltip`, `Progress`, `Skeleton`, `Field`, `Spinner`, `StatusDot`, `Art`, `SchemaForm` and the rest of the dashboard's set, and `cn` to merge class names. |
 | `@bloom/ui/page` | Layouts: `Page`, `PageHeader`, `PageSection`, `SectionTitle`, `SectionLabel`, `Toolbar`, `EmptyState`, `ErrorState`, `Notice`, and `SplitView` for a list beside the item it opened. |
 | `@bloom/ui/chat` | A conversation, as the Assistant draws it: `Thread` (the scrolling column with the composer docked under it), `Message`, `Markdown` (with code blocks), `CopyButton`, `Composer` and its `ComposerControl`, `ThinkToggle` and `ComposerDock`, `ThinkingMark` (the breathing Bloom mark), `ReasoningRow`, `StepRow` and `Steps` for an assistant's tool calls, `ApprovalRequest` for a call that waits for the person, `ErrorRow`, `StoppedRow` and `EditMessage`. |
 | `@bloom/ui/react` | `BloomProvider`, which connects the bridge and shows toasts, and the hooks `useBloom`, `useTheme`, `useRoute` and `useApi(client)`. |
@@ -67,6 +67,7 @@ To pin a version, name a tag or commit before the path: `github:gabrielemidulla/
 | `@bloom/ui/protocol` | The `bloom/1` protocol's types, for hosts. |
 | `@bloom/ui/theme.css` | Tailwind's theme on Bloom's tokens, the fonts and the base styles. |
 | `@bloom/ui/vite` | `bloom()`, the Vite plugin. |
+| `@bloom/ui/eslint` | `mode`, the lint rule that keeps reads of the mode to `<Advanced>` and `useAdvanced()`. |
 
 Style with Tailwind's classes on the theme's tokens, such as `bg-card`, `text-muted-foreground`, `rounded-lg` and `shadow-xs`, never with hard-coded colours, radii or durations. The page background is transparent, so the dashboard's surface shows through.
 
@@ -129,6 +130,7 @@ The page is a guest, so a few things behave differently from a normal website:
 | --- | --- |
 | `user` | The signed-in user: `{id, name, email, role}`, with `role` either `admin` or `member`. |
 | `theme` | `light` or `dark`. `onThemeChange(listener)` fires when it changes and returns an unsubscribe function. |
+| `mode` | `simple` or `advanced`, the person's [mode](/concepts/modes). `onModeChange(listener)` fires when they switch. In React, use `<Advanced>` instead. |
 | `locale` | The user's locale as a BCP 47 tag, such as `en-GB`. |
 | `platform` | `web`, `ios` or `android`. |
 | `route` | The module's current route, starting with `/`. |
@@ -141,8 +143,43 @@ The page is a guest, so a few things behave differently from a normal website:
 | `setTitle(title)` | Name what the page shows, such as an open document. The host shows it after the module's name, so do not repeat the name. |
 | `recordAudio()` | Record from the microphone through the host. Absent when the host cannot. See [Recording audio](#recording-audio). |
 | `approveToolCall(id)` | Ask the person to approve a tool call that waits for them. Absent when the host cannot. See [Tool calls](#tool-calls). |
+| `slotModels(slot)` | The model one of your manifest's model slots runs, the downloaded ones it could run instead, and whether this person may change it. Absent when the host cannot. See [Choosing a model](#choosing-a-model). |
+| `setSlotModel(slot, variant)` | Bind that slot to one of those models, for everyone. Needs `models:manage`; otherwise it fails with `denied`. |
 
 Connecting also applies the theme: it toggles the `dark` class on `<html>`, sets `color-scheme`, and sets `lang`. It tells the host the page is ready; the host treats a page that never connects as failed to load. `useTheme()` and `useRoute()` re-render when the theme or the route changes.
+
+### Simple and Advanced
+
+People see Bloom in [Simple or Advanced](/concepts/modes). Show your page's outcomes in both, and put what names or tunes the machinery (an id, a raw payload, a measurement, a model's name) inside `<Advanced>`:
+
+```tsx
+import {Advanced, useAdvanced} from '@bloom/ui';
+
+<p>{note.title}</p>
+<Advanced>
+  <p className="font-mono text-xs text-muted-foreground">{note.id}</p>
+</Advanced>
+<Advanced fallback="Bloom picks the language">
+  <LanguageSelect />
+</Advanced>
+```
+
+- `<Advanced>` renders its children in Advanced only, and `fallback`, the Simple wording of the same place, if you give one. In Simple the children are **not in the page at all**: never disabled, never hidden with CSS.
+- `useAdvanced()` returns `true` in Advanced, for data rather than JSX: mark list entries, tabs or menu items `advanced: true` and filter them once, where the list is rendered.
+- When the person switches, `BloomProvider` re-renders the page and cross-fades it; nothing reloads.
+- A warning, a consent, an error's next step and the way to undo something are never Advanced-only.
+- The mode is never a permission. A control inside `<Advanced>` still needs whatever your backend checks.
+
+Read the mode nowhere else. `@bloom/ui/eslint` has a rule for it; add it to `eslint.config.mjs`:
+
+```js
+import gts from 'gts';
+import {mode} from '@bloom/ui/eslint';
+
+export default [{ignores: ['dist/', 'src/api/']}, ...gts, mode];
+```
+
+It refuses `something.mode` and comparisons with `'advanced'`, so every advanced part carries the same mark. `<html>` gets `data-mode="simple"` or `"advanced"` for tests and screenshots; do not style by it. Without React, read `bloom.mode` and `bloom.onModeChange`. A host older than modes sends none, and the bridge then says `simple`.
 
 ### Without a generated client
 
@@ -252,9 +289,35 @@ bloom.onFocusComposer(() => composer.current?.focus());
 
 Only the Assistant uses them today; any page may.
 
+### Choosing a model
+
+`ModelChip` from `@bloom/ui/chat` shows the model a slot runs, by its maker's mark and name. For someone with `models:manage` it opens a menu of the downloaded models that fit, and **Manage models**; for everyone else it is a plain label.
+
+```tsx
+import {ModelChip} from '@bloom/ui/chat';
+
+const [models, setModels] = useState<SlotModels>();
+useEffect(() => {
+  void bloom.slotModels?.('assistant').then(setModels);
+}, [bloom]);
+
+{models && (
+  <ModelChip
+    models={models}
+    caption="Bloom’s model, for everyone"
+    onChange={variant =>
+      void bloom.setSlotModel?.('assistant', variant).then(setModels)
+    }
+    onManage={() => bloom.navigate('/models', {host: true})}
+  />
+)}
+```
+
+The slot is the name in your manifest's `models`, not the role: the host binds `<module>.<slot>`, so the change applies to your module only.
+
 ### Host features
 
-The `connect` reply lists what the host can do beyond the basics in `features`: `recordAudio` and `approveToolCall`. The bridge reads it for you: a member such as `recordAudio` is absent when its feature is not listed. Hosts older than a feature leave it out, or send no `features` at all.
+The `connect` reply lists what the host can do beyond the basics in `features`: `recordAudio`, `approveToolCall` and `models`. The bridge reads it for you: a member such as `recordAudio` is absent when its feature is not listed. Hosts older than a feature leave it out, or send no `features` at all.
 
 ## UIs without a build
 
@@ -268,16 +331,19 @@ Every message is a plain object with `protocol: "bloom/1"` and a `type`. On the 
 
 | Direction | Type | Meaning |
 | --- | --- | --- |
-| module → host | `connect` (request) | Asks for the initial state: module id, user, theme, locale, platform, route, a token and the host's `features`. |
+| module → host | `connect` (request) | Asks for the initial state: module id, user, theme, `mode` (absent from older hosts: treat as `simple`), locale, platform, route, a token and the host's `features`. |
 | module → host | `token` (request) | Asks for a fresh token. |
 | module → host | `confirm` (request) | Asks the host to show a confirmation. |
 | module → host | `recordAudio` (request) | Asks the host to record from the microphone. Only if `features` lists it. |
 | module → host | `approveToolCall` (request) | Asks the host to show a tool call, by its `callId`, for the person to approve. Only if `features` lists it. |
+| module → host | `slotModels` (request) | Asks for a model slot's current model, its choices and `canChange`. Only if `features` lists `models`. |
+| module → host | `setSlotModel` (request) | Binds a model slot to a `variant` among its choices; replies as `slotModels`. Only if `features` lists `models`. |
 | module → host | `ready` | The page applied the theme and can be shown. |
 | module → host | `navigate`, `setTitle`, `toast` | Events with no reply. `navigate` with `host: true` names a dashboard page. |
 | module → host | `composed` | The page took the message `compose` handed it; `path` is its new route. |
 | host → module | `reply` | The answer to a request, carrying its `id`: `ok` with a `result`, or an `error` with an optional `code` (`cancelled`, `denied` or `unavailable`). |
 | host → module | `theme` | The theme changed. |
+| host → module | `mode` | The person switched between Simple and Advanced: `mode` is `simple` or `advanced`. |
 | host → module | `route` | The host's location changed. |
 | host → module | `compose` | A first message for the page to send: `text`, `attachmentIds`, `agentId` and `thinking`. |
 | host → module | `focusComposer` | The host's composer is gone; the page's takes the focus. |

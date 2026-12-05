@@ -37,9 +37,26 @@ def test_catalog_says_which_variants_are_downloaded_and_fit(
 ) -> None:
     catalog = member.get("/api/v1/models/catalog").json()
 
-    variant = catalog["models"][0]["variants"][0]
+    model = catalog["models"][0]
+    variant = model["variants"][0]
     assert variant["downloaded"] is True
+    assert variant["missing_bytes"] == 0
     assert variant["fit"]["kind"] == "cpu"
+    assert (model["maker"]["name"], model["logo"]) == ("Bloom", "huggingface")
+
+
+def test_delete_stored_variant_is_for_admins_and_passes_refusals(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    refused = member.delete("/api/v1/models/storage/other")
+    in_use = admin.delete("/api/v1/models/storage/tiny-q4")
+    freed = admin.delete("/api/v1/models/storage/other")
+
+    assert refused.json()["code"] == "permission_denied"
+    assert in_use.status_code == httpx.codes.CONFLICT
+    assert in_use.json()["code"] == "variant_in_use"
+    assert freed.json() == {"freed_bytes": 10, "removed_files": 1}
+    assert ("DELETE", "/storage/other", b"") in fake_models.calls
 
 
 def test_models_endpoints_require_sign_in(client: httpx.Client) -> None:

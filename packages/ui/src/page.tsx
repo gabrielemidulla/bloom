@@ -217,11 +217,14 @@ function ErrorState({
  * the buttons that do (`children`).
  */
 function Notice({
+  icon,
   title,
   description,
   className,
   children,
 }: {
+  /** A 16 px glyph before the title. */
+  icon?: React.ReactNode;
   title: string;
   description?: string;
   className?: string;
@@ -235,7 +238,10 @@ function Notice({
         className,
       )}
     >
-      <p className="font-medium">{title}</p>
+      <p className="flex items-center gap-2 font-medium [&_svg]:size-4 [&_svg]:shrink-0">
+        {icon}
+        {title}
+      </p>
       {description && (
         <p className="mt-1 text-muted-foreground">{description}</p>
       )}

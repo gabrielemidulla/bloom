@@ -889,6 +889,99 @@
         ]
       }
     },
+    "/storage/{variant_id}": {
+      "delete": {
+        "tags": [
+          "storage"
+        ],
+        "summary": "Delete Stored Variant",
+        "description": "Deletes one variant's files: a downloaded model, or a partial one.\n\nRefused while a role is bound to it, it is loaded or it is downloading.\nFiles another downloaded variant shares stay. Its finished downloads\nare forgotten, so it reads as never downloaded.",
+        "operationId": "delete_stored_variant",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "variant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Variant Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReclaimOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/events": {
       "get": {
         "tags": [
@@ -2759,6 +2852,27 @@
         "title": "Loaded",
         "description": "A loaded (or loading) instance.\n\nAttributes:\n    id: Instance id: the variant id, or `external-<role>`.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    engine: Engine running it.\n    device: Device it runs on.\n    state: `loading`, `ready` or `stopping`.\n    estimate_mb: Memory expected before loading.\n    measured_mb: Memory measured after loading.\n    reserved_mb: Memory held in the ledger.\n    pinned: Never unloaded automatically.\n    busy: Requests in flight.\n    keep_alive: Seconds it stays loaded when idle.\n    unloads_in: Seconds until the keep-alive unloads it, if idle.\n    loaded_at: When it became ready.\n    roles: Roles bound to it."
       },
+      "Maker": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Maker",
+        "description": "Who made a model.\n\nAttributes:\n    id: A stable id, e.g. `alibaba`.\n    name: Its name for people, e.g. `Alibaba`."
+      },
       "Memory": {
         "properties": {
           "weights_mb": {
@@ -2850,6 +2964,22 @@
             "type": "string",
             "title": "Name"
           },
+          "maker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Maker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logo": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9._-]*$",
+            "title": "Logo",
+            "default": "huggingface"
+          },
           "capability": {
             "$ref": "#/components/schemas/Capability"
           },
@@ -2901,6 +3031,17 @@
           "description": {
             "type": "string",
             "title": "Description"
+          },
+          "details": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
           },
           "variants": {
             "items": {
@@ -3731,6 +3872,10 @@
             "type": "boolean",
             "title": "Downloaded"
           },
+          "missing_bytes": {
+            "type": "integer",
+            "title": "Missing Bytes"
+          },
           "fit": {
             "$ref": "#/components/schemas/Fit"
           }
@@ -3745,10 +3890,11 @@
           "devices",
           "quality",
           "downloaded",
+          "missing_bytes",
           "fit"
         ],
         "title": "VariantOut",
-        "description": "A catalog variant, whether it is on disk and how it fits this machine.\n\nAttributes:\n    downloaded: Whether all its files are in the store.\n    fit: How it fits this machine."
+        "description": "A catalog variant, whether it is on disk and how it fits this machine.\n\nAttributes:\n    downloaded: Whether all its files are in the store.\n    missing_bytes: Bytes still to fetch; files and parts of files on\n        disk do not count.\n    fit: How it fits this machine."
       }
     },
     "securitySchemes": {

@@ -10,6 +10,7 @@ from app import manifest
 from app import registry
 from app import sandbox
 from app import schemas
+from app import security
 from app import supervisor
 
 _MANIFEST = """
@@ -113,3 +114,30 @@ def test_start_if_always_on_skips_disabled_and_waiting_modules(
         asyncio.run(modules.start_if_always_on(module))
 
     assert started == ["on"]
+
+
+@pytest.mark.parametrize(
+    ("confined", "peer_uid", "found"),
+    [
+        (True, 1_900_000_001, "victim"),
+        (True, 1_900_000_002, None),
+        (True, None, None),
+        (False, None, "victim"),
+    ],
+)
+def test_sandboxed_module_token_works_only_from_its_own_user(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    confined: bool,
+    peer_uid: int | None,
+    found: str | None,
+) -> None:
+    modules = _supervisor(tmp_path, monkeypatch, [])
+    monkeypatch.setattr(
+        type(modules.sandbox), "confined", property(lambda _: confined)
+    )
+    modules.set_account("victim", 1_900_000_001, None)
+    modules._tokens[security.hash_token("token")] = "victim"  # noqa: SLF001
+
+    assert modules.module_for_token("token", peer_uid) == found
+    assert modules.module_for_token("other", 1_900_000_001) is None

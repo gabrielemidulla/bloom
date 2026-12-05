@@ -38,6 +38,7 @@ import {
   Field,
   FormError,
   Input,
+  MakerLogo,
   PasswordInput,
   Progress,
   Select,
@@ -59,6 +60,7 @@ import {
 } from '@bloom/ui';
 import {EmptyState, ErrorState, SectionLabel} from '@bloom/ui/page';
 import {BloomWordmark} from '~/components/brand';
+import {ModelChip} from '@bloom/ui/chat';
 import {ChatSamples} from '~/components/design-chat';
 import {ModelPlanView} from '~/components/model-plan';
 import {ModuleTile} from '~/components/module-bits';
@@ -158,6 +160,67 @@ const SEEDS = [
   'scanner',
   'tutor',
 ];
+
+// Every mark a catalog model may name, as `MakerLogo` shows it.
+const MAKERS = [
+  {name: 'Qwen3.5 4B', logo: 'qwen', maker: {name: 'Alibaba'}},
+  {name: 'Gemma 4 12B', logo: 'google', maker: {name: 'Google'}},
+  {name: 'Nomic Embed', logo: 'nomic', maker: {name: 'Nomic'}},
+  {name: 'Whisper small', logo: 'openai', maker: {name: 'OpenAI'}},
+  {name: 'Kokoro 82M', logo: 'huggingface', maker: {name: 'hexgrad'}},
+  {name: 'FLUX.2 klein', logo: 'bfl', maker: {name: 'Black Forest Labs'}},
+  {name: 'Stable Diffusion', logo: 'stability', maker: {name: 'Stability AI'}},
+  {name: 'Llama', logo: 'meta', maker: {name: 'Meta'}},
+  {name: 'Mistral', logo: 'mistral', maker: {name: 'Mistral AI'}},
+  {name: 'Gemma (40 px up)', logo: 'gemma', maker: {name: 'Google'}},
+  {name: 'Gemini (external)', logo: 'gemini', maker: {name: 'Google'}},
+];
+
+function MakerLogos() {
+  const [chosen, setChosen] = useState('qwen');
+  const choices = MAKERS.slice(0, 4).map(model => ({
+    ...model,
+    variant: model.logo,
+    features: ['tools', 'reasoning'],
+  }));
+  return (
+    <div className="space-y-6">
+      <ul className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+        {MAKERS.map(model => (
+          <li key={model.logo} className="flex items-center gap-3">
+            <MakerLogo model={model} size={48} />
+            <MakerLogo model={model} />
+            <MakerLogo model={model} size={28} />
+            <MakerLogo model={model} variant="bare" />
+            <span className="min-w-0 text-[0.8125rem]">
+              <span className="block truncate">{model.name}</span>
+              <span className="block truncate font-mono text-xs text-muted-foreground">
+                {model.logo}
+              </span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap items-center gap-2 rounded-(--radius-composer) border bg-card p-2.5 shadow-sm">
+        <ModelChip
+          models={{
+            current: choices.find(model => model.variant === chosen) ?? null,
+            choices,
+            canChange: true,
+          }}
+          caption="Bloom’s model, for everyone"
+          onChange={setChosen}
+          onManage={() => toast('Manage models')}
+        />
+        <ModelChip
+          models={{current: choices[1], choices: [], canChange: false}}
+          onChange={() => {}}
+          onManage={() => {}}
+        />
+      </div>
+    </div>
+  );
+}
 
 function Section({
   title,
@@ -417,9 +480,8 @@ export default function Design() {
             <Badge variant="default">Default</Badge>
             <Badge>Secondary</Badge>
             <Badge variant="outline">Outline</Badge>
-            <Badge variant="outline">Fits the GPU</Badge>
-            <Badge variant="warning">Partial</Badge>
-            <Badge variant="destructive">Too large</Badge>
+            <Badge variant="warning">Restarting</Badge>
+            <Badge variant="destructive">Can’t run</Badge>
             <Avatar name="Ada Marchetti" />
             <ModuleTile
               module={{id: 'voice', icon: 'mic', first_party: true}}
@@ -535,6 +597,10 @@ export default function Design() {
 
         <Section title="Chat">
           <ChatSamples />
+        </Section>
+
+        <Section title="Model logos">
+          <MakerLogos />
         </Section>
 
         <Section title="Model plan">

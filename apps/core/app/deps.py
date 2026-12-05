@@ -30,6 +30,9 @@ COOKIE_NAME = "bloom_session"
 # (a tool call): the id of the session to act in. Only core can set it; it
 # never comes from the network.
 ACTING_SESSION = "bloom.acting_session"
+# The ASGI scope key with the user id of the process at the other end of a
+# request on core's Unix socket (see app/serve.py); never from the network.
+PEER_UID = "bloom.peer_uid"
 SESSION_TTL = datetime.timedelta(days=30)
 # How stale `last_used_at` may get, so that requests rarely write. People
 # read it for tokens, so theirs stays fresher.
@@ -289,14 +292,29 @@ def tool(risk: str) -> dict[str, Any]:
     return {"x-bloom-tool": {"risk": risk}}
 
 
+def calling_module(
+    request: fastapi.Request, module_supervisor: supervisor.Supervisor
+) -> str | None:
+    """Returns the module whose token a request carries, if it is valid.
+
+    Sandboxed, a token is valid only on core's Unix socket, from its own
+    module's user.
+    """
+    token = bearer_token(request)
+    if not token:
+        return None
+    return module_supervisor.module_for_token(
+        token, request.scope.get(PEER_UID)
+    )
+
+
 def get_calling_module(request: fastapi.Request, supervisor: Supervisor) -> str:
     """Returns the id of the module process making the request.
 
     Raises:
         problems.ApiError: The request has no valid module token.
     """
-    token = bearer_token(request)
-    module_id = supervisor.module_for_token(token) if token else None
+    module_id = calling_module(request, supervisor)
     if module_id is None:
         raise problems.ApiError(
             http.HTTPStatus.UNAUTHORIZED,

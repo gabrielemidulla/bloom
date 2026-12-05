@@ -7,10 +7,11 @@ its manifest declares, through core's egress proxy. Its policy is
 mechanism-neutral: `Sandbox.launch(command, policy)` is the one seam, so
 another backend (a container per module) could enforce the same policy.
 
-In the core container, `app.launcher` (root, PID 1) enforces it: a user per
-module, rlimits, Landlock and seccomp. How much of that the kernel supports
-is the **tier**, probed once at boot. Outside the container (tests, local
-development) nothing is enforced, and the tier says so.
+In the stack, `app.launcher` (root, PID 1 of the sandbox container, which
+has no network) enforces it: a user per module, rlimits, Landlock and
+seccomp. Core reaches it over a Unix socket. How much of that this machine
+supports is the **tier**, probed once at boot. Outside the stack (tests,
+local development) nothing is enforced, and the tier says so.
 """
 
 import array
@@ -23,11 +24,12 @@ import logging
 import os
 import pathlib
 import shutil
+import signal
 import socket
+import time
 from typing import Any
 
 from app import egress
-from app import launcher
 from app import manifest
 from app import schemas
 from app import security
@@ -85,6 +87,8 @@ _INDEX_VARIABLES = (
     "UV_EXTRA_INDEX_URL",
     "UV_INDEX",
 )
+# How long core waits for the sandbox service when it starts.
+_CONNECT_TIMEOUT = 30.0
 _PERMISSIONS = {
     "models": "use AI models through Bloom",
     "events": "send live updates to people's dashboards",
@@ -245,11 +249,10 @@ def describe(
         warnings.append(
             "This machine cannot limit its connections to the hosts it "
             "declares, so it runs only if BLOOM_ALLOW_UNCONFINED_NETWORK=1, "
-            "and then may connect anywhere, this machine's network included."
+            "and then may connect to anything its sandbox can reach."
             if not info.unconfined_network
             else "This machine cannot limit its connections to the hosts "
-            "it declares: it may connect anywhere, this machine's network "
-            "included."
+            "it declares: it may connect to anything its sandbox can reach."
         )
     if info.tier == Tier.UNSANDBOXED:
         warnings.append(
@@ -284,10 +287,12 @@ def refusal(
         and not info.unconfined_network
     ):
         return (
-            "It asks for network access, and this machine's kernel cannot "
-            "limit it to the hosts it declares (it lacks Landlock network "
-            "rules, Linux 6.7 or later). Set BLOOM_ALLOW_UNCONFINED_NETWORK=1 "
-            "to run it anyway, with unconfined network access."
+            "It asks for network access, and this machine cannot limit it "
+            "to the hosts it declares: that needs Linux 6.7 or later "
+            "(Landlock network rules) and a sandbox service without a "
+            "network of its own (`network_mode: none`, as in compose.yaml). "
+            "Set BLOOM_ALLOW_UNCONFINED_NETWORK=1 to run it anyway, with "
+            "unconfined network access."
         )
     return None
 
@@ -429,19 +434,29 @@ class _Client:
     def _receive(self) -> None:
         while True:
             try:
-                data = self._channel.recv(1 << 20)
+                data, ancillary, _, _ = self._channel.recvmsg(
+                    1 << 20, socket.CMSG_SPACE(4)
+                )
             except BlockingIOError:
                 return
+            except OSError:
+                data, ancillary = b"", []
             if not data:
-                _logger.error("The launcher has gone; modules cannot start.")
+                # Its modules are gone with it. Compose restarts core, which
+                # then finds the sandbox service again.
+                _logger.error("The sandbox service has gone; core stops.")
                 asyncio.get_running_loop().remove_reader(self._channel.fileno())
                 for future in self._replies.values():
                     if not future.done():
                         future.set_exception(
-                            SandboxError("The launcher has gone.")
+                            SandboxError("The sandbox service has gone.")
                         )
+                os.kill(os.getpid(), signal.SIGTERM)
                 return
             message = json.loads(data)
+            for level, kind, payload in ancillary:
+                if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                    message["ok"]["fd"] = array.array("i", payload[:4])[0]
             if message.get("event") == "exit":
                 future = self.exited(message["pid"])
                 if not future.done():
@@ -594,11 +609,22 @@ class Confined(Sandbox):
 
 
 def _info(
-    tier: Tier, abi: int, reason: str | None, allow_unconfined: bool
+    tier: Tier,
+    abi: int,
+    reason: str | None,
+    allow_unconfined: bool,
+    isolated: bool = False,
 ) -> schemas.SandboxInfo:
     warnings = [reason] if reason else []
     lower = tier in (Tier.FILESYSTEM, Tier.UID)
-    if lower and allow_unconfined:
+    if lower and allow_unconfined and isolated:
+        warnings.append(
+            "BLOOM_ALLOW_UNCONFINED_NETWORK is set: modules that ask for the "
+            "network may open TCP connections inside the sandbox, to each "
+            "other included. It has no network, so the egress proxy is "
+            "still their only way out."
+        )
+    elif lower and allow_unconfined:
         warnings.append(
             "BLOOM_ALLOW_UNCONFINED_NETWORK is set: modules that ask for the "
             "network may connect anywhere, this machine's network included."
@@ -618,52 +644,89 @@ def _info(
     )
 
 
-async def start(egress_port: int, allow_unconfined_network: bool) -> Sandbox:
-    """Connects to the launcher, if core runs under one, and probes it.
+async def _connect(path: str) -> socket.socket:
+    """Connects to the launcher, waiting for the sandbox service to start.
+
+    Raises:
+        OSError: It did not answer in time.
+    """
+    deadline = time.monotonic() + _CONNECT_TIMEOUT
+    while True:
+        channel = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        try:
+            channel.connect(path)
+        except OSError:
+            channel.close()
+            if time.monotonic() > deadline:
+                raise
+            await asyncio.sleep(0.5)
+        else:
+            return channel
+
+
+async def start(
+    launcher_socket: str, allow_unconfined_network: bool
+) -> Sandbox:
+    """Connects to the launcher, if core runs with one, and probes it.
 
     Args:
-        egress_port: Port of the egress proxy, on 127.0.0.1.
+        launcher_socket: The sandbox service's socket; empty outside the
+            stack (development).
         allow_unconfined_network: Whether modules that ask for the network
             may run where it cannot be confined.
 
     Returns:
         The sandbox modules run in.
     """
-    fd = os.environ.get(launcher.LAUNCHER_FD_VARIABLE)
-    if fd is None:
-        if os.environ.get(launcher.UNPRIVILEGED_VARIABLE):
-            reason = (
-                "Bloom's container runs without root, so modules cannot get "
-                "users of their own and run unsandboxed. Only first-party "
-                "modules may run. Remove `user:` from the core service to "
-                "fix it."
-            )
-        else:
-            reason = None
-        info = _info(Tier.UNSANDBOXED, 0, reason, allow_unconfined_network)
-        if reason is None:
-            info.warnings.append(
-                "Unsandboxed: development. Core runs outside its container, "
-                "so modules run as core's own user."
-            )
-        return Sandbox(info)
-    client = _Client(socket.socket(fileno=int(fd)))
-    probe = await client.call("probe")
-    tier = Tier(probe["tier"])
-    reason = None
-    if tier == Tier.FILESYSTEM:
-        reason = (
-            f"This kernel's Landlock (ABI {probe['landlock_abi']}) limits "
-            "files but not network connections."
+    if not launcher_socket:
+        info = _info(Tier.UNSANDBOXED, 0, None, allow_unconfined_network)
+        info.warnings.append(
+            "Unsandboxed: development. Core runs outside its container, so "
+            "modules run as core's own user."
         )
-    elif tier == Tier.UID:
+        return Sandbox(info)
+    try:
+        channel = await _connect(launcher_socket)
+    except OSError as e:
         reason = (
+            f"Core cannot reach the sandbox service ({e}), so modules "
+            "cannot get users of their own and run unsandboxed. Only "
+            "first-party modules may run. Start the `sandbox` service of "
+            "compose.yaml, as root."
+        )
+        return Sandbox(
+            _info(Tier.UNSANDBOXED, 0, reason, allow_unconfined_network)
+        )
+    client = _Client(channel)
+    probe = await client.call("probe")
+    tier, abi = Tier(probe["tier"]), probe["landlock_abi"]
+    reasons = []
+    if not probe["isolated"]:
+        reasons.append(
+            "The sandbox container has a network of its own, so modules' "
+            "connections cannot be confined to the egress proxy. Give the "
+            "`sandbox` service `network_mode: none`, as in compose.yaml."
+        )
+    if tier == Tier.UID:
+        reasons.append(
             "This kernel has no Landlock, so modules are kept apart by "
             "their own users only: they can read every world-readable file."
         )
+    elif abi < 4:  # noqa: PLR2004  Landlock's first ABI with network rules.
+        reasons.append(
+            f"This kernel's Landlock (ABI {abi}) limits files but not "
+            "network connections."
+        )
     if not probe["seccomp"]:
-        reason = f"{reason or ''} seccomp is unavailable too.".strip()
+        reasons.append("seccomp is unavailable too.")
+    egress_socket = await client.call("egress")
     proxy = egress.Proxy()
-    await proxy.start(egress_port)
-    info = _info(tier, probe["landlock_abi"], reason, allow_unconfined_network)
+    await proxy.start(socket.socket(fileno=egress_socket["fd"]))
+    info = _info(
+        tier,
+        abi,
+        " ".join(reasons) or None,
+        allow_unconfined_network,
+        probe["isolated"],
+    )
     return Confined(info, client, proxy)

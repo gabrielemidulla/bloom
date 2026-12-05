@@ -47,6 +47,12 @@ async def legit() -> dict:
     }
 
 
+@app.get("/token")
+def token() -> dict:
+    """Leaks its module token, as a careless module might."""
+    return {"token": os.environ["BLOOM_MODULE_TOKEN"]}
+
+
 @app.get("/network")
 def network() -> dict:
     """Tries to open an internet socket, which it never declared."""

@@ -23,6 +23,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  ModeProvider,
   SheetContent,
 } from '@bloom/ui';
 import {
@@ -379,5 +380,9 @@ export default function AppLayout() {
       </div>
     );
   }
-  return <Shell />;
+  return (
+    <ModeProvider of={me.data}>
+      <Shell />
+    </ModeProvider>
+  );
 }

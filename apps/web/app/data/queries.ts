@@ -81,6 +81,23 @@ export const useUpdateMe = () =>
     (profileUpdate: ProfileUpdate) => api.updateMe({profileUpdate}),
     [['me'], ['users']],
   );
+/**
+ * Switches the person between Simple and Advanced. The dashboard follows at
+ * once and goes back if saving fails; the caller says so.
+ */
+export function useUpdateMode() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (mode: Me['mode']) => api.updateMe({profileUpdate: {mode}}),
+    meta: {inlineError: true},
+    onMutate: mode => {
+      const before = client.getQueryData<Me>(['me']);
+      client.setQueryData<Me>(['me'], me => me && {...me, mode});
+      return before;
+    },
+    onError: (_error, _mode, before) => client.setQueryData(['me'], before),
+  });
+}
 export const useChangePassword = () =>
   useAction(
     (passwordChange: PasswordChange) => api.changePassword({passwordChange}),
@@ -320,6 +337,33 @@ export const useStorage = () =>
   });
 export const useReclaimStorage = () =>
   useAction(() => api.modelsReclaimStorage(), MODELS);
+export const useDeleteStoredVariant = () =>
+  useAction(
+    (variant: string) => api.modelsDeleteStoredVariant({variant_id: variant}),
+    MODELS,
+  );
+/**
+ * The catalog, roles and modules for code outside a render (the bridge),
+ * from the cache while fresh.
+ */
+export function useFetchModels() {
+  const client = useQueryClient();
+  return () =>
+    Promise.all([
+      client.fetchQuery({
+        queryKey: ['models', 'catalog'],
+        queryFn: () => api.modelsGetCatalog(),
+      }),
+      client.fetchQuery({
+        queryKey: ['models', 'roles'],
+        queryFn: () => api.modelsListRoles(),
+      }),
+      client.fetchQuery({
+        queryKey: ['modules'],
+        queryFn: () => api.listModules(),
+      }),
+    ]);
+}
 
 // System
 

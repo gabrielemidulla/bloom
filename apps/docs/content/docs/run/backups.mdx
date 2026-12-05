@@ -3,7 +3,7 @@ title: Backups and updates
 description: What Bloom stores, how to back it up and restore it, and how to update it.
 ---
 
-Bloom keeps everything in three Docker volumes and one file, `.env`. Back those up and you can rebuild the instance anywhere.
+Bloom keeps everything in three Docker volumes and one file, `.env`. Back those up and you can rebuild the instance anywhere. A fourth volume, `run`, holds only sockets, in memory: there is nothing in it to back up.
 
 ## What to back up
 

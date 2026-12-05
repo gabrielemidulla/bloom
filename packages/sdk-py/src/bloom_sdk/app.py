@@ -31,6 +31,26 @@ def _operation_id(route: routing.APIRoute) -> str:
     return route.name
 
 
+def _check_advanced(settings: type[pydantic.BaseModel]) -> None:
+    """Checks the settings fields marked for Advanced mode only.
+
+    Simple mode does not show them, so nobody there could fill one in.
+    """
+    schema = settings.model_json_schema()
+    for name, field in schema.get("properties", {}).items():
+        mark = field.get("x-bloom-advanced", False)
+        if not isinstance(mark, bool):
+            raise TypeError(
+                f"Settings field {name!r}: x-bloom-advanced must be True or "
+                f"False, not {mark!r}."
+            )
+        if mark and name in schema.get("required", []):
+            raise TypeError(
+                f"Settings field {name!r} is shown in Advanced mode only, so "
+                "it needs a default: people in Simple mode cannot fill it in."
+            )
+
+
 class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
     """A Bloom module's app: FastAPI, plus what Bloom gives a module.
 
@@ -75,9 +95,18 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         Args:
             settings: The Pydantic model of the module's settings. Give
                 every field a default: the admin may not have set it yet.
+                A field for people in Advanced mode only says so with
+                `pydantic.Field(json_schema_extra={"x-bloom-advanced":
+                True})`; its value applies in both modes.
             lifespan: Your own startup and shutdown, as in FastAPI.
             **kwargs: Passed to `fastapi.FastAPI`.
+
+        Raises:
+            TypeError: A settings field marked advanced has no default, or
+                its mark is not `True` or `False`.
         """
+        if settings is not None:
+            _check_advanced(settings)
         kwargs.setdefault("generate_unique_id_function", _operation_id)
         super().__init__(lifespan=self._lifespan, **kwargs)
         self._settings_model = settings

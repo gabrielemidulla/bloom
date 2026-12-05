@@ -3,9 +3,9 @@
  * picture opens large at the route `/g/<id>`.
  */
 
-import {Art, Button, cn, Input, Spinner} from '@bloom/ui';
+import {Art, Button, Spinner} from '@bloom/ui';
 import {useApi, useBloom, useRoute} from '@bloom/ui/react';
-import {ArrowUpIcon, DicesIcon, SlidersHorizontalIcon} from 'lucide-react';
+import {ArrowUpIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {
@@ -26,8 +26,6 @@ import {
 } from './picture';
 import {explain} from './problems';
 
-const MAX_SEED = 2 ** 31 - 1;
-
 /** A small outline of a shape, drawn in its chip. */
 function ShapeMark({aspect}: {aspect: Aspect}) {
   const {ratio} = ASPECTS[aspect];
@@ -45,7 +43,6 @@ function ShapeMark({aspect}: {aspect: Aspect}) {
 interface Draft {
   prompt: string;
   aspect: Aspect;
-  seed: string;
 }
 
 function Composer({
@@ -53,15 +50,11 @@ function Composer({
   onChange,
   onSubmit,
   sending,
-  advanced,
-  onAdvanced,
 }: {
   draft: Draft;
   onChange: (draft: Draft) => void;
   onSubmit: () => void;
   sending: boolean;
-  advanced: boolean;
-  onAdvanced: (open: boolean) => void;
 }) {
   const prompt = useRef<HTMLTextAreaElement>(null);
   const ready = draft.prompt.trim().length > 0 && !sending;
@@ -101,43 +94,6 @@ function Composer({
         }}
         className="block w-full resize-none bg-transparent px-5 pt-5 pb-2 text-base leading-relaxed placeholder:text-muted-foreground focus:outline-none"
       />
-      {advanced && (
-        <div className="flex items-center gap-3 px-5 pt-1 pb-2 motion-enter">
-          <label
-            htmlFor="seed"
-            className="text-[0.8125rem] text-muted-foreground"
-          >
-            Seed
-          </label>
-          <Input
-            id="seed"
-            inputMode="numeric"
-            placeholder="Random"
-            value={draft.seed}
-            onChange={event =>
-              onChange({...draft, seed: event.target.value.replace(/\D/g, '')})
-            }
-            className="h-8 w-36 rounded-full font-mono text-[0.8125rem]"
-          />
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label="Pick a random seed"
-            title="Pick a random seed"
-            onClick={() =>
-              onChange({
-                ...draft,
-                seed: String(Math.floor(Math.random() * MAX_SEED)),
-              })
-            }
-          >
-            <DicesIcon />
-          </Button>
-          <p className="hidden text-[0.8125rem] text-muted-foreground sm:block">
-            The same seed and prompt make the same picture.
-          </p>
-        </div>
-      )}
       <div className="flex flex-wrap items-center gap-2 px-3 pt-1 pb-3">
         <div
           role="radiogroup"
@@ -158,16 +114,6 @@ function Composer({
             </button>
           ))}
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-expanded={advanced}
-          onClick={() => onAdvanced(!advanced)}
-          className={cn('text-muted-foreground', advanced && 'text-foreground')}
-        >
-          <SlidersHorizontalIcon />
-          <span className="max-sm:sr-only">Advanced</span>
-        </Button>
         <Button
           type="submit"
           disabled={!ready}
@@ -272,9 +218,7 @@ export function App() {
   const [draft, setDraft] = useState<Draft>({
     prompt: '',
     aspect: 'square',
-    seed: '',
   });
-  const [advanced, setAdvanced] = useState(false);
   const [sending, setSending] = useState(false);
 
   const refresh = useCallback(() => listGenerations().then(setGenerations), []);
@@ -307,7 +251,6 @@ export function App() {
         generationIn: {
           prompt: draft.prompt.trim(),
           aspect: draft.aspect,
-          seed: draft.seed ? Math.min(Number(draft.seed), MAX_SEED) : null,
         },
       });
       setGenerations(list => [created, ...(list ?? [])]);
@@ -321,12 +264,8 @@ export function App() {
   const actions: PictureActions = {
     onOpen: generation => bloom.navigate(`/g/${generation.id}`),
     onReuse: generation => {
-      setDraft({
-        prompt: generation.prompt,
-        aspect: generation.aspect,
-        seed: generation.seed === null ? '' : String(generation.seed),
-      });
-      if (generation.seed !== null) setAdvanced(true);
+      // The prompt and shape again; a fresh seed makes it a new picture.
+      setDraft({prompt: generation.prompt, aspect: generation.aspect});
       if (current) bloom.navigate('/');
       window.scrollTo({top: 0, behavior: 'smooth'});
     },
@@ -360,8 +299,6 @@ export function App() {
         onChange={setDraft}
         onSubmit={() => void generate()}
         sending={sending}
-        advanced={advanced}
-        onAdvanced={setAdvanced}
       />
       {generations.length === 0 ? (
         <EmptyGallery />

@@ -2,10 +2,11 @@ import {SlidersHorizontalIcon} from 'lucide-react';
 import {useState} from 'react';
 import {Link, Navigate, useLocation, useParams} from 'react-router';
 
-import {Button, Spinner, Tooltip} from '@bloom/ui';
+import {Advanced, Button, Spinner, Tooltip} from '@bloom/ui';
 import {ErrorState} from '@bloom/ui/page';
 import {ModuleFrame} from '~/bridge/module-frame';
 import {CHAT} from '~/components/chats';
+import {PartOfAdvanced} from '~/components/mode';
 import {
   isUsable,
   ModuleArt,
@@ -130,7 +131,7 @@ export default function ModuleHost() {
     return <Unavailable module={module.data} />;
   }
   if (id === CHAT) return <Chat />;
-  return (
+  const page = (
     <>
       <ManageLink id={id} />
       <ModuleFrame
@@ -140,5 +141,10 @@ export default function ModuleHost() {
         onTitle={text => setTitle({id, text})}
       />
     </>
+  );
+  return module.data.advanced ? (
+    <Advanced fallback={<PartOfAdvanced />}>{page}</Advanced>
+  ) : (
+    page
   );
 }

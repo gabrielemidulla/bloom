@@ -334,9 +334,24 @@ class Supervisor:
             return []
         return sandbox.widening(approved, sandbox.access(module.manifest))
 
-    def module_for_token(self, token: str) -> str | None:
-        """Returns the module a module token belongs to, if it is valid."""
-        return self._tokens.get(security.hash_token(token))
+    def module_for_token(self, token: str, peer_uid: int | None) -> str | None:
+        """Returns the module a module token belongs to, if it is valid.
+
+        Args:
+            token: The token.
+            peer_uid: The user of the process that sent it, on core's Unix
+                socket. Sandboxed, it must be the module's own user, so a
+                token that leaked is of no use to another module.
+
+        Returns:
+            The module's id, or None.
+        """
+        module_id = self._tokens.get(security.hash_token(token))
+        if module_id is None or (
+            self.sandbox.confined and peer_uid != self._record(module_id).uid
+        ):
+            return None
+        return module_id
 
     def _venv(self, module_id: str) -> pathlib.Path:
         return self._data_dir / "venvs" / module_id

@@ -55,12 +55,34 @@ function DropdownMenuRadioItem({
   ...props
 }: React.ComponentProps<typeof MenuPrimitive.RadioItem>) {
   return (
-    <MenuPrimitive.RadioItem className={cn(itemClass, className)} {...props}>
+    <MenuPrimitive.RadioItem
+      className={cn(itemClass, 'pr-9', className)}
+      {...props}
+    >
       {children}
-      <MenuPrimitive.ItemIndicator className="ml-auto">
+      {/* Out of the flow, so what the items show on their right lines up. */}
+      <MenuPrimitive.ItemIndicator className="absolute right-2.5 flex">
         <CheckIcon className="!text-foreground" />
       </MenuPrimitive.ItemIndicator>
     </MenuPrimitive.RadioItem>
+  );
+}
+
+function DropdownMenuCheckboxItem({
+  className,
+  children,
+  ...props
+}: React.ComponentProps<typeof MenuPrimitive.CheckboxItem>) {
+  return (
+    <MenuPrimitive.CheckboxItem
+      className={cn(itemClass, 'pr-9', className)}
+      {...props}
+    >
+      {children}
+      <MenuPrimitive.ItemIndicator className="absolute right-2.5 flex">
+        <CheckIcon className="!text-foreground" />
+      </MenuPrimitive.ItemIndicator>
+    </MenuPrimitive.CheckboxItem>
   );
 }
 
@@ -82,6 +104,7 @@ function DropdownMenuSeparator() {
 
 export {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,

@@ -37,7 +37,11 @@ def test_get_catalog_lists_models_and_downloads(
     ]
     assert downloaded == ["tiny-q4"]
     assert "chat.default" in body["roles"]
-    tiny_q4 = body["models"][0]["variants"][0]
+    tiny = body["models"][0]
+    assert (tiny["maker"], tiny["logo"]) == (None, "huggingface")
+    tiny_q4, tiny_q8 = tiny["variants"]
+    assert tiny_q4["missing_bytes"] == 0
+    assert tiny_q8["missing_bytes"] > 0
     assert tiny_q4["fit"] == {
         "kind": "gpu",
         "device": "cuda:0",

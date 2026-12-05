@@ -84,8 +84,7 @@ def _find_caller(
     module_supervisor: supervisor.Supervisor,
     module_registry: registry.Registry,
 ) -> Caller:
-    token = deps.bearer_token(request)
-    module_id = module_supervisor.module_for_token(token) if token else None
+    module_id = deps.calling_module(request, module_supervisor)
     if module_id is None:
         user_session = deps.find_session(request, session)
         if user_session is None:

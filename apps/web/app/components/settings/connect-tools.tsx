@@ -8,6 +8,7 @@ import {
 import {useState} from 'react';
 
 import {
+  Advanced,
   BrandLogo,
   brandLabel,
   Button,
@@ -328,36 +329,38 @@ export function ConnectTools() {
             />
           ))}
         </ul>
-        <ul className="mt-6 divide-y border-y">
-          <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
-            <BrandLogo name="mcp" />
-            <div className="min-w-0 flex-1 basis-40">
-              <p className="font-medium">MCP endpoint</p>
-              <p className="text-[0.8125rem] text-muted-foreground">
-                Streamable HTTP, with a token as Bearer.
-              </p>
-            </div>
-            <CopyField
-              value={`${base}/mcp`}
-              what="MCP address"
-              className="w-full sm:w-auto sm:min-w-72"
-            />
-          </li>
-          <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
-            <BrandLogo name="openai" />
-            <div className="min-w-0 flex-1 basis-40">
-              <p className="font-medium">OpenAI-compatible API</p>
-              <p className="text-[0.8125rem] text-muted-foreground">
-                Name a model role as the model.
-              </p>
-            </div>
-            <CopyField
-              value={`${base}/api/v1/inference/v1`}
-              what="API address"
-              className="w-full sm:w-auto sm:min-w-72"
-            />
-          </li>
-        </ul>
+        <Advanced>
+          <ul className="mt-6 divide-y border-y">
+            <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
+              <BrandLogo name="mcp" />
+              <div className="min-w-0 flex-1 basis-40">
+                <p className="font-medium">MCP endpoint</p>
+                <p className="text-[0.8125rem] text-muted-foreground">
+                  Streamable HTTP, with a token as Bearer.
+                </p>
+              </div>
+              <CopyField
+                value={`${base}/mcp`}
+                what="MCP address"
+                className="w-full sm:w-auto sm:min-w-72"
+              />
+            </li>
+            <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-4">
+              <BrandLogo name="openai" />
+              <div className="min-w-0 flex-1 basis-40">
+                <p className="font-medium">OpenAI-compatible API</p>
+                <p className="text-[0.8125rem] text-muted-foreground">
+                  Name a model role as the model.
+                </p>
+              </div>
+              <CopyField
+                value={`${base}/api/v1/inference/v1`}
+                what="API address"
+                className="w-full sm:w-auto sm:min-w-72"
+              />
+            </li>
+          </ul>
+        </Advanced>
       </section>
       <section>
         <SectionLabel icon={<KeyRoundIcon />}>Tokens</SectionLabel>

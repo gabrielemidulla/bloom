@@ -54,7 +54,7 @@ In the service's **Domains**, add your domain with:
 | Path | `/` |
 | HTTPS | on, with a certificate |
 
-Only `core` is for the outside world. `postgres` and `models` stay on the internal network and are reachable from `core` alone. Do not give them a domain.
+Only `core` is for the outside world. `postgres` and `models` stay on the internal network and are reachable from `core` alone. `sandbox`, where modules run, has no network at all (`network_mode: none`). Do not give any of them a domain.
 
 ## 4. Deploy, then claim the instance
 
@@ -73,7 +73,8 @@ Core reads the `X-Forwarded-*` headers a proxy adds (it runs uvicorn with `--pro
 ## Things to know
 
 - **Do not publish the port.** `compose.yaml` publishes `core` on the host at `BLOOM_PORT`, in addition to the domain, so by default `http://server-ip:4100` reaches Bloom unencrypted. With `BLOOM_TRUSTED_PROXIES=*`, a client there could also forge the forwarded headers, and with them its address. Set `BLOOM_PORT=127.0.0.1:4100`: the port is then published on the server's loopback only, and the domain keeps working, because Dokploy's proxy reaches `core` over the Docker network. A host firewall such as `ufw` does not cover ports Docker publishes, so do not rely on one alone.
-- **Data is in three Docker volumes**: `postgres`, `models` and `core`, with the project name as a prefix. See [Backups and updates](/run/backups).
+- **Data is in three Docker volumes**: `postgres`, `models` and `core`, with the project name as a prefix. A fourth, `run`, holds only sockets, in memory. See [Backups and updates](/run/backups).
+- **Keep `sandbox` without a network.** If your Dokploy version attaches its network to every service of a Compose project, the `sandbox` service would get one: Compose then refuses the file, or, if it starts, **Settings › System** shows the sandbox tier as `filesystem` and modules that ask for network access are refused. Check the tier after the first deploy; it should be `full` on Linux 6.7 or later.
 - **Updating is a redeploy.** `./bloom update` does a `git pull` and a rebuild; on Dokploy, deploy again to pull the new revision and rebuild.
 - **GPU hosts.** The base `compose.yaml` runs the model manager on the CPU. `compose.gpu.yaml` adds the NVIDIA reservation and a CUDA base image. How to include a second compose file in a Dokploy service depends on its version, and was not tested; see [GPU setup](/run/gpu) for what the file contains.
 - **What the file passes through.** Besides the variables above, `compose.yaml` reads `BLOOM_MODELS_URL`, for a model manager outside Docker (see [GPU setup](/run/gpu#a-model-manager-outside-docker)). Other `BLOOM_*` and `BLOOM_MODELS_*` settings are only read if you add them to a service's `environment` in `compose.yaml`.

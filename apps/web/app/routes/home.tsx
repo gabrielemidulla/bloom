@@ -1,11 +1,11 @@
 import {
+  ActivityIcon,
   AudioLinesIcon,
   BoxesIcon,
   CircleAlertIcon,
   CircleHelpIcon,
   CpuIcon,
   DownloadIcon,
-  GaugeIcon,
   HardDriveIcon,
   ImageIcon,
   LanguagesIcon,
@@ -19,12 +19,21 @@ import {
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {Link, useNavigate, useSearchParams} from 'react-router';
 
-import {Art, BloomIcon, Button, cn, Skeleton} from '@bloom/ui';
+import {
+  Advanced,
+  Art,
+  BloomIcon,
+  Button,
+  cn,
+  Skeleton,
+  useAdvanced,
+} from '@bloom/ui';
 import {
   Composer,
   ComposerControl,
   ComposerDock,
   DOCK,
+  ModelChip,
   ThinkingMark,
   ThinkToggle,
   usePhoneWidth,
@@ -39,16 +48,20 @@ import {
   ModuleTile,
 } from '~/components/module-bits';
 import {useChatStage} from '~/components/shell/chat-stage';
+import {slotModelsOf} from '~/components/slot-models';
 import {useCrumbs} from '~/components/shell/crumbs';
 import {
+  useBindRole,
+  useCan,
   useCatalog,
   useConnectors,
   useCurrentUser,
+  useDownloads,
   useHardware,
   useLoaded,
-  useModelNames,
   useModules,
   useRoles,
+  useStartDownload,
   useStorage,
 } from '~/data/queries';
 import type {Me, Module} from '~/data/types';
@@ -77,17 +90,30 @@ const MAKE_AN_IMAGE: Prompt = {
   prompt: 'Make an image for me. Ask me what it should show first.',
 };
 
-/** Four suggestions for what the person may do and has. */
-function prompts(me: Me, has: {voice: boolean; images: boolean}): Prompt[] {
+const DRAFT_AN_EMAIL: Prompt = {
+  icon: PenLineIcon,
+  label: 'Draft an email',
+  prompt: 'Help me draft an email.',
+};
+
+const EXPLAIN_SIMPLY: Prompt = {
+  icon: LanguagesIcon,
+  label: 'Explain something simply',
+  prompt: 'Explain something to me simply. Ask me what first.',
+};
+
+/**
+ * Four suggestions for what the person may do and has. For admins, Advanced
+ * swaps the everyday ones for the machine's.
+ */
+function prompts(
+  me: Me,
+  has: {voice: boolean; images: boolean},
+  advanced: boolean,
+): Prompt[] {
   const images = has.images ? [MAKE_AN_IMAGE] : [];
   if (can(me, 'models:manage') || can(me, 'modules:manage')) {
     return [
-      ...images,
-      {
-        icon: DownloadIcon,
-        label: 'Find a model that fits my GPU',
-        prompt: 'Which models fit my GPU best? Recommend one to download.',
-      },
       {
         icon: LayoutGridIcon,
         label: 'What can I install?',
@@ -104,12 +130,22 @@ function prompts(me: Me, has: {voice: boolean; images: boolean}): Prompt[] {
             label: 'What can you do here?',
             prompt: 'What can you do for me in Bloom?',
           },
-      {
-        icon: GaugeIcon,
-        label: 'What’s using memory?',
-        prompt:
-          'Which models are loaded right now, and how much memory do they use?',
-      },
+      ...(advanced
+        ? [
+            {
+              icon: DownloadIcon,
+              label: 'Find a model that fits my GPU',
+              prompt:
+                'Which models fit my GPU best? Recommend one to download.',
+            },
+            {
+              icon: ActivityIcon,
+              label: 'What’s using memory?',
+              prompt:
+                'Which models are loaded right now, and how much memory do they use?',
+            },
+          ]
+        : [DRAFT_AN_EMAIL, ...images, EXPLAIN_SIMPLY]),
     ].slice(0, 4);
   }
   return [
@@ -125,16 +161,8 @@ function prompts(me: Me, has: {voice: boolean; images: boolean}): Prompt[] {
           prompt: 'Help me translate a message.',
         },
     ...images,
-    {
-      icon: PenLineIcon,
-      label: 'Draft an email',
-      prompt: 'Help me draft an email.',
-    },
-    {
-      icon: LanguagesIcon,
-      label: 'Explain something simply',
-      prompt: 'Explain something to me simply. Ask me what first.',
-    },
+    DRAFT_AN_EMAIL,
+    EXPLAIN_SIMPLY,
     {
       icon: CircleHelpIcon,
       label: 'What can you do here?',
@@ -148,15 +176,19 @@ function prompts(me: Me, has: {voice: boolean; images: boolean}): Prompt[] {
     .slice(0, 4);
 }
 
-/** The model behind the Assistant: the system's default chat role. */
-function useChatModel() {
-  const roles = useRoles();
-  const catalog = useCatalog();
-  const name = useModelNames();
-  const id = roles.data?.find(role => role.role === 'chat.default')?.plan.model;
-  const model = catalog.data?.models.find(model => model.id === id);
-  return id
-    ? {name: name(id), reasons: model?.features?.includes('reasoning') ?? false}
+/** The model behind the Assistant: its slot's role. */
+function useChatModels() {
+  const roles = useRoles().data;
+  const catalog = useCatalog().data;
+  const manage = useCan('models:manage');
+  const choose = useCan('models:choose');
+  return roles && catalog
+    ? slotModelsOf(
+        catalog,
+        roles,
+        {role: `${CHAT}.assistant`, capability: 'chat'},
+        manage && choose,
+      )
     : undefined;
 }
 
@@ -218,6 +250,72 @@ function useHasChatModel(): boolean | undefined {
   );
 }
 
+/**
+ * Said where you would type while no chat model is downloaded. Simple
+ * offers the one that fits this machine best; Advanced also lets you choose.
+ */
+function NoChatModel() {
+  const me = useCurrentUser();
+  const catalog = useCatalog().data;
+  const downloads = useDownloads().data;
+  const start = useStartDownload();
+  const icon = <BoxesIcon className="size-4 shrink-0 text-muted-foreground" />;
+  if (!can(me, 'models:manage')) {
+    return (
+      <>
+        {icon}
+        <span className="flex-1">Bloom isn’t ready yet. Ask your admin.</span>
+      </>
+    );
+  }
+  const chat = catalog?.models.filter(model => model.capability === 'chat');
+  const best = chat
+    ?.flatMap(model => model.variants)
+    .filter(variant => variant.fit.kind !== 'none')
+    .sort(
+      (a, b) =>
+        Number(b.fit.kind === 'gpu') - Number(a.fit.kind === 'gpu') ||
+        b.quality - a.quality,
+    )[0];
+  const downloading = downloads?.find(
+    download =>
+      download.status === 'running' &&
+      chat?.some(model => model.id === download.model),
+  );
+  return (
+    <>
+      {icon}
+      <span className="flex-1">
+        {downloading
+          ? `Getting a chat model · ${Math.floor(
+              (100 * downloading.bytes_done) /
+                Math.max(downloading.bytes_total, 1),
+            )}%`
+          : 'Bloom needs a chat model.'}
+      </span>
+      {best && !downloading && (
+        <Button
+          size="sm"
+          disabled={start.isPending}
+          onClick={() => start.mutate(best.id)}
+        >
+          Download ·{' '}
+          {formatBytes(
+            best.source.files.reduce((sum, file) => sum + file.bytes, 0),
+          )}
+        </Button>
+      )}
+      <Advanced>
+        <Button size="sm" variant={best ? 'ghost' : 'default'} asChild>
+          <Link to="/models?tab=library&capability=chat" viewTransition>
+            Choose one
+          </Link>
+        </Button>
+      </Advanced>
+    </>
+  );
+}
+
 /** The Assistant module off, or not ready: say so where you would type. */
 function AssistantState({assistant}: {assistant: Module | undefined}) {
   const me = useCurrentUser();
@@ -272,9 +370,13 @@ function AssistantState({assistant}: {assistant: Module | undefined}) {
   return null;
 }
 
-/** One line about the machine, for those who look after it. */
+/**
+ * One line about the machine, for those who look after it. Simple says only
+ * what needs them; Advanced adds the measurements.
+ */
 function Glance({modules}: {modules: Module[] | undefined}) {
   const me = useCurrentUser();
+  const advanced = useAdvanced();
   const hardware = useHardware();
   const loaded = useLoaded().data;
   const storage = useStorage().data;
@@ -304,6 +406,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
     icon: React.ComponentType<{className?: string}>;
     label: string;
     tone?: 'warning' | 'destructive';
+    advanced?: boolean;
   }[] = [
     ...failed.map(module => ({
       to: `/modules/${module.id}`,
@@ -329,6 +432,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
             label: `${gpu.name.replace(/^NVIDIA (GeForce )?/, '')} · ${formatMemory(
               gpu.total_mb - gpu.free_mb,
             )} / ${formatMemory(gpu.total_mb)}`,
+            advanced: true,
           },
         ]
       : []),
@@ -338,6 +442,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
             to: '/models',
             icon: BoxesIcon,
             label: loaded.length ? `${loaded.length} loaded` : 'Nothing loaded',
+            advanced: true,
           },
         ]
       : []),
@@ -347,6 +452,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
             to: '/models?tab=storage',
             icon: HardDriveIcon,
             label: `${formatBytes(storage.disk_free_bytes)} free`,
+            advanced: true,
           },
         ]
       : []),
@@ -356,19 +462,24 @@ function Glance({modules}: {modules: Module[] | undefined}) {
             to: '/modules',
             icon: LayoutGridIcon,
             label: `${modules.filter(isEnabled).length} modules on`,
+            advanced: true,
           },
         ]
       : []),
   ];
+  const shown = chips.filter(chip => advanced || !chip.advanced);
   if (!hardware.data) {
-    return <Skeleton className="mx-auto h-7 w-96 max-w-full rounded-full" />;
+    return advanced ? (
+      <Skeleton className="mx-auto h-7 w-96 max-w-full rounded-full" />
+    ) : null;
   }
+  if (!shown.length) return null;
   return (
     <ul
       aria-label="This machine"
       className="flex flex-wrap justify-center gap-1.5"
     >
-      {chips.map(chip => (
+      {shown.map(chip => (
         <li key={chip.label}>
           <Link
             to={chip.to}
@@ -442,21 +553,25 @@ function ComposerTools({
 }) {
   const me = useCurrentUser();
   const navigate = useNavigate();
-  const model = useChatModel();
+  const models = useChatModels();
+  const bind = useBindRole();
   return (
     <>
-      {model && (
-        <ComposerControl
-          className="min-w-0"
-          onClick={() =>
-            void navigate('/models?tab=assignments', {viewTransition: true})
-          }
-        >
-          <BoxesIcon />
-          <span className="truncate">{model.name}</span>
-        </ComposerControl>
+      {models && (
+        <Advanced>
+          <ModelChip
+            models={models}
+            caption="Bloom’s model, for everyone"
+            onChange={variant =>
+              bind.mutate({role: `${CHAT}.assistant`, variant})
+            }
+            onManage={() => void navigate('/models', {viewTransition: true})}
+          />
+        </Advanced>
       )}
-      {model?.reasons && <ThinkToggle on={thinking} onChange={onThinking} />}
+      {models?.current?.features.includes('reasoning') && (
+        <ThinkToggle on={thinking} onChange={onThinking} />
+      )}
       {(can(me, 'connectors:use') || can(me, 'connectors:manage')) && (
         <ConnectorsChip />
       )}
@@ -612,9 +727,14 @@ export default function Home() {
     return module !== undefined && isUsable(module);
   };
   const ready = assistant !== undefined && isUsable(assistant);
+  const advanced = useAdvanced();
   const others =
     modules.data?.filter(
-      module => module.id !== CHAT && module.has_ui && isUsable(module),
+      module =>
+        module.id !== CHAT &&
+        module.has_ui &&
+        isUsable(module) &&
+        (advanced || !module.advanced),
     ) ?? [];
   const away = phase.kind !== 'idle';
 
@@ -689,19 +809,7 @@ export default function Home() {
           placeholder={
             away ? 'Tell Bloom what to change' : 'Ask, or tell Bloom what to do'
           }
-          notice={
-            hasChatModel === false && (
-              <>
-                <BoxesIcon className="size-4 shrink-0 text-muted-foreground" />
-                <span className="flex-1">Bloom needs a chat model.</span>
-                <Button size="sm" asChild>
-                  <Link to="/models?tab=library&capability=chat" viewTransition>
-                    Get one
-                  </Link>
-                </Button>
-              </>
-            )
-          }
+          notice={hasChatModel === false && <NoChatModel />}
           tools={
             can(me, 'models:read') || can(me, 'connectors:use') ? (
               <div className={cn('flex min-w-0 items-center gap-1', fade)}>
@@ -726,20 +834,22 @@ export default function Home() {
         fade,
       )}
     >
-      {prompts(me, {voice: usable('voice'), images: usable('images')}).map(
-        prompt => (
-          <li key={prompt.label} className="max-sm:shrink-0">
-            <button
-              type="button"
-              onClick={() => send(prompt.prompt)}
-              className="flex h-11 w-full items-center gap-2.5 rounded-full border bg-background/70 px-4 text-left text-muted-foreground backdrop-blur-sm transition-colors hover:border-foreground/20 hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0"
-            >
-              <prompt.icon />
-              <span className="truncate">{prompt.label}</span>
-            </button>
-          </li>
-        ),
-      )}
+      {prompts(
+        me,
+        {voice: usable('voice'), images: usable('images')},
+        advanced,
+      ).map(prompt => (
+        <li key={prompt.label} className="max-sm:shrink-0">
+          <button
+            type="button"
+            onClick={() => send(prompt.prompt)}
+            className="flex h-11 w-full items-center gap-2.5 rounded-full border bg-background/70 px-4 text-left text-muted-foreground backdrop-blur-sm transition-colors hover:border-foreground/20 hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0"
+          >
+            <prompt.icon />
+            <span className="truncate">{prompt.label}</span>
+          </button>
+        </li>
+      ))}
     </ul>
   );
 

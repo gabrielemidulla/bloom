@@ -1,10 +1,17 @@
-"""The root launcher: PID 1 of the core container, `python -m app.launcher`.
+"""The root launcher: PID 1 of the sandbox container, `python -m app.launcher`.
 
-It starts core as the unprivileged user `bloom` and then runs, for core
-only, the work that needs root: starting a module process as the module's
-own user inside its sandbox, handing directories to a module or back to
-root, and removing them. Core asks over a socket pair that only it
-inherits; nothing else can reach the launcher.
+It runs, for core only, the work that needs root: starting a module process
+as the module's own user inside its sandbox, handing directories to a
+module or back to root, and removing them. Core, in its own container,
+connects to the launcher's socket, in a directory only core's user may
+enter, and is checked by its user id; one core at a time. When core goes,
+its modules are stopped.
+
+The sandbox container has no network of its own (`network_mode: none`), so
+nothing a module opens leaves it: Landlock limits TCP by port, not address,
+and a namespace is the only wall a default Docker container can give. The
+launcher opens the egress proxy's listening socket here, on this loopback,
+and hands it to core, which serves it: a module's one way out.
 
 A sandboxed process is set up in a forked child, in this order: its
 directories are prepared and its disk use measured (as root); it gets its
@@ -48,11 +55,15 @@ UID_COUNT = 1_000_000
 # The user that fetches a module's code, before its id is known.
 FETCH_UID = UID_BASE
 CORE_USER = "bloom"
+# Shared by the core and sandbox containers.
 RUN_DIR = "/run/bloom"
-CORE_SOCKET = f"{RUN_DIR}/core.sock"
+# Core's socket, in a directory only core's user may enter: a module reaches
+# it only through the link in its own socket directory.
+CORE_SOCKET = f"{RUN_DIR}/core/core.sock"
+LAUNCHER_SOCKET = f"{RUN_DIR}/launcher/launcher.sock"
 MODULE_RUN_DIR = f"{RUN_DIR}/modules"
-LAUNCHER_FD_VARIABLE = "BLOOM_LAUNCHER_FD"
-UNPRIVILEGED_VARIABLE = "BLOOM_LAUNCHER_UNPRIVILEGED"
+EGRESS_PORT_VARIABLE = "BLOOM_EGRESS_PORT"
+DEFAULT_EGRESS_PORT = 4180
 # Exit status of a process refused because its data exceeds its quota.
 EXIT_OVER_QUOTA = 75
 # Exit status of a process whose sandbox could not be set up.
@@ -115,6 +126,9 @@ _AF_UNIX, _AF_INET, _AF_INET6 = 1, 2, 10
 _SOCK_STREAM = 1
 _SOCK_TYPE_MASK = 0xF
 _IPPROTO_TCP = 6
+# TCP Fast Open connects inside `sendto` and `sendmsg`, where Landlock's
+# connect rule does not look.
+_MSG_FASTOPEN = 0x20000000
 # CLONE_NEWNS, NEWCGROUP, NEWUTS, NEWIPC, NEWUSER, NEWPID, NEWNET, NEWTIME.
 _CLONE_NAMESPACES = 0x7E020080
 _X32_BIT = 0x40000000
@@ -186,6 +200,8 @@ ARCHES = {
         _COMMON
         | {
             "socket": 41,
+            "sendto": 44,
+            "sendmsg": 46,
             "clone": 56,
             "ptrace": 101,
             "pivot_root": 155,
@@ -212,6 +228,7 @@ ARCHES = {
             "kexec_file_load": 320,
             "bpf": 321,
             "userfaultfd": 323,
+            "sendmmsg": 307,
         },
     ),
     "aarch64": _Arch(
@@ -231,6 +248,8 @@ ARCHES = {
             "ptrace": 117,
             "reboot": 142,
             "socket": 198,
+            "sendto": 206,
+            "sendmsg": 211,
             "add_key": 217,
             "request_key": 218,
             "keyctl": 219,
@@ -245,6 +264,7 @@ ARCHES = {
             "bpf": 280,
             "userfaultfd": 282,
             "kexec_file_load": 294,
+            "sendmmsg": 269,
         },
     ),
 }
@@ -427,7 +447,8 @@ def seccomp_program(arch: _Arch, inet: bool) -> bytes:
     Args:
         arch: The machine's architecture.
         inet: Whether the process may open TCP sockets (IPv4 and IPv6). It
-            may always open Unix sockets; never UDP, raw or other families.
+            may always open Unix sockets; never UDP, raw or other families,
+            and never connect with TCP Fast Open.
 
     Returns:
         The BPF program, as `struct sock_filter` entries.
@@ -442,10 +463,19 @@ def seccomp_program(arch: _Arch, inet: bool) -> bytes:
     for name in _DENIED:
         program.add(_JMP_JEQ_K, numbers[name], "eperm", 0)
     program.add(_JMP_JEQ_K, numbers["socket"], "socket", 0)
+    program.add(_JMP_JEQ_K, numbers["sendto"], "send_flags_3", 0)
+    program.add(_JMP_JEQ_K, numbers["sendmmsg"], "send_flags_3", 0)
+    program.add(_JMP_JEQ_K, numbers["sendmsg"], "send_flags_2", 0)
     program.add(_JMP_JEQ_K, numbers["clone"], "clone", 0)
     # glibc falls back to clone, whose flags a filter can read.
     program.add(_JMP_JEQ_K, numbers["clone3"], "enosys", 0)
     program.add(_RET_K, _RET_ALLOW)
+    program.label("send_flags_3")
+    program.add(_LD_W_ABS, _arg(3))
+    program.add(_JMP_JSET_K, _MSG_FASTOPEN, "eperm", "allow")
+    program.label("send_flags_2")
+    program.add(_LD_W_ABS, _arg(2))
+    program.add(_JMP_JSET_K, _MSG_FASTOPEN, "eperm", "allow")
     program.label("clone")
     program.add(_LD_W_ABS, _arg(0))
     program.add(_JMP_JSET_K, _CLONE_NAMESPACES, "eperm", "allow")
@@ -523,17 +553,38 @@ def _arch() -> _Arch:
     return ARCHES[platform.machine()]
 
 
+def network_isolated() -> bool:
+    """Whether this network namespace has no interface but loopback."""
+    try:
+        return os.listdir("/sys/class/net") == ["lo"]
+    except OSError:
+        return False
+
+
 def probe() -> dict[str, Any]:
     """Says what this machine can enforce, once, at boot.
 
     Returns:
-        `tier` (`full`: Landlock ABI 4 or later, so files and TCP; `filesystem`:
-        ABI 1 to 3, so files only; `uid`: no Landlock), `landlock_abi` and
-        `seccomp`.
+        `tier` (`full`: Landlock ABI 4 or later and no network here, so
+        files and connections; `filesystem`: files only; `uid`: no
+        Landlock), `landlock_abi`, `seccomp` and `isolated` (no network
+        here but loopback).
     """
     abi = landlock_abi()
-    tier = "full" if abi >= 4 else "filesystem" if abi else "uid"  # noqa: PLR2004
-    return {"tier": tier, "landlock_abi": abi, "seccomp": _seccomp_available()}
+    isolated = network_isolated()
+    tier = (
+        "full"
+        if abi >= 4 and isolated  # noqa: PLR2004
+        else "filesystem"
+        if abi
+        else "uid"
+    )
+    return {
+        "tier": tier,
+        "landlock_abi": abi,
+        "seccomp": _seccomp_available(),
+        "isolated": isolated,
+    }
 
 
 def check_area(path: str, data_dir: str) -> None:
@@ -641,17 +692,17 @@ def _limit(request: dict[str, Any]) -> None:
         score.write(str(_OOM_SCORE_ADJ))
 
 
-def describe(request: dict[str, Any], abi: int) -> str:
+def describe(request: dict[str, Any], abi: int, isolated: bool) -> str:
     """Describes the effective policy of a process, for its log."""
     limits = request.get("limits", {})
     if not request["inet"]:
         network = "none"
-    elif request.get("connect_ports") is None:
-        network = "any TCP host (not confined)"
-    elif abi >= 4:  # noqa: PLR2004
+    elif not isolated:
+        network = "any TCP host (not confined: the sandbox has a network)"
+    elif request.get("connect_ports") is not None and abi >= 4:  # noqa: PLR2004
         network = "TCP to the egress proxy only"
     else:
-        network = "any TCP host (this kernel cannot confine it)"
+        network = "TCP inside the sandbox, whose only way out is the proxy"
     return (
         f"[bloom] Sandbox: user {request['uid']}, "
         f"Landlock ABI {abi or 'unavailable'}; "
@@ -681,9 +732,13 @@ def _default_signals() -> None:
 
 
 def _confine_and_exec(
-    request: dict[str, Any], output: int, abi: int, core_gid: int
+    request: dict[str, Any],
+    output: int,
+    capabilities: dict[str, Any],
+    core_gid: int,
 ) -> None:
     """Runs in the forked child of `spawn`; never returns."""
+    abi = capabilities["landlock_abi"]
     try:
         _default_signals()
         os.dup2(output, 1)
@@ -704,7 +759,8 @@ def _confine_and_exec(
                     f"{allowed >> 20} MB it may use.\n".encode(),
                 )
                 os._exit(EXIT_OVER_QUOTA)
-        os.write(1, (describe(request, abi) + "\n").encode())
+        line = describe(request, abi, capabilities["isolated"])
+        os.write(1, (line + "\n").encode())
         _limit(request)
         fds = open_paths(request, abi) if abi else []
         uid = request["uid"]
@@ -730,12 +786,14 @@ def _confine_and_exec(
 
 
 class Launcher:
-    """The launcher's loop: requests from core, exits of children."""
+    """The launcher's loop: core's requests, and exits of children."""
 
-    def __init__(self, channel: socket.socket, core_pid: int) -> None:
-        self.channel = channel
-        self.core_pid = core_pid
-        self.core_gid = pwd.getpwnam(CORE_USER).pw_gid
+    def __init__(self, listener: socket.socket, egress: socket.socket) -> None:
+        self.listener = listener
+        self.egress = egress
+        self.channel: socket.socket | None = None
+        core = pwd.getpwnam(CORE_USER)
+        self.core_uid, self.core_gid = core.pw_uid, core.pw_gid
         self.data_dir = os.path.realpath(
             os.environ.get("BLOOM_DATA_DIR", "/data")
         )
@@ -743,9 +801,17 @@ class Launcher:
         # Started processes, by pid: the user they run as.
         self.started: dict[int, int] = {}
 
-    def reply(self, message: dict[str, Any]) -> None:
-        """Sends a message to core."""
-        self.channel.send(json.dumps(message).encode())
+    def reply(self, message: dict[str, Any], fd: int | None = None) -> None:
+        """Sends a message to core, if it is connected."""
+        if self.channel is None:
+            return
+        data = json.dumps(message).encode()
+        rights = [] if fd is None else [array.array("i", [fd])]
+        with contextlib.suppress(OSError):
+            self.channel.sendmsg(
+                [data],
+                [(socket.SOL_SOCKET, socket.SCM_RIGHTS, r) for r in rights],
+            )
 
     def handle(self, request: dict[str, Any], fds: list[int]) -> None:
         """Serves one request; failures are replied, never raised."""
@@ -753,6 +819,12 @@ class Launcher:
         try:
             if op == "probe":
                 self.reply({"id": request["id"], "ok": self.capabilities})
+            elif op == "egress":
+                port = self.egress.getsockname()[1]
+                self.reply(
+                    {"id": request["id"], "ok": {"port": port}},
+                    self.egress.fileno(),
+                )
             elif op == "spawn":
                 self.spawn(request, fds[0])
             elif op == "kill":
@@ -785,11 +857,9 @@ class Launcher:
             check_area(request["link_core"], self.data_dir)
         if request.get("quota"):
             check_area(request["quota"], self.data_dir)
-        abi = self.capabilities["landlock_abi"]
         pid = os.fork()
         if pid == 0:
-            self.channel.close()
-            _confine_and_exec(request, output, abi, self.core_gid)
+            _confine_and_exec(request, output, self.capabilities, self.core_gid)
         self.started[pid] = uid
         self.reply({"id": request["id"], "ok": {"pid": pid}})
 
@@ -824,74 +894,96 @@ class Launcher:
         finally:
             os._exit(0)
 
-    def reap(self) -> int | None:
-        """Collects exited children; returns core's status once it exits."""
+    def reap(self) -> None:
+        """Collects exited children and tells core of its processes'."""
         while True:
             try:
                 pid, status = os.waitpid(-1, os.WNOHANG)
             except ChildProcessError:
-                return None
+                return
             if pid == 0:
-                return None
-            code = os.waitstatus_to_exitcode(status)
-            if pid == self.core_pid:
-                return code
+                return
             uid = self.started.pop(pid, None)
             if uid is None:
                 continue
-            with contextlib.suppress(OSError):
-                self.reply({"event": "exit", "pid": pid, "code": code})
+            code = os.waitstatus_to_exitcode(status)
+            self.reply({"event": "exit", "pid": pid, "code": code})
             if uid not in self.started.values():
                 _kill_user(uid)
 
     def stop_all(self) -> None:
-        """Kills every module process; core has gone."""
+        """Kills every module process: core has gone, or the launcher stops."""
         for uid in set(self.started.values()):
             _kill_user(uid)
 
+    def accept(self) -> socket.socket | None:
+        """Takes a connection from core; refuses anyone else, or a second."""
+        connection, _ = self.listener.accept()
+        credentials = connection.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+        )
+        _, uid, _ = struct.unpack("3i", credentials)
+        if uid != self.core_uid or self.channel is not None:
+            connection.close()
+            return None
+        self.channel = connection
+        return connection
+
     def run(self) -> int:
-        """Serves until core exits; returns its exit status."""
+        """Serves core, one connection after another, until stopped."""
         wake_read, wake_write = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
         signal.set_wakeup_fd(wake_write)
         signal.signal(signal.SIGCHLD, lambda *_: None)
-        for forwarded in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            signal.signal(
-                forwarded,
-                lambda signum, _: os.kill(self.core_pid, signum),
-            )
+        stopping: list[int] = []
+        for stop in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(stop, lambda signum, _: stopping.append(signum))
         selector = selectors.DefaultSelector()
         selector.register(wake_read, selectors.EVENT_READ)
-        selector.register(self.channel, selectors.EVENT_READ)
-        while True:
+        selector.register(self.listener, selectors.EVENT_READ)
+        while not stopping:
             for key, _ in selector.select():
                 if key.fileobj == wake_read:
-                    while True:
-                        try:
-                            if not os.read(wake_read, 512):
-                                break
-                        except BlockingIOError:
-                            break
-                    code = self.reap()
-                    if code is not None:
-                        self.stop_all()
-                        return code
-                    continue
-                data, ancillary, _, _ = self.channel.recvmsg(
-                    _MAX_MESSAGE, socket.CMSG_SPACE(4 * 4)
-                )
-                if not data:
-                    selector.unregister(self.channel)
-                    continue
-                fds = array.array("i")
-                for level, kind, payload in ancillary:
-                    if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
-                        whole = len(payload) - len(payload) % fds.itemsize
-                        fds.frombytes(payload[:whole])
-                try:
-                    request = json.loads(data)
-                except ValueError:
-                    continue
-                self.handle(request, list(fds))
+                    with contextlib.suppress(BlockingIOError):
+                        while os.read(wake_read, 512):
+                            pass
+                    self.reap()
+                elif key.fileobj == self.listener:
+                    connection = self.accept()
+                    if connection is not None:
+                        selector.register(connection, selectors.EVENT_READ)
+                elif not self.receive():
+                    selector.unregister(key.fileobj)
+                    assert self.channel is not None
+                    self.channel.close()
+                    self.channel = None
+                    self.stop_all()
+        self.stop_all()
+        return 0
+
+    def receive(self) -> bool:
+        """Serves one message from core; False once core has gone."""
+        assert self.channel is not None
+        try:
+            data, ancillary, _, _ = self.channel.recvmsg(
+                _MAX_MESSAGE, socket.CMSG_SPACE(4 * 4)
+            )
+        except OSError:
+            return False
+        if not data:
+            return False
+        fds = array.array("i")
+        for level, kind, payload in ancillary:
+            if (level, kind) == (socket.SOL_SOCKET, socket.SCM_RIGHTS):
+                whole = len(payload) - len(payload) % fds.itemsize
+                fds.frombytes(payload[:whole])
+        try:
+            request = json.loads(data)
+        except ValueError:
+            for fd in fds:
+                os.close(fd)
+            return True
+        self.handle(request, list(fds))
+        return True
 
 
 def _kill_user(uid: int) -> None:
@@ -913,51 +1005,47 @@ def _kill_user(uid: int) -> None:
     os.waitpid(pid, 0)
 
 
-def _start_core(command: list[str], channel: socket.socket) -> int:
-    user = pwd.getpwnam(CORE_USER)
-    for path, owner, mode in (
-        (RUN_DIR, user.pw_uid, 0o711),
-        (MODULE_RUN_DIR, 0, 0o711),
+def _prepare_run_dir() -> None:
+    """Creates the directories shared with core, with their owners."""
+    core = pwd.getpwnam(CORE_USER)
+    for path, uid, gid, mode in (
+        (RUN_DIR, core.pw_uid, core.pw_gid, 0o711),
+        (os.path.dirname(CORE_SOCKET), core.pw_uid, core.pw_gid, 0o700),
+        (os.path.dirname(LAUNCHER_SOCKET), core.pw_uid, core.pw_gid, 0o700),
+        (MODULE_RUN_DIR, 0, 0, 0o711),
     ):
         os.makedirs(path, exist_ok=True)
-        os.chown(path, owner, user.pw_gid if owner else 0)
+        os.chown(path, uid, gid)
         os.chmod(path, mode)
-    pid = os.fork()
-    if pid:
-        return pid
-    _default_signals()
-    os.setgroups([user.pw_gid])
-    os.setgid(user.pw_gid)
-    os.setuid(user.pw_uid)
-    os.umask(0o027)
-    os.set_inheritable(channel.fileno(), True)
-    env = dict(os.environ)
-    env.update(
-        {
-            "HOME": user.pw_dir,
-            "USER": CORE_USER,
-            LAUNCHER_FD_VARIABLE: str(channel.fileno()),
-            "BLOOM_CORE_SOCKET": CORE_SOCKET,
-        }
-    )
-    os.execvpe(command[0], command, env)
-    return 0  # Not reached.
 
 
 def main() -> None:
-    """Starts core under the launcher, or just core without root."""
-    command = sys.argv[1:]
-    if not command:
-        sys.exit("usage: python -m app.launcher <core command>...")
+    """Serves core from the sandbox container, until it is stopped."""
     if os.geteuid() != 0:
-        env = dict(os.environ)
-        env[UNPRIVILEGED_VARIABLE] = "1"
-        os.execvpe(command[0], command, env)
-    ours, theirs = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
-    core_pid = _start_core(command, theirs)
-    theirs.close()
-    code = Launcher(ours, core_pid).run()
-    sys.exit(128 - code if code < 0 else code)
+        sys.exit(
+            "bloom: the sandbox service must run as root, to give each module "
+            "a user of its own. Remove `user:` from it in compose.yaml."
+        )
+    _prepare_run_dir()
+    port = int(os.environ.get(EGRESS_PORT_VARIABLE, DEFAULT_EGRESS_PORT))
+    egress = socket.create_server(("127.0.0.1", port))
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(LAUNCHER_SOCKET)
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    listener.bind(LAUNCHER_SOCKET)
+    core = pwd.getpwnam(CORE_USER)
+    os.chown(LAUNCHER_SOCKET, core.pw_uid, core.pw_gid)
+    os.chmod(LAUNCHER_SOCKET, 0o600)
+    listener.listen(1)
+    launcher = Launcher(listener, egress)
+    if not launcher.capabilities["isolated"]:
+        print(  # noqa: T201  The container's log.
+            "bloom: the sandbox container has a network of its own, so "
+            "modules' connections cannot be confined. Give it "
+            "`network_mode: none`.",
+            file=sys.stderr,
+        )
+    sys.exit(launcher.run())
 
 
 if __name__ == "__main__":

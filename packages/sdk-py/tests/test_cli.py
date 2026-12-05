@@ -181,6 +181,28 @@ def test_check_lists_problems_with_fixes(
     assert "Did you mean 'idle_timeout'?" in output
 
 
+def test_check_knows_advanced_only_uis(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    cli.main(["new", "notes"])
+    pyproject = tmp_path / "notes" / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text().replace(
+            "[tool.bloom.ui]\n", '[tool.bloom.ui]\nadvanced = "sometimes"\n'
+        )
+    )
+    capsys.readouterr()
+
+    status = cli.main(["check", "notes"])
+
+    output = capsys.readouterr().out
+    assert status == 1
+    assert "tool.bloom.ui.advanced:" in output
+
+
 def test_check_reports_missing_files(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,

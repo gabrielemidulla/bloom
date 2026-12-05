@@ -64,7 +64,9 @@ export function ChatStageProvider({
   const me = useCurrentUser();
   const modules = useModules().data;
   const {pathname} = useLocation();
-  const chat = openableModules(me, modules)?.find(module => module.id === CHAT);
+  const chat = openableModules(me, modules, true)?.find(
+    module => module.id === CHAT,
+  );
   const inChat = pathname.startsWith(`/m/${CHAT}/`);
   const mounted =
     chat !== undefined && isUsable(chat) && (pathname === '/' || inChat);

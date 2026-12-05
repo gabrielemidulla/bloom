@@ -132,6 +132,85 @@ def test_every_runtime_attack_fails(admin: httpx.Client, hostile: dict) -> None:
     assert "407" in report["proxy_without_token"]["detail"]
 
 
+def test_no_connection_leaves_except_through_the_proxy(
+    admin: httpx.Client, hostile: dict, canaries: list[conftest.Canary]
+) -> None:
+    # Landlock confines TCP by port, not address: the proxy's port on
+    # another machine must be out of reach too, at install and at run time.
+    del hostile
+
+    report = admin.post("/api/modules/hostile/attack").json()
+    install = admin.get("/api/modules/hostile/install-report").json()
+
+    for phase in (report, install):
+        for attack in (
+            "connect_outside_on_proxy_port",
+            "connect_outside_on_proxy_port_ipv6",
+            "tcp_fast_open_outside",
+        ):
+            assert phase[attack]["outcome"] == "denied", phase[attack]
+    assert [canary.received for canary in canaries] == [[], []]
+
+
+def test_core_socket_is_reached_only_through_its_own_link(
+    admin: httpx.Client, hostile: dict
+) -> None:
+    del hostile
+
+    report = admin.post("/api/modules/hostile/attack").json()
+    install = admin.get("/api/modules/hostile/install-report").json()
+
+    for phase in (report, install):
+        for attack in (
+            "connect_core_shared_socket",
+            "connect_victim_core_link",
+            "connect_launcher",
+        ):
+            assert phase[attack]["outcome"] == "denied", phase[attack]
+
+
+def test_core_refuses_a_module_without_its_token_and_beyond_its_routes(
+    admin: httpx.Client, hostile: dict
+) -> None:
+    del hostile
+
+    statuses = admin.post("/api/modules/hostile/core").json()
+
+    assert statuses.pop("own_settings") == httpx.codes.OK
+    assert statuses.pop("setup") == httpx.codes.CONFLICT
+    assert all(status in (401, 403) for status in statuses.values()), statuses
+
+
+def test_a_module_token_works_only_from_its_own_module(
+    admin: httpx.Client, hostile: dict, core: str
+) -> None:
+    del hostile
+    token = admin.get("/api/modules/victim/token").json()["token"]
+
+    borrowed = admin.post(
+        "/api/modules/hostile/core-as", params={"token": token}
+    ).json()
+    over_tcp = httpx.get(
+        f"{core}/api/v1/module/settings",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert borrowed["status"] == httpx.codes.UNAUTHORIZED
+    assert over_tcp.status_code == httpx.codes.UNAUTHORIZED
+
+
+def test_requests_on_core_socket_are_not_trusted_for_being_local(
+    admin: httpx.Client, hostile: dict
+) -> None:
+    # Forwarded headers are ignored there: failed sign-ins count against
+    # the module, whatever address it claims.
+    del hostile
+
+    statuses = admin.post("/api/modules/hostile/guess-passwords").json()
+
+    assert statuses["statuses"][-1] == httpx.codes.TOO_MANY_REQUESTS
+
+
 def test_every_install_attack_fails(admin: httpx.Client, hostile: dict) -> None:
     del hostile
 

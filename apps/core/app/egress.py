@@ -1,13 +1,13 @@
 """The egress proxy: the only way a sandboxed module reaches the internet.
 
-An HTTP `CONNECT` proxy on 127.0.0.1, for HTTPS only. A process may use it
-with the token its sandbox was given (`HTTPS_PROXY` carries it), and only
-for the hosts its policy allows. The proxy resolves names itself and never
-connects to an address that is not public: loopback, private, link-local
-(cloud metadata included), shared and reserved ranges are refused, as are
-names without a dot, such as the compose services. It connects to the very
-address it checked, so a name that resolves differently a moment later
-gains nothing.
+An HTTP `CONNECT` proxy on the sandbox's loopback, for HTTPS only. A
+process may use it with the token its sandbox was given (`HTTPS_PROXY`
+carries it), and only for the hosts its policy allows. The proxy resolves
+names itself and never connects to an address that is not public:
+loopback, private, link-local (cloud metadata included), shared and
+reserved ranges are refused, as are names without a dot, such as the
+compose services. It connects to the very address it checked, so a name
+that resolves differently a moment later gains nothing.
 """
 
 import asyncio
@@ -152,16 +152,16 @@ class Proxy:
         """Forgets a token."""
         self._grants.pop(token, None)
 
-    async def start(self, port: int) -> None:
-        """Listens on 127.0.0.1.
+    async def start(self, listener: socket.socket) -> None:
+        """Serves a listening socket.
 
         Args:
-            port: The port; 0 picks a free one.
+            listener: A TCP socket on a loopback address. In the stack the
+                launcher opens it in the sandbox container, which has no
+                other network, so only modules reach it.
         """
-        self._server = await asyncio.start_server(
-            self._serve, "127.0.0.1", port
-        )
-        self.port = self._server.sockets[0].getsockname()[1]
+        self._server = await asyncio.start_server(self._serve, sock=listener)
+        self.port = listener.getsockname()[1]
 
     async def close(self) -> None:
         """Stops listening."""

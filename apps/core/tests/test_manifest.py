@@ -75,6 +75,18 @@ def test_ui_has_no_dev_url() -> None:
     )
 
 
+def test_ui_is_for_everyone_unless_marked_advanced() -> None:
+    advanced = manifest.parse(
+        _VALID.replace(
+            'entry = "ui/index.html"',
+            'entry = "ui/index.html"\nadvanced = true',
+        )
+    )
+
+    assert manifest.parse(_VALID).bloom.ui.advanced is False
+    assert advanced.bloom.ui.advanced is True
+
+
 def test_ui_built_for_another_sdk_says_to_rebuild() -> None:
     problems = _problems(
         _VALID.replace(

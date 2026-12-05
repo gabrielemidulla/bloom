@@ -34,6 +34,7 @@ disk_mb = 2048
 entry = "ui/dist/index.html"    # the build of ui/, made with @bloom/ui
 sdk = 1                         # the @bloom/ui major version it was built with
 items = { label = "Notes", icon = "notebook" }  # optional: listed by the dashboard
+advanced = false                # true: listed for people in Advanced only
 
 [[tool.bloom.models]]
 slot = "summarizer"             # code says models.chat("summarizer", ...)
@@ -95,6 +96,7 @@ Present means the module has a UI. Leave the table out for a module with no UI.
 | `entry` | `"ui/dist/index.html"` | The UI's entry file, relative to the module directory. Bloom serves the files in its directory, and the files below it, at `/modules/{id}/ui/`. See [Module UI and the bridge](/build/module-ui). |
 | `sdk` | `1` | The major version of `@bloom/ui` the UI was built with. A Bloom serves the versions it knows; any other value is an error, which says to rebuild the UI or update Bloom. |
 | `items` | none | The things the UI holds that the dashboard lists outside it, in its sidebar, search and an "All …" dialog: `label`, what they are, plural (`"Chats"`, at most 32 characters), and `icon`, a [lucide](https://lucide.dev/icons) name for one of them (default `"list"`). The module then serves them; see [Items](/build/module-ui#items). |
+| `advanced` | `false` | Whether the module is for people in [Advanced mode](/concepts/modes) only. If `true`, the dashboard lists it in its sidebar, ⌘K and Home's "Jump back in" in Advanced only. Anyone whose role may open it still can, in either mode: opened in Simple, its page says it is part of Advanced, with the way to turn Advanced on. Must be `true` or `false`. |
 
 ## `[[tool.bloom.models]]`
 

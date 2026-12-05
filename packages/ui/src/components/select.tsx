@@ -65,17 +65,36 @@ function SelectLabel({
 function SelectItem({
   className,
   children,
+  description,
+  aside,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Item>) {
+}: React.ComponentProps<typeof SelectPrimitive.Item> & {
+  /** A line under it, shown in the list only. */
+  description?: React.ReactNode;
+  /** Facts on its right, shown in the list only. */
+  aside?: React.ReactNode;
+}) {
   return (
     <SelectPrimitive.Item
       className={cn(
-        'relative flex min-h-9 cursor-pointer items-center rounded-md py-1.5 pr-9 pl-2.5 outline-none select-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent',
+        'relative flex min-h-9 cursor-pointer items-center gap-3 rounded-md py-1.5 pr-9 pl-2.5 outline-none select-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-accent',
         className,
       )}
       {...props}
     >
-      <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+      <span className="min-w-0 flex-1">
+        <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
+        {description && (
+          <span className="block text-xs text-muted-foreground">
+            {description}
+          </span>
+        )}
+      </span>
+      {aside && (
+        <span className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
+          {aside}
+        </span>
+      )}
       <SelectPrimitive.ItemIndicator className="absolute right-2.5">
         <CheckIcon className="size-4" />
       </SelectPrimitive.ItemIndicator>

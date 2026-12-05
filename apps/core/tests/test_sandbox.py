@@ -1,10 +1,14 @@
 """Tests of sandbox policy: what a module may do, by tier, and approvals."""
 
+import array
 import asyncio
+import json
+import pathlib
+import socket
+import threading
 
 import pytest
 
-from app import launcher
 from app import manifest
 from app import sandbox
 from app import schemas
@@ -121,7 +125,7 @@ def test_lower_tiers_refuse_network_modules_unless_allowed(tier: Tier) -> None:
     assert refused is not None
     assert "BLOOM_ALLOW_UNCONFINED_NETWORK=1" in refused
     assert allowed is None
-    assert "may connect anywhere" in described.warnings[0]
+    assert "may connect to anything its sandbox" in described.warnings[0]
     assert sandbox.refusal(_module(), _info(tier)) is None
 
 
@@ -131,25 +135,92 @@ def test_unsandboxed_modules_are_warned_about() -> None:
     assert "without a sandbox" in described.warnings[0]
 
 
-def test_development_runs_unsandboxed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(launcher.LAUNCHER_FD_VARIABLE, raising=False)
-    monkeypatch.delenv(launcher.UNPRIVILEGED_VARIABLE, raising=False)
-
-    box = asyncio.run(sandbox.start(0, allow_unconfined_network=False))
+def test_development_runs_unsandboxed() -> None:
+    box = asyncio.run(sandbox.start("", allow_unconfined_network=False))
 
     assert box.info.tier == Tier.UNSANDBOXED
     assert box.info.third_party_allowed
     assert box.info.warnings[0].startswith("Unsandboxed: development.")
 
 
-def test_container_without_root_allows_first_party_modules_only(
-    monkeypatch: pytest.MonkeyPatch,
+def test_without_the_sandbox_service_only_first_party_modules_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    monkeypatch.delenv(launcher.LAUNCHER_FD_VARIABLE, raising=False)
-    monkeypatch.setenv(launcher.UNPRIVILEGED_VARIABLE, "1")
+    monkeypatch.setattr(sandbox, "_CONNECT_TIMEOUT", 0)
 
-    box = asyncio.run(sandbox.start(0, allow_unconfined_network=False))
+    box = asyncio.run(sandbox.start(str(tmp_path / "missing.sock"), False))
 
     assert box.info.tier == Tier.UNSANDBOXED
     assert not box.info.third_party_allowed
-    assert "without root" in box.info.warnings[0]
+    assert "cannot reach the sandbox service" in box.info.warnings[0]
+
+
+def _serve_launcher(
+    tmp_path: pathlib.Path, capabilities: dict, done: threading.Event
+) -> str:
+    """Answers core's probe and egress requests, as the launcher does."""
+    path = str(tmp_path / "launcher.sock")
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+    listener.bind(path)
+    listener.listen(1)
+    egress = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        connection, _ = listener.accept()
+        for reply, fds in (
+            (capabilities, []),
+            ({"port": egress.getsockname()[1]}, [egress.fileno()]),
+        ):
+            request = json.loads(connection.recv(4096))
+            message = json.dumps({"id": request["id"], "ok": reply})
+            rights = array.array("i", fds)
+            connection.sendmsg(
+                [message.encode()],
+                [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)] if fds else [],
+            )
+        # Hanging up would stop core: the launcher keeps the connection.
+        done.wait()
+        connection.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return path
+
+
+@pytest.mark.parametrize(
+    ("abi", "isolated", "tier", "reason"),
+    [
+        (6, True, Tier.FULL, None),
+        (6, False, Tier.FILESYSTEM, "network of its own"),
+        (3, True, Tier.FILESYSTEM, "(ABI 3) limits files"),
+    ],
+)
+def test_network_is_confined_only_by_a_sandbox_without_network(
+    tmp_path: pathlib.Path,
+    abi: int,
+    isolated: bool,
+    tier: Tier,
+    reason: str | None,
+) -> None:
+    done = threading.Event()
+    capabilities = {
+        "tier": tier.value,
+        "landlock_abi": abi,
+        "seccomp": True,
+        "isolated": isolated,
+    }
+    path = _serve_launcher(tmp_path, capabilities, done)
+    networked = _module('network = ["api.example.com"]')
+
+    try:
+        box = asyncio.run(sandbox.start(path, allow_unconfined_network=False))
+    finally:
+        done.set()
+
+    assert box.info.tier == tier
+    assert box.confined
+    if reason is None:
+        assert box.info.warnings == []
+        assert sandbox.refusal(networked, box.info) is None
+    else:
+        assert reason in box.info.warnings[0]
+        assert "network_mode: none" in sandbox.refusal(networked, box.info)

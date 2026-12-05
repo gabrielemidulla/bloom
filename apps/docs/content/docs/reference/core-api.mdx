@@ -91,7 +91,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `POST` | `/api/v1/auth/login` | Public | Signs in with an email and password; sets the session cookie. |
 | `POST` | `/api/v1/auth/logout` | Signed in | Ends the current session. |
 | `GET` | `/api/v1/auth/me` | Signed in | Returns the signed-in user, their role and what it allows. |
-| `PATCH` | `/api/v1/auth/me` | Signed in | Changes your name or email. |
+| `PATCH` | `/api/v1/auth/me` | Signed in | Changes your name, email or mode. |
 | `POST` | `/api/v1/auth/password` | Signed in, no access token | Changes your password and signs out your other browsers. |
 
 ### Users
@@ -178,13 +178,14 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `POST` | `/api/v1/models/downloads` | `models:manage`; tool, write | Starts downloading a variant; progress arrives as events. |
 | `DELETE` | `/api/v1/models/downloads/{download_id}` | `models:manage`; tool, write | Cancels a download. |
 | `GET` | `/api/v1/models/roles` | `models:read`; tool, read | Lists bound roles and every system role, bound or not. |
-| `PUT` | `/api/v1/models/roles/{role}` | `models:manage`; tool, write | Binds a role to a model, a variant or an external server. |
-| `DELETE` | `/api/v1/models/roles/{role}` | `models:manage`; tool, write | Unbinds a role. |
+| `PUT` | `/api/v1/models/roles/{role}` | `models:choose`; tool, write | Binds a role to a model, a variant or an external server. |
+| `DELETE` | `/api/v1/models/roles/{role}` | `models:manage`; tool, write | Unbinds a role, so Bloom chooses its model again. |
 | `GET` | `/api/v1/models/loaded` | `models:read`; tool, read | Lists loaded and loading instances. |
 | `POST` | `/api/v1/models/loaded/{instance_id}/unload` | `models:manage`; tool, write | Unloads an instance now. |
 | `POST` | `/api/v1/models/loaded/{instance_id}/pin` | `models:manage`; tool, write | Pins an instance, which is then never unloaded on its own. |
 | `GET` | `/api/v1/models/storage` | `models:read`; tool, read | Returns the disk usage of the model store. |
 | `POST` | `/api/v1/models/storage/reclaim` | `models:manage`; tool, destructive | Deletes variants no role uses, and partial downloads. |
+| `DELETE` | `/api/v1/models/storage/{variant_id}` | `models:manage`; tool, destructive | Deletes one downloaded or partial model, unless a role uses it. |
 
 ### Tools, approvals and audit
 

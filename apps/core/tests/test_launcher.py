@@ -127,6 +127,24 @@ def test_seccomp_with_network_allows_tcp_only() -> None:
     assert results["unshare"] == "Operation not permitted"
 
 
+def test_seccomp_refuses_tcp_fast_open() -> None:
+    # It connects inside sendto, past Landlock's connect rule.
+    attempts = """
+def fast_open(family, address):
+    with socket.socket(family) as s:
+        s.setblocking(False)
+        s.sendto(b"x", socket.MSG_FASTOPEN, address)
+attempt("ipv4", lambda: fast_open(socket.AF_INET, ("127.0.0.1", 1)))
+attempt("ipv6", lambda: fast_open(socket.AF_INET6, ("::1", 1)))
+attempt("sendmsg", lambda: socket.socket().sendmsg(
+    [b"x"], [], socket.MSG_FASTOPEN, ("127.0.0.1", 1)))
+"""
+
+    results = _confined(_SECCOMP.format(inet=True), attempts)
+
+    assert set(results.values()) == {"Operation not permitted"}
+
+
 def _python_paths() -> list[str]:
     """What a confined Python needs to start: its own installation."""
     return sorted(
@@ -198,7 +216,8 @@ def test_launcher_manages_its_areas(path: str) -> None:
         "/data/venvs/../logs",
         "/etc/passwd",
         "relative/path",
-        "/run/bloom/core.sock",
+        "/run/bloom/core/core.sock",
+        "/run/bloom/launcher/launcher.sock",
     ],
 )
 def test_launcher_refuses_paths_outside_its_areas(path: str) -> None:
@@ -217,6 +236,7 @@ def test_policy_is_described_for_the_log() -> None:
             "limits": {"memory_mb": 256},
         },
         abi=6,
+        isolated=True,
     )
 
     assert line == (
@@ -224,3 +244,20 @@ def test_policy_is_described_for_the_log() -> None:
         "writes nothing; network: TCP to the egress proxy only; "
         "memory_mb 256"
     )
+
+
+def test_a_sandbox_with_a_network_is_said_to_be_unconfined() -> None:
+    line = launcher.describe(
+        {
+            "uid": 1_900_000_001,
+            "read": [],
+            "write": [],
+            "inet": True,
+            "connect_ports": [4180],
+            "limits": {},
+        },
+        abi=6,
+        isolated=False,
+    )
+
+    assert "network: any TCP host (not confined" in line

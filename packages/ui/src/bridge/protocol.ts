@@ -13,14 +13,42 @@
 export const PROTOCOL = 'bloom/1';
 
 export type Theme = 'light' | 'dark';
+/**
+ * What the person chose to see: `simple` shows outcomes, `advanced` adds
+ * models, parameters, ids and raw details. It never changes what they may
+ * do. Read it with `<Advanced>` or `useAdvanced()` from `@bloom/ui`.
+ */
+export type Mode = 'simple' | 'advanced';
 export type Platform = 'web' | 'ios' | 'android';
 export type ToastKind = 'info' | 'success' | 'error';
 
 /** What a host can do beyond the basics; it lists them in `InitState`. */
-export type HostFeature = 'recordAudio' | 'approveToolCall';
+export type HostFeature = 'recordAudio' | 'approveToolCall' | 'models';
 
 /** How a person answered a tool call that needed their approval. */
 export type ToolCallDecision = 'approved' | 'denied' | 'expired';
+
+/** A catalog model as a model chip shows it. */
+export interface SlotModel {
+  /** The catalog variant, which `setSlotModel` takes. */
+  variant: string;
+  name: string;
+  /** A `BrandName` of `@bloom/ui`: the family's or maker's mark. */
+  logo: string;
+  maker: {name: string} | null;
+  /** E.g. `tools`, `reasoning`. */
+  features: string[];
+}
+
+/** The model behind one of the module's slots, and what it could be. */
+export interface SlotModels {
+  /** What answers now; null when nothing fits. */
+  current: SlotModel | null;
+  /** Downloaded models that fit and serve the slot; empty without leave. */
+  choices: SlotModel[];
+  /** Whether the person may change it (`models:manage`). */
+  canChange: boolean;
+}
 
 /**
  * Why a request failed, when the module can act on it:
@@ -59,6 +87,8 @@ export interface InitState {
   moduleId: string;
   user: BridgeUser;
   theme: Theme;
+  /** Absent from hosts older than modes: treat as `simple`. */
+  mode?: Mode;
   /** BCP 47 tag, e.g. `en-GB`. */
   locale: string;
   platform: Platform;
@@ -102,6 +132,8 @@ export interface RequestResults {
   /** The recording, in whatever container the browser makes (webm, mp4). */
   recordAudio: Blob;
   approveToolCall: ToolCallDecision;
+  slotModels: SlotModels;
+  setSlotModel: SlotModels;
 }
 
 export type ModuleRequest =
@@ -114,7 +146,14 @@ export type ModuleRequest =
    * The host asks the person about a pending tool call, showing what core
    * says about it (never what the module says), and answers core itself.
    */
-  | {type: 'approveToolCall'; id: number; callId: string};
+  | {type: 'approveToolCall'; id: number; callId: string}
+  /** The model behind one of the module's own slots, read as the person. */
+  | {type: 'slotModels'; id: number; slot: string}
+  /**
+   * Has the host assign a model to one of the module's own slots, for
+   * everyone, as the person; refused without `models:manage`.
+   */
+  | {type: 'setSlotModel'; id: number; slot: string; variant: string};
 
 /** Notifications from the module; no reply. */
 export type ModuleEvent =
@@ -146,6 +185,8 @@ export type HostMessage = Envelope &
         code?: BridgeErrorCode;
       }
     | {type: 'theme'; theme: Theme}
+    /** The person switched between Simple and Advanced. */
+    | {type: 'mode'; mode: Mode}
     /** The host's location changed (back, forward, a link). */
     | {type: 'route'; path: string}
     /** Send this as the first message; answer with `composed`. */

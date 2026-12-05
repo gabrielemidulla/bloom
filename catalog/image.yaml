@@ -10,10 +10,13 @@
 models:
   - id: sdxs-512
     name: SDXS 512
+    maker: {id: idkiro, name: IDKiro}
+    logo: huggingface
     capability: image
     license: {spdx: LicenseRef-OpenRAIL++-M, commercial: true}
     image: {size: 512, steps: 1, cfg_scale: 1}
-    description: >-
+    description: One-step pictures at 512 pixels; rough on hands and text.
+    details: >-
       One-step pictures at 512 pixels in a few seconds, even on a CPU. Rough
       on hands, faces and text.
     variants:
@@ -33,10 +36,13 @@ models:
 
   - id: flux.2-klein-4b
     name: FLUX.2 klein 4B
+    maker: {id: bfl, name: Black Forest Labs}
+    logo: bfl
     capability: image
     license: {spdx: Apache-2.0, commercial: true}
     image: {size: 1024, steps: 4, cfg_scale: 1}
-    description: >-
+    description: Detailed, faithful pictures with legible text.
+    details: >-
       Detailed, faithful pictures at up to 1024 pixels in four steps, with
       legible text. Wants a GPU with 8 GB or more; slow on a CPU.
     variants:

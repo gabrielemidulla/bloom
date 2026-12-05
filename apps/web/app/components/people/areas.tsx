@@ -8,6 +8,7 @@ import {
   ScrollTextIcon,
   ServerIcon,
   SettingsIcon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   UnplugIcon,
   UsersIcon,
@@ -37,7 +38,7 @@ export const AREAS: Area[] = [
     id: 'models',
     label: 'Models',
     icon: BoxesIcon,
-    permissions: ['models:read', 'models:manage'],
+    permissions: ['models:read', 'models:manage', 'models:choose'],
   },
   {
     id: 'assistant',
@@ -93,6 +94,12 @@ export const PERMISSION_COPY: Record<
     label: 'Manage models',
     hint: 'Download, delete and assign models',
     agentHint: 'Download, assign and unload models',
+  },
+  'models:choose': {
+    icon: SlidersHorizontalIcon,
+    label: 'Choose models and parameters',
+    hint: 'Per chat and per image',
+    agentHint: '',
   },
   'agent:use': {
     icon: SparklesIcon,

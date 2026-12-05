@@ -14,9 +14,10 @@ import {
   type ModuleMessage,
   PROTOCOL,
 } from '@bloom/ui/protocol';
-import {cn, Spinner, useConfirm} from '@bloom/ui';
+import {cn, Spinner, useAdvanced, useConfirm} from '@bloom/ui';
 import {ErrorState} from '@bloom/ui/page';
 import {useToolCallReview} from '~/bridge/tool-call-review';
+import {useSlotModelsHost} from '~/components/slot-models';
 import {useTheme} from '~/components/theme';
 import {createUiToken, useCurrentUser} from '~/data/queries';
 
@@ -70,6 +71,7 @@ function ModuleFrame({
   const [attempt, setAttempt] = useState(0);
   const user = useCurrentUser();
   const {resolved: theme} = useTheme();
+  const advanced = useAdvanced();
   const confirm = useConfirm();
   const recorder = useAudioRecorder(moduleName);
   const review = useToolCallReview(moduleName);
@@ -87,6 +89,7 @@ function ModuleFrame({
   const latest = useRef({
     user,
     theme,
+    advanced,
     route,
     confirm,
     navigate,
@@ -96,6 +99,7 @@ function ModuleFrame({
   latest.current = {
     user,
     theme,
+    advanced,
     route,
     confirm,
     navigate,
@@ -106,6 +110,9 @@ function ModuleFrame({
   record.current = recorder.record;
   const showCall = useRef(review.show);
   showCall.current = review.show;
+  const slotHost = useSlotModelsHost(moduleId);
+  const slotModels = useRef(slotHost);
+  slotModels.current = slotHost;
   // The route the module's page is showing, to tell its own navigation from
   // the host's (back, forward, a sidebar link).
   const moduleRoute = useRef<string>(undefined);
@@ -150,13 +157,14 @@ function ModuleFrame({
               role: now.user.role === 'admin' ? 'admin' : 'member',
             },
             theme: now.theme,
+            mode: now.advanced ? 'advanced' : 'simple',
             locale: navigator.language,
             platform: 'web',
             route: now.route,
             token: await token(),
             features: canRecordAudio()
-              ? ['recordAudio', 'approveToolCall']
-              : ['approveToolCall'],
+              ? ['recordAudio', 'approveToolCall', 'models']
+              : ['approveToolCall', 'models'],
           };
           return state;
         }
@@ -168,6 +176,10 @@ function ModuleFrame({
           return record.current();
         case 'approveToolCall':
           return showCall.current(message.callId);
+        case 'slotModels':
+          return slotModels.current.get(message.slot);
+        case 'setSlotModel':
+          return slotModels.current.set(message.slot, message.variant);
         case 'ready':
           return setStatus('ready');
         case 'navigate':
@@ -248,6 +260,11 @@ function ModuleFrame({
   useEffect(() => {
     if (moduleRoute.current !== undefined) post({type: 'theme', theme});
   }, [theme]);
+
+  useEffect(() => {
+    if (moduleRoute.current === undefined) return;
+    post({type: 'mode', mode: advanced ? 'advanced' : 'simple'});
+  }, [advanced]);
 
   useEffect(() => {
     if (moduleRoute.current !== undefined && moduleRoute.current !== route) {

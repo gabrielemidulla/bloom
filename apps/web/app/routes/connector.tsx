@@ -12,6 +12,7 @@ import {Link, useNavigate, useParams} from 'react-router';
 import {toast} from 'sonner';
 
 import {
+  Advanced,
   Button,
   Dialog,
   DialogContent,
@@ -27,6 +28,7 @@ import {
   Spinner,
   SubmitButton,
   Switch,
+  useAdvanced,
   useConfirm,
 } from '@bloom/ui';
 import {EmptyState, SectionLabel} from '@bloom/ui/page';
@@ -58,6 +60,7 @@ function SecretDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const update = useUpdateConnector({inlineError: true});
+  const advanced = useAdvanced();
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -69,7 +72,9 @@ function SecretDialog({
           onOpenChange(false);
           if (result.status === 'error') {
             toast.error('Saved, but the server didn’t answer', {
-              description: result.error ?? undefined,
+              description: advanced
+                ? (result.error ?? undefined)
+                : 'Check the address, then reconnect.',
             });
           } else {
             toast.success(secret ? 'Secret replaced' : 'Secret removed');
@@ -146,6 +151,7 @@ function ConnectorPage({connector}: {connector: Connector}) {
   const confirm = useConfirm();
   const navigate = useNavigate();
   const [secretOpen, setSecretOpen] = useState(false);
+  const advanced = useAdvanced();
   const read = connector.tools.filter(tool => tool.read).map(tool => tool.name);
 
   async function onRemove() {
@@ -172,7 +178,9 @@ function ConnectorPage({connector}: {connector: Connector}) {
               description: `${result.tools.length} tools`,
             })
           : toast.error(`Couldn’t connect to ${connector.name}`, {
-              description: result.error ?? undefined,
+              description: advanced
+                ? (result.error ?? undefined)
+                : 'Check the address, or try again later.',
             }),
     });
   }
@@ -189,23 +197,25 @@ function ConnectorPage({connector}: {connector: Connector}) {
   return (
     <div className="mx-auto grid w-full max-w-5xl gap-10 px-(--space-page) pt-(--space-page) pb-(--space-section) lg:grid-cols-[minmax(0,1fr)_17.5rem]">
       <div className="min-w-0">
-        <header className="flex flex-wrap items-start gap-5">
+        <header className="flex flex-wrap items-center gap-5">
           <ConnectorLogo url={connector.url} size={64} />
           <div className="min-w-0 flex-1 basis-60 space-y-1.5">
             <h1 className="truncate text-2xl font-semibold tracking-tight">
               {connector.name}
             </h1>
-            <p className="flex min-w-0 items-center gap-1">
-              <span className="truncate font-mono text-[0.8125rem] text-muted-foreground">
-                {connector.url}
-              </span>
-              <CopyButton
-                value={connector.url}
-                what="URL"
-                label={null}
-                className="border-0 shadow-none"
-              />
-            </p>
+            <Advanced>
+              <p className="flex min-w-0 items-center gap-1">
+                <span className="truncate font-mono text-[0.8125rem] text-muted-foreground">
+                  {connector.url}
+                </span>
+                <CopyButton
+                  value={connector.url}
+                  what="Address"
+                  label={null}
+                  className="border-0 shadow-none"
+                />
+              </p>
+            </Advanced>
           </div>
           {editable && (
             <div className="flex items-center gap-2">
@@ -236,8 +246,18 @@ function ConnectorPage({connector}: {connector: Connector}) {
           >
             <CircleAlertIcon className="size-4 shrink-0 text-destructive" />
             <p className="min-w-0 flex-1 basis-56 break-words">
-              <span className="font-medium">Bloom can’t connect to it</span>
-              <span className="text-muted-foreground">: {connector.error}</span>
+              <span className="font-medium">Bloom can’t connect to it.</span>{' '}
+              <Advanced
+                fallback={
+                  <span className="text-muted-foreground">
+                    Try again, or check that the server is up.
+                  </span>
+                }
+              >
+                <span className="block font-mono text-xs text-muted-foreground">
+                  {connector.error}
+                </span>
+              </Advanced>
             </p>
             {editable && (
               <Button
@@ -274,13 +294,15 @@ function ConnectorPage({connector}: {connector: Connector}) {
                     <label className="flex items-center gap-4 py-3.5">
                       <RiskMark risk={tool.read ? 'read' : 'write'} />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-baseline gap-2">
+                        <span className="flex flex-wrap items-baseline gap-x-2">
                           <span className="truncate font-medium">
                             {tool.title}
                           </span>
-                          <code className="truncate font-mono text-xs text-muted-foreground max-sm:hidden">
-                            {tool.name}
-                          </code>
+                          <Advanced>
+                            <code className="truncate font-mono text-xs text-muted-foreground">
+                              {tool.name}
+                            </code>
+                          </Advanced>
                         </span>
                         <span className="block text-[0.8125rem] text-muted-foreground">
                           {tool.description}

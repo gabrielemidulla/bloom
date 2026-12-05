@@ -4,11 +4,14 @@
 models:
   - id: qwen3-embedding-0.6b
     name: Qwen3 Embedding 0.6B
+    maker: {id: alibaba, name: Alibaba}
+    logo: qwen
     capability: embed
     license: {spdx: Apache-2.0, commercial: true}
     context_max: 32768
     dimensions: 1024
-    description: >-
+    description: Multilingual embeddings for search and memory.
+    details: >-
       Multilingual embeddings for search and memory; small enough for any
       CPU. Prefix queries with an instruction for best retrieval.
     variants:
@@ -27,11 +30,14 @@ models:
 
   - id: nomic-embed-text-v1.5
     name: Nomic Embed Text v1.5
+    maker: {id: nomic, name: Nomic}
+    logo: nomic
     capability: embed
     license: {spdx: Apache-2.0, commercial: true}
     context_max: 2048
     dimensions: 768
-    description: >-
+    description: Small English embeddings for search.
+    details: >-
       Very small English embeddings for low-memory machines. Prefix texts
       with `search_document:` and queries with `search_query:`.
     variants:

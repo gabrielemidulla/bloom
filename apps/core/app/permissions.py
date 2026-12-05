@@ -62,6 +62,12 @@ CATALOG = (
         "Download and delete models, bind roles, unload and pin instances.",
     ),
     Permission(
+        "models:choose",
+        "Choose models and parameters",
+        "Pick the model and tune its parameters per chat and per image, "
+        "instead of letting Bloom choose.",
+    ),
+    Permission(
         "users:manage",
         "Manage people",
         "Invite people, change their names and roles, remove them, and edit "

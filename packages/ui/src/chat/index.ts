@@ -9,6 +9,7 @@ export {
   usePhoneWidth,
 } from './composer';
 export {CopyButton, Markdown} from './markdown';
+export {ModelChip} from './model-chip';
 export {
   ApprovalRequest,
   stepIntent,

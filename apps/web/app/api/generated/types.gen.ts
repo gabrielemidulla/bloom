@@ -92,7 +92,7 @@ export type AgentGrant = {
     /**
      * Permission
      */
-    permission: 'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage';
+    permission: 'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:choose' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage';
     /**
      * Mode
      */
@@ -1104,11 +1104,30 @@ export type LoginRequest = {
 };
 
 /**
+ * Maker
+ *
+ * Who made a model, e.g. `alibaba`, "Alibaba".
+ */
+export type Maker = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+};
+
+/**
  * Me
  *
  * The signed-in user, and what their role allows.
  *
  * Attributes:
+ * mode: What the dashboard shows them: `simple` (outcomes) or
+ * `advanced` (also models, parameters, ids and raw details). It
+ * changes what is shown, never what they may do.
  * permissions: The permissions of their role.
  * modules: The modules their role may open: `*` for all.
  */
@@ -1137,6 +1156,10 @@ export type Me = {
      * Created At
      */
     created_at: string;
+    /**
+     * Mode
+     */
+    mode: 'simple' | 'advanced';
     /**
      * Permissions
      */
@@ -1171,6 +1194,12 @@ export type Memory = {
  * Model
  *
  * A catalog entry.
+ *
+ * Attributes:
+ * maker: Who made it; unknown when unset.
+ * logo: The `BrandLogo` of `@bloom/ui` shown beside it.
+ * description: One clause for people choosing a model.
+ * details: The longer description.
  */
 export type Model = {
     /**
@@ -1181,6 +1210,11 @@ export type Model = {
      * Name
      */
     name: string;
+    maker?: Maker | null;
+    /**
+     * Logo
+     */
+    logo?: string;
     /**
      * Capability
      */
@@ -1203,6 +1237,10 @@ export type Model = {
      * Description
      */
     description: string;
+    /**
+     * Details
+     */
+    details?: string | null;
     /**
      * Variants
      */
@@ -1266,6 +1304,7 @@ export type ModelSlot = {
  * download: While it is `downloading`, how far its models are.
  * permissions: What it may do, shown to the admin.
  * has_ui: Whether it has a UI at `/modules/{id}/ui/`.
+ * advanced: Whether its UI is listed in Advanced mode only.
  * items: What its items are, if it lists them in the dashboard
  * (`GET /modules/{id}/items`).
  * models: The model slots it declares.
@@ -1327,6 +1366,10 @@ export type Module = {
      * Has Ui
      */
     has_ui: boolean;
+    /**
+     * Advanced
+     */
+    advanced?: boolean;
     items?: Items | null;
     /**
      * Models
@@ -1917,6 +1960,10 @@ export type ProfileUpdate = {
      * Email
      */
     email?: string | null;
+    /**
+     * Mode
+     */
+    mode?: 'simple' | 'advanced' | null;
 };
 
 /**
@@ -1991,7 +2038,7 @@ export type RoleCreate = {
     /**
      * Permissions
      */
-    permissions?: Array<'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage'>;
+    permissions?: Array<'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:choose' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage'>;
     /**
      * Modules
      *
@@ -2099,7 +2146,7 @@ export type RoleUpdate = {
     /**
      * Permissions
      */
-    permissions?: Array<'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage'> | null;
+    permissions?: Array<'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:choose' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage'> | null;
     /**
      * Modules
      */
@@ -2733,6 +2780,7 @@ export type UserUpdate = {
  *
  * Attributes:
  * downloaded: Whether all its files are in the store.
+ * missing_bytes: Bytes still to fetch; what is on disk does not count.
  * fit: How it fits this machine.
  */
 export type Variant = {
@@ -2758,6 +2806,10 @@ export type Variant = {
      * Downloaded
      */
     downloaded: boolean;
+    /**
+     * Missing Bytes
+     */
+    missing_bytes: number;
     fit: VariantFit;
 };
 
@@ -4696,6 +4748,40 @@ export type ModelsReclaimStorageResponses = {
 };
 
 export type ModelsReclaimStorageResponse = ModelsReclaimStorageResponses[keyof ModelsReclaimStorageResponses];
+
+export type ModelsDeleteStoredVariantData = {
+    body?: never;
+    path: {
+        /**
+         * Variant Id
+         */
+        variant_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/storage/{variant_id}';
+};
+
+export type ModelsDeleteStoredVariantErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsDeleteStoredVariantError = ModelsDeleteStoredVariantErrors[keyof ModelsDeleteStoredVariantErrors];
+
+export type ModelsDeleteStoredVariantResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReclaimOut;
+};
+
+export type ModelsDeleteStoredVariantResponse = ModelsDeleteStoredVariantResponses[keyof ModelsDeleteStoredVariantResponses];
 
 export type ListToolsData = {
     body?: never;

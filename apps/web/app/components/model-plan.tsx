@@ -1,7 +1,8 @@
 import {CheckIcon, DownloadIcon, MinusIcon, XIcon} from 'lucide-react';
 
-import {Badge, cn, Tooltip} from '@bloom/ui';
+import {Advanced, Badge, cn, MakerLogo, Tooltip, useAdvanced} from '@bloom/ui';
 import {capability} from '~/components/capability';
+import {useCatalog} from '~/data/queries';
 import type {ModelPlan, PlanSlot} from '~/data/types';
 import {formatBytes, formatMemory} from '~/lib/format';
 
@@ -47,42 +48,70 @@ export function deviceName(device: string | null): string {
 const slotName = (slot: string) =>
   slot.charAt(0).toUpperCase() + slot.slice(1).replaceAll('_', ' ');
 
+/**
+ * One slot. Simple says what runs and where; Advanced adds the maker, the
+ * slot's name, memory, licence and sharing.
+ */
 function SlotRow({slot}: {slot: PlanSlot}) {
+  const advanced = useAdvanced();
   const {label, icon: Icon} = capability(slot.capability);
   const satisfied = slot.status !== 'unsatisfied';
-  const facts = satisfied
-    ? [
-        deviceName(slot.device),
-        slot.memory_mb !== null && formatMemory(slot.memory_mb),
-        slot.license?.spdx,
-        slot.shared_with.length > 0 &&
-          `Shared with ${slot.shared_with.length} other${
-            slot.shared_with.length > 1 ? 's' : ''
-          }`,
-      ].filter(Boolean)
-    : [slot.reason];
+  const model = useCatalog().data?.models.find(item => item.id === slot.model);
+  const facts = !satisfied
+    ? [slot.reason]
+    : advanced
+      ? [
+          deviceName(slot.device),
+          slot.memory_mb !== null && formatMemory(slot.memory_mb),
+          slot.license?.spdx,
+          slot.shared_with.length > 0 &&
+            `Shared with ${slot.shared_with.length} other${
+              slot.shared_with.length > 1 ? 's' : ''
+            }`,
+        ].filter(Boolean)
+      : [
+          slot.device
+            ? `Runs on the ${deviceName(slot.device)}`
+            : 'Runs elsewhere',
+        ];
   return (
     <li className="flex items-center gap-4 py-3.5">
       <Tooltip label={label}>
-        <span
-          tabIndex={0}
-          className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-md bg-muted',
-            !satisfied && 'text-muted-foreground',
-          )}
-        >
-          <Icon className="size-4" />
-        </span>
+        {advanced && satisfied && model ? (
+          <span tabIndex={0} className="flex rounded-(--radius-item)">
+            <MakerLogo model={model} />
+          </span>
+        ) : (
+          <span
+            tabIndex={0}
+            className={cn(
+              'flex size-10 shrink-0 items-center justify-center rounded-(--radius-item) bg-muted',
+              !satisfied && 'text-muted-foreground',
+            )}
+          >
+            <Icon className="size-4" />
+          </span>
+        )}
       </Tooltip>
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">
           {satisfied
             ? (slot.model_name ?? slot.model ?? slot.external)
             : 'No model fits this machine'}
-          <span className="ml-2 font-normal text-muted-foreground">
-            {slotName(slot.slot)}
-            {!slot.required && ' · optional'}
-          </span>
+          <Advanced
+            fallback={
+              !slot.required && (
+                <span className="ml-2 font-normal text-muted-foreground">
+                  Optional
+                </span>
+              )
+            }
+          >
+            <span className="ml-2 font-normal text-muted-foreground">
+              {slotName(slot.slot)}
+              {!slot.required && ' · optional'}
+            </span>
+          </Advanced>
         </p>
         <p
           className={cn(
@@ -101,22 +130,41 @@ function SlotRow({slot}: {slot: PlanSlot}) {
 /**
  * The dry run from `POST /plan`: for each model slot, what will run here, on
  * which device, what must be downloaded and under which licence, or why not.
+ * Without `slots`, only the total and whether it fits: Simple's install.
  */
-function ModelPlanView({plan}: {plan: ModelPlan}) {
+function ModelPlanView({
+  plan,
+  slots = true,
+}: {
+  plan: ModelPlan;
+  slots?: boolean;
+}) {
   if (plan.slots.length === 0) {
     return <p className="text-muted-foreground">It doesn’t use any models.</p>;
   }
   return (
     <div>
-      <ul className="divide-y">
-        {plan.slots.map(slot => (
-          <SlotRow key={slot.slot} slot={slot} />
-        ))}
-      </ul>
-      <p className="flex flex-wrap justify-between gap-x-6 gap-y-1 border-t pt-3.5 text-[0.8125rem]">
+      {slots ? (
+        <ul className="divide-y">
+          {plan.slots.map(slot => (
+            <SlotRow key={slot.slot} slot={slot} />
+          ))}
+        </ul>
+      ) : (
+        // Why it can't run is said below the plan, where it is decided.
+        plan.can_enable && (
+          <p className="pb-1.5">Bloom picked models that fit this machine.</p>
+        )
+      )}
+      <p
+        className={cn(
+          'flex flex-wrap justify-between gap-x-6 gap-y-1 text-[0.8125rem]',
+          slots && 'border-t pt-3.5',
+        )}
+      >
         <span className="font-medium">
           {plan.download_bytes > 0
-            ? `${formatBytes(plan.download_bytes)} to download`
+            ? `Downloads ${formatBytes(plan.download_bytes)}`
             : 'Nothing to download'}
         </span>
         {plan.disk_free_bytes !== null && (

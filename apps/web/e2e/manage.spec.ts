@@ -1,14 +1,9 @@
 import * as url from 'node:url';
 
-import {expect, request, test, type Page} from '@playwright/test';
+import {request, type Page} from '@playwright/test';
 
 import {startFakeMcp} from './fake-mcp.ts';
-
-// The admin from smoke.spec.ts, which runs first (see playwright.config.ts).
-const ADMIN = {
-  email: process.env.E2E_EMAIL ?? 'smoke@bloom.test',
-  password: process.env.E2E_PASSWORD ?? 'smoke-test-password',
-};
+import {expect, test} from './fixtures.ts';
 
 // Core connects to it, so it must run where core runs: on this machine.
 const MCP_PORT = Number(process.env.E2E_MCP_PORT ?? 4139);
@@ -22,15 +17,7 @@ test.afterAll(() => {
   mcp.close();
 });
 
-async function signIn(page: Page) {
-  const response = await page.request.post('/api/v1/auth/login', {
-    data: {email: ADMIN.email, password: ADMIN.password},
-  });
-  expect(response.ok()).toBe(true);
-}
-
 test('creates a role and gives it to someone', async ({page, baseURL}) => {
-  await signIn(page);
   const stamp = Date.now();
   const person = `Rowan ${stamp}`;
   const role = `Editors ${stamp}`;
@@ -66,10 +53,9 @@ test('creates a role and gives it to someone', async ({page, baseURL}) => {
 });
 
 test('adds a connector and marks what it reads', async ({page}) => {
-  await signIn(page);
   const name = `notes-${Date.now()}`;
   await page.goto('/connectors?add=1');
-  await page.getByLabel('URL').fill(`${MCP}/notes/mcp`);
+  await page.getByLabel('Address').fill(`${MCP}/notes/mcp`);
   await page.getByLabel('Name').fill(name);
   await page.getByRole('button', {name: 'Connect', exact: true}).click();
   await expect(page.getByText(/^Found \d+ tools?$/)).toBeVisible();
@@ -122,7 +108,6 @@ async function addNotes(page: Page): Promise<string> {
 test('approves a waiting call from Activity', async ({page}) => {
   // Installing builds the fixture's environment, which takes a while.
   test.setTimeout(180_000);
-  await signIn(page);
   await enableAsker(page);
   const name = await addNotes(page);
 
@@ -145,7 +130,6 @@ test('approves and denies calls a module asks for in its frame', async ({
   page,
 }) => {
   test.setTimeout(180_000);
-  await signIn(page);
   await enableAsker(page);
   const name = await addNotes(page);
 

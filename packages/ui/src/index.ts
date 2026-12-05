@@ -1,6 +1,7 @@
 /** Bloom's components: shadcn/ui on Bloom's tokens. */
 
 export {cn} from './cn';
+export * from './mode';
 export * from './components/art';
 export * from './components/avatar';
 export * from './components/badge';
@@ -15,6 +16,7 @@ export * from './components/dropdown-menu';
 export * from './components/form';
 export * from './components/input';
 export * from './components/label';
+export * from './components/model-features';
 export * from './components/progress';
 export * from './components/risk-mark';
 export * from './components/schema-form';

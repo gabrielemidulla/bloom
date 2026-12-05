@@ -30,6 +30,8 @@ Email = Annotated[
     ),
 ]
 Password = Annotated[str, pydantic.Field(min_length=8, max_length=256)]
+# What the dashboard shows a person: outcomes only, or the machinery too.
+Mode = Literal["simple", "advanced"]
 
 
 class _Orm(pydantic.BaseModel):
@@ -103,10 +105,14 @@ class Me(User):
     """The signed-in user, and what their role allows.
 
     Attributes:
+        mode: What the dashboard shows them: `simple` (outcomes) or
+            `advanced` (also models, parameters, ids and raw details). It
+            changes what is shown, never what they may do.
         permissions: The permissions of their role.
         modules: The modules their role may open: `*` for all.
     """
 
+    mode: Mode
     permissions: list[str]
     modules: Literal["*"] | list[str]
 
@@ -116,6 +122,7 @@ class ProfileUpdate(pydantic.BaseModel):
 
     name: Name | None = None
     email: Email | None = None
+    mode: Mode | None = None
 
 
 class PasswordChange(pydantic.BaseModel):
@@ -528,6 +535,7 @@ class Module(pydantic.BaseModel):
         download: While it is `downloading`, how far its models are.
         permissions: What it may do, shown to the admin.
         has_ui: Whether it has a UI at `/modules/{id}/ui/`.
+        advanced: Whether its UI is listed in Advanced mode only.
         items: What its items are, if it lists them in the dashboard
             (`GET /modules/{id}/items`).
         models: The model slots it declares.
@@ -553,6 +561,7 @@ class Module(pydantic.BaseModel):
     download: ModuleDownload | None
     permissions: list[manifest.Permission]
     has_ui: bool
+    advanced: bool = False
     items: manifest.Items | None = None
     models: list[manifest.ModelSlot]
     sandbox: ModuleSandbox | None

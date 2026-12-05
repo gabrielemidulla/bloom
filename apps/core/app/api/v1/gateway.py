@@ -29,6 +29,10 @@ models_router = fastapi.APIRouter(prefix="/models", tags=["models"])
 
 Reader = Annotated[models.User, deps.require("models:read")]
 Manager = Annotated[models.User, deps.require("models:manage")]
+# Picking the model behind a role chooses it for everyone: that needs
+# `models:choose` on top of `models:manage`. Unbinding needs only
+# `models:manage`, so a choice can always be undone.
+Chooser = Annotated[models.User, deps.require("models:choose")]
 
 
 @models_router.get("/catalog", openapi_extra=deps.tool("read"))
@@ -97,9 +101,17 @@ async def models_list_roles(
 
 @models_router.put("/roles/{role}", openapi_extra=deps.tool("write"))
 async def models_put_role(
-    role: str, body: ms.RoleIn, _: Manager, client: deps.ModelsClient
+    role: str,
+    body: ms.RoleIn,
+    _: Manager,
+    # Last, so that it is the permission documented and named for the tool.
+    __: Chooser,
+    client: deps.ModelsClient,
 ) -> ms.RoleOut:
-    """Binds a role to a model, a variant or an external server."""
+    """Binds a role to a model, a variant or an external server.
+
+    Needs `models:choose` as well as `models:manage`.
+    """
     return await model_manager.call(client, "PUT", f"/roles/{role}", body)
 
 
@@ -111,7 +123,7 @@ async def models_put_role(
 async def models_delete_role(
     role: str, _: Manager, client: deps.ModelsClient
 ) -> None:
-    """Unbinds a role."""
+    """Unbinds a role, so Bloom chooses its model again."""
     await model_manager.call(client, "DELETE", f"/roles/{role}")
 
 
@@ -164,6 +176,16 @@ async def models_reclaim_storage(
 ) -> ms.ReclaimOut:
     """Deletes variants no role uses, and partial downloads."""
     return await model_manager.call(client, "POST", "/storage/reclaim")
+
+
+@models_router.delete(
+    "/storage/{variant_id}", openapi_extra=deps.tool("destructive")
+)
+async def models_delete_stored_variant(
+    variant_id: str, _: Manager, client: deps.ModelsClient
+) -> ms.ReclaimOut:
+    """Deletes one downloaded or partial model, unless a role uses it."""
+    return await model_manager.call(client, "DELETE", f"/storage/{variant_id}")
 
 
 router.include_router(models_router)
@@ -249,8 +271,7 @@ async def inference_gateway(
     Callers are signed-in users, who name roles as `model`, or modules, by
     their token, who name their slots.
     """
-    token = deps.bearer_token(request)
-    module_id = module_supervisor.module_for_token(token) if token else None
+    module_id = deps.calling_module(request, module_supervisor)
     headers = forwarding.request_headers(request, body_rewritten=True)
     if module_id is None:
         user_session = await concurrency.run_in_threadpool(

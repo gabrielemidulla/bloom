@@ -26,6 +26,7 @@ import {
   DropdownMenuTrigger,
   Skeleton,
   Tooltip,
+  useAdvanced,
 } from '@bloom/ui';
 import {BloomWordmark} from '~/components/brand';
 import {
@@ -77,12 +78,20 @@ export function managePages(me: Me) {
   );
 }
 
-/** Modules this person can open: enabled, with a page, and theirs to use. */
-export function openableModules(me: Me, modules: Module[] | undefined) {
+/**
+ * Modules this person can open: enabled, with a page, and theirs to use.
+ * Modules for Advanced only are listed in Advanced only.
+ */
+export function openableModules(
+  me: Me,
+  modules: Module[] | undefined,
+  advanced: boolean,
+) {
   return modules?.filter(
     module =>
       module.has_ui &&
       isEnabled(module) &&
+      (advanced || !module.advanced) &&
       (me.modules === '*' || me.modules.includes(module.id)),
   );
 }
@@ -270,7 +279,7 @@ function Sidebar({
 }) {
   const me = useCurrentUser();
   const modules = useModules();
-  const apps = openableModules(me, modules.data);
+  const apps = openableModules(me, modules.data, useAdvanced());
   const chats = apps?.some(module => module.id === CHAT) ?? false;
   const others = apps?.filter(module => module.id !== CHAT);
   const manage = managePages(me);

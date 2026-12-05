@@ -1,11 +1,12 @@
-"""Runs core in a real container built from its Dockerfile, sandbox and all.
+"""Runs core and its sandbox in real containers built from its Dockerfile.
 
 `make sandbox-test` runs these. They need Docker, internet access (modules
 install from PyPI, and one reaches pypi.org through the egress proxy) and
 PostgreSQL at `BLOOM_SANDBOX_DATABASE_URL`, a database they empty first.
-The container runs with Docker's default security options, published on
-127.0.0.1 only, and is removed afterwards; the image is built under
-`BLOOM_SANDBOX_IMAGE` unless `BLOOM_SANDBOX_BUILD=0`.
+The two containers are set up as compose.yaml sets up `core` and
+`sandbox`, with Docker's default security options, core published on
+127.0.0.1 only; they and their volumes are removed afterwards. The image
+is built under `BLOOM_SANDBOX_IMAGE` unless `BLOOM_SANDBOX_BUILD=0`.
 """
 
 from collections.abc import Iterator
@@ -30,6 +31,36 @@ MODULES = pathlib.Path(__file__).parent / "modules"
 IMAGE = os.environ.get("BLOOM_SANDBOX_IMAGE", "bloom-core:sandbox-test")
 PASSWORD = "correct horse battery"
 _HOST = "host.docker.internal"
+# The egress proxy's port in the container, and a listener on the host on
+# that port and on another: a module must reach neither directly.
+EGRESS_PORT = 4131
+OTHER_PORT = 4132
+
+
+class Canary:
+    """Listens on the host and records every connection that reaches it."""
+
+    def __init__(self, port: int) -> None:
+        self.received: list[bytes] = []
+        self._server = socket.create_server(("0.0.0.0", port))  # noqa: S104
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while True:
+            try:
+                connection, _ = self._server.accept()
+            except OSError:
+                return
+            with connection:
+                connection.settimeout(2)
+                try:
+                    self.received.append(connection.recv(64))
+                except OSError:
+                    self.received.append(b"")
+
+    def close(self) -> None:
+        """Stops listening."""
+        self._server.close()
 
 
 def _free_port() -> int:
@@ -78,8 +109,48 @@ def models_port() -> Iterator[int]:
 
 
 @pytest.fixture(scope="session")
-def core(models_port: int) -> Iterator[str]:
-    """Starts the container; yields core's base URL."""
+def canaries() -> Iterator[list[Canary]]:
+    """Listeners outside Bloom, on the egress proxy's port and another."""
+    listeners = [Canary(EGRESS_PORT), Canary(OTHER_PORT)]
+    yield listeners
+    for listener in listeners:
+        listener.close()
+
+
+def _gateway_address() -> str:
+    """The host's address on Docker's default bridge, as containers see it."""
+    return _docker(
+        "network",
+        "inspect",
+        "bridge",
+        "--format",
+        "{{(index .IPAM.Config 0).Gateway}}",
+    ).strip()
+
+
+_NAME = f"bloom-sandbox-test-{os.getpid()}"
+# What compose.yaml gives core and the sandbox service: the data volume and
+# the sockets' volume, in memory; here also the test modules, for both.
+_VOLUMES = {
+    f"{_NAME}-data": ("/data", []),
+    f"{_NAME}-run": (
+        "/run/bloom",
+        ["--opt", "type=tmpfs", "--opt", "device=tmpfs"]
+        + ["--opt", "o=mode=0711"],
+    ),
+    f"{_NAME}-modules": ("/opt/modules", []),
+}
+_MOUNTS = [
+    argument
+    for volume, (path, _) in _VOLUMES.items()
+    for argument in ("--volume", f"{volume}:{path}")
+]
+
+
+@pytest.fixture(scope="session")
+def core(models_port: int, canaries: list[Canary]) -> Iterator[str]:
+    """Starts core and the sandbox service; yields core's base URL."""
+    del canaries
     database = os.environ["BLOOM_SANDBOX_DATABASE_URL"]
     _reset_database(database)
     if os.environ.get("BLOOM_SANDBOX_BUILD", "1") != "0":
@@ -95,27 +166,48 @@ def core(models_port: int) -> Iterator[str]:
         netloc=f"{parts.username}:{parts.password}@{_HOST}:{parts.port}"
     ).geturl()
     port = int(os.environ.get("BLOOM_SANDBOX_PORT") or _free_port())
-    name = f"bloom-sandbox-test-{os.getpid()}"
-    _docker(
-        "run",
-        "--detach",
-        "--rm",
-        "--name",
-        name,
-        f"--add-host={_HOST}:host-gateway",
-        "--publish",
-        f"127.0.0.1:{port}:4100",
-        "--env",
-        f"BLOOM_DATABASE_URL={inside}",
-        "--env",
-        "BLOOM_SECRET_KEY=sandbox-test",
-        "--env",
-        f"BLOOM_MODELS_URL=http://{_HOST}:{models_port}",
-        "--env",
-        "BLOOM_MODELS_TOKEN=models-secret",
-        IMAGE,
-    )
+    for volume, (_, options) in _VOLUMES.items():
+        _docker("volume", "create", *options, volume)
     try:
+        _docker(
+            "run",
+            "--detach",
+            "--name",
+            f"{_NAME}-sandbox",
+            "--user",
+            "root",
+            "--network",
+            "none",
+            *_MOUNTS,
+            "--env",
+            f"BLOOM_EGRESS_PORT={EGRESS_PORT}",
+            IMAGE,
+            "python",
+            "-m",
+            "app.launcher",
+        )
+        _docker(
+            "run",
+            "--detach",
+            "--name",
+            _NAME,
+            f"--add-host={_HOST}:host-gateway",
+            "--publish",
+            f"127.0.0.1:{port}:4100",
+            *_MOUNTS,
+            "--env",
+            f"BLOOM_DATABASE_URL={inside}",
+            "--env",
+            "BLOOM_SECRET_KEY=sandbox-test",
+            "--env",
+            f"BLOOM_MODELS_URL=http://{_HOST}:{models_port}",
+            "--env",
+            "BLOOM_MODELS_TOKEN=models-secret",
+            # As behind a reverse proxy: forwarded headers are believed.
+            "--env",
+            "FORWARDED_ALLOW_IPS=*",
+            IMAGE,
+        )
         url = f"http://127.0.0.1:{port}"
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
@@ -126,37 +218,46 @@ def core(models_port: int) -> Iterator[str]:
                 pass
             time.sleep(0.5)
         else:
-            raise RuntimeError(_docker("logs", name, check=False))
-        _install_test_modules(name, models_port, parts.port or 5432)
+            raise RuntimeError(_docker("logs", _NAME, check=False))
+        _install_test_modules(models_port, parts.port or 5432)
         yield url
     finally:
-        output = subprocess.run(
-            ["docker", "logs", name],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
+        logs = []
+        for name in (_NAME, f"{_NAME}-sandbox"):
+            output = subprocess.run(
+                ["docker", "logs", name],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            logs.append(f"== {name}\n{output.stdout}{output.stderr}")
+            _docker("rm", "--force", name, check=False)
         saved = os.environ.get("BLOOM_SANDBOX_LOG", "/dev/null")
-        pathlib.Path(saved).write_text(output.stdout + output.stderr)
-        _docker("rm", "--force", name, check=False)
+        pathlib.Path(saved).write_text("\n".join(logs))
+        _docker("volume", "rm", "--force", *_VOLUMES, check=False)
 
 
-def _install_test_modules(
-    container: str, models_port: int, postgres_port: int
-) -> None:
+def _install_test_modules(models_port: int, postgres_port: int) -> None:
     """Copies the test modules in, root's like any installed code, locked.
 
     They are installed from a local path, which the sandbox keeps read-only,
-    so their lockfiles are made here, outside it.
+    so their lockfiles are made here, outside it, in core's container,
+    which has a network. Targets are addresses: the sandbox resolves no
+    names.
     """
+    host = _gateway_address()
     targets = {
-        "postgres": [_HOST, postgres_port],
-        "models": [_HOST, models_port],
+        "postgres": [host, postgres_port],
+        "models": [host, models_port],
+        "outside_proxy_port": [host, EGRESS_PORT],
+        "outside": [host, OTHER_PORT],
     }
-    _docker("cp", f"{MODULES}/.", f"{container}:/opt/modules")
+    _docker("cp", f"{MODULES}/.", f"{_NAME}:/opt/modules")
     _docker(
         "exec",
-        container,
+        "--user",
+        "root",
+        _NAME,
         "sh",
         "-c",
         f"echo '{json.dumps(targets)}' > /opt/modules/hostile/targets.json "

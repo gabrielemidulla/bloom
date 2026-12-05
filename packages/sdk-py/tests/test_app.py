@@ -5,6 +5,7 @@ import pathlib
 
 from fastapi import testclient
 import httpx
+import pydantic
 import pytest
 
 import bloom_sdk
@@ -27,6 +28,42 @@ def test_module_without_settings_has_empty_schema(
         schema = client.get("/_bloom/settings-schema").json()
 
     assert schema == {"type": "object", "properties": {}}
+
+
+def test_advanced_settings_are_marked_in_the_schema(
+    core: conftest.FakeCore,
+) -> None:
+    class Settings(pydantic.BaseModel):
+        greeting: str = "Hello"
+        top_k: int = pydantic.Field(
+            40, json_schema_extra={"x-bloom-advanced": True}
+        )
+
+    with testclient.TestClient(bloom_sdk.Module(settings=Settings)) as client:
+        schema = client.get("/_bloom/settings-schema").json()
+
+    assert "x-bloom-advanced" not in schema["properties"]["greeting"]
+    assert schema["properties"]["top_k"]["x-bloom-advanced"] is True
+
+
+def test_advanced_settings_need_a_default() -> None:
+    class Settings(pydantic.BaseModel):
+        top_k: int = pydantic.Field(
+            json_schema_extra={"x-bloom-advanced": True}
+        )
+
+    with pytest.raises(TypeError, match="needs a default"):
+        bloom_sdk.Module(settings=Settings)
+
+
+def test_advanced_mark_is_a_boolean() -> None:
+    class Settings(pydantic.BaseModel):
+        top_k: int = pydantic.Field(
+            40, json_schema_extra={"x-bloom-advanced": "yes"}
+        )
+
+    with pytest.raises(TypeError, match="True or False"):
+        bloom_sdk.Module(settings=Settings)
 
 
 def test_operation_ids_are_function_names(

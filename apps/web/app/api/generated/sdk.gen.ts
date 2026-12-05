@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AcceptInvitationErrors, AcceptInvitationResponses, AccessTokenCreate, AgentGrant, AnnounceItemsChangedErrors, AnnounceItemsChangedResponses, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateTokenErrors, CreateTokenResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteModuleItemErrors, DeleteModuleItemResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ItemsChanged, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModuleItemsErrors, ListModuleItemsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListTokensErrors, ListTokensResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModuleEvent, ModuleInstall, ModuleItemIn, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RenameModuleItemErrors, RenameModuleItemResponses, RevokeDeviceErrors, RevokeDeviceResponses, RevokeTokenErrors, RevokeTokenResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate } from './types.gen';
+import type { AcceptInvitationErrors, AcceptInvitationResponses, AccessTokenCreate, AgentGrant, AnnounceItemsChangedErrors, AnnounceItemsChangedResponses, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateTokenErrors, CreateTokenResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteModuleItemErrors, DeleteModuleItemResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ItemsChanged, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModuleItemsErrors, ListModuleItemsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListTokensErrors, ListTokensResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsDeleteStoredVariantErrors, ModelsDeleteStoredVariantResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModuleEvent, ModuleInstall, ModuleItemIn, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RenameModuleItemErrors, RenameModuleItemResponses, RevokeDeviceErrors, RevokeDeviceResponses, RevokeTokenErrors, RevokeTokenResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -101,7 +101,7 @@ export const getMe = <ThrowOnError extends boolean = true>(options?: Options<nev
 /**
  * Update Me
  *
- * Changes your name or email.
+ * Changes your name, email or mode.
  */
 export const updateMe = <ThrowOnError extends boolean = true>(parameters: {
     profileUpdate: ProfileUpdate;
@@ -977,7 +977,7 @@ export const modelsListRoles = <ThrowOnError extends boolean = true>(options?: O
 /**
  * Models Delete Role
  *
- * Unbinds a role.
+ * Unbinds a role, so Bloom chooses its model again.
  */
 export const modelsDeleteRole = <ThrowOnError extends boolean = true>(parameters: {
     role: string;
@@ -995,6 +995,8 @@ export const modelsDeleteRole = <ThrowOnError extends boolean = true>(parameters
  * Models Put Role
  *
  * Binds a role to a model, a variant or an external server.
+ *
+ * Needs `models:choose` as well as `models:manage`.
  */
 export const modelsPutRole = <ThrowOnError extends boolean = true>(parameters: {
     role: string;
@@ -1086,6 +1088,23 @@ export const modelsReclaimStorage = <ThrowOnError extends boolean = true>(option
     url: '/api/v1/models/storage/reclaim',
     ...options
 });
+
+/**
+ * Models Delete Stored Variant
+ *
+ * Deletes one downloaded or partial model, unless a role uses it.
+ */
+export const modelsDeleteStoredVariant = <ThrowOnError extends boolean = true>(parameters: {
+    variant_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsDeleteStoredVariantResponses, ModelsDeleteStoredVariantErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'variant_id' }] }]);
+    return (options?.client ?? client).delete<ModelsDeleteStoredVariantResponses, ModelsDeleteStoredVariantErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/storage/{variant_id}',
+        ...options,
+        ...params
+    });
+};
 
 /**
  * List Tools

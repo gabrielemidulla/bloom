@@ -50,6 +50,24 @@ await app.save_settings(settings)
 
 `GET /_bloom/settings-schema` on the module returns `Settings.model_json_schema()`. Core asks for it every time the module starts and keeps the answer, so opening the settings of an idle module does not start it. The dashboard builds the form from it. Today that covers strings, numbers (with `ge` and `le`), booleans and enums, with `description` as the help text. Keep settings flat; anything more complex is edited as text.
 
+## Advanced settings
+
+A field that only someone who knows how the module works should touch can be shown in [Advanced mode](/concepts/modes) only:
+
+```python
+class Settings(pydantic.BaseModel):
+    greeting: str = "Hello"
+    top_k: int = pydantic.Field(
+        40, ge=1, le=200, json_schema_extra={"x-bloom-advanced": True}
+    )
+```
+
+- In Simple, the form leaves the field out. In Advanced, it shows under the others.
+- **Its stored value applies in both modes.** Hiding a field never resets it.
+- **It needs a default**, since people in Simple cannot fill it in. `bloom_sdk.Module` raises `TypeError` for an advanced field without one, and for an `x-bloom-advanced` that is not `True` or `False`.
+
+## Saving
+
 Saving checks the values against the schema first, and a bad value is refused with a `validation_failed` error that names the field:
 
 ```json

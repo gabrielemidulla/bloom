@@ -232,7 +232,7 @@
           "auth"
         ],
         "summary": "Update Me",
-        "description": "Changes your name or email.",
+        "description": "Changes your name, email or mode.",
         "operationId": "update_me",
         "requestBody": {
           "content": {
@@ -2729,7 +2729,7 @@
           "models"
         ],
         "summary": "Models Put Role",
-        "description": "Binds a role to a model, a variant or an external server.",
+        "description": "Binds a role to a model, a variant or an external server.\n\nNeeds `models:choose` as well as `models:manage`.",
         "operationId": "models_put_role",
         "parameters": [
           {
@@ -2787,14 +2787,14 @@
         "x-bloom-tool": {
           "risk": "write"
         },
-        "x-bloom-permission": "models:manage"
+        "x-bloom-permission": "models:choose"
       },
       "delete": {
         "tags": [
           "models"
         ],
         "summary": "Models Delete Role",
-        "description": "Unbinds a role.",
+        "description": "Unbinds a role, so Bloom chooses its model again.",
         "operationId": "models_delete_role",
         "parameters": [
           {
@@ -3059,6 +3059,63 @@
         "summary": "Models Reclaim Storage",
         "description": "Deletes variants no role uses, and partial downloads.",
         "operationId": "models_reclaim_storage",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReclaimOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-bloom-tool": {
+          "risk": "destructive"
+        },
+        "x-bloom-permission": "models:manage"
+      }
+    },
+    "/api/v1/models/storage/{variant_id}": {
+      "delete": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Delete Stored Variant",
+        "description": "Deletes one downloaded or partial model, unless a role uses it.",
+        "operationId": "models_delete_stored_variant",
+        "parameters": [
+          {
+            "name": "variant_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Variant Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -4151,6 +4208,7 @@
               "audit:read",
               "connectors:manage",
               "connectors:use",
+              "models:choose",
               "models:manage",
               "models:read",
               "modules:manage",
@@ -5571,6 +5629,25 @@
         "title": "LoginRequest",
         "description": "Credentials to sign in with."
       },
+      "Maker": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "Maker",
+        "description": "Who made a model, e.g. `alibaba`, \"Alibaba\"."
+      },
       "Me": {
         "properties": {
           "id": {
@@ -5599,6 +5676,14 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "simple",
+              "advanced"
+            ],
+            "title": "Mode"
           },
           "permissions": {
             "items": {
@@ -5631,11 +5716,12 @@
           "role",
           "role_id",
           "created_at",
+          "mode",
           "permissions",
           "modules"
         ],
         "title": "Me",
-        "description": "The signed-in user, and what their role allows.\n\nAttributes:\n    permissions: The permissions of their role.\n    modules: The modules their role may open: `*` for all."
+        "description": "The signed-in user, and what their role allows.\n\nAttributes:\n    mode: What the dashboard shows them: `simple` (outcomes) or\n        `advanced` (also models, parameters, ids and raw details). It\n        changes what is shown, never what they may do.\n    permissions: The permissions of their role.\n    modules: The modules their role may open: `*` for all."
       },
       "Memory": {
         "properties": {
@@ -5670,6 +5756,21 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "maker": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Maker"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logo": {
+            "type": "string",
+            "title": "Logo",
+            "default": "huggingface"
           },
           "capability": {
             "type": "string",
@@ -5729,6 +5830,17 @@
             "type": "string",
             "title": "Description"
           },
+          "details": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details"
+          },
           "variants": {
             "items": {
               "$ref": "#/components/schemas/Variant"
@@ -5747,7 +5859,7 @@
           "variants"
         ],
         "title": "Model",
-        "description": "A catalog entry."
+        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The `BrandLogo` of `@bloom/ui` shown beside it.\n    description: One clause for people choosing a model.\n    details: The longer description."
       },
       "ModelSlot": {
         "properties": {
@@ -5886,6 +5998,11 @@
             "type": "boolean",
             "title": "Has Ui"
           },
+          "advanced": {
+            "type": "boolean",
+            "title": "Advanced",
+            "default": false
+          },
           "items": {
             "anyOf": [
               {
@@ -5950,7 +6067,7 @@
           "manifest_errors"
         ],
         "title": "Module",
-        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    first_party: Whether the Bloom team makes it: it ships in Bloom's\n        own repository.\n    authors: Who made it, from its `[project] authors`.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    download: While it is `downloading`, how far its models are.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    items: What its items are, if it lists them in the dashboard\n        (`GET /modules/{id}/items`).\n    models: The model slots it declares.\n    sandbox: What its process may reach and use; None if its manifest\n        is invalid. Show it, with `permissions`, before enabling it.\n    access_changes: What it asks for beyond what an admin approved,\n        one sentence each; enabling it again approves them. Until then\n        it is `blocked`.\n    manifest_errors: Why its manifest is invalid, if it is."
+        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    first_party: Whether the Bloom team makes it: it ships in Bloom's\n        own repository.\n    authors: Who made it, from its `[project] authors`.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    download: While it is `downloading`, how far its models are.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    advanced: Whether its UI is listed in Advanced mode only.\n    items: What its items are, if it lists them in the dashboard\n        (`GET /modules/{id}/items`).\n    models: The model slots it declares.\n    sandbox: What its process may reach and use; None if its manifest\n        is invalid. Show it, with `permissions`, before enabling it.\n    access_changes: What it asks for beyond what an admin approved,\n        one sentence each; enabling it again approves them. Until then\n        it is `blocked`.\n    manifest_errors: Why its manifest is invalid, if it is."
       },
       "ModuleDownload": {
         "properties": {
@@ -6701,6 +6818,21 @@
               }
             ],
             "title": "Email"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "simple",
+                  "advanced"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
           }
         },
         "type": "object",
@@ -6798,6 +6930,7 @@
                 "audit:read",
                 "connectors:manage",
                 "connectors:use",
+                "models:choose",
                 "models:manage",
                 "models:read",
                 "modules:manage",
@@ -7029,6 +7162,7 @@
                     "audit:read",
                     "connectors:manage",
                     "connectors:use",
+                    "models:choose",
                     "models:manage",
                     "models:read",
                     "modules:manage",
@@ -7966,6 +8100,10 @@
             "type": "boolean",
             "title": "Downloaded"
           },
+          "missing_bytes": {
+            "type": "integer",
+            "title": "Missing Bytes"
+          },
           "fit": {
             "$ref": "#/components/schemas/VariantFit"
           }
@@ -7979,10 +8117,11 @@
           "devices",
           "quality",
           "downloaded",
+          "missing_bytes",
           "fit"
         ],
         "title": "Variant",
-        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    downloaded: Whether all its files are in the store.\n    fit: How it fits this machine."
+        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    downloaded: Whether all its files are in the store.\n    missing_bytes: Bytes still to fetch; what is on disk does not count.\n    fit: How it fits this machine."
       },
       "VariantFit": {
         "properties": {

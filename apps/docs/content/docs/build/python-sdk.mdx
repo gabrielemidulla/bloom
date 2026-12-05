@@ -55,7 +55,7 @@ app = bloom_sdk.Module(settings=Settings, title="Notes")
 
 | Argument | Meaning |
 | --- | --- |
-| `settings` | A Pydantic model class for the module's settings. Give every field a default. Optional. |
+| `settings` | A Pydantic model class for the module's settings. Give every field a default. A field marked `json_schema_extra={"x-bloom-advanced": True}` is shown in Advanced mode only and must have one: `Module` raises `TypeError` otherwise. See [Settings](/build/settings#advanced-settings). Optional. |
 | `lifespan` | Your own startup and shutdown, as in FastAPI. Migrations run first, either way. |
 | anything else | Passed to `fastapi.FastAPI`, such as `title`. |
 

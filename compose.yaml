@@ -1,5 +1,7 @@
 # The whole of Bloom. Start it with `./bloom up`, which writes `.env` first.
 # Only core is published; postgres and models are reachable from core alone.
+# Modules run in `sandbox`, which has no network: core reaches them, and
+# they reach core, over Unix sockets in the `run` volume.
 
 name: bloom
 
@@ -32,6 +34,24 @@ services:
       BLOOM_MODELS_RAM_MB: ${BLOOM_MODELS_RAM_MB:-}
     volumes: [models:/data]
 
+  # The same image as core, as root: the launcher, which starts each module
+  # as a user of its own, confined by the kernel. No network at all, so a
+  # module's only way out is core's egress proxy, on this loopback. It needs
+  # no extra capabilities, no Docker socket and no security options.
+  sandbox:
+    build:
+      context: .
+      dockerfile: apps/core/Dockerfile
+    restart: unless-stopped
+    user: root
+    command: ["python", "-m", "app.launcher"]
+    network_mode: none
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/bloom/launcher/launcher.sock"]
+      interval: 5s
+      retries: 10
+    volumes: [core:/data, run:/run/bloom]
+
   core:
     build:
       context: .
@@ -52,17 +72,21 @@ services:
       # (Dokploy, Traefik, Caddy) set BLOOM_TRUSTED_PROXIES=* and do not
       # publish the port to the internet.
       FORWARDED_ALLOW_IPS: ${BLOOM_TRUSTED_PROXIES:-127.0.0.1}
-      # Where the kernel cannot confine a module's network to the hosts it
-      # declares (Linux before 6.7), such modules are refused; 1 runs them
-      # anyway, with unconfined network access.
+      # Where a module's network cannot be confined to the hosts it
+      # declares (Linux before 6.7, or a sandbox with a network), such
+      # modules are refused; 1 runs them anyway, with unconfined access.
       BLOOM_ALLOW_UNCONFINED_NETWORK: ${BLOOM_ALLOW_UNCONFINED_NETWORK:-0}
     ports: ["${BLOOM_PORT:-4100}:4100"]
-    volumes: [core:/data]
+    volumes: [core:/data, run:/run/bloom]
     depends_on:
       postgres: { condition: service_healthy }
       models: { condition: service_healthy }
+      sandbox: { condition: service_healthy }
 
 volumes:
   postgres:
   models:
   core:
+  # Sockets only (core's, the launcher's and each module's), in memory.
+  run:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "mode=0711" }

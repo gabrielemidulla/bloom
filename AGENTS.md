@@ -32,6 +32,15 @@ than you found it, and prefer deleting code to adding it.
   are problem documents with a stable `code`.
 - **Tests**: every endpoint and every scheduler/resolution rule has a test.
   `make ci` runs what CI runs; run it before you say you are done.
+- **Both modes.** Every UI change is looked at and screenshotted in Simple and
+  in Advanced (light and dark, desktop and phone, wherever the two differ).
+  The e2e suite runs as two projects, `simple` and `advanced`, each with its
+  own fixture user; a test for an advanced-only control also asserts, in
+  `simple`, that the control is absent from the page: absent, never disabled
+  or hidden with CSS. Mark advanced-only UI with `<Advanced>` from `@bloom/ui`
+  and nothing else. The mode only changes what is shown: every action it
+  reveals has its own permission check and a test that the endpoint refuses
+  a Simple user without that permission exactly as it refuses an Advanced one.
 - **UI**: look at what you build. Take a screenshot in light and dark, at
   desktop and phone width, and fix what is off before calling it finished.
   Use the design tokens; never hard-code a colour, radius or duration.

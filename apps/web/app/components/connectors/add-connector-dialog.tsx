@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {toast} from 'sonner';
 
 import {
+  Advanced,
   Button,
   cn,
   Dialog,
@@ -27,7 +28,7 @@ import {
 } from '~/data/queries';
 import {ApiError, type Connector} from '~/data/types';
 
-import {ConnectorLogo, hostOf, nameFromUrl} from './connector-bits';
+import {ConnectorLogo, nameFromUrl} from './connector-bits';
 
 function Steps({current}: {current: 1 | 2}) {
   return (
@@ -49,17 +50,21 @@ function Steps({current}: {current: 1 | 2}) {
   );
 }
 
-/** Why connecting failed, for people: a title and what to do. */
+/**
+ * Why connecting failed, for people: a title and what to do. `raw` is what
+ * the server or the network said, for Advanced.
+ */
 function failure(
   error: unknown,
-  url: string,
-): {title: string; detail: string; field?: 'name' | 'secret'} {
+  name: string,
+): {title: string; detail: string; raw?: string; field?: 'name' | 'secret'} {
   if (error instanceof ApiError) {
-    const {code, detail, title} = error.problem;
+    const {code, detail, title, status} = error.problem;
     if (code === 'connector_secret_rejected') {
       return {
-        title: `${hostOf(url)} rejected the secret`,
-        detail: 'Check the token, or add one if the server needs it.',
+        title: 'The secret was refused',
+        detail: 'Check it, or add one if the server needs it.',
+        raw: detail,
         field: 'secret',
       };
     }
@@ -72,8 +77,9 @@ function failure(
     }
     if (code === 'connector_address') {
       return {
-        title: `Bloom can’t connect to ${hostOf(url)}`,
-        detail: detail ?? title,
+        title: `Couldn’t reach ${name}`,
+        detail: 'Check the address.',
+        raw: detail,
       };
     }
     if (code === 'permission_denied') {
@@ -82,19 +88,26 @@ function failure(
         detail: 'Choose “Just me”, or ask someone who manages connectors.',
       };
     }
-    return {title: 'Not added', detail: detail ?? title};
+    return {title: 'Not added', detail: detail ?? title, raw: `HTTP ${status}`};
   }
   const message = error instanceof Error ? error.message : String(error);
-  if (/reached|resolve/i.test(message)) {
-    return {
-      title: `Couldn’t reach ${hostOf(url)}`,
-      detail: 'Check the URL and that Bloom can reach it.',
-    };
-  }
   return {
-    title: `${hostOf(url)} didn’t answer as an MCP server`,
-    detail: message,
+    title: `Couldn’t reach ${name}`,
+    detail: 'Check the address.',
+    raw: message || undefined,
   };
+}
+
+/** What the server or the network said about a failure, in Advanced. */
+function RawError({raw}: {raw?: string}) {
+  if (!raw) return null;
+  return (
+    <Advanced>
+      <span className="mt-1 block font-mono text-xs break-words text-muted-foreground">
+        {raw}
+      </span>
+    </Advanced>
+  );
 }
 
 function ConnectStep({
@@ -125,13 +138,13 @@ function ConnectStep({
         shared,
       });
     } catch (error) {
-      setProblem(failure(error, url));
+      setProblem(failure(error, shownName));
       return;
     }
     if (connector.status === 'error') {
       // Core keeps a connector it could not reach; this one never worked.
       await remove.mutateAsync(connector.id).catch(() => {});
-      setProblem(failure(new Error(connector.error ?? ''), url));
+      setProblem(failure(new Error(connector.error ?? ''), shownName));
       return;
     }
     onConnected(connector);
@@ -146,7 +159,14 @@ function ConnectStep({
           Give the assistant the tools of an MCP server.
         </DialogDescription>
       </DialogHeader>
-      <Field label="URL" hint="Streamable HTTP, usually ending in /mcp.">
+      <Field
+        label="Address"
+        hint={
+          <Advanced fallback="Usually ends in /mcp.">
+            Streamable HTTP, usually ending in /mcp.
+          </Advanced>
+        }
+      >
         {id => (
           <Input
             id={id}
@@ -191,11 +211,16 @@ function ConnectStep({
         label="Secret"
         hint={
           problem?.field === 'secret' ? (
-            <span role="alert" className="text-destructive">
-              {problem.title}. {problem.detail}
+            <span role="alert">
+              <span className="text-destructive">
+                {problem.title}. {problem.detail}
+              </span>
+              <RawError raw={problem.raw} />
             </span>
           ) : (
-            'Optional. Sent as a Bearer token, stored encrypted.'
+            <Advanced fallback="Optional. Stored encrypted.">
+              Optional. Sent as a Bearer token, stored encrypted.
+            </Advanced>
           )
         }
       >
@@ -248,6 +273,7 @@ function ConnectStep({
           <div className="min-w-0 break-words">
             <p className="font-medium">{problem.title}</p>
             <p className="text-[0.8125rem] opacity-90">{problem.detail}</p>
+            <RawError raw={problem.raw} />
           </div>
         </div>
       )}
@@ -326,9 +352,16 @@ function ToolsStep({
                     <span className="block truncate font-medium">
                       {tool.title}
                     </span>
-                    <span className="block truncate text-[0.8125rem] text-muted-foreground">
-                      {tool.description || tool.name}
-                    </span>
+                    {tool.description && (
+                      <span className="block truncate text-[0.8125rem] text-muted-foreground">
+                        {tool.description}
+                      </span>
+                    )}
+                    <Advanced>
+                      <code className="block truncate font-mono text-xs text-muted-foreground">
+                        {tool.name}
+                      </code>
+                    </Advanced>
                   </span>
                   <Switch
                     checked={on}

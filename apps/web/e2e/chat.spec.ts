@@ -1,20 +1,10 @@
-import {expect, test} from '@playwright/test';
-
-// The admin from smoke.spec.ts, which runs first (see playwright.config.ts).
-const ADMIN = {
-  email: process.env.E2E_EMAIL ?? 'smoke@bloom.test',
-  password: process.env.E2E_PASSWORD ?? 'smoke-test-password',
-};
+import {expect, test} from './fixtures.ts';
 
 // Needs a chat model that answers: a real one, or a stand-in behind
 // BLOOM_MODELS_URL. Without one the test says so and is skipped.
 test('a chat starts on Home, then is renamed, found and deleted', async ({
   page,
 }) => {
-  const login = await page.request.post('/api/v1/auth/login', {
-    data: ADMIN,
-  });
-  expect(login.ok()).toBe(true);
   await page.goto('/');
   const ask = page.getByRole('textbox', {name: 'Ask Bloom'});
   await expect(ask).toBeVisible();

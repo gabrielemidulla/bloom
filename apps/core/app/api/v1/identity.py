@@ -137,6 +137,7 @@ def get_me(user: deps.CurrentUser) -> schemas.Me:
     """Returns the signed-in user, their role and what it allows."""
     return schemas.Me(
         **schemas.User.of(user).model_dump(),
+        mode=user.mode,
         permissions=sorted(deps.permissions_of(user.role)),
         modules=user.role.modules,
     )
@@ -164,12 +165,14 @@ def update_me(
     user: deps.CurrentUser,
     session: deps.DbSession,
 ) -> schemas.User:
-    """Changes your name or email."""
+    """Changes your name, email or mode."""
     if body.email is not None and body.email != user.email:
         ensure_email_free(session, body.email)
         user.email = body.email
     if body.name is not None:
         user.name = body.name
+    if body.mode is not None:
+        user.mode = body.mode
     session.commit()
     return schemas.User.of(user)
 
