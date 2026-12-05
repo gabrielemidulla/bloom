@@ -1,0 +1,620 @@
+"""The tool gateway: list and call tools, approve calls, read the audit log.
+
+Two kinds of caller use it. A user, with their own session, acts as
+themself: their permissions decide. A module with the `tools` permission,
+with its module token and the `X-Bloom-Delegation` token core gave it with a
+user's request, acts for that user: their permissions, their agent grants
+and the tool's risk decide, and some calls wait for the user's approval.
+"""
+
+import asyncio
+import dataclasses
+import datetime
+import http
+from typing import Annotated, Any
+import uuid
+
+import fastapi
+from fastapi import concurrency
+import jsonschema
+import sqlalchemy
+from sqlalchemy import orm
+
+from app import connectors
+from app import delegations
+from app import deps
+from app import models
+from app import problems
+from app import registry
+from app import schemas
+from app import supervisor
+from app import tools
+from app.api.v1 import module_api
+
+router = fastapi.APIRouter(tags=["tools"])
+
+APPROVAL_TTL = datetime.timedelta(minutes=10)
+_MAX_WAIT_SECONDS = 60
+_POLL_SECONDS = 0.5
+_AUDIT_MAX = 200
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)
+
+
+@dataclasses.dataclass(frozen=True)
+class Caller:
+    """Who calls the gateway.
+
+    Attributes:
+        session: The user session whose authority is used.
+        module_id: The module acting for the user, or None if the user
+            acts themself.
+    """
+
+    session: models.Session
+    module_id: str | None
+
+    @property
+    def user(self) -> models.User:
+        """The user whose authority is used."""
+        return self.session.user
+
+    @property
+    def actor(self) -> str:
+        """`user`, or the id of the module acting for the user."""
+        return self.module_id or "user"
+
+
+def _find_caller(
+    request: fastapi.Request,
+    session: orm.Session,
+    module_supervisor: supervisor.Supervisor,
+    module_registry: registry.Registry,
+) -> Caller:
+    token = deps.bearer_token(request)
+    module_id = module_supervisor.module_for_token(token) if token else None
+    if module_id is None:
+        user_session = deps.find_session(request, session)
+        if user_session is None:
+            raise deps.not_signed_in()
+        return Caller(user_session, None)
+    module_api.require_permission(module_registry, module_id, "tools")
+    delegation = delegations.find(
+        session, request.headers.get("x-bloom-delegation", ""), module_id
+    )
+    if delegation is None:
+        raise problems.ApiError(
+            http.HTTPStatus.FORBIDDEN,
+            "delegation_invalid",
+            "A module calls tools only for the user whose request it is "
+            "serving: send the X-Bloom-Delegation header core added to that "
+            "request. It ends 15 minutes after its last use, or when the "
+            "user signs out.",
+        )
+    user_session = session.get(models.Session, delegation.session_id)
+    assert user_session is not None
+    return Caller(user_session, module_id)
+
+
+async def get_caller(
+    request: fastapi.Request,
+    session: deps.DbSession,
+    module_supervisor: deps.Supervisor,
+    module_registry: deps.Registry,
+) -> Caller:
+    """Returns the caller: a user, or a module acting for one.
+
+    Raises:
+        problems.ApiError: Neither signed in nor a module with a valid
+            delegation.
+    """
+    return await concurrency.run_in_threadpool(
+        _find_caller, request, session, module_supervisor, module_registry
+    )
+
+
+ToolCaller = Annotated[Caller, fastapi.Depends(get_caller)]
+
+
+def _visible(
+    app: fastapi.FastAPI, session: orm.Session, caller: Caller
+) -> list[tools.Tool]:
+    """The tools the caller could call now: an agent sees no denied ones."""
+    found = tools.available(app, session, caller.user)
+    if caller.module_id is None:
+        return found
+    granted = deps.permissions_of(caller.user.role)
+    user_grants = tools.grants(session, caller.user.id)
+    return [
+        tool
+        for tool in found
+        if tools.decide(
+            granted, tool, True, user_grants.get(tool.permission), False
+        )[0]
+        != "deny"
+    ]
+
+
+@router.get("/tools")
+async def list_tools(
+    request: fastapi.Request,
+    caller: ToolCaller,
+    session: deps.DbSession,
+    q: str = "",
+    limit: Annotated[int, fastapi.Query(ge=1, le=500)] = 50,
+) -> list[schemas.Tool]:
+    """Lists the tools the caller could call now, best matches of `q` first.
+
+    Without `q`, every such tool, by name. A module acting for a user does
+    not see the tools the user's agent grants deny.
+    """
+    found = await concurrency.run_in_threadpool(
+        _visible, request.app, session, caller
+    )
+    return [tool.view() for tool in tools.search(found, q, limit)]
+
+
+def _record(session: orm.Session, **fields: Any) -> models.ToolCall:
+    call = models.ToolCall(at=_now(), **fields)
+    session.add(call)
+    session.commit()
+    return call
+
+
+def _prepare(
+    app: fastapi.FastAPI,
+    session: orm.Session,
+    caller: Caller,
+    name: str,
+    body: schemas.ToolCallRequest,
+) -> tuple[tools.Tool, str, Any]:
+    """Finds the tool and decides; records refused and invalid calls.
+
+    Returns:
+        The tool, the decision (`allow` or `ask`) and, for a connector tool,
+        how to reach it.
+
+    Raises:
+        problems.ApiError: No such tool, refused, or invalid arguments.
+    """
+    user = caller.user
+    tool = tools.find(app, session, user, name)
+    granted = deps.permissions_of(user.role)
+    record = {
+        "user_id": user.id,
+        "actor": caller.actor,
+        "run_id": body.run_id,
+        "tool": name,
+        "args_redacted": tools.redact(body.args),
+    }
+    if tool is None:
+        # A tool the user's role does not reach is listed nowhere, so it is
+        # refused like an unknown one; both are audited.
+        _record(
+            session,
+            **record,
+            risk="read",
+            decision="deny",
+            outcome="denied",
+            error="No such tool for this user.",
+        )
+        raise tools.not_found(name)
+    decision, code = tools.decide(
+        granted,
+        tool,
+        caller.module_id is not None,
+        tools.grants(session, user.id).get(tool.permission),
+        bool(body.run_id) and tools.tainted(session, user.id, body.run_id),
+    )
+    record["risk"] = tool.risk
+    if decision == "deny":
+        details = {
+            "permission_denied": deps.forbidden(tool.permission).detail,
+            "agent_not_allowed": (
+                "Your role does not let the assistant act for you "
+                "('agent:use'). Ask someone who manages people."
+            ),
+            "agent_denied": (
+                f"You do not let the assistant use {tool.permission!r}. "
+                "Change it in your agent settings."
+            ),
+        }
+        _record(
+            session,
+            **record,
+            decision="deny",
+            outcome="denied",
+            error=details[code],
+        )
+        raise problems.ApiError(http.HTTPStatus.FORBIDDEN, code, details[code])
+    validator = jsonschema.Draft202012Validator(tool.input_schema)
+    errors = [
+        problems.FieldError(
+            loc=["body", "args", *error.absolute_path], message=error.message
+        )
+        for error in validator.iter_errors(body.args)
+    ]
+    if errors:
+        _record(
+            session,
+            **record,
+            decision=decision,
+            outcome="invalid",
+            error="; ".join(error.message for error in errors),
+        )
+        raise problems.ApiError(
+            http.HTTPStatus.UNPROCESSABLE_CONTENT,
+            "invalid_arguments",
+            f"The arguments do not fit {name}'s input schema: "
+            f"{'; '.join(e.message for e in errors)}. Fix them and call "
+            "again.",
+            errors=errors,
+        )
+    access = None
+    if tool.connector_id is not None:
+        try:
+            access = tools.connector_access(session, tool.connector_id)
+        except connectors.ConnectorError as e:
+            raise problems.ApiError(
+                http.HTTPStatus.CONFLICT, "connector_unusable", str(e)
+            ) from e
+    return tool, decision, access
+
+
+def _publish(
+    request: fastapi.Request,
+    event: str,
+    call: schemas.ToolCall,
+    user_id: uuid.UUID,
+) -> None:
+    request.app.state.broker.publish(
+        schemas.Event(type=event, data=call.model_dump(mode="json")),
+        user_id=user_id,
+    )
+
+
+@router.post(
+    "/tools/{name}/calls",
+    responses={
+        http.HTTPStatus.ACCEPTED: {
+            "model": schemas.ToolCall,
+            "description": "Waiting for the user's approval.",
+        }
+    },
+)
+async def call_tool(
+    name: str,
+    body: schemas.ToolCallRequest,
+    request: fastapi.Request,
+    response: fastapi.Response,
+    caller: ToolCaller,
+    session: deps.DbSession,
+) -> schemas.ToolCall:
+    """Calls a tool; or, for an agent, asks the user first.
+
+    Answers 200 with the result (`status` `ok` or `error`), or 202 with
+    `status` `awaiting_approval` when the user must approve it: wait for
+    it with `GET /tools/calls/{id}?wait=`. 403 if it is refused, 422 if
+    the arguments do not fit the tool's schema. A user calling with their
+    own session acts as themself and is never asked.
+    """
+    tool, decision, access = await concurrency.run_in_threadpool(
+        _prepare, request.app, session, caller, name, body
+    )
+    record = {
+        "user_id": caller.user.id,
+        "actor": caller.actor,
+        "run_id": body.run_id,
+        "tool": name,
+        "args_redacted": tools.redact(body.args),
+        "risk": tool.risk,
+        "decision": decision,
+    }
+    if decision == "ask":
+        call = await concurrency.run_in_threadpool(
+            _record,
+            session,
+            **record,
+            args=body.args,
+            outcome="awaiting_approval",
+            session_id=caller.session.id,
+            expires_at=_now() + APPROVAL_TTL,
+        )
+        view = tools.view(call, tool)
+        _publish(request, "tool.approval_requested", view, caller.user.id)
+        response.status_code = http.HTTPStatus.ACCEPTED
+        return view
+    ok, result, ms = await tools.run(
+        request.app, tool, body.args, caller.session, access
+    )
+    call = await concurrency.run_in_threadpool(
+        _record,
+        session,
+        **record,
+        outcome="ok" if ok else "error",
+        result=result if ok else None,
+        error=None if ok else str(result),
+        ms=ms,
+    )
+    return tools.view(call, tool)
+
+
+def _own_call(
+    session: orm.Session, call_id: uuid.UUID, user: models.User
+) -> models.ToolCall:
+    call = session.get(models.ToolCall, call_id)
+    if call is None or call.user_id != user.id:
+        raise problems.ApiError(
+            http.HTTPStatus.NOT_FOUND,
+            "tool_call_not_found",
+            "There is no such tool call of yours.",
+        )
+    return call
+
+
+def _expire(session: orm.Session, call: models.ToolCall) -> bool:
+    """Marks a waiting call whose time ran out; says whether it did."""
+    if call.outcome != "awaiting_approval" or (
+        call.expires_at is not None and call.expires_at > _now()
+    ):
+        return False
+    call.outcome, call.args = "expired", None
+    call.error = "Nobody approved it in time."
+    session.commit()
+    return True
+
+
+def _load(
+    app: fastapi.FastAPI,
+    session: orm.Session,
+    call_id: uuid.UUID,
+    user: models.User,
+) -> tuple[models.ToolCall, tools.Tool | None, bool]:
+    session.expire_all()
+    call = _own_call(session, call_id, user)
+    expired = _expire(session, call)
+    return call, tools.find(app, session, user, call.tool), expired
+
+
+@router.get("/tools/calls/{call_id}")
+async def get_tool_call(
+    call_id: uuid.UUID,
+    request: fastapi.Request,
+    caller: ToolCaller,
+    session: deps.DbSession,
+    wait: Annotated[int, fastapi.Query(ge=0, le=_MAX_WAIT_SECONDS)] = 0,
+) -> schemas.ToolCall:
+    """Returns a call of yours; with `wait`, once it is no longer waiting.
+
+    `wait` holds the answer up to that many seconds while the call awaits
+    approval. A call nobody approves within ten minutes ends `expired`.
+    """
+    deadline = asyncio.get_running_loop().time() + wait
+    while True:
+        call, tool, expired = await concurrency.run_in_threadpool(
+            _load, request.app, session, call_id, caller.user
+        )
+        if expired:
+            _publish(
+                request,
+                "tool.approval_resolved",
+                tools.view(call, tool),
+                caller.user.id,
+            )
+        if (
+            call.outcome != "awaiting_approval"
+            or asyncio.get_running_loop().time() >= deadline
+        ):
+            return tools.view(call, tool)
+        await asyncio.sleep(_POLL_SECONDS)
+
+
+def _claim(
+    app: fastapi.FastAPI,
+    session: orm.Session,
+    call_id: uuid.UUID,
+    user_session: models.Session,
+    outcome: str,
+) -> tuple[models.ToolCall, tools.Tool | None, Any]:
+    """Takes a waiting call out of the queue, once, for the user's answer.
+
+    Raises:
+        problems.ApiError: Not theirs, no longer waiting, or expired.
+    """
+    user = user_session.user
+    call = session.scalar(
+        sqlalchemy.select(models.ToolCall)
+        .where(models.ToolCall.id == call_id)
+        .with_for_update()
+    )
+    if call is None or call.user_id != user.id:
+        raise problems.ApiError(
+            http.HTTPStatus.NOT_FOUND,
+            "tool_call_not_found",
+            "There is no such tool call of yours.",
+        )
+    if _expire(session, call):
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT,
+            "approval_expired",
+            "Nobody approved this call within ten minutes, so it expired. "
+            "Ask the assistant again.",
+        )
+    if call.outcome != "awaiting_approval":
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT,
+            "not_awaiting_approval",
+            f"This call is already {call.outcome}.",
+        )
+    tool = tools.find(app, session, user, call.tool)
+    access = None
+    if outcome == "approved":
+        acting = (
+            session.get(models.Session, call.session_id)
+            if call.session_id
+            else None
+        )
+        # Authority is checked again: the role may have changed since.
+        if tool is None or acting is None:
+            outcome = "denied"
+            call.error = (
+                "You may no longer call this tool, or the session that asked "
+                "for it has ended."
+            )
+        elif tool.connector_id is not None:
+            try:
+                access = tools.connector_access(session, tool.connector_id)
+            except connectors.ConnectorError as e:
+                call.error, outcome = str(e), "error"
+    call.approved_by = user.id
+    call.outcome = "running" if outcome == "approved" else outcome
+    if outcome == "denied" and call.error is None:
+        call.error = "You denied it."
+    args = call.args
+    if outcome != "approved":
+        call.args = None
+    session.commit()
+    return call, tool, (args, access)
+
+
+def _finish(
+    session: orm.Session, call: models.ToolCall, ok: bool, result: Any, ms: int
+) -> None:
+    call.outcome = "ok" if ok else "error"
+    call.result = result if ok else None
+    call.error = None if ok else str(result)
+    call.ms = ms
+    call.args = None
+    session.commit()
+
+
+@router.post("/tools/calls/{call_id}/approve")
+async def approve_tool_call(
+    call_id: uuid.UUID,
+    request: fastapi.Request,
+    user_session: deps.CurrentSession,
+    session: deps.DbSession,
+) -> schemas.ToolCall:
+    """Approves a call the assistant asked you for, and runs it.
+
+    Only you, signed in, can approve your calls; a module cannot. It runs
+    with the arguments as they were when it asked, as you.
+    """
+    call, tool, (args, access) = await concurrency.run_in_threadpool(
+        _claim, request.app, session, call_id, user_session, "approved"
+    )
+    if call.outcome == "running":
+        assert tool is not None and args is not None
+        acting = await concurrency.run_in_threadpool(
+            session.get, models.Session, call.session_id
+        )
+        ok, result, ms = await tools.run(
+            request.app, tool, args, acting, access
+        )
+        await concurrency.run_in_threadpool(
+            _finish, session, call, ok, result, ms
+        )
+    view = tools.view(call, tool)
+    _publish(request, "tool.approval_resolved", view, user_session.user_id)
+    return view
+
+
+@router.post("/tools/calls/{call_id}/deny")
+async def deny_tool_call(
+    call_id: uuid.UUID,
+    request: fastapi.Request,
+    user_session: deps.CurrentSession,
+    session: deps.DbSession,
+) -> schemas.ToolCall:
+    """Denies a call the assistant asked you for; it never runs."""
+    call, tool, _ = await concurrency.run_in_threadpool(
+        _claim, request.app, session, call_id, user_session, "denied"
+    )
+    view = tools.view(call, tool)
+    _publish(request, "tool.approval_resolved", view, user_session.user_id)
+    return view
+
+
+@router.get("/audit")
+def list_audit(
+    user: deps.CurrentUser,
+    session: deps.DbSession,
+    user_id: uuid.UUID | None = None,
+    tool: str | None = None,
+    run_id: str | None = None,
+    outcome: schemas.ToolStatus | None = None,
+    before: datetime.datetime | None = None,
+    limit: Annotated[int, fastapi.Query(ge=1, le=_AUDIT_MAX)] = 50,
+) -> schemas.AuditPage:
+    """Lists tool calls, newest first, refused ones included.
+
+    With `audit:read`, everyone's; otherwise your own. Filter by user,
+    tool name (a prefix, e.g. `mcp.`), run or outcome; page with `before`.
+    """
+    query = sqlalchemy.select(models.ToolCall)
+    if "audit:read" not in deps.permissions_of(user.role):
+        query = query.where(models.ToolCall.user_id == user.id)
+    if user_id is not None:
+        query = query.where(models.ToolCall.user_id == user_id)
+    if tool:
+        query = query.where(models.ToolCall.tool.startswith(tool))
+    if run_id:
+        query = query.where(models.ToolCall.run_id == run_id)
+    if outcome:
+        query = query.where(models.ToolCall.outcome == outcome)
+    if before is not None:
+        query = query.where(models.ToolCall.at < before)
+    calls = list(
+        session.scalars(
+            query.order_by(models.ToolCall.at.desc()).limit(limit + 1)
+        )
+    )
+    return schemas.AuditPage(
+        entries=[schemas.AuditEntry.model_validate(c) for c in calls[:limit]],
+        next_before=calls[limit - 1].at if len(calls) > limit else None,
+    )
+
+
+@router.get("/agent/grants")
+def get_agent_grants(
+    user: deps.CurrentUser, session: deps.DbSession
+) -> schemas.AgentGrants:
+    """Returns how you let the assistant use your permissions."""
+    return schemas.AgentGrants(
+        grants=[
+            schemas.AgentGrant(permission=permission, mode=mode)
+            for permission, mode in sorted(
+                tools.grants(session, user.id).items()
+            )
+        ],
+        defaults={"read": "allow", "write": "ask", "destructive": "ask"},
+    )
+
+
+@router.put("/agent/grants")
+def update_agent_grants(
+    body: list[schemas.AgentGrant],
+    user: deps.CurrentUser,
+    session: deps.DbSession,
+) -> schemas.AgentGrants:
+    """Replaces how you let the assistant use your permissions.
+
+    A permission left out goes back to the defaults. Grants never add to
+    what your role allows, and `allow` never skips asking for destructive
+    tools.
+    """
+    session.execute(
+        sqlalchemy.delete(models.AgentGrant).where(
+            models.AgentGrant.user_id == user.id
+        )
+    )
+    session.add_all(
+        models.AgentGrant(
+            user_id=user.id, permission=grant.permission, mode=grant.mode
+        )
+        for grant in {grant.permission: grant for grant in body}.values()
+    )
+    session.commit()
+    return get_agent_grants(user, session)

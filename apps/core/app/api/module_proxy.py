@@ -3,7 +3,9 @@
 `/api/modules/{id}/{path}` reaches the module process, starting it if
 needed, with the caller's identity in `X-Bloom-User-*` headers. The caller
 is a signed-in user or the module's own UI, which runs in a sandboxed iframe
-without cookies and sends a token from `POST /modules/{id}/ui-token`.
+without cookies and sends a token from `POST /modules/{id}/ui-token`. Their
+role must let them open the module. A module with the `tools` permission
+also gets `X-Bloom-Delegation`, with which it may call tools for the user.
 """
 
 import asyncio
@@ -19,6 +21,7 @@ from websockets.asyncio import client as ws_client
 import websockets.exceptions
 
 from app import config
+from app import delegations
 from app import deps
 from app import forwarding
 from app import models
@@ -44,47 +47,67 @@ _METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
 _TOKEN_QUERY = "access_token"
 
 
-def _find_user(
+def _find_session(
     session: orm.Session,
     settings: config.Settings,
     token: str | None,
     request: fastapi.Request | fastapi.WebSocket,
     module_id: str,
-) -> models.User | None:
-    """Finds the user calling a module, by UI token or user session."""
+) -> models.Session | None:
+    """Finds the user session calling a module, by UI token or its own."""
     if token and token.startswith(security.UI_TOKEN_PREFIX):
-        user_id = security.verify_ui_token(
+        session_id = security.verify_ui_token(
             settings.secret_key, token, module_id
         )
-        return session.get(models.User, uuid.UUID(user_id)) if user_id else None
-    user_session = deps.find_session(request, session)
-    return user_session.user if user_session else None
+        try:
+            return session.get(models.Session, uuid.UUID(session_id or ""))
+        except ValueError:
+            return None
+    return deps.find_session(request, session)
 
 
-def _identity(user: models.User) -> dict[str, str]:
-    """Returns the headers that tell a module who is calling.
+def _not_found(module_id: str) -> problems.ApiError:
+    return problems.ApiError(
+        http.HTTPStatus.NOT_FOUND,
+        "module_not_found",
+        f"No usable module {module_id!r} is installed.",
+    )
 
-    The name and email are percent-encoded UTF-8, since headers are ASCII.
+
+def _identity(
+    session: orm.Session,
+    settings: config.Settings,
+    token: str | None,
+    request: fastapi.Request | fastapi.WebSocket,
+    module_registry: registry.Registry,
+    module_id: str,
+) -> tuple[registry.Installed, dict[str, str]]:
+    """Finds the module and the headers that tell it who is calling.
+
+    Returns:
+        The module, and the headers.
+
+    Raises:
+        problems.ApiError: The caller is not signed in, or their role may
+            not open the module.
     """
-    return {
-        "x-bloom-user-id": str(user.id),
-        "x-bloom-user-name": urllib.parse.quote(user.name),
-        "x-bloom-user-email": urllib.parse.quote(user.email),
-        "x-bloom-user-role": user.role.value,
-    }
-
-
-def _get_runnable(
-    module_registry: registry.Registry, module_id: str
-) -> registry.Installed:
+    user_session = _find_session(session, settings, token, request, module_id)
+    if user_session is None:
+        raise deps.not_signed_in()
+    user = user_session.user
     module = module_registry.get(module_id)
-    if module is None or module.manifest is None:
-        raise problems.ApiError(
-            http.HTTPStatus.NOT_FOUND,
-            "module_not_found",
-            f"No usable module {module_id!r} is installed.",
+    if (
+        module is None
+        or module.manifest is None
+        or not deps.can_open(user.role, module_id)
+    ):
+        raise _not_found(module_id)
+    headers = deps.identity_headers(user)
+    if "tools" in module.manifest.bloom.permissions:
+        headers["x-bloom-delegation"] = delegations.mint(
+            session, user_session, module_id
         )
-    return module
+    return module, headers
 
 
 def _unavailable(error: supervisor.StartError) -> problems.ApiError:
@@ -104,17 +127,24 @@ async def module_api(
     module_supervisor: deps.Supervisor,
 ) -> fastapi.Response:
     """Forwards a request to a module, starting it if needed."""
-    user = await concurrency.run_in_threadpool(
-        _find_user,
+    if path.split("/", maxsplit=1)[0] == "_bloom":
+        # Core's own door into the module: a tool called here would skip
+        # the checks and the audit of the tool gateway.
+        raise problems.ApiError(
+            http.HTTPStatus.NOT_FOUND,
+            "route_not_found",
+            "Paths under /_bloom are for core only. Call a module's tools "
+            "with POST /api/v1/tools/{name}/calls.",
+        )
+    module, identity = await concurrency.run_in_threadpool(
+        _identity,
         session,
         settings,
         deps.bearer_token(request),
         request,
+        module_registry,
         module_id,
     )
-    if user is None:
-        raise deps.not_signed_in()
-    module = _get_runnable(module_registry, module_id)
     try:
         client = await module_supervisor.acquire(module)
     except supervisor.StartError as e:
@@ -123,7 +153,7 @@ async def module_api(
         request.method,
         f"/{path}",
         params=request.query_params.multi_items(),
-        headers=forwarding.request_headers(request) | _identity(user),
+        headers=forwarding.request_headers(request) | identity,
         content=request.stream(),
     )
     return await forwarding.send(
@@ -150,14 +180,20 @@ async def module_websocket(
     token as the `access_token` query parameter.
     """
     token = websocket.query_params.get(_TOKEN_QUERY)
-    user = await concurrency.run_in_threadpool(
-        _find_user, session, settings, token, websocket, module_id
-    )
-    module = module_registry.get(module_id)
-    if user is None or module is None or module.manifest is None:
+    try:
+        module, identity = await concurrency.run_in_threadpool(
+            _identity,
+            session,
+            settings,
+            token,
+            websocket,
+            module_registry,
+            module_id,
+        )
+    except problems.ApiError as e:
         raise fastapi.WebSocketException(
             fastapi.status.WS_1008_POLICY_VIOLATION
-        )
+        ) from e
     try:
         await module_supervisor.acquire(module)
     except supervisor.StartError as e:
@@ -175,7 +211,7 @@ async def module_websocket(
         async with ws_client.unix_connect(
             str(module_supervisor.socket_path(module_id)),
             f"ws://module/{path}" + (f"?{query}" if query else ""),
-            additional_headers=_identity(user),
+            additional_headers=identity,
             subprotocols=websocket.scope.get("subprotocols") or None,
         ) as upstream:
             await websocket.accept(subprotocol=upstream.subprotocol)
@@ -235,8 +271,9 @@ def module_ui(
     They are public: a sandboxed page cannot send cookies, and its code is
     no secret. What it does with the API is authenticated.
     """
-    module = _get_runnable(module_registry, module_id)
-    assert module.manifest is not None
+    module = module_registry.get(module_id)
+    if module is None or module.manifest is None:
+        raise _not_found(module_id)
     ui = module.manifest.bloom.ui
     if ui is None:
         raise problems.ApiError(

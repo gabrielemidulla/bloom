@@ -44,4 +44,6 @@ uv run ruff check . && uv run ruff format --check .
 uv run bloom-module check
 ```
 
-The UI is plain HTML, CSS and JavaScript in `ui/`, with no build step.
+The UI is React on `@bloom/ui` in `ui/`. `pnpm --recursive build` at the
+repository root builds it into `ui/dist`, which is not committed; after
+changing an endpoint, `uv run bloom-module gen` regenerates its API client.

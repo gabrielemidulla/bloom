@@ -3,7 +3,20 @@ import {useEffect, useRef, useState} from 'react';
 import {Link, useNavigate, useParams} from 'react-router';
 import {toast} from 'sonner';
 
-import {useConfirm} from '~/components/confirm';
+import {
+  Button,
+  Card,
+  cn,
+  SchemaForm,
+  Skeleton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Tooltip,
+  useConfirm,
+} from '@bloom/ui';
+import {EmptyState} from '@bloom/ui/page';
 import {InstallDialog} from '~/components/install-dialog';
 import {ModelPlanView} from '~/components/model-plan';
 import {
@@ -14,14 +27,8 @@ import {
   ModuleStateBadge,
   ModuleTile,
 } from '~/components/module-bits';
-import {SchemaForm} from '~/components/schema-form';
 import {useCrumbs} from '~/components/shell/crumbs';
-import {EmptyState, QueryView} from '~/components/states';
-import {Button} from '~/components/ui/button';
-import {Card} from '~/components/ui/card';
-import {Skeleton} from '~/components/ui/skeleton';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '~/components/ui/tabs';
-import {Tooltip} from '~/components/ui/tooltip';
+import {QueryView} from '~/components/states';
 import {
   useDisableModule,
   useIsAdmin,
@@ -33,7 +40,6 @@ import {
   useUpdateModuleSettings,
 } from '~/data/queries';
 import type {JsonSchema, Module} from '~/data/types';
-import {cn} from '~/lib/utils';
 
 const block = <Skeleton className="h-64 rounded-xl" />;
 

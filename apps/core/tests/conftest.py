@@ -18,6 +18,7 @@ import time
 from alembic import command
 from alembic import config as alembic_config
 import httpx
+from mcp.server import mcpserver
 import pytest
 import sqlalchemy
 import uvicorn
@@ -93,7 +94,12 @@ def _clean() -> None:
     """Empties the identity tables and forgets the fake's calls."""
     with db.get_engine().begin() as connection:
         connection.execute(
-            sqlalchemy.text("TRUNCATE users, invitations CASCADE")
+            sqlalchemy.text(
+                "TRUNCATE users, invitations, tool_calls, connectors CASCADE"
+            )
+        )
+        connection.execute(
+            sqlalchemy.text("DELETE FROM roles WHERE NOT builtin")
         )
     fake_models.calls.clear()
     fake_models.unsatisfiable.clear()
@@ -150,3 +156,78 @@ def member(admin: httpx.Client) -> Iterator[httpx.Client]:
     with httpx.Client(base_url=CORE_URL, timeout=60) as client:
         invite(admin, client, "bob@example.com")
         yield client
+
+
+def wait_for(
+    client: httpx.Client,
+    status: str,
+    timeout: float = 20,
+    module_id: str = "probe",
+) -> None:
+    """Waits until a module has a status, failing if it fails instead."""
+    deadline = time.monotonic() + timeout
+    while (module := client.get(f"/api/v1/modules/{module_id}").json())[
+        "status"
+    ] != status:
+        assert time.monotonic() < deadline, f"never {status}: {module}"
+        if status != "failed":
+            assert module["status"] != "failed", module
+        time.sleep(0.1)
+
+
+def install_probe() -> None:
+    """Installs and enables the probe module, as a fresh first admin."""
+    with db.get_engine().begin() as connection:
+        connection.execute(sqlalchemy.text("TRUNCATE users CASCADE"))
+    with httpx.Client(base_url=CORE_URL, timeout=120) as admin:
+        sign_up_admin(admin)
+        installed = admin.post(
+            "/api/v1/modules", json={"source": str(FIXTURES / "probe")}
+        )
+        assert installed.status_code == httpx.codes.ACCEPTED, installed.text
+        module = installed.json()["module"]
+        assert module["status"] == "installing"
+        assert module["source"] == str(FIXTURES / "probe")
+        assert installed.json()["plan"]["can_enable"] is True
+        wait_for(admin, "disabled", timeout=120)
+        enabled = admin.post("/api/v1/modules/probe/enable")
+        assert enabled.json()["status"] == "running", enabled.text
+
+
+# What the fake MCP server saw: the Authorization header of each request.
+mcp_authorizations: list[str] = []
+
+
+def _fake_mcp() -> object:
+    server = mcpserver.MCPServer("fake")
+
+    @server.tool(title="Weather")
+    def weather(city: str) -> str:
+        """Tells the weather in a city."""
+        return f"Sunny in {city}."
+
+    @server.tool()
+    def post_note(text: str) -> str:
+        """Posts a note."""
+        return f"Posted {text}."
+
+    app = server.streamable_http_app(stateless_http=True, json_response=True)
+
+    async def record(scope: dict, receive: object, send: object) -> None:
+        if scope["type"] == "http":
+            headers = dict(scope["headers"])
+            mcp_authorizations.append(
+                headers.get(b"authorization", b"").decode()
+            )
+        await app(scope, receive, send)
+
+    return record
+
+
+@pytest.fixture(scope="session")
+def mcp_url() -> Iterator[str]:
+    """Serves a fake MCP server with a read-like and a write-like tool."""
+    port = _free_port()
+    server = _serve(_fake_mcp(), port)
+    yield f"http://127.0.0.1:{port}/mcp"
+    server.should_exit = True

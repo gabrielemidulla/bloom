@@ -1,0 +1,57 @@
+---
+title: The assistant
+description: How the assistant acts for you with tools, what it may do on its own, what it asks first, and how you change that.
+---
+
+The Assistant module, and any module with the `tools` permission, can call [tools](/concepts/tools) for the person it serves. It never has more authority than that person, and you decide how much of yours it may use.
+
+## Whose authority
+
+A call made by the assistant runs only if all three agree:
+
+1. **Your role** has the tool's permission, and `agent:use`.
+2. **Your agent grant** for that permission does not deny it.
+3. **The tool's risk** does not require your approval.
+
+Grants never add to your role. An assistant serving a member can never list users, whatever the member's grants say.
+
+## Agent grants
+
+For each permission you choose a mode:
+
+| Mode | The assistant |
+| --- | --- |
+| `allow` | Calls tools with this permission without asking, except destructive ones. |
+| `ask` | Asks you each time. |
+| `deny` | Never calls them; it is told so. |
+
+Without a grant, the defaults apply: **reads run, writes ask, destructive tools always ask**, whatever the grant. `GET /api/v1/agent/grants` shows your grants and the defaults; `PUT /api/v1/agent/grants` with `[{"permission": "modules:use", "mode": "allow"}]` replaces them, and a permission left out goes back to the default.
+
+## Content from outside asks first
+
+Text from a [connector](/concepts/connectors) can carry instructions meant for the model. So once a connector's result has entered a run, every later call in that run that writes asks you first, even if your grant says `allow`. Reads still run.
+
+## How a module acts for you
+
+When core forwards your request to a module with the `tools` permission, it adds a **delegation**: a token bound to that module and to your session. The module sends it back with its own token when it calls the tool gateway. It lasts 15 minutes from its last use and ends when you sign out. A module cannot use it for another module, and cannot approve its own calls. Every call is in your [audit log](/concepts/tools#the-audit-log) with the module as its actor.
+
+Calling a tool yourself, signed in, is different: you act as yourself, with no grants and no asking.
+
+## The loop
+
+The SDK's [`Agent`](/build/agent) is Bloom's own loop on the OpenAI tool-calling API, made for small local models:
+
+- It offers few tools per turn: those pinned by the module, the best matches of the conversation, and `find_tools`, which looks for more.
+- One call at a time. Core checks the arguments; if they do not fit, the model gets one chance to fix them.
+- Results are cut short before the model reads them, and the number of steps is capped; then it must answer.
+- If the bound model cannot call tools ([`tools_unsupported`](/reference/errors#tools_unsupported)), it says so once and answers as plain chat.
+
+## Not yet
+
+Background runs, sub-agents, memory across conversations, retrieving tools by embeddings, and "always allow this tool" are not part of Bloom today.
+
+## Next
+
+- [Tools](/concepts/tools)
+- [Build an agent](/build/agent)
+- [Roles and permissions](/concepts/roles-and-permissions)

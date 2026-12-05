@@ -1,0 +1,109 @@
+---
+title: Build an agent
+description: Call Bloom's tools for the user a module serves, by hand with app.tools or with the SDK's Agent loop.
+---
+
+A module with the `tools` permission can call [tools](/concepts/tools) for the person whose request it is serving: core's, other modules' and connectors'. Every call is checked against that person's role and [agent grants](/concepts/agent), some wait for their approval, and all are audited.
+
+```toml
+[tool.bloom]
+permissions = ["models", "tools"]
+```
+
+Core then adds a delegation to each request it forwards; `user.delegation` carries it and the SDK sends it for you. Call tools only while serving that request: the delegation lasts 15 minutes from its last use and ends when the person signs out.
+
+## The agent loop
+
+```python
+from fastapi import sse
+import pydantic
+
+import bloom_sdk
+from bloom_sdk import agent
+
+app = bloom_sdk.Module()
+assistant = agent.Agent(
+    "assistant",                          # a chat slot of the module
+    "You help with notes. Use your tools; never guess.",
+    tools=["notes.count_notes"],         # offered on every turn
+    app=app,
+)
+
+
+class Question(pydantic.BaseModel):
+    text: str
+
+
+@app.post("/ask", response_class=sse.EventSourceResponse)
+async def ask(body: Question, user: bloom_sdk.User):
+    messages = [{"role": "user", "content": body.text}]
+    async for event in assistant.run(messages, user):
+        yield event
+```
+
+`run(messages, user, run_id=None)` takes the conversation without the system prompt, OpenAI-style, and yields events:
+
+| Event | Fields | Means |
+| --- | --- | --- |
+| `delta` | `text` | The next piece of the answer. |
+| `tool_call` | `id`, `name`, `title`, `args`, `risk` | The model calls a tool. `title` and `risk` are core's. |
+| `approval_required` | `id`, `expires_at` | That call waits for the person. Show it from `GET /api/v1/tools/calls/{id}`, never from what the model wrote, and let them approve or deny it. |
+| `tool_result` | `id`, `status`, `summary` | How it ended: `ok`, `denied`, `expired` or `error`, and the start of the result. |
+| `done` | `message` | The final answer, whole. |
+| `error` | `code`, `detail` | The run failed, for example `model_not_downloaded`, or `invalid_tool_arguments` after the model's one chance to fix them. `tools_unavailable` is only a notice: the model cannot call tools, and the run goes on as plain chat. |
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `tools` | none | Tool names offered on every turn. The best matches of the question are added, and `find_tools`, which the model calls to look for more. |
+| `max_steps` | `8` | Turns that may call tools; then the model must answer. |
+| `max_tools` | `10` | Tools offered per turn, `find_tools` included. |
+| `thinking` | `None` | Whether a reasoning model may think first; `None` leaves it to the model. |
+
+The loop is made for small local models: few tools at a time, one call at a time, results cut to 4,000 characters, and a step cap. The slot's model needs the `tools` feature, as every catalog chat model has; see [Using models](/build/using-models). The first-party Assistant, `modules/chat`, is a complete example that also saves the calls with its conversations.
+
+## Calling tools by hand
+
+```python
+found = await app.tools.search(user, "disk space", limit=5)
+call = await app.tools.call(user, "core.models_get_storage", {}, run_id=run_id)
+if call.status == "awaiting_approval":
+    call = await app.tools.wait(user, call)
+```
+
+| Function | Returns |
+| --- | --- |
+| `app.tools.search(user, q="", limit=20)` | A `ToolList` of the tools the person lets the module call, best match first. `.as_openai()` gives them in the OpenAI `tools` format, with `.` in names replaced by `_` (`tools.openai_name`). |
+| `app.tools.call(user, name, args, run_id=None)` | A `Call`: `ok` with its `result`, `error`, or `awaiting_approval`. Pass the same `run_id` for every call of one run: once a connector's result has entered a run, its later writes always ask. |
+| `app.tools.wait(user, call)` | The call once it is no longer waiting. |
+
+A refused call raises `BloomError` with `status` 403 and `code` [`permission_denied`](/reference/errors#permission_denied), [`agent_not_allowed`](/reference/errors#agent_not_allowed) or [`agent_denied`](/reference/errors#agent_denied); a tool the person cannot reach, 404 [`tool_not_found`](/reference/errors#tool_not_found); bad arguments, 422 [`invalid_arguments`](/reference/errors#invalid_arguments). Without a delegation the SDK raises `delegation_missing` before calling core.
+
+## Test it
+
+`FakeCore` fakes the tool gateway and the model:
+
+```python
+from bloom_sdk import testing
+
+
+def test_ask(tmp_path):
+    core = testing.FakeCore(main.app, tmp_path)
+    core.tool("notes.count_notes", 3, description="Counts notes.")
+    replies = iter([
+        testing.chat_stream_tool_call("notes.count_notes", {}),
+        testing.chat_stream_reply(["You have 3 notes."]),
+    ])
+    core.on("POST", "/inference/v1/chat/completions", lambda r: next(replies))
+    with core.client() as client:
+        answer = client.post("/ask", json={"text": "How many notes?"})
+    assert "You have 3 notes." in answer.text
+    assert core.tool_calls[0]["name"] == "notes.count_notes"
+```
+
+`core.tool(..., approval="denied")` makes calls wait and then be denied, and `refuse="agent_denied"` refuses them, to test those paths.
+
+## Next
+
+- [The assistant](/concepts/agent)
+- [Offer tools](/build/tools)
+- [Connectors](/concepts/connectors)

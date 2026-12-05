@@ -1,6 +1,5 @@
 import {encode} from 'uqr';
-
-import {cn} from '~/lib/utils';
+import {cn} from '@bloom/ui';
 
 /**
  * A QR code as one SVG path. Always dark on light, in both themes: scanners

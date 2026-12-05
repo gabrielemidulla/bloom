@@ -1,5 +1,6 @@
 """A module for core's tests: it reports what it sees."""
 
+import dataclasses
 import os
 
 import bloom_sdk
@@ -65,3 +66,44 @@ async def echo(socket: fastapi.WebSocket) -> None:
     user_id = socket.headers.get("x-bloom-user-id")
     async for text in socket.iter_text():
         await socket.send_text(f"{user_id}:{text}")
+
+
+@app.tool(risk="read")
+async def whisper(user: bloom_sdk.User, text: str) -> dict[str, str]:
+    """Says text back, with who asked."""
+    return {"text": text, "user": user.id}
+
+
+@app.tool(risk="write")
+async def remember(text: str) -> dict[str, str]:
+    """Pretends to save text."""
+    return {"saved": text}
+
+
+@app.get("/tools")
+async def search_tools(user: bloom_sdk.User, q: str = "") -> list[dict]:
+    """Searches tools for the caller, as an agent would."""
+    return [tool.model_dump() for tool in await app.tools.search(user, q)]
+
+
+@app.post("/tools/{name}")
+async def call_tool(
+    name: str, request: fastapi.Request, user: bloom_sdk.User
+) -> dict:
+    """Calls a tool for the caller, or with another delegation."""
+    body = await request.json()
+    if "delegation" in body:
+        user = dataclasses.replace(user, delegation=body["delegation"])
+    try:
+        call = await app.tools.call(
+            user, name, body.get("args", {}), run_id=body.get("run_id")
+        )
+    except bloom_sdk.BloomError as e:
+        return {"code": e.code, "status": e.status}
+    return call.model_dump(mode="json")
+
+
+@app.post("/delegation")
+async def delegation(user: bloom_sdk.User) -> dict[str, str]:
+    """Returns the caller's delegation, to test misuse of it."""
+    return {"delegation": user.delegation}

@@ -28,10 +28,17 @@ With its per-run token, `BLOOM_MODULE_TOKEN`, a module can call:
 | `GET`/`PUT /api/v1/module/settings` | Nothing. Its own settings only. |
 | `POST /api/v1/module/events` | The `events` permission. |
 | `/api/v1/inference/v1/*` | The `models` permission, and it can only name its own slots. |
+| `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`, `GET /api/v1/tools/calls/{id}` | The `tools` permission, and a user's delegation: see below. |
 
 Nothing else accepts a module token. It is valid for one run of the process, and a new one is made the next time the module starts. Models are reached only through the model manager, never directly.
 
-Only core can reach a module's Unix socket, so the `X-Bloom-User-*` headers core adds can be trusted by the module.
+Only core can reach a module's Unix socket, so the `X-Bloom-User-*` headers core adds can be trusted by the module. Core never forwards a request to a module's `/_bloom` paths, which are for core alone.
+
+## The assistant acts within your authority
+
+A module with the `tools` permission gets, with each request core forwards from you, a delegation: bound to that module and your session, valid 15 minutes from its last use, ended when you sign out. With it the module can call [tools](/concepts/tools) for you, never beyond your role, and only as your [agent grants](/concepts/agent) allow. Writes ask you by default and destructive tools always do; only you, signed in, can approve, with the arguments frozen when it asked. After a connector's output enters a run, every write in that run asks. Every call, refused ones included, is in the audit log with secret-looking arguments redacted.
+
+[Connector](/concepts/connectors) secrets are encrypted with `BLOOM_SECRET_KEY` and never returned. Only people with `connectors:manage` may point a connector at this machine or the local network. The check resolves the host when the connector is added and before each call; a host whose DNS answer changes between the check and the connection is not caught.
 
 ## Module UIs are sandboxed
 
@@ -49,7 +56,7 @@ The sandbox does not restrict where a UI may fetch from. See [Module UI and the 
 
 - Passwords use argon2id.
 - Sessions are opaque random tokens, stored hashed. The browser gets one as an `HttpOnly; SameSite=Lax` cookie named `bloom_session`, marked `Secure` on HTTPS. Devices send `Authorization: Bearer`. There is no JWT for users.
-- Roles are `admin` and `member`. Only admins install and configure modules, manage users, and change models.
+- Each person has a [role](/concepts/roles-and-permissions): `admin`, `member` or one of your own. Core checks its permissions on every route, and its module list on every module request.
 - Device tokens, invitation links and pairing codes are stored hashed, and each is shown once. A device can be revoked at any time.
 - After ten failed sign-ins for an email, or from an address, within 15 minutes, further attempts are refused. A sign-in for an unknown email costs the same as for a known one.
 - A pairing code is eight characters, so it can be typed, and lasts ten minutes. After five wrong codes from one address, or thirty from everyone, within ten minutes, `POST /api/v1/devices/pair` refuses further attempts with `429 too_many_attempts`.

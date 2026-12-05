@@ -2,21 +2,23 @@
 
 import asyncio
 from collections.abc import AsyncIterable
+from typing import Annotated
 
 import fastapi
 from fastapi import sse
 import httpx
 
 from app import deps
+from app import models
 from app import schemas
 
 router = fastapi.APIRouter(tags=["system"])
 
 
-@router.get("/system/info")
+@router.get("/system/info", openapi_extra=deps.tool("read"))
 async def get_system_info(
     request: fastapi.Request,
-    _: deps.CurrentUser,
+    _: Annotated[models.User, deps.require("settings:read")],
     settings: deps.Settings,
     models_client: deps.ModelsClient,
 ) -> schemas.SystemInfo:

@@ -18,7 +18,7 @@ Core.
 | Code | Status | What it means, and what to do |
 | --- | --- | --- |
 | <span id="not_authenticated" />`not_authenticated` | 401 | You are not signed in, or the session ended. Sign in again. Also answers a request with a wrong or revoked device token. |
-| <span id="admin_required" />`admin_required` | 403 | The route is for admins. Ask an admin, or sign in as one. |
+| <span id="permission_denied" />`permission_denied` | 403 | Your role lacks the permission the route needs; `detail` names it. Ask someone who manages people for a role that has it. See [Roles and permissions](/concepts/roles-and-permissions). |
 | <span id="invalid_credentials" />`invalid_credentials` | 401 / 403 | `401` on sign-in: the email or password is wrong. `403` when changing a password: the current password is wrong. |
 | <span id="too_many_attempts" />`too_many_attempts` | 429 | Ten failed sign-ins for an email, or from an address, within 15 minutes; or, on `POST /devices/pair`, five wrong pairing codes from an address, or thirty from everyone, within ten minutes. `detail` and `Retry-After` say how many seconds to wait. |
 | <span id="invalid_setup_token" />`invalid_setup_token` | 403 | `BLOOM_SETUP_TOKEN` is set and the one sent is wrong. See [First run](/start/first-run). |
@@ -30,6 +30,32 @@ Core.
 | <span id="device_not_found" />`device_not_found` | 404 | No such device among yours. |
 | <span id="invitation_invalid" />`invitation_invalid` | 404 | An invitation link is invalid, used or expired. Ask an admin for a new one. |
 | <span id="pairing_invalid" />`pairing_invalid` | 404 | A pairing code is invalid, used or expired. Show a new code and try again. See [Pair a phone](/run/pair-phone). |
+| <span id="user_role_not_found" />`user_role_not_found` | 404 | No such role. It may have been deleted. (`role_not_found` is the model manager's, for model roles.) |
+| <span id="role_name_taken" />`role_name_taken` | 409 | Another role has this name, in any case. Choose another. |
+| <span id="builtin_role" />`builtin_role` | 409 | `admin` and `member` ship with Bloom and cannot be changed or deleted. Create a role of your own. |
+| <span id="role_in_use" />`role_in_use` | 409 | People or pending invitations have the role. Give them another role first. |
+
+## Tools and the assistant
+
+Core, except where noted.
+
+| Code | Status | What it means, and what to do |
+| --- | --- | --- |
+| <span id="tool_not_found" />`tool_not_found` | 404 | There is no such tool that you may call; a tool your role does not reach is refused the same way. List yours with `GET /tools`. |
+| <span id="invalid_arguments" />`invalid_arguments` | 422 | The arguments do not fit the tool's input schema. `errors` lists each problem. Also answered by a module for a call it cannot read. |
+| <span id="agent_not_allowed" />`agent_not_allowed` | 403 | Your role lacks `agent:use`, so no assistant may act for you. |
+| <span id="agent_denied" />`agent_denied` | 403 | Your agent grants deny the assistant this tool's permission. Change them in your assistant settings. |
+| <span id="delegation_invalid" />`delegation_invalid` | 403 | A module called the tool gateway without a valid `X-Bloom-Delegation`: missing, of another module, unused for 15 minutes, or its user signed out. Call tools only while serving the user's request. |
+| <span id="tool_call_not_found" />`tool_call_not_found` | 404 | No such tool call of yours. Only the user a call acts for can see, approve or deny it. |
+| <span id="approval_expired" />`approval_expired` | 409 | Nobody approved the call within ten minutes. Ask the assistant again. |
+| <span id="not_awaiting_approval" />`not_awaiting_approval` | 409 | The call was already approved, denied or expired. |
+| <span id="connector_not_found" />`connector_not_found` | 404 | No such connector that you may change. |
+| <span id="connector_address" />`connector_address` | 422 | The connector's URL is malformed, does not resolve, or points at this machine or a private network, which only people with `connectors:manage` may reach. |
+| <span id="connector_name_taken" />`connector_name_taken` | 409 | Another connector has this name. Names are part of tool names, so they are unique. |
+| <span id="connector_unusable" />`connector_unusable` | 409 | The connector's secret cannot be read, usually because `BLOOM_SECRET_KEY` changed. Set the secret again. |
+| <span id="unknown_tool" />`unknown_tool` | 422 | `read_tools` names a tool the connector does not have. Refresh it first. |
+| <span id="route_not_found" />`route_not_found` | 404 | A path under a module's `/_bloom`, which only core may call. |
+| <span id="tools_unsupported" />`tools_unsupported` | 400 | Model manager: a chat request with `tools` to a role whose model lacks the `tools` feature. Ask without tools, or bind a model that has it. The SDK's agent then answers without tools. |
 
 ## Modules
 

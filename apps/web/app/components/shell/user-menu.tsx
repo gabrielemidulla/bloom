@@ -8,9 +8,9 @@ import {
 } from 'lucide-react';
 import {Link} from 'react-router';
 
-import {useTheme, type ThemeChoice} from '~/components/theme';
-import {Avatar} from '~/components/ui/avatar';
 import {
+  Avatar,
+  cn,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -19,9 +19,9 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '~/components/ui/dropdown-menu';
+} from '@bloom/ui';
+import {useTheme, type ThemeChoice} from '~/components/theme';
 import {useCurrentUser, useLogout} from '~/data/queries';
-import {cn} from '~/lib/utils';
 
 function UserMenu({collapsed}: {collapsed: boolean}) {
   const user = useCurrentUser();

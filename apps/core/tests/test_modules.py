@@ -10,10 +10,8 @@ import time
 
 import httpx
 import pytest
-import sqlalchemy
 from websockets.sync import client as ws_client
 
-from app import db
 from tests import conftest
 from tests import fake_models
 
@@ -24,42 +22,13 @@ def _status(client: httpx.Client, module_id: str = "probe") -> str:
     return client.get(f"/api/v1/modules/{module_id}").json()["status"]
 
 
-def _wait_for(
-    client: httpx.Client,
-    status: str,
-    timeout: float = 20,
-    module_id: str = "probe",
-) -> None:
-    deadline = time.monotonic() + timeout
-    while (module := client.get(f"/api/v1/modules/{module_id}").json())[
-        "status"
-    ] != status:
-        assert time.monotonic() < deadline, f"never {status}: {module}"
-        if status != "failed":
-            assert module["status"] != "failed", module
-        time.sleep(0.1)
+_wait_for = conftest.wait_for
 
 
 @pytest.fixture(scope="module", autouse=True)
 def probe() -> Iterator[None]:
     """Installs and enables the probe module for the tests of this file."""
-    with db.get_engine().begin() as connection:
-        connection.execute(sqlalchemy.text("TRUNCATE users CASCADE"))
-    with httpx.Client(base_url=conftest.CORE_URL, timeout=120) as admin:
-        conftest.sign_up_admin(admin)
-        installed = admin.post(
-            "/api/v1/modules",
-            json={"source": str(conftest.FIXTURES / "probe")},
-        )
-        assert installed.status_code == httpx.codes.ACCEPTED, installed.text
-        assert installed.json()["module"]["status"] == "installing"
-        assert installed.json()["module"]["source"] == str(
-            conftest.FIXTURES / "probe"
-        )
-        assert installed.json()["plan"]["can_enable"] is True
-        _wait_for(admin, "disabled", timeout=120)
-        enabled = admin.post(f"{_PROBE}/enable")
-        assert enabled.json()["status"] == "running", enabled.text
+    conftest.install_probe()
     yield
 
 
@@ -69,7 +38,7 @@ def test_modules_lists_builtin_and_installed(member: httpx.Client) -> None:
     assert modules["hello"]["builtin"] is True
     assert modules["hello"]["has_ui"] is True
     assert modules["probe"]["builtin"] is False
-    assert modules["probe"]["permissions"] == ["models", "events"]
+    assert modules["probe"]["permissions"] == ["models", "events", "tools"]
     assert [s["slot"] for s in modules["probe"]["models"]] == [
         "writer",
         "ears",

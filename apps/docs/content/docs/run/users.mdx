@@ -7,10 +7,14 @@ Registration is closed after the first admin. To add someone, an admin creates a
 
 ## Roles
 
+Every person has one role, which decides what they may do. Two ship with Bloom and cannot be changed:
+
 | Role | Can |
 | --- | --- |
-| `admin` | Everything below, plus: manage users and invitations, install, enable, disable, configure and uninstall modules, read module logs, and change models (downloads, role bindings, unloading, storage). |
-| `member` | Sign in, use enabled modules, see the installed modules, the model catalog and hardware, manage their own profile, password and paired devices. |
+| `admin` | Every permission: manage people, roles and invitations, install, enable, configure and uninstall modules, read module logs, change models, manage shared connectors, read everyone's audit log. |
+| `member` | Use the modules, see the installed modules, the model catalog and hardware, add personal connectors, let the assistant act for them, and manage their own profile, password and paired devices. |
+
+Someone with `users:manage` can create more, such as a role that may use only some modules, or one that may manage models but not people. See [Roles and permissions](/concepts/roles-and-permissions).
 
 An admin is trusted with the machine: installing a module runs its code. See [Security and trust](/concepts/security).
 
@@ -37,12 +41,12 @@ The link starts with `BLOOM_PUBLIC_URL` if you set it, and otherwise with the ad
 
 ## Manage users
 
-Admins can:
+People with `users:manage` (admins, by default) can:
 
-- **Rename** a user or **change their role**.
+- **Rename** a user or **change their role**. It applies at once.
 - **Delete** a user. Their sessions and paired devices go with them.
 
-Bloom never leaves itself without an admin. Demoting or deleting the only admin fails with [`last_admin`](/reference/errors#last_admin): make someone else an admin first.
+Bloom never leaves itself without someone in the `admin` role. Giving the only admin another role, or deleting them, fails with [`last_admin`](/reference/errors#last_admin): make someone else an admin first.
 
 ## Your own account
 

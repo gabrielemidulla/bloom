@@ -75,6 +75,17 @@ def test_ui_has_no_dev_url() -> None:
     )
 
 
+def test_ui_built_for_another_sdk_says_to_rebuild() -> None:
+    problems = _problems(
+        _VALID.replace(
+            'entry = "ui/index.html"', 'entry = "ui/index.html"\nsdk = 2'
+        )
+    )
+
+    assert problems[0].startswith("tool.bloom.ui.sdk:")
+    assert "rebuild the UI" in problems[0]
+
+
 def test_invalid_id_explains_the_rule() -> None:
     problems = _problems(_VALID.replace('"voice-notes"', '"Voice_Notes"'))
 

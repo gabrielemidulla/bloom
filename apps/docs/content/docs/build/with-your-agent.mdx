@@ -47,10 +47,11 @@ Rules:
 - Data: SQLite through app.db, schema in migrations/0001_<name>.sql, forward
   only. Never edit a migration that exists; add the next number.
 - Settings: a Pydantic model with a default for every field, passed to Module.
-- UI: static files under ui/. Load /sdk/v1/bloom.css and
-  `import {connect} from "/sdk/v1/bloom.js"`, and call the backend only with
-  bloom.api or bloom.fetch. No cookies, no localStorage, no external scripts, no
-  absolute URLs to Bloom, no framework runtime loaded from Bloom.
+- UI: React in ui/, built with @bloom/ui as bloom-module new sets it up. Use
+  its components and layouts, style with Tailwind on its tokens, and call the
+  backend only through the client `uv run bloom-module gen` generates (with
+  useApi) or bloom.fetch. No cookies, no localStorage, no external scripts, no
+  absolute URLs to Bloom. Commit ui/dist.
 - Only the sdk: do not import anything from Bloom's apps/ directories.
 - Write tests with bloom_sdk.testing.FakeCore.
 - Done means: `uv run bloom-module check` prints "the module is valid", the
@@ -71,7 +72,7 @@ An agent's work is not done until each of these holds. They are also what to loo
 5. **Per-user data is keyed by `user.id`**, and no endpoint returns another user's rows.
 6. **Migrations are forward-only**, numbered, and each runs on an empty database.
 7. **Every settings field has a default.**
-8. **The UI uses the bridge.** `connect()` first, then `bloom.api`. It builds the DOM with `textContent`, not `innerHTML`, for anything a user wrote. It works in light and dark, at desktop and phone width.
+8. **The UI is built on `@bloom/ui`.** It calls the backend through the generated client with `useApi`, never puts what a user wrote in `dangerouslySetInnerHTML`, and `ui/dist` is current (`check` says so). It works in light and dark, at desktop and phone width.
 9. **Failures are handled.** Model calls can fail: catch `bloom_sdk.BloomError` and say what to do. See [Errors](/reference/errors).
 10. **Tests pass** with `FakeCore`, with model replies faked.
 11. **It runs inside Bloom.** Install it by path or git URL, read the plan, enable it, open it. Standalone `dev` does not serve the UI or answer model calls.

@@ -3,45 +3,40 @@ import {useState} from 'react';
 import {useSearchParams} from 'react-router';
 import {toast} from 'sonner';
 
-import {useConfirm} from '~/components/confirm';
 import {
-  Field,
-  FormError,
-  PasswordInput,
-  Spinner,
-  SubmitButton,
-} from '~/components/form';
-import {QrCode} from '~/components/qr-code';
-import {useCrumbs} from '~/components/shell/crumbs';
-import {
-  EmptyState,
-  PageHeader,
-  QueryView,
-  SectionTitle,
-} from '~/components/states';
-import {Avatar} from '~/components/ui/avatar';
-import {Badge} from '~/components/ui/badge';
-import {Button} from '~/components/ui/button';
-import {Card} from '~/components/ui/card';
-import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '~/components/ui/dialog';
-import {Input} from '~/components/ui/input';
-import {
+  Field,
+  FormError,
+  Input,
+  PasswordInput,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '~/components/ui/select';
-import {Skeleton} from '~/components/ui/skeleton';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '~/components/ui/tabs';
-import {Tooltip} from '~/components/ui/tooltip';
+  Skeleton,
+  Spinner,
+  SubmitButton,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Tooltip,
+  useConfirm,
+} from '@bloom/ui';
+import {EmptyState, PageHeader, SectionTitle} from '@bloom/ui/page';
+import {QrCode} from '~/components/qr-code';
+import {useCrumbs} from '~/components/shell/crumbs';
+import {QueryView} from '~/components/states';
 import {
   useChangePassword,
   useCreateInvitation,

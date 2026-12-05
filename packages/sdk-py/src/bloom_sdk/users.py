@@ -2,7 +2,7 @@
 
 import dataclasses
 import http
-from typing import Annotated, Literal
+from typing import Annotated
 import urllib.parse
 
 import fastapi
@@ -16,13 +16,18 @@ class UserInfo:
         id: Stable id; key per-user data by it.
         name: Display name.
         email: Email address.
-        role: `admin` or `member`.
+        role: The name of their role: `admin`, `member` or one an admin
+            made.
+        delegation: The token with which the module may call tools for
+            this user while serving their request; empty unless the
+            module has the `tools` permission. Keep it out of logs.
     """
 
     id: str
     name: str
     email: str
-    role: Literal["admin", "member"]
+    role: str
+    delegation: str = dataclasses.field(default="", repr=False)
 
     @property
     def is_admin(self) -> bool:
@@ -46,12 +51,12 @@ def current_user(request: fastapi.Request) -> UserInfo:
             "No Bloom user: call this module through Bloom core, or run it "
             "with `bloom-module dev`.",
         )
-    role = headers.get("x-bloom-user-role")
     return UserInfo(
         id=user_id,
         name=urllib.parse.unquote(headers.get("x-bloom-user-name", "")),
         email=urllib.parse.unquote(headers.get("x-bloom-user-email", "")),
-        role="admin" if role == "admin" else "member",
+        role=headers.get("x-bloom-user-role", "member"),
+        delegation=headers.get("x-bloom-delegation", ""),
     )
 
 

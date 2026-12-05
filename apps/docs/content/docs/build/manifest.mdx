@@ -12,6 +12,7 @@ A module's manifest is the `[project]` and `[tool.bloom]` tables of its `pyproje
 name = "voice-notes"            # module id: [a-z][a-z0-9-]*, also the URL segment
 version = "0.1.0"
 description = "Record a thought, get a summary."
+authors = [{ name = "Ada Lovelace", email = "ada@example.com" }]
 requires-python = ">=3.12"
 dependencies = ["bloom-sdk>=0.1,<0.2"]
 
@@ -20,11 +21,12 @@ manifest = 1
 name = "Voice notes"            # display name
 icon = "mic"                    # lucide icon name
 entrypoint = "main:app"         # ASGI app built with bloom_sdk.Module
-permissions = ["models", "events"]   # shown to the admin at install
+permissions = ["models", "events", "tools"]   # shown at install
 idle_timeout = 600              # seconds; 0 = always on
 
 [tool.bloom.ui]
-entry = "ui/index.html"         # static files; build step optional
+entry = "ui/dist/index.html"    # the build of ui/, made with @bloom/ui
+sdk = 1                         # the @bloom/ui major version it was built with
 
 [[tool.bloom.models]]
 slot = "summarizer"             # code says models.chat("summarizer", ...)
@@ -49,6 +51,7 @@ capability = "stt"              # no tiers: use the system default for stt
 | `name` | yes | The module id, matching `[a-z][a-z0-9-]*`. Also the URL segment, and it must equal the module's directory name. |
 | `version` | yes | The module version, shown in the dashboard. |
 | `description` | no | A one-line description. Default empty. |
+| `authors` | no | Who made the module, as `{ name, email, url }` tables; only `name` is required. Shown in the dashboard next to the module. Default empty. |
 | `requires-python` | for `uv` | The Python versions the module supports. Bloom does not read it; `uv` does. |
 | `dependencies` | for `uv` | Python dependencies, including `bloom-sdk`. `bloom-module check` requires `bloom-sdk`. |
 
@@ -60,7 +63,7 @@ capability = "stt"              # no tiers: use the system default for stt
 | `name` | yes | | Display name. At least one character. |
 | `icon` | no | `"box"` | A [lucide](https://lucide.dev/icons) icon name. |
 | `entrypoint` | yes | | The ASGI app, built with `bloom_sdk.Module`, as `module:attribute`, such as `main:app` or `pkg.api:app`. |
-| `permissions` | no | `[]` | What the module may do, shown to the admin at install. `models` lets it call model slots; `events` lets it publish events. Any other value is an error. |
+| `permissions` | no | `[]` | What the module may do, shown to the admin at install. `models` lets it call model slots; `events` lets it publish events; `tools` lets it [call tools](/build/agent) for the user whose request it serves, within that user's permissions and [agent grants](/concepts/agent). Any other value is an error. Offering tools with [`@app.tool`](/build/tools) needs no permission. |
 | `idle_timeout` | no | `600` | Seconds without a request before the process stops. `0` keeps it always on: it starts as soon as it is enabled and its models are downloaded, and when core starts. Must not be negative. |
 
 ## `[tool.bloom.ui]`
@@ -69,7 +72,8 @@ Present means the module has a UI. Leave the table out for a module with no UI.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `entry` | `"ui/index.html"` | The UI's entry file, relative to the module directory. Bloom serves the files in its directory, and the files below it, at `/modules/{id}/ui/`. A build step is optional: build into that directory. |
+| `entry` | `"ui/dist/index.html"` | The UI's entry file, relative to the module directory. Bloom serves the files in its directory, and the files below it, at `/modules/{id}/ui/`. See [Module UI and the bridge](/build/module-ui). |
+| `sdk` | `1` | The major version of `@bloom/ui` the UI was built with. A Bloom serves the versions it knows; any other value is an error, which says to rebuild the UI or update Bloom. |
 
 ## `[[tool.bloom.models]]`
 
@@ -102,7 +106,7 @@ Check a manifest any time with `bloom-module check`. Core runs the same validati
 
 ```text
 tool.bloom has an unknown field 'permisions'. Did you mean 'permissions'?
-tool.bloom.permissions[0]: Input should be 'models' or 'events' (got 'files').
+tool.bloom.permissions[0]: Input should be 'models', 'events' or 'tools' (got 'files').
 pyproject.toml has no [tool.bloom] table, so this is not a Bloom module. Add one with at least manifest = 1, name and entrypoint.
 ```
 

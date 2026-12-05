@@ -16,20 +16,31 @@
             poem = client.post("/poem", json={"topic": "roses"}).json()
         assert poem["text"] == "Roses are red..."
 
+Fake tools with `FakeCore.tool`, and a model that calls one with
+`chat_stream_tool_call`:
+
+        core.tool("core.list_modules", [{"id": "chat"}])
+        core.on("POST", "/inference/v1/chat/completions", model)
+
 Run tests from the module's directory, where its `migrations/` are.
 """
 
 from collections.abc import Callable, Iterable
+import datetime
 import http
 import json
 import pathlib
+import re
+from typing import Any, Literal
 import urllib.parse
+import uuid
 
 from fastapi import testclient
 import httpx
 
 from bloom_sdk import app as app_lib
 from bloom_sdk import db as db_lib
+from bloom_sdk import tools as tools_lib
 from bloom_sdk import users
 
 Handler = Callable[[httpx.Request], httpx.Response]
@@ -39,6 +50,7 @@ USER = users.UserInfo(
     name="Ada Lovelace",
     email="ada@example.com",
     role="member",
+    delegation="fake-delegation",
 )
 """The user `FakeCore.client` calls the module as, unless told otherwise."""
 
@@ -51,6 +63,7 @@ class FakeCore:
         requests: Every request the module sent to core, in order.
         settings: What `app.settings()` returns, as JSON; empty means the
             defaults. `app.save_settings` updates it.
+        tool_calls: Every call of a fake tool: `name`, `args`, `run_id`.
     """
 
     def __init__(self, app: app_lib.Module, data_dir: pathlib.Path) -> None:
@@ -62,7 +75,9 @@ class FakeCore:
         """
         self.requests: list[httpx.Request] = []
         self.settings: dict[str, object] = {}
+        self.tool_calls: list[dict[str, Any]] = []
         self._routes: dict[tuple[str, str], Handler] = {}
+        self._tools: dict[str, tools_lib.Tool] = {}
         self.app = app
         app.data_dir = data_dir
         app.db = db_lib.Database(data_dir / "module.sqlite3")
@@ -70,6 +85,7 @@ class FakeCore:
         app.core.token = "module-token"
         self.on("GET", "/module/settings", lambda _: _json(self.settings))
         self.on("PUT", "/module/settings", self._save_settings)
+        self.on("GET", "/tools", self._search_tools)
 
     def on(self, method: str, path: str, handler: Handler) -> None:
         """Answers the module's `method path` calls with a handler.
@@ -81,6 +97,108 @@ class FakeCore:
             handler: Gets the request, returns the response.
         """
         self._routes[(method, path)] = handler
+
+    def tool(  # noqa: PLR0913 (a fake tool's every trait, by keyword)
+        self,
+        name: str,
+        result: Any = None,
+        *,
+        risk: tools_lib.Risk = "read",
+        title: str = "",
+        description: str = "",
+        input_schema: dict[str, Any] | None = None,
+        approval: Literal["approved", "denied", "expired"] | None = None,
+        refuse: str | None = None,
+    ) -> None:
+        """Fakes a tool, as `app.tools` and agents see it.
+
+        Args:
+            name: Its name, e.g. `"core.list_modules"`.
+            result: What it returns; a function of the arguments, or the
+                value itself. A function may raise `ToolError`.
+            risk: Its risk.
+            title: Its title; the name if empty.
+            description: Its description.
+            input_schema: Its arguments' schema; any object if None.
+                Arguments that do not fit are refused with
+                `invalid_arguments`, as core does.
+            approval: Make each call wait for the user, who then approves,
+                denies, or lets it expire.
+            refuse: Refuse every call with this code and 403, e.g.
+                `permission_denied`.
+        """
+        schema = input_schema or {"type": "object"}
+        self._tools[name] = tools_lib.Tool(
+            name=name,
+            title=title or name,
+            description=description,
+            input_schema=schema,
+            permission="modules:use",
+            risk=risk,
+            source="core",
+        )
+
+        def call(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            args = body.get("args") or {}
+            self.tool_calls.append(
+                {"name": name, "args": args, "run_id": body.get("run_id")}
+            )
+            if refuse:
+                return problem(403, refuse, f"Refused: {name} ({refuse}).")
+            missing = [
+                key for key in schema.get("required", []) if key not in args
+            ]
+            if missing:
+                return problem(
+                    422,
+                    "invalid_arguments",
+                    f"The arguments do not fit {name}'s input schema: "
+                    f"{missing[0]!r} is a required property.",
+                )
+            record = {
+                "id": uuid.uuid4().hex,
+                "tool": name,
+                "title": title or name,
+                "description": description,
+                "risk": risk,
+                "args": args,
+                "run_id": body.get("run_id"),
+            }
+            if approval is None:
+                return _json(record | _run(result, args))
+            ended = record | (
+                _run(result, args)
+                if approval == "approved"
+                else {"status": approval, "error": f"It was {approval}."}
+            )
+            self.on(
+                "GET", f"/tools/calls/{record['id']}", lambda _: _json(ended)
+            )
+            expires = datetime.datetime.now(datetime.UTC).isoformat()
+            return httpx.Response(
+                http.HTTPStatus.ACCEPTED,
+                json=record
+                | {"status": "awaiting_approval", "expires_at": expires},
+            )
+
+        self.on("POST", f"/tools/{name}/calls", call)
+
+    def _search_tools(self, request: httpx.Request) -> httpx.Response:
+        words = re.findall(
+            r"[a-z0-9]+", request.url.params.get("q", "").lower()
+        )
+        limit = int(request.url.params.get("limit", "20"))
+        found = [
+            tool
+            for tool in sorted(self._tools.values(), key=lambda t: t.name)
+            if not words
+            or any(
+                word in f"{tool.name} {tool.title} {tool.description}".lower()
+                for word in words
+            )
+        ]
+        return _json([tool.model_dump() for tool in found[:limit]])
 
     def client(self, user: users.UserInfo = USER) -> testclient.TestClient:
         """Returns a client calling the module as core would, for a user.
@@ -119,14 +237,29 @@ class FakeCore:
         return _json(self.settings)
 
 
+class ToolError(Exception):
+    """Raised by a fake tool's result function: the call ends in `error`."""
+
+
+def _run(result: Any, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        value = result(args) if callable(result) else result
+    except ToolError as e:
+        return {"status": "error", "error": str(e)}
+    return {"status": "ok", "result": value}
+
+
 def headers(user: users.UserInfo) -> dict[str, str]:
     """Returns the headers with which core tells a module who is calling."""
-    return {
+    sent = {
         "X-Bloom-User-Id": user.id,
         "X-Bloom-User-Name": urllib.parse.quote(user.name),
         "X-Bloom-User-Email": urllib.parse.quote(user.email),
         "X-Bloom-User-Role": user.role,
     }
+    if user.delegation:
+        sent["X-Bloom-Delegation"] = user.delegation
+    return sent
 
 
 def _json(data: object) -> httpx.Response:
@@ -141,6 +274,35 @@ def chat_reply(text: str) -> httpx.Response:
 def chat_stream_reply(pieces: Iterable[str]) -> httpx.Response:
     """Returns a streamed chat completion that writes `pieces` in turn."""
     events = [{"choices": [{"delta": {"content": piece}}]} for piece in pieces]
+    body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+    return httpx.Response(
+        http.HTTPStatus.OK,
+        content=f"{body}data: [DONE]\n\n".encode(),
+        headers={"content-type": "text/event-stream"},
+    )
+
+
+def chat_stream_tool_call(
+    name: str, args: dict[str, Any], text: str = ""
+) -> httpx.Response:
+    """Returns a streamed chat completion that calls a tool.
+
+    Args:
+        name: The tool's name, e.g. `"core.list_modules"`, or `find_tools`.
+        args: The arguments the model writes.
+        text: Text the model writes before the call.
+    """
+    call = {
+        "index": 0,
+        "id": f"call_{uuid.uuid4().hex[:8]}",
+        "type": "function",
+        "function": {
+            "name": tools_lib.openai_name(name),
+            "arguments": json.dumps(args),
+        },
+    }
+    events = [{"choices": [{"delta": {"content": text}}]}] if text else []
+    events.append({"choices": [{"delta": {"tool_calls": [call]}}]})
     body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
     return httpx.Response(
         http.HTTPStatus.OK,

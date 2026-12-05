@@ -1,104 +1,13 @@
 @import 'tailwindcss';
-@import 'tw-animate-css';
-@import '@fontsource-variable/geist';
+@import '@fontsource-variable/inter';
 @import '@fontsource-variable/geist-mono';
-@import '@bloom/sdk/tokens.css';
+@import '@bloom/ui/theme.css';
 
-@custom-variant dark (&:is(.dark *));
-
-/*
- * Tailwind's theme is only a view of the tokens in @bloom/sdk/tokens.css.
- * The default palette, radii and shadows are removed so a hard-coded value
- * cannot be reached by accident.
- */
-@theme inline {
-  --color-*: initial;
-  --color-frame: var(--frame);
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-overlay: var(--overlay);
-  --color-destructive: var(--destructive);
-  --color-success: var(--success);
-  --color-warning: var(--warning);
-
-  --radius-*: initial;
-  --radius-sm: var(--radius-chip);
-  --radius-md: var(--radius-item);
-  --radius-lg: var(--radius-control);
-  --radius-xl: var(--radius-card);
-  --radius-2xl: var(--radius-dialog);
-
-  --shadow-*: initial;
-  --shadow-xs: var(--shadow-soft);
-  --shadow-sm: var(--shadow-raised);
-  --shadow-lg: var(--shadow-overlay);
-
-  --font-sans: var(--font-text);
-  --font-mono: var(--font-code);
-
-  --ease-out: var(--ease);
-  --default-transition-duration: var(--duration-fast);
-  --default-transition-timing-function: var(--ease);
-}
-
+/* The frame (sidebar, top bar) around the content area. */
 @layer base {
-  * {
-    @apply border-border;
-  }
-
   html {
-    @apply bg-frame font-sans text-foreground antialiased;
-    -webkit-text-size-adjust: 100%;
+    @apply bg-frame;
   }
-
-  body {
-    @apply text-sm;
-  }
-
-  :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-
-  button:not(:disabled),
-  [role='button'],
-  [role='menuitem'],
-  [role='tab'] {
-    cursor: pointer;
-  }
-
-  ::selection {
-    background: var(--primary);
-    color: var(--primary-foreground);
-  }
-}
-
-@utility page {
-  @apply mx-auto w-full max-w-6xl px-(--space-page) pt-(--space-page) pb-(--space-section);
-}
-
-/* tw-animate-css enter/exit animations follow the motion tokens. */
-@utility motion-enter {
-  @apply animate-in duration-(--duration-base) ease-out fade-in-0;
-}
-
-@utility motion-exit {
-  @apply animate-out duration-(--duration-fast) ease-out fade-out-0;
 }
 
 /*

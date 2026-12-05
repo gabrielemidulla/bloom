@@ -7,7 +7,8 @@ gave it.
 
 import datetime
 import http
-from typing import Annotated
+from typing import Annotated, Any
+import urllib.parse
 
 import fastapi
 import httpx
@@ -18,12 +19,17 @@ from app import config
 from app import db
 from app import events
 from app import models
+from app import permissions
 from app import problems
 from app import registry
 from app import security
 from app import supervisor
 
 COOKIE_NAME = "bloom_session"
+# The ASGI scope key with which core calls one of its own routes as a user
+# (a tool call): the id of the session to act in. Only core can set it; it
+# never comes from the network.
+ACTING_SESSION = "bloom.acting_session"
 SESSION_TTL = datetime.timedelta(days=30)
 # How stale `last_used_at` may get, so that requests rarely write.
 _TOUCH_INTERVAL = datetime.timedelta(hours=1)
@@ -91,14 +97,18 @@ def find_session(
     Returns:
         The user session, or None.
     """
-    token = bearer_token(request) or request.cookies.get(COOKIE_NAME)
-    if not token:
-        return None
-    user_session = session.scalar(
-        sqlalchemy.select(models.Session).where(
-            models.Session.token_hash == security.hash_token(token)
+    acting = request.scope.get(ACTING_SESSION)
+    if acting is not None:
+        user_session = session.get(models.Session, acting)
+    else:
+        token = bearer_token(request) or request.cookies.get(COOKIE_NAME)
+        if not token:
+            return None
+        user_session = session.scalar(
+            sqlalchemy.select(models.Session).where(
+                models.Session.token_hash == security.hash_token(token)
+            )
         )
-    )
     if user_session is None:
         return None
     now = datetime.datetime.now(datetime.UTC)
@@ -135,22 +145,89 @@ def get_user(user_session: CurrentSession) -> models.User:
 CurrentUser = Annotated[models.User, fastapi.Depends(get_user)]
 
 
-def require_admin(user: CurrentUser) -> models.User:
-    """Returns the signed-in user, who must be an admin.
+def permissions_of(role: models.Role) -> frozenset[str]:
+    """Returns what a role allows; built-in roles are defined in code."""
+    return frozenset(permissions.BUILTIN.get(role.id, role.permissions))
 
-    Raises:
-        problems.ApiError: The user is not an admin.
+
+def can_open(role: models.Role, module_id: str) -> bool:
+    """Says whether a role's users may open a module.
+
+    Managing modules includes opening every one of them.
     """
-    if user.role != models.Role.ADMIN:
-        raise problems.ApiError(
-            http.HTTPStatus.FORBIDDEN,
-            "admin_required",
-            "Only an admin can do this. Ask an admin of this Bloom.",
-        )
-    return user
+    if "modules:manage" in permissions_of(role):
+        return True
+    if "modules:use" not in permissions_of(role):
+        return False
+    return role.modules == permissions.ALL_MODULES or module_id in role.modules
 
 
-AdminUser = Annotated[models.User, fastapi.Depends(require_admin)]
+def forbidden(permission: str) -> problems.ApiError:
+    """Returns the error for a user whose role lacks a permission."""
+    return problems.ApiError(
+        http.HTTPStatus.FORBIDDEN,
+        "permission_denied",
+        f"Your role does not allow this (it needs {permission!r}). Ask "
+        "someone who manages people on this Bloom.",
+    )
+
+
+class Require:
+    """A dependency that admits users whose role has a permission.
+
+    Core reads it back from each route to document who may call it
+    (`x-bloom-permission`) and to name the permission of a core tool.
+
+    Attributes:
+        permission: The permission, e.g. `modules:manage`.
+    """
+
+    def __init__(self, permission: str) -> None:
+        assert permission in permissions.NAMES, permission
+        self.permission = permission
+
+    def __call__(self, user: CurrentUser) -> models.User:
+        """Returns the signed-in user, who must have the permission.
+
+        Raises:
+            problems.ApiError: The user's role lacks it.
+        """
+        if self.permission not in permissions_of(user.role):
+            raise forbidden(self.permission)
+        return user
+
+
+def require(permission: str) -> Any:
+    """Declares that an endpoint needs a permission.
+
+        def list_users(
+            _: Annotated[models.User, deps.require("users:manage")],
+        ) -> ...
+
+    Args:
+        permission: The permission, from `permissions.CATALOG`.
+
+    Returns:
+        The dependency, which yields the signed-in user.
+    """
+    return fastapi.Depends(Require(permission))
+
+
+def tool(risk: str) -> dict[str, Any]:
+    """Offers a route as a tool, `core.<operation id>`: its `openapi_extra`.
+
+    Never offer routes that sign in or out, handle passwords, tokens,
+    pairing or secrets, or change roles or agent grants.
+
+    Args:
+        risk: `read`, `write` or `destructive`; destructive tools always
+            ask the user before the assistant may run them.
+
+    Returns:
+        The OpenAPI extension that marks the route.
+    """
+    assert risk in ("read", "write", "destructive"), risk
+    return {"x-bloom-tool": {"risk": risk}}
 
 
 def get_calling_module(request: fastapi.Request, supervisor: Supervisor) -> str:
@@ -172,6 +249,20 @@ def get_calling_module(request: fastapi.Request, supervisor: Supervisor) -> str:
 
 
 CallingModule = Annotated[str, fastapi.Depends(get_calling_module)]
+
+
+def identity_headers(user: models.User) -> dict[str, str]:
+    """Returns the headers that tell a module who it serves.
+
+    The name and email are percent-encoded UTF-8, since headers are ASCII.
+    Only core can reach a module's socket, so the module trusts them.
+    """
+    return {
+        "x-bloom-user-id": str(user.id),
+        "x-bloom-user-name": urllib.parse.quote(user.name),
+        "x-bloom-user-email": urllib.parse.quote(user.email),
+        "x-bloom-user-role": user.role.name,
+    }
 
 
 def create_session(

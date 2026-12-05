@@ -82,14 +82,15 @@ def _sign(secret_key: str, payload: bytes) -> str:
 
 
 def sign_ui_token(
-    secret_key: str, module_id: str, user_id: str, ttl_seconds: int
+    secret_key: str, module_id: str, session_id: str, ttl_seconds: int
 ) -> tuple[str, int]:
     """Mints a token that lets one user call one module's API.
 
     Args:
         secret_key: Core's secret key.
         module_id: The only module the token is valid for.
-        user_id: The user the token acts as.
+        session_id: The user session the token acts in; it stops working
+            when that session ends.
         ttl_seconds: How long the token is valid.
 
     Returns:
@@ -97,7 +98,7 @@ def sign_ui_token(
     """
     expires = int(time.time()) + ttl_seconds
     payload = json.dumps(
-        {"m": module_id, "u": user_id, "e": expires}, separators=(",", ":")
+        {"m": module_id, "s": session_id, "e": expires}, separators=(",", ":")
     ).encode()
     encoded = base64.urlsafe_b64encode(payload).rstrip(b"=").decode()
     token = f"{UI_TOKEN_PREFIX}{encoded}.{_sign(secret_key, payload)}"
@@ -113,7 +114,7 @@ def verify_ui_token(secret_key: str, token: str, module_id: str) -> str | None:
         module_id: The module being called.
 
     Returns:
-        The id of the user the token acts as, or None if the token is
+        The id of the session the token acts in, or None if the token is
         invalid, expired or minted for another module.
     """
     try:
@@ -124,6 +125,6 @@ def verify_ui_token(secret_key: str, token: str, module_id: str) -> str | None:
         claims = json.loads(payload)
     except ValueError:
         return None
-    if claims["m"] != module_id or claims["e"] < time.time():
+    if claims.get("m") != module_id or claims.get("e", 0) < time.time():
         return None
-    return claims["u"]
+    return claims.get("s")

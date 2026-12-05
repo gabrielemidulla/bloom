@@ -1,4 +1,4 @@
-import '@fontsource-variable/geist';
+import '@fontsource-variable/inter';
 import '@fontsource-variable/geist-mono';
 import {RootProvider} from 'fumadocs-ui/provider/react-router';
 import {Links, Meta, Outlet, Scripts, ScrollRestoration} from 'react-router';

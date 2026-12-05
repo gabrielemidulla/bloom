@@ -1,5 +1,6 @@
 """Tests of the `bloom-module` command line and `python -m bloom_sdk.run`."""
 
+import json
 import os
 import pathlib
 import subprocess
@@ -21,18 +22,90 @@ def test_new_scaffolds_a_valid_module(
     monkeypatch.chdir(tmp_path)
 
     created = cli.main(["new", "voice-notes"])
+    capsys.readouterr()
     checked = cli.main(["check", "voice-notes"])
 
+    module = tmp_path / "voice-notes"
     assert created == 0
-    assert checked == 0
-    assert "voice-notes 0.1.0: the module is valid." in capsys.readouterr().out
-    assert (tmp_path / "voice-notes" / "ui" / "index.html").is_file()
-    assert (tmp_path / "voice-notes" / "tests" / "test_main.py").is_file()
-    pyproject = (tmp_path / "voice-notes" / "pyproject.toml").read_text()
+    # Only the UI's build is missing until `bloom-module gen` runs.
+    assert checked == 1
+    assert "1 problem(s)" in capsys.readouterr().out
+    assert (module / "ui" / "src" / "App.tsx").is_file()
+    assert (module / "tests" / "test_main.py").is_file()
     assert (
         'bloom-sdk = { git = "https://github.com/gabrielemidulla/bloom", '
         'subdirectory = "packages/sdk-py" }'
-    ) in pyproject
+    ) in (module / "pyproject.toml").read_text()
+    assert (
+        '"@bloom/ui": "github:gabrielemidulla/bloom#path:/packages/ui"'
+    ) in (module / "ui" / "package.json").read_text()
+
+
+def test_the_template_is_the_hello_module() -> None:
+    hello = pathlib.Path(__file__).parents[3] / "modules" / "hello"
+
+    files = cli.render(
+        "hello",
+        '{ path = "../../packages/sdk-py", editable = true }',
+        "workspace:*",
+    )
+
+    for path, text in files.items():
+        assert (hello / path).read_text() == text, path
+
+
+def _built(module: pathlib.Path) -> None:
+    """Fakes a build of the module's UI, as `@bloom/ui/vite` records it."""
+    dist = module / "ui" / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html>")
+    source = cli._source_hash(module / "ui")
+    (dist / ".bloom-build.json").write_text(f'{{"source": "{source}"}}')
+
+
+def test_check_accepts_a_current_build_and_refuses_a_stale_one(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    cli.main(["new", "notes"])
+    _built(tmp_path / "notes")
+    (tmp_path / "notes" / "ui" / "node_modules").mkdir()
+    (tmp_path / "notes" / "ui" / "node_modules" / "x.js").write_text("")
+
+    current = cli.main(["check", "notes"])
+    (tmp_path / "notes" / "ui" / "src" / "App.tsx").write_text("changed")
+    stale = cli.main(["check", "notes"])
+
+    assert current == 0
+    assert stale == 1
+    assert "ui/dist is older than the source" in capsys.readouterr().out
+
+
+def test_gen_writes_the_schema_and_builds(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    cli.main(["new", "notes"])
+    built = []
+
+    class Build:
+        def wait(self) -> int:
+            return 0
+
+    monkeypatch.setattr(
+        cli, "_pnpm", lambda ui, *arguments: built.append(arguments) or Build()
+    )
+    monkeypatch.syspath_prepend(str(tmp_path / "notes"))
+    monkeypatch.delitem(sys.modules, "main", raising=False)
+
+    status = cli.main(["gen", "notes"])
+
+    spec = json.loads((tmp_path / "notes" / "ui" / "openapi.json").read_text())
+    assert status == 0
+    assert spec["paths"]["/poem"]["post"]["operationId"] == "write_poem"
+    assert built == [("run", "build")]
 
 
 def test_new_points_at_the_repository_sdk_inside_bloom(
@@ -91,7 +164,6 @@ def test_check_reports_missing_files(
 ) -> None:
     monkeypatch.chdir(tmp_path)
     cli.main(["new", "notes"])
-    (tmp_path / "notes" / "ui" / "index.html").unlink()
     (tmp_path / "notes" / "main.py").unlink()
     (tmp_path / "notes" / "migrations" / "first.sql").write_text("")
     capsys.readouterr()
@@ -101,7 +173,7 @@ def test_check_reports_missing_files(
     output = capsys.readouterr().out
     assert status == 1
     assert "needs main.py" in output
-    assert "entry 'ui/index.html' does not exist" in output
+    assert "entry 'ui/dist/index.html' does not exist" in output
     assert "first.sql" in output
 
 
@@ -137,6 +209,7 @@ async def test_dev_app_adds_a_fake_user(
         "name": "Dev Ö",
         "email": "dev@localhost",
         "role": "admin",
+        "delegation": "",
     }
 
 
@@ -170,4 +243,4 @@ def test_run_serves_the_entrypoint_on_the_socket(
         process.wait(10)
 
     assert health.json() == {"status": "ok"}
-    assert openapi["paths"]["/hello"]["get"]["operationId"] == "hello"
+    assert openapi["paths"]["/hello"]["get"]["operationId"] == "get_greeting"

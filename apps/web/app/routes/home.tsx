@@ -7,12 +7,10 @@ import {
   ModuleStateBadge,
   ModuleTile,
 } from '~/components/module-bits';
+import {EmptyState, SectionTitle} from '@bloom/ui/page';
+import {Button, Card, Progress, Skeleton} from '@bloom/ui';
 import {useCrumbs} from '~/components/shell/crumbs';
-import {EmptyState, QueryView, SectionTitle} from '~/components/states';
-import {Button} from '~/components/ui/button';
-import {Card} from '~/components/ui/card';
-import {Progress} from '~/components/ui/progress';
-import {Skeleton} from '~/components/ui/skeleton';
+import {QueryView} from '~/components/states';
 import {
   useCurrentUser,
   useHardware,

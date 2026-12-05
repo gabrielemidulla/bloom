@@ -8,6 +8,7 @@ import sqlalchemy
 
 from app import deps
 from app import models
+from app import permissions
 from app import problems
 from app import ratelimit
 from app import schemas
@@ -66,14 +67,14 @@ def set_up(
     user = models.User(
         email=body.email,
         name=body.name,
-        role=models.Role.ADMIN,
+        role=session.get(models.Role, permissions.ADMIN_ROLE_ID),
         password_hash=security.hash_password(body.password),
     )
     session.add(user)
     token, _ = deps.create_session(session, user)
     session.commit()
     deps.set_session_cookie(request, response, token)
-    return schemas.User.model_validate(user)
+    return schemas.User.of(user)
 
 
 @router.post("/auth/login", tags=["auth"])
@@ -114,7 +115,7 @@ def log_in(
     token, _ = deps.create_session(session, user)
     session.commit()
     deps.set_session_cookie(request, response, token)
-    return schemas.User.model_validate(user)
+    return schemas.User.of(user)
 
 
 @router.post(
@@ -132,9 +133,13 @@ def log_out(
 
 
 @router.get("/auth/me", tags=["auth"])
-def get_me(user: deps.CurrentUser) -> schemas.User:
-    """Returns the signed-in user."""
-    return schemas.User.model_validate(user)
+def get_me(user: deps.CurrentUser) -> schemas.Me:
+    """Returns the signed-in user, their role and what it allows."""
+    return schemas.Me(
+        **schemas.User.of(user).model_dump(),
+        permissions=sorted(deps.permissions_of(user.role)),
+        modules=user.role.modules,
+    )
 
 
 def ensure_email_free(session: sqlalchemy.orm.Session, email: str) -> None:
@@ -166,7 +171,7 @@ def update_me(
     if body.name is not None:
         user.name = body.name
     session.commit()
-    return schemas.User.model_validate(user)
+    return schemas.User.of(user)
 
 
 @router.post(

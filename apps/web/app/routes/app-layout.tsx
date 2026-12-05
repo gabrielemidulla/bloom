@@ -2,20 +2,20 @@ import {ChevronRightIcon, PanelLeftIcon} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {Link, Navigate, Outlet, useLocation} from 'react-router';
 
-import {BloomIcon} from '~/components/brand';
-import {CrumbsContext, type Crumb} from '~/components/shell/crumbs';
-import {Sidebar} from '~/components/shell/sidebar';
-import {ErrorState} from '~/components/states';
-import {Button} from '~/components/ui/button';
+import {ErrorState} from '@bloom/ui/page';
 import {
+  Button,
+  cn,
   Dialog,
   DialogDescription,
   DialogTitle,
   SheetContent,
-} from '~/components/ui/dialog';
+} from '@bloom/ui';
+import {BloomIcon} from '~/components/brand';
+import {CrumbsContext, type Crumb} from '~/components/shell/crumbs';
+import {Sidebar} from '~/components/shell/sidebar';
 import {useMe, useServerEvents, useSetupStatus} from '~/data/queries';
 import {ApiError} from '~/data/types';
-import {cn} from '~/lib/utils';
 
 const COLLAPSED_KEY = 'bloom.sidebar.collapsed';
 

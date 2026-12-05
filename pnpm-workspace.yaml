@@ -1,0 +1,8 @@
+# The dashboard, the design system and the first-party module UIs share one
+# lockfile; the docs site keeps its own (apps/docs).
+packages:
+  - packages/ui
+  - apps/web
+  - modules/*/ui
+allowBuilds:
+  esbuild: true

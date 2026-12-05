@@ -20,11 +20,13 @@ cd bloom
 ./bloom up
 ```
 
-When it finishes it prints where to open Bloom:
+When it finishes it prints where to open Bloom, and the same address as a QR code you can scan with a phone on the same network:
 
 ```text
-Bloom is running: http://localhost:4100
+Open Bloom: http://192.168.1.20:4100/setup
 ```
+
+The address is `BLOOM_PUBLIC_URL` if you set it, and otherwise this machine's address on the local network (`localhost` if `BLOOM_PORT` binds to `127.0.0.1`). Until the first admin exists it is the setup page. `./bloom status` prints it again.
 
 Open it and [create the admin account](/start/first-run).
 
@@ -77,7 +79,7 @@ Keep `.env` together with your data. If you delete it and `./bloom up` writes a 
 | `./bloom up` | Build and start Bloom. Safe to run again. |
 | `./bloom down` | Stop Bloom. Your data is kept. |
 | `./bloom logs` | Follow the logs. `./bloom logs core` follows one service. |
-| `./bloom status` | Show what is running (`docker compose ps`). |
+| `./bloom status` | Show what is running (`docker compose ps`), and where to open Bloom. |
 | `./bloom update` | `git pull --ff-only`, then `./bloom up`. |
 | `./bloom help` | List the commands. |
 

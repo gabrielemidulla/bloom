@@ -25,7 +25,7 @@ def test_models_endpoints_let_only_admins_change(
     refused = member.put("/api/v1/models/roles/chat.default", json=body)
     allowed = admin.put("/api/v1/models/roles/chat.default", json=body)
 
-    assert refused.json()["code"] == "admin_required"
+    assert refused.json()["code"] == "permission_denied"
     assert allowed.json()["binding"]["variant"] == "tiny-q4"
     assert fake_models.calls == [
         ("PUT", "/roles/chat.default", {"variant": "tiny-q4"})

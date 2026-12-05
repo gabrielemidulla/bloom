@@ -55,7 +55,7 @@ jobs:
           BLOOM_MODELS_TOKEN: ci
 
   web:
-    name: Dashboard and SDK
+    name: Dashboard, design system and module UIs
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -63,17 +63,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: apps/web/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/web/.nvmrc
       - name: Install dependencies
-        run: |
-          for p in packages/sdk-js apps/web; do
-            (cd "$p" && pnpm install --frozen-lockfile)
-          done
-      # The dashboard's lint and types need the SDK's build output.
+        run: pnpm install --frozen-lockfile
       - name: Typecheck and build
         run: make web
       - name: Lint
@@ -92,8 +86,6 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: apps/web/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: apps/web/.nvmrc
@@ -101,8 +93,7 @@ jobs:
         run: |
           (cd apps/core && uv sync --locked)
           (cd apps/models && uv sync --locked)
-          (cd packages/sdk-js && pnpm install --frozen-lockfile)
-          (cd apps/web && pnpm install --frozen-lockfile)
+          pnpm install --frozen-lockfile
       - name: Regenerate and compare
         run: make api-client
 

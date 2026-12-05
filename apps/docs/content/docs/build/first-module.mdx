@@ -3,7 +3,7 @@ title: Your first module
 description: Scaffold a module, run it on its own, then install it in Bloom.
 ---
 
-You will build `notes`, a notebook with one list of notes per user. It uses a manifest, a Python backend, a SQLite database, a model slot and a small UI. You need [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
+You will build `notes`, a notebook with one list of notes per user. It uses a manifest, a Python backend, a SQLite database, a model slot and a small React UI. You need [uv](https://docs.astral.sh/uv/), Python 3.12 or newer, and [pnpm](https://pnpm.io) with Node.js 22 or newer.
 
 ## 1. Scaffold it
 
@@ -18,10 +18,12 @@ uv run --project bloom/packages/sdk-py bloom-module new notes
 Created notes/. Next:
 
   cd notes
-  uv run bloom-module dev     # then open http://127.0.0.1:4199/docs
+  (cd ui && pnpm install)
+  uv run bloom-module gen     # type the UI's client, build it
+  uv run bloom-module dev     # serve it, rebuild the UI on save
   uv run pytest               # run its tests
 
-Add SQL migrations as migrations/0001_<name>.sql.
+Commit ui/dist with the source: Bloom serves it as it is.
 ```
 
 `new` also tells `uv` where to get `bloom-sdk`, in `[tool.uv.sources]`. Outside a Bloom checkout, as here, that is the public repository:
@@ -31,12 +33,14 @@ Add SQL migrations as migrations/0001_<name>.sql.
 bloom-sdk = { git = "https://github.com/gabrielemidulla/bloom", subdirectory = "packages/sdk-py" }
 ```
 
-Inside a checkout, such as in its `modules/` directory, it is the checkout's own copy, so the module runs against the SDK beside it: `bloom-sdk = { path = "../../packages/sdk-py", editable = true }`.
+Inside a checkout, such as in its `modules/` directory, it is the checkout's own copy, so the module runs against the SDK beside it: `bloom-sdk = { path = "../../packages/sdk-py", editable = true }`. The UI's `package.json` does the same for `@bloom/ui`: `github:gabrielemidulla/bloom#path:/packages/ui` here, `workspace:*` in a checkout's `modules/`.
 
-Now check it:
+Now install the UI's dependencies, build it, and check the module:
 
 ```sh
 cd notes
+(cd ui && pnpm install)
+uv run bloom-module gen
 uv run bloom-module check
 ```
 
@@ -48,14 +52,22 @@ notes 0.1.0: the module is valid.
 
 ```text
 notes/
-├── .gitignore         .venv/, __pycache__/, .pytest_cache/ and .bloom/
+├── .gitignore         .venv/, __pycache__/, .pytest_cache/, .bloom/, node_modules/
 ├── pyproject.toml     the manifest, and the module's Python dependencies
 ├── main.py            the backend: an ASGI app built with bloom_sdk.Module
 ├── migrations/        SQL files that build the module's database
 ├── tests/
 │   └── test_main.py   a test with a fake core
-└── ui/
-    └── index.html     the UI, a static page
+└── ui/                the UI: React, Vite and @bloom/ui
+    ├── package.json
+    ├── vite.config.ts
+    ├── index.html
+    ├── openapi.json   the backend's API, written by bloom-module gen
+    ├── src/
+    │   ├── main.tsx
+    │   ├── App.tsx
+    │   └── api/       the typed client, generated from openapi.json
+    └── dist/          the build Bloom serves
 ```
 
 ### `pyproject.toml`
@@ -86,7 +98,8 @@ entrypoint = "main:app"
 permissions = ["models"]
 
 [tool.bloom.ui]
-entry = "ui/index.html"
+entry = "ui/dist/index.html"
+sdk = 1
 
 [[tool.bloom.models]]
 slot = "assistant"
@@ -210,68 +223,77 @@ CREATE INDEX notes_by_user ON notes (user_id, created_at);
 
 Migrations run when the module starts: the numbered files in `migrations/`, each once, in order.
 
-### `ui/index.html`
+### `ui/src/App.tsx`
 
-The UI is a static page that loads Bloom's styles and bridge from `/sdk/v1/`, and talks to your backend through `bloom.api`:
+Run `uv run bloom-module gen` after you change `main.py`: it writes the backend's schema to `ui/openapi.json`, and the build turns it into a typed function per endpoint in `ui/src/api/`. Then replace the scaffold's page with the notebook:
 
-```html
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Notes</title>
-    <link rel="stylesheet" href="/sdk/v1/bloom.css" />
-  </head>
-  <body>
-    <main class="stack">
-      <h1 id="greeting">Notes</h1>
-      <form id="form" class="row">
-        <textarea id="text" name="text" required maxlength="2000"></textarea>
-        <button type="submit">Save</button>
+```tsx
+import {Button, Card, Spinner, Textarea} from '@bloom/ui';
+import {Page, PageHeader} from '@bloom/ui/page';
+import {useApi, useBloom} from '@bloom/ui/react';
+import {useEffect, useState} from 'react';
+
+import {createNote, hello, listNotes, type Note} from './api';
+import {client} from './api/client.gen';
+
+export function App() {
+  const bloom = useBloom();
+  useApi(client);
+  const [greeting, setGreeting] = useState('');
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    hello().then(({text}) => setGreeting(text));
+    listNotes().then(setNotes);
+  }, []);
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      const note = await createNote({noteIn: {text}});
+      setNotes(all => [note, ...all]);
+      setText('');
+    } catch {
+      bloom.toast('Could not save the note.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Page className="max-w-2xl">
+      <PageHeader title={greeting || 'Notes'} />
+      <form onSubmit={save} className="flex flex-col gap-3">
+        <Textarea
+          aria-label="Note"
+          value={text}
+          onChange={event => setText(event.target.value)}
+          required
+          maxLength={2000}
+        />
+        <Button type="submit" className="self-end" disabled={saving}>
+          {saving && <Spinner />}
+          Save
+        </Button>
       </form>
-      <ul id="notes"></ul>
-    </main>
-    <script type="module">
-      import { connect } from "/sdk/v1/bloom.js";
-
-      const bloom = await connect();
-      bloom.setTitle("Notes");
-
-      const { text } = await bloom.api.get("/hello");
-      document.querySelector("#greeting").textContent = text;
-
-      const list = document.querySelector("#notes");
-      async function load() {
-        const notes = await bloom.api.get("/notes");
-        list.replaceChildren(
-          ...notes.map((note) => {
-            const item = document.createElement("li");
-            item.textContent = note.text;
-            return item;
-          }),
-        );
-      }
-
-      const form = document.querySelector("#form");
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        try {
-          await bloom.api.post("/notes", { text: form.text.value });
-          form.reset();
-          await load();
-        } catch (error) {
-          bloom.toast(error.message, "error");
-        }
-      });
-
-      await load();
-    </script>
-  </body>
-</html>
+      <ul className="mt-8 flex flex-col gap-3">
+        {notes.map(note => (
+          <li key={note.id}>
+            <Card>{note.text}</Card>
+          </li>
+        ))}
+      </ul>
+    </Page>
+  );
+}
 ```
 
-Build the DOM with `textContent`, as above: a note is user input. Everything about the bridge is in [Module UI and the bridge](/build/module-ui).
+The functions are named after the operation ids, and a request body after its schema (`noteIn`). `useApi(client)` sends them through the bridge, which signs each one in as the user. React escapes what it renders, so a note, which is user input, cannot inject markup. Everything about the UI and the bridge is in [Module UI and the bridge](/build/module-ui).
+
+Build it again with `uv run bloom-module gen`, and commit `ui/dist` with the source: Bloom serves the build as it is, and `bloom-module check` fails when it is older than the source.
 
 ## 3. Run it on its own
 
@@ -284,7 +306,7 @@ Serving notes as Dev (admin).
 INFO:     Uvicorn running on http://127.0.0.1:4199 (Press CTRL+C to quit)
 ```
 
-`dev` runs your backend without Bloom, as a made-up signed-in user, and reloads when you change a file. Open `http://127.0.0.1:4199/docs` for the interactive API, or use curl:
+`dev` runs your backend without Bloom, as a made-up signed-in user, and reloads when you change a file. It also rebuilds `ui/dist` when you change the UI. Open `http://127.0.0.1:4199/docs` for the interactive API, or use curl:
 
 ```sh
 curl http://127.0.0.1:4199/hello
@@ -302,7 +324,7 @@ Standalone mode has limits:
 - **Settings** are the defaults of your `Settings` model.
 - **Data** lives in `.bloom/data/` inside the module directory.
 - **Model calls fail.** `POST /summary` answers 502 with the code `bloom_unavailable`, because there is no core to call. [Test them with a fake core](/build/python-sdk#test-without-bloom) or run the module inside Bloom.
-- **The UI is not served.** `dev` serves the API only. The UI needs `/sdk/v1/` and the dashboard's bridge, so see it inside Bloom.
+- **The UI is not served.** `dev` serves the API only. The UI needs the dashboard's bridge, so see it inside Bloom: install the module there from its path, and a reload shows the last build.
 
 Options: `--port`, `--user` (the fake user's name), `--role admin|member` and `--no-reload`. See [CLI](/reference/cli).
 
@@ -326,6 +348,7 @@ Open the module in the dashboard to see its UI. [Using models](/build/using-mode
 ### Iterating
 
 - Change code, then enable the module again: that restarts it with the current code and dependencies.
+- Change the UI and reload the page: Bloom serves `ui/dist` from the module's directory, and `bloom-module dev` keeps it built.
 - Read what it printed with `GET /api/v1/modules/notes/logs` (admins only), which returns the last lines of its log.
 - A module that crashes is restarted with a delay, three times. After that it is `failed`; fix it, then disable and enable it.
 

@@ -1,7 +1,7 @@
 import {Outlet} from 'react-router';
 
+import {Petals} from '@bloom/ui';
 import {BloomIcon, BloomWordmark} from '~/components/brand';
-import {Petals} from '~/components/petals';
 
 export default function AuthLayout() {
   return (

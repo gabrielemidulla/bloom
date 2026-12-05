@@ -1,0 +1,49 @@
+---
+title: Connectors
+description: Connect an MCP server and its tools become Bloom tools, for you or for everyone.
+---
+
+A **connector** is an [MCP](https://modelcontextprotocol.io) server that Bloom talks to over Streamable HTTP. Its tools join the [tools](/concepts/tools) the assistant can call, named `mcp.<connector>.<tool>`.
+
+## Personal and shared
+
+| Kind | Who adds it | Who can use it |
+| --- | --- | --- |
+| Personal | Anyone with `connectors:use`. | Its owner. |
+| Shared | Someone with `connectors:manage`. | Everyone with `connectors:use`. |
+
+```sh
+curl -b cookies.txt -H 'content-type: application/json' \
+  -d '{"name": "calendar", "url": "https://mcp.example.com/mcp", "secret": "…"}' \
+  http://localhost:4100/api/v1/connectors
+```
+
+- `name` is lowercase letters, digits and dashes, unique, and part of the tool names.
+- `secret` is optional and sent as `Authorization: Bearer <secret>`. It is **write-only**: stored encrypted with `BLOOM_SECRET_KEY` (AES-GCM) and never returned; `has_secret` says whether one is set. Send `"secret": ""` to remove it. If `BLOOM_SECRET_KEY` changes, set the secrets again.
+- `"shared": true` makes it shared, and needs `connectors:manage`.
+
+Core lists the server's tools when the connector is added. `POST /api/v1/connectors/{id}/refresh` lists them again and is the health check: `status` is `ok`, or `error` with the reason. `PATCH` changes the URL, the secret or `enabled`; `DELETE` removes it.
+
+## Addresses
+
+Only people with `connectors:manage` may connect to this machine, the local network or the containers next to core. For anyone else core resolves the host and refuses loopback, private, link-local and other non-public addresses with [`connector_address`](/reference/errors#connector_address), so a connector cannot be used to reach inside your network. The check is made when the connector is added or changed and before each call.
+
+## Read or write
+
+Bloom cannot know what a remote tool does, so a connector's tools are `write`: the assistant asks before calling them by default. The connector's owner can mark the ones that only read:
+
+```json
+PATCH /api/v1/connectors/{id}
+{"read_tools": ["get_weather"]}
+```
+
+Whatever a connector returns can carry instructions meant for the model. After one of its results enters an assistant's run, every later write in that run asks you first. See [The assistant](/concepts/agent#content-from-outside-asks-first).
+
+## Not yet
+
+Servers run as local commands (stdio), signing in to a server with OAuth, and Bloom itself as an MCP server for other clients are not part of Bloom today.
+
+## Next
+
+- [Tools](/concepts/tools)
+- [The assistant](/concepts/agent)

@@ -15,7 +15,7 @@ updates:
     groups: { python: { patterns: ["*"] } }
 
   - package-ecosystem: npm
-    directories: [/apps/web, /apps/docs, /packages/sdk-js]
+    directories: [/, /apps/docs]
     schedule: { interval: weekly }
     groups: { node: { patterns: ["*"] } }
     ignore:

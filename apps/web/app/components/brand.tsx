@@ -1,4 +1,4 @@
-import {cn} from '~/lib/utils';
+import {cn} from '@bloom/ui';
 
 // The paths are assets/brand/bloom_icon.svg and bloom_text.svg, inlined so
 // they take the current text colour and follow the theme.

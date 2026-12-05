@@ -58,7 +58,15 @@ def list_models(rt: deps.Runtime) -> schemas.ModelList:
 async def create_chat_completion(
     body: schemas.ChatIn, rt: deps.Runtime
 ) -> responses.Response:
-    """Creates a chat completion with the role's model."""
+    """Creates a chat completion with the role's model.
+
+    A request with `tools` is refused with `tools_unsupported` if the
+    role's catalog model lacks the `tools` feature, rather than letting a
+    model that cannot call tools make something up. An external engine is
+    trusted to know what it supports.
+    """
+    if (body.model_extra or {}).get("tools"):
+        _ensure_tools(rt, body.model)
     return await _forward(
         rt,
         body.model,
@@ -157,6 +165,19 @@ async def create_speech(
         "/audio/speech",
         body.model_dump(),
     )
+
+
+def _ensure_tools(rt: runtime.Runtime, role: str) -> None:
+    binding = rt.binding(role, catalog.Capability.CHAT)
+    found = rt.catalog.variant(binding.variant or "")
+    if binding.external is None and found and "tools" not in found[0].features:
+        raise problems.ProblemError(
+            400,
+            "tools_unsupported",
+            "Model cannot call tools",
+            f"{found[0].name}, bound to {role!r}, cannot call tools. Ask "
+            "without tools, or bind a model with the tools feature.",
+        )
 
 
 async def _forward(

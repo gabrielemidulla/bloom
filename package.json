@@ -1,0 +1,6 @@
+{
+  "name": "bloom",
+  "private": true,
+  "description": "The pnpm workspace: the dashboard, @bloom/ui and the first-party module UIs.",
+  "packageManager": "pnpm@11.29.0"
+}

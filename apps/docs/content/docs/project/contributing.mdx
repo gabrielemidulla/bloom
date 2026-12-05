@@ -12,7 +12,7 @@ Bloom is a monorepo. Each part runs on its own, so you can work on one without t
 | `apps/web` | Dashboard | React Router, Tailwind v4, shadcn/ui, pnpm |
 | `apps/docs` | These docs | Fumadocs, pnpm |
 | `packages/sdk-py` | `bloom-sdk` for module backends | Python |
-| `packages/sdk-js` | `@bloom/sdk` for module UIs | TypeScript |
+| `packages/ui` | `@bloom/ui`: design system, bridge and build for module UIs | TypeScript, React |
 | `modules/` | First-party modules | `bloom-sdk` |
 | `catalog/` | Model catalog | YAML |
 
@@ -25,7 +25,7 @@ You need [uv](https://docs.astral.sh/uv/), [pnpm](https://pnpm.io), Node 22 or n
 ```sh
 git clone https://github.com/gabrielemidulla/bloom.git
 cd bloom
-make install   # uv sync / pnpm install in every project
+make install   # uv sync in every Python project, pnpm install at the root
 make db        # a PostgreSQL on port 54329, for core's tests
 ```
 
@@ -52,7 +52,7 @@ cd apps/web && pnpm dev
 cd apps/docs && pnpm dev
 ```
 
-The dashboard imports the module UI SDK, so build it first with `cd packages/sdk-js && pnpm build`. For a complete stack in containers, use `./bloom up`.
+Core serves what the pnpm workspace builds: `pnpm --recursive build` (or `make web`) writes `packages/ui/dist`, served at `/sdk/v1/`, and each first-party module's `ui/dist`, which core serves from the module's directory. Their `dist` is not committed, so build again after you change a module's UI, or run `pnpm watch` in its `ui/` while you work. For a complete stack in containers, use `./bloom up`.
 
 ## Check your change
 
@@ -60,7 +60,7 @@ The dashboard imports the module UI SDK, so build it first with `cd packages/sdk
 make ci
 ```
 
-It runs what CI runs: lint and tests for the Python projects, lint, typecheck and build for the dashboard and the SDK, the API client check, the Compose files and the workflows. Run it before you say you are done. A narrower target is faster while you work: `make lint`, `make test`, `make web`, `make docs`.
+It runs what CI runs: lint and tests for the Python projects, lint, typecheck and build for the dashboard, `@bloom/ui` and the module UIs, the API client check, the Compose files and the workflows. Run it before you say you are done. A narrower target is faster while you work: `make lint`, `make test`, `make web`, `make docs`.
 
 To check the dashboard against a running Bloom, run its browser smoke test once Chromium is installed:
 

@@ -49,13 +49,13 @@ than you found it, and prefer deleting code to adding it.
 | `apps/web` | Dashboard | React Router, Tailwind v4, shadcn/ui, pnpm |
 | `apps/docs` | Documentation | Fumadocs, pnpm |
 | `packages/sdk-py` | `bloom-sdk` for module backends | Python |
-| `packages/sdk-js` | `@bloom/sdk` for module UIs | TypeScript |
+| `packages/ui` | `@bloom/ui`: design system, bridge and build for module UIs | TypeScript, React |
 | `modules/` | First-party modules | bloom-sdk |
 | `catalog/` | Model catalog | YAML |
 
 ## Design language
 
 Monochrome: black, white and greys; colour only for state (destructive,
-success). Geist for text, Geist Mono for code. Large radii, generous padding,
+success). Inter for text, Geist Mono for code. Large radii, generous padding,
 one clear action per view. Transitions are short (150–250 ms), ease-out, and
 only on opacity, transform and colour. Light and dark are equals.

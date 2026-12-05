@@ -106,7 +106,7 @@ apps/models      Model manager: catalog, downloads, scheduler, engines
 apps/web         Dashboard
 apps/docs        Documentation
 packages/sdk-py  bloom-sdk, for a module's Python backend
-packages/sdk-js  @bloom/sdk, for a module's UI
+packages/ui      @bloom/ui, for a module's UI
 modules/         First-party modules
 catalog/         The model catalog
 ```

@@ -5,6 +5,167 @@ export type ClientOptions = {
 };
 
 /**
+ * AgentGrant
+ *
+ * How the assistant may use one of your permissions.
+ *
+ * Attributes:
+ * permission: The permission.
+ * mode: `deny`: never; `ask`: ask you each time; `allow`: without
+ * asking, except destructive tools, which always ask.
+ */
+export type AgentGrant = {
+    /**
+     * Permission
+     */
+    permission: 'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage';
+    /**
+     * Mode
+     */
+    mode: 'deny' | 'ask' | 'allow';
+};
+
+/**
+ * AgentGrants
+ *
+ * Your agent grants, and the defaults where you set none.
+ *
+ * Attributes:
+ * grants: The grants you set.
+ * defaults: What applies to a permission without a grant: read
+ * tools are allowed, writes ask, destructive tools always ask.
+ */
+export type AgentGrants = {
+    /**
+     * Grants
+     */
+    grants: Array<AgentGrant>;
+    /**
+     * Defaults
+     */
+    defaults: {
+        [key: string]: 'deny' | 'ask' | 'allow';
+    };
+};
+
+/**
+ * AuditEntry
+ *
+ * One tool call in the audit log.
+ *
+ * Attributes:
+ * id: The call's id.
+ * at: When it was requested.
+ * user_id: Whose authority it used; None if they were deleted.
+ * actor: `user`, or the module that called for the user.
+ * run_id: The agent run it belongs to.
+ * tool: The tool's name.
+ * args: Its arguments, with secret-looking values redacted.
+ * risk: The tool's risk.
+ * decision: `allow`, `ask` or `deny`.
+ * approved_by: Who approved it, if it asked.
+ * outcome: How it ended, as `ToolCall.status`.
+ * ms: How long it ran, in milliseconds.
+ */
+export type AuditEntry = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * At
+     */
+    at: string;
+    /**
+     * User Id
+     */
+    user_id: string | null;
+    /**
+     * Actor
+     */
+    actor: string;
+    /**
+     * Run Id
+     */
+    run_id: string | null;
+    /**
+     * Tool
+     */
+    tool: string;
+    /**
+     * Args
+     */
+    args: {
+        [key: string]: unknown;
+    };
+    /**
+     * Risk
+     */
+    risk: 'read' | 'write' | 'destructive';
+    /**
+     * Decision
+     */
+    decision: 'deny' | 'ask' | 'allow';
+    /**
+     * Approved By
+     */
+    approved_by: string | null;
+    /**
+     * Outcome
+     */
+    outcome: 'awaiting_approval' | 'running' | 'ok' | 'error' | 'denied' | 'expired' | 'invalid';
+    /**
+     * Ms
+     */
+    ms: number | null;
+};
+
+/**
+ * AuditPage
+ *
+ * A page of the audit log, newest first.
+ *
+ * Attributes:
+ * entries: The calls.
+ * next_before: Pass as `before` for the next page; None at the end.
+ */
+export type AuditPage = {
+    /**
+     * Entries
+     */
+    entries: Array<AuditEntry>;
+    /**
+     * Next Before
+     */
+    next_before: string | null;
+};
+
+/**
+ * Author
+ *
+ * Someone who made the module, from `[project] authors`.
+ *
+ * Attributes:
+ * name: Their name, or their team's.
+ * email: How to reach them.
+ * url: Their web page.
+ */
+export type Author = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Email
+     */
+    email?: string | null;
+    /**
+     * Url
+     */
+    url?: string | null;
+};
+
+/**
  * BindingOut
  *
  * A role's binding.
@@ -87,6 +248,164 @@ export type ComputeDevice = {
      * Budget Mb
      */
     budget_mb: number;
+};
+
+/**
+ * Connector
+ *
+ * An MCP server whose tools Bloom offers.
+ *
+ * Attributes:
+ * id: Its id.
+ * name: Its name, in its tools' names.
+ * url: Its Streamable HTTP endpoint.
+ * shared: Whether everyone may use it; otherwise only its owner.
+ * owner_id: Who added it, for a personal connector.
+ * has_secret: Whether a secret is set. The secret is never returned.
+ * enabled: Whether its tools are offered.
+ * tools: Its tools, as last listed.
+ * status: `ok`, or `error` when it last failed.
+ * error: Why it last failed, for people.
+ * refreshed_at: When its tools were last listed.
+ */
+export type Connector = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Url
+     */
+    url: string;
+    /**
+     * Shared
+     */
+    shared: boolean;
+    /**
+     * Owner Id
+     */
+    owner_id: string | null;
+    /**
+     * Has Secret
+     */
+    has_secret: boolean;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Tools
+     */
+    tools: Array<ConnectorTool>;
+    /**
+     * Status
+     */
+    status: 'ok' | 'error';
+    /**
+     * Error
+     */
+    error: string | null;
+    /**
+     * Refreshed At
+     */
+    refreshed_at: string | null;
+};
+
+/**
+ * ConnectorCreate
+ *
+ * A connector to add.
+ *
+ * Attributes:
+ * name: Lowercase letters, digits and dashes, unique.
+ * url: Its Streamable HTTP endpoint, usually ending in `/mcp`.
+ * secret: A bearer token, if the server needs one. Write-only.
+ * shared: Offer it to everyone; needs `connectors:manage`.
+ */
+export type ConnectorCreate = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Url
+     */
+    url: string;
+    /**
+     * Secret
+     */
+    secret?: string | null;
+    /**
+     * Shared
+     */
+    shared?: boolean;
+};
+
+/**
+ * ConnectorTool
+ *
+ * A tool a connector's server offers.
+ *
+ * Attributes:
+ * name: Its name on the server; Bloom calls it
+ * `mcp.<connector>.<name>`.
+ * title: Its title.
+ * description: Its description, as the server wrote it.
+ * read: Whether the owner marked it as only reading; otherwise the
+ * assistant asks before each call.
+ */
+export type ConnectorTool = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Read
+     */
+    read: boolean;
+};
+
+/**
+ * ConnectorUpdate
+ *
+ * Changes to a connector; omitted fields stay as they are.
+ *
+ * Attributes:
+ * url: A new endpoint.
+ * secret: A new bearer token; an empty string removes it.
+ * enabled: Whether its tools are offered.
+ * read_tools: The tools that only read, which the assistant may run
+ * without asking. The server's own hints are not trusted.
+ */
+export type ConnectorUpdate = {
+    /**
+     * Url
+     */
+    url?: string | null;
+    /**
+     * Secret
+     */
+    secret?: string | null;
+    /**
+     * Enabled
+     */
+    enabled?: boolean | null;
+    /**
+     * Read Tools
+     */
+    read_tools?: Array<string> | null;
 };
 
 /**
@@ -202,7 +521,9 @@ export type DownloadIn = {
  * `module.event` (data: `module`, `name`, `data`), or the model
  * manager's own, unchanged: `download.*`, `instance.*` and
  * `role.*` (data: the download, instance or role, as the
- * `/models*` endpoints return it).
+ * `/models*` endpoints return it), and, to its user only,
+ * `tool.approval_requested` and `tool.approval_resolved` (data:
+ * the tool call, as `GET /tools/calls/{id}` returns it).
  * data: Details, as JSON.
  */
 export type Event = {
@@ -379,13 +700,28 @@ export type InstalledModule = {
  * Invitation
  *
  * A pending invitation. Its link is only shown once, at creation.
+ *
+ * Attributes:
+ * id: Its id.
+ * role: The name of the role the new user gets.
+ * role_id: The id of that role.
+ * note: Who it is for.
+ * created_at: When it was created.
+ * expires_at: When it stops working.
  */
 export type Invitation = {
     /**
      * Id
      */
     id: string;
-    role: Role;
+    /**
+     * Role
+     */
+    role: string;
+    /**
+     * Role Id
+     */
+    role_id: string;
     /**
      * Note
      */
@@ -430,11 +766,14 @@ export type InvitationAccept = {
  * An invitation to create.
  *
  * Attributes:
- * role: The role the new user gets.
+ * role_id: The id of the role the new user gets; `member` if omitted.
  * note: Who it is for, to recognize it in the list.
  */
 export type InvitationCreate = {
-    role?: Role;
+    /**
+     * Role Id
+     */
+    role_id?: string;
     /**
      * Note
      */
@@ -447,7 +786,7 @@ export type InvitationCreate = {
  * What someone holding an invitation link is invited to, and as what.
  *
  * Attributes:
- * role: The role the new account gets.
+ * role: The name of the role the new account gets.
  * note: Who it is for, as the admin wrote it.
  * expires_at: When the link stops working.
  * invited_by: Name of the admin who created it; None if their account
@@ -455,7 +794,10 @@ export type InvitationCreate = {
  * instance_name: Name of this Bloom (`BLOOM_INSTANCE_NAME`).
  */
 export type InvitationLookup = {
-    role: Role;
+    /**
+     * Role
+     */
+    role: string;
     /**
      * Note
      */
@@ -579,6 +921,50 @@ export type LoginRequest = {
 };
 
 /**
+ * Me
+ *
+ * The signed-in user, and what their role allows.
+ *
+ * Attributes:
+ * permissions: The permissions of their role.
+ * modules: The modules their role may open: `*` for all.
+ */
+export type Me = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Email
+     */
+    email: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Role
+     */
+    role: string;
+    /**
+     * Role Id
+     */
+    role_id: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Permissions
+     */
+    permissions: Array<string>;
+    /**
+     * Modules
+     */
+    modules: '*' | Array<string>;
+};
+
+/**
  * Memory
  *
  * Prior estimate of the memory a loaded variant needs, in MiB.
@@ -686,6 +1072,9 @@ export type ModelSlot = {
  * description: One sentence about what it does.
  * icon: A lucide icon name.
  * builtin: Whether it ships with Bloom.
+ * first_party: Whether the Bloom team makes it: it ships in Bloom's
+ * own repository.
+ * authors: Who made it, from its `[project] authors`.
  * source: Where it was installed from: `<git URL>@<ref>` or a path
  * on the server; None for first-party modules.
  * status: Where it is in its lifecycle.
@@ -722,6 +1111,14 @@ export type Module = {
      */
     builtin: boolean;
     /**
+     * First Party
+     */
+    first_party: boolean;
+    /**
+     * Authors
+     */
+    authors: Array<Author>;
+    /**
      * Source
      */
     source: string | null;
@@ -734,7 +1131,7 @@ export type Module = {
     /**
      * Permissions
      */
-    permissions: Array<'models' | 'events'>;
+    permissions: Array<'models' | 'events' | 'tools'>;
     /**
      * Has Ui
      */
@@ -1028,15 +1425,18 @@ export type PairedDevice = {
 /**
  * Pairing
  *
- * A single-use pairing code, to show as a QR code and as text.
+ * A single-use pairing code, as a link and as text.
  *
  * Attributes:
  * code: The code, eight characters from `A-Z` and `2-9` without
  * look-alikes; the device posts it to `POST /devices/pair`. Show it
  * as `XXXX-XXXX` for typing.
  * expires_at: When the code stops working.
- * qr: The text to encode in the QR code: JSON with `v`, `urls`, `code`
- * and `name`.
+ * url: `<address>/pair?code=<code>`, at the public URL if one is set:
+ * show it as the QR code, or share it. The app opens it as a link
+ * and pairs with the code.
+ * qr: The same for apps that scan JSON: `v`, `urls` (every address
+ * of this instance, the public one first), `code` and `name`.
  */
 export type Pairing = {
     /**
@@ -1047,6 +1447,10 @@ export type Pairing = {
      * Expires At
      */
     expires_at: string;
+    /**
+     * Url
+     */
+    url: string;
     /**
      * Qr
      */
@@ -1067,6 +1471,31 @@ export type PasswordChange = {
      * New Password
      */
     new_password: string;
+};
+
+/**
+ * Permission
+ *
+ * Something a role may allow.
+ *
+ * Attributes:
+ * name: Its stable identifier, e.g. `modules:manage`.
+ * title: A short label, for people.
+ * description: What it allows, for people.
+ */
+export type Permission = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Description
+     */
+    description: string;
 };
 
 /**
@@ -1188,9 +1617,67 @@ export type ReclaimOut = {
 /**
  * Role
  *
- * What a user may do: admins manage the instance, members use it.
+ * A role: what its users may do, and which modules they may open.
+ *
+ * Attributes:
+ * id: Its id.
+ * name: Its name, unique.
+ * builtin: Whether it ships with Bloom (`admin`, `member`); built-in
+ * roles cannot be changed or deleted.
+ * permissions: What its users may do.
+ * modules: The modules its users may open.
+ * users: How many users have it.
  */
-export type Role = 'admin' | 'member';
+export type Role = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Builtin
+     */
+    builtin: boolean;
+    /**
+     * Permissions
+     */
+    permissions: Array<string>;
+    /**
+     * Modules
+     *
+     * The modules the role may open: `*` for every module, or their ids.
+     */
+    modules: '*' | Array<string>;
+    /**
+     * Users
+     */
+    users: number;
+};
+
+/**
+ * RoleCreate
+ *
+ * A role to create.
+ */
+export type RoleCreate = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Permissions
+     */
+    permissions?: Array<'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage'>;
+    /**
+     * Modules
+     *
+     * The modules the role may open: `*` for every module, or their ids.
+     */
+    modules?: '*' | Array<string>;
+};
 
 /**
  * RoleDefault
@@ -1276,6 +1763,26 @@ export type RoleOut = {
     system: boolean;
     binding: BindingOut | null;
     plan: SlotPlan;
+};
+
+/**
+ * RoleUpdate
+ *
+ * Changes to a role; omitted fields stay as they are.
+ */
+export type RoleUpdate = {
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Permissions
+     */
+    permissions?: Array<'agent:use' | 'audit:read' | 'connectors:manage' | 'connectors:use' | 'models:manage' | 'models:read' | 'modules:manage' | 'modules:read' | 'modules:use' | 'settings:manage' | 'settings:read' | 'users:manage'> | null;
+    /**
+     * Modules
+     */
+    modules?: '*' | Array<string> | null;
 };
 
 /**
@@ -1598,6 +2105,161 @@ export type Tier = {
 };
 
 /**
+ * Tool
+ *
+ * A tool: something the assistant, or you, may call.
+ *
+ * Attributes:
+ * name: `core.<operation id>`, `<module>.<tool>` or
+ * `mcp.<connector>.<tool>`.
+ * title: A short label, for people.
+ * description: What it does.
+ * input_schema: JSON Schema of its arguments, an object.
+ * permission: The permission it needs.
+ * risk: `read`, `write`, or `destructive` (the assistant always asks
+ * before running those).
+ * source: `core`, `module` or `connector`.
+ */
+export type Tool = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Input Schema
+     */
+    input_schema: {
+        [key: string]: unknown;
+    };
+    /**
+     * Permission
+     */
+    permission: string;
+    /**
+     * Risk
+     */
+    risk: 'read' | 'write' | 'destructive';
+    /**
+     * Source
+     */
+    source: 'core' | 'module' | 'connector';
+};
+
+/**
+ * ToolCall
+ *
+ * A call of a tool, as core recorded it.
+ *
+ * Title, description and risk come from core's descriptor of the tool,
+ * never from what a model wrote: show these when asking for approval.
+ *
+ * Attributes:
+ * id: Its id.
+ * tool: The tool's name.
+ * title: The tool's title.
+ * description: The tool's description.
+ * risk: The tool's risk.
+ * args: The arguments, with secret-looking values redacted.
+ * status: `awaiting_approval`, `running` (approved, still
+ * running), `ok`, `error`, `denied` (refused,
+ * or the user denied it), `expired` (nobody approved it in
+ * time) or `invalid` (the arguments did not fit the schema).
+ * result: What the tool returned, when `ok`.
+ * error: What went wrong, for people.
+ * run_id: The agent run it belongs to.
+ * actor: `user`, or the module that called for the user.
+ * at: When it was requested.
+ * expires_at: Until when it may be approved, while it waits.
+ */
+export type ToolCall = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Tool
+     */
+    tool: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Risk
+     */
+    risk: 'read' | 'write' | 'destructive';
+    /**
+     * Args
+     */
+    args: {
+        [key: string]: unknown;
+    };
+    /**
+     * Status
+     */
+    status: 'awaiting_approval' | 'running' | 'ok' | 'error' | 'denied' | 'expired' | 'invalid';
+    /**
+     * Result
+     */
+    result?: unknown;
+    /**
+     * Error
+     */
+    error: string | null;
+    /**
+     * Run Id
+     */
+    run_id: string | null;
+    /**
+     * Actor
+     */
+    actor: string;
+    /**
+     * At
+     */
+    at: string;
+    /**
+     * Expires At
+     */
+    expires_at: string | null;
+};
+
+/**
+ * ToolCallRequest
+ *
+ * A call of a tool.
+ *
+ * Attributes:
+ * args: Its arguments, as its `input_schema` describes them.
+ * run_id: The agent run it belongs to, chosen by the caller. Once a
+ * connector's result is in a run, its later writes always ask.
+ */
+export type ToolCallRequest = {
+    /**
+     * Args
+     */
+    args?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Run Id
+     */
+    run_id?: string | null;
+};
+
+/**
  * UiToken
  *
  * A token for a module's UI to call that module's API.
@@ -1621,6 +2283,14 @@ export type UiToken = {
  * User
  *
  * A person with an account.
+ *
+ * Attributes:
+ * id: Their id.
+ * email: Their sign-in name.
+ * name: Their display name.
+ * role: The name of their role.
+ * role_id: The id of their role.
+ * created_at: When the account was created.
  */
 export type User = {
     /**
@@ -1635,7 +2305,14 @@ export type User = {
      * Name
      */
     name: string;
-    role: Role;
+    /**
+     * Role
+     */
+    role: string;
+    /**
+     * Role Id
+     */
+    role_id: string;
     /**
      * Created At
      */
@@ -1645,14 +2322,21 @@ export type User = {
 /**
  * UserUpdate
  *
- * Changes an admin makes to a user; omitted fields stay as they are.
+ * Changes to a user; omitted fields stay as they are.
+ *
+ * Attributes:
+ * name: Their new display name.
+ * role_id: The id of their new role.
  */
 export type UserUpdate = {
     /**
      * Name
      */
     name?: string | null;
-    role?: Role | null;
+    /**
+     * Role Id
+     */
+    role_id?: string | null;
 };
 
 /**
@@ -1861,7 +2545,7 @@ export type GetMeResponses = {
     /**
      * Successful Response
      */
-    200: User;
+    200: Me;
 };
 
 export type GetMeResponse = GetMeResponses[keyof GetMeResponses];
@@ -2302,6 +2986,165 @@ export type PairDeviceResponses = {
 };
 
 export type PairDeviceResponse = PairDeviceResponses[keyof PairDeviceResponses];
+
+export type ListPermissionsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/permissions';
+};
+
+export type ListPermissionsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListPermissionsError = ListPermissionsErrors[keyof ListPermissionsErrors];
+
+export type ListPermissionsResponses = {
+    /**
+     * Response List Permissions
+     *
+     * Successful Response
+     */
+    200: Array<Permission>;
+};
+
+export type ListPermissionsResponse = ListPermissionsResponses[keyof ListPermissionsResponses];
+
+export type ListRolesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/roles';
+};
+
+export type ListRolesErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListRolesError = ListRolesErrors[keyof ListRolesErrors];
+
+export type ListRolesResponses = {
+    /**
+     * Response List Roles
+     *
+     * Successful Response
+     */
+    200: Array<Role>;
+};
+
+export type ListRolesResponse = ListRolesResponses[keyof ListRolesResponses];
+
+export type CreateRoleData = {
+    body: RoleCreate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/roles';
+};
+
+export type CreateRoleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type CreateRoleError = CreateRoleErrors[keyof CreateRoleErrors];
+
+export type CreateRoleResponses = {
+    /**
+     * Successful Response
+     */
+    201: Role;
+};
+
+export type CreateRoleResponse = CreateRoleResponses[keyof CreateRoleResponses];
+
+export type DeleteRoleData = {
+    body?: never;
+    path: {
+        /**
+         * Role Id
+         */
+        role_id: string;
+    };
+    query?: never;
+    url: '/api/v1/roles/{role_id}';
+};
+
+export type DeleteRoleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type DeleteRoleError = DeleteRoleErrors[keyof DeleteRoleErrors];
+
+export type DeleteRoleResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteRoleResponse = DeleteRoleResponses[keyof DeleteRoleResponses];
+
+export type UpdateRoleData = {
+    body: RoleUpdate;
+    path: {
+        /**
+         * Role Id
+         */
+        role_id: string;
+    };
+    query?: never;
+    url: '/api/v1/roles/{role_id}';
+};
+
+export type UpdateRoleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type UpdateRoleError = UpdateRoleErrors[keyof UpdateRoleErrors];
+
+export type UpdateRoleResponses = {
+    /**
+     * Successful Response
+     */
+    200: Role;
+};
+
+export type UpdateRoleResponse = UpdateRoleResponses[keyof UpdateRoleResponses];
 
 export type ListModulesData = {
     body?: never;
@@ -3220,6 +4063,468 @@ export type ModelsReclaimStorageResponses = {
 };
 
 export type ModelsReclaimStorageResponse = ModelsReclaimStorageResponses[keyof ModelsReclaimStorageResponses];
+
+export type ListToolsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Q
+         */
+        q?: string;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/v1/tools';
+};
+
+export type ListToolsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListToolsError = ListToolsErrors[keyof ListToolsErrors];
+
+export type ListToolsResponses = {
+    /**
+     * Response List Tools
+     *
+     * Successful Response
+     */
+    200: Array<Tool>;
+};
+
+export type ListToolsResponse = ListToolsResponses[keyof ListToolsResponses];
+
+export type CallToolData = {
+    body: ToolCallRequest;
+    path: {
+        /**
+         * Name
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/tools/{name}/calls';
+};
+
+export type CallToolErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type CallToolError = CallToolErrors[keyof CallToolErrors];
+
+export type CallToolResponses = {
+    /**
+     * Successful Response
+     */
+    200: ToolCall;
+    /**
+     * Waiting for the user's approval.
+     */
+    202: ToolCall;
+};
+
+export type CallToolResponse = CallToolResponses[keyof CallToolResponses];
+
+export type GetToolCallData = {
+    body?: never;
+    path: {
+        /**
+         * Call Id
+         */
+        call_id: string;
+    };
+    query?: {
+        /**
+         * Wait
+         */
+        wait?: number;
+    };
+    url: '/api/v1/tools/calls/{call_id}';
+};
+
+export type GetToolCallErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetToolCallError = GetToolCallErrors[keyof GetToolCallErrors];
+
+export type GetToolCallResponses = {
+    /**
+     * Successful Response
+     */
+    200: ToolCall;
+};
+
+export type GetToolCallResponse = GetToolCallResponses[keyof GetToolCallResponses];
+
+export type ApproveToolCallData = {
+    body?: never;
+    path: {
+        /**
+         * Call Id
+         */
+        call_id: string;
+    };
+    query?: never;
+    url: '/api/v1/tools/calls/{call_id}/approve';
+};
+
+export type ApproveToolCallErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ApproveToolCallError = ApproveToolCallErrors[keyof ApproveToolCallErrors];
+
+export type ApproveToolCallResponses = {
+    /**
+     * Successful Response
+     */
+    200: ToolCall;
+};
+
+export type ApproveToolCallResponse = ApproveToolCallResponses[keyof ApproveToolCallResponses];
+
+export type DenyToolCallData = {
+    body?: never;
+    path: {
+        /**
+         * Call Id
+         */
+        call_id: string;
+    };
+    query?: never;
+    url: '/api/v1/tools/calls/{call_id}/deny';
+};
+
+export type DenyToolCallErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type DenyToolCallError = DenyToolCallErrors[keyof DenyToolCallErrors];
+
+export type DenyToolCallResponses = {
+    /**
+     * Successful Response
+     */
+    200: ToolCall;
+};
+
+export type DenyToolCallResponse = DenyToolCallResponses[keyof DenyToolCallResponses];
+
+export type ListAuditData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * User Id
+         */
+        user_id?: string | null;
+        /**
+         * Tool
+         */
+        tool?: string | null;
+        /**
+         * Run Id
+         */
+        run_id?: string | null;
+        /**
+         * Outcome
+         */
+        outcome?: 'awaiting_approval' | 'running' | 'ok' | 'error' | 'denied' | 'expired' | 'invalid' | null;
+        /**
+         * Before
+         */
+        before?: string | null;
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/v1/audit';
+};
+
+export type ListAuditErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListAuditError = ListAuditErrors[keyof ListAuditErrors];
+
+export type ListAuditResponses = {
+    /**
+     * Successful Response
+     */
+    200: AuditPage;
+};
+
+export type ListAuditResponse = ListAuditResponses[keyof ListAuditResponses];
+
+export type GetAgentGrantsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/agent/grants';
+};
+
+export type GetAgentGrantsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetAgentGrantsError = GetAgentGrantsErrors[keyof GetAgentGrantsErrors];
+
+export type GetAgentGrantsResponses = {
+    /**
+     * Successful Response
+     */
+    200: AgentGrants;
+};
+
+export type GetAgentGrantsResponse = GetAgentGrantsResponses[keyof GetAgentGrantsResponses];
+
+export type UpdateAgentGrantsData = {
+    /**
+     * Body
+     */
+    body: Array<AgentGrant>;
+    path?: never;
+    query?: never;
+    url: '/api/v1/agent/grants';
+};
+
+export type UpdateAgentGrantsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type UpdateAgentGrantsError = UpdateAgentGrantsErrors[keyof UpdateAgentGrantsErrors];
+
+export type UpdateAgentGrantsResponses = {
+    /**
+     * Successful Response
+     */
+    200: AgentGrants;
+};
+
+export type UpdateAgentGrantsResponse = UpdateAgentGrantsResponses[keyof UpdateAgentGrantsResponses];
+
+export type ListConnectorsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/connectors';
+};
+
+export type ListConnectorsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListConnectorsError = ListConnectorsErrors[keyof ListConnectorsErrors];
+
+export type ListConnectorsResponses = {
+    /**
+     * Response List Connectors
+     *
+     * Successful Response
+     */
+    200: Array<Connector>;
+};
+
+export type ListConnectorsResponse = ListConnectorsResponses[keyof ListConnectorsResponses];
+
+export type CreateConnectorData = {
+    body: ConnectorCreate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/connectors';
+};
+
+export type CreateConnectorErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type CreateConnectorError = CreateConnectorErrors[keyof CreateConnectorErrors];
+
+export type CreateConnectorResponses = {
+    /**
+     * Successful Response
+     */
+    201: Connector;
+};
+
+export type CreateConnectorResponse = CreateConnectorResponses[keyof CreateConnectorResponses];
+
+export type DeleteConnectorData = {
+    body?: never;
+    path: {
+        /**
+         * Connector Id
+         */
+        connector_id: string;
+    };
+    query?: never;
+    url: '/api/v1/connectors/{connector_id}';
+};
+
+export type DeleteConnectorErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type DeleteConnectorError = DeleteConnectorErrors[keyof DeleteConnectorErrors];
+
+export type DeleteConnectorResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteConnectorResponse = DeleteConnectorResponses[keyof DeleteConnectorResponses];
+
+export type UpdateConnectorData = {
+    body: ConnectorUpdate;
+    path: {
+        /**
+         * Connector Id
+         */
+        connector_id: string;
+    };
+    query?: never;
+    url: '/api/v1/connectors/{connector_id}';
+};
+
+export type UpdateConnectorErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type UpdateConnectorError = UpdateConnectorErrors[keyof UpdateConnectorErrors];
+
+export type UpdateConnectorResponses = {
+    /**
+     * Successful Response
+     */
+    200: Connector;
+};
+
+export type UpdateConnectorResponse = UpdateConnectorResponses[keyof UpdateConnectorResponses];
+
+export type RefreshConnectorData = {
+    body?: never;
+    path: {
+        /**
+         * Connector Id
+         */
+        connector_id: string;
+    };
+    query?: never;
+    url: '/api/v1/connectors/{connector_id}/refresh';
+};
+
+export type RefreshConnectorErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type RefreshConnectorError = RefreshConnectorErrors[keyof RefreshConnectorErrors];
+
+export type RefreshConnectorResponses = {
+    /**
+     * Successful Response
+     */
+    200: Connector;
+};
+
+export type RefreshConnectorResponse = RefreshConnectorResponses[keyof RefreshConnectorResponses];
 
 export type GetSystemInfoData = {
     body?: never;

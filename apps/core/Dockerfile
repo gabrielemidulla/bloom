@@ -1,5 +1,6 @@
-# bloom-core: the API, the module supervisor, the dashboard and the module
-# UI SDK. Build from the repository root, which holds the modules and SDKs:
+# bloom-core: the API, the module supervisor, the dashboard, the module UI
+# SDK and the first-party module UIs. Build from the repository root, which
+# holds the modules and SDKs:
 #
 #   docker build -f apps/core/Dockerfile .
 #
@@ -11,13 +12,17 @@ FROM node:24-slim AS web
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
 WORKDIR /src
-COPY packages/sdk-js packages/sdk-js
+# The pnpm workspace: @bloom/ui, the dashboard and the first-party module UIs.
+# Module UIs are built here, not committed (their dist is gitignored).
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY packages/ui packages/ui
 COPY apps/web apps/web
-# Host builds and dependencies, if the context has them, are rebuilt here.
-RUN rm -rf packages/sdk-js/node_modules packages/sdk-js/dist \
-        apps/web/node_modules apps/web/build \
-    && cd packages/sdk-js && pnpm install --frozen-lockfile && pnpm build \
-    && cd ../../apps/web && pnpm install --frozen-lockfile && pnpm build
+COPY modules modules
+RUN pnpm install --frozen-lockfile && pnpm --recursive build \
+    && mkdir /out \
+    && for ui in modules/*/ui; do \
+        mkdir -p "/out/$ui" && cp -r "$ui/dist" "/out/$ui/"; \
+    done
 
 
 FROM python:3.15-slim AS source
@@ -55,8 +60,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
 
 COPY --from=source /srv/bloom /srv/bloom
+COPY --from=web /out/modules /srv/bloom/modules
 COPY --from=web /src/apps/web/build/client /srv/web
-COPY --from=web /src/packages/sdk-js/dist /srv/sdk-js
+COPY --from=web /src/packages/ui/dist /srv/sdk-js
 COPY apps/core/alembic.ini ./
 COPY apps/core/migrations ./migrations
 COPY apps/core/app ./app

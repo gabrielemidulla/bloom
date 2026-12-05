@@ -27,14 +27,18 @@ from app import problems
 from app import registry
 from app import schemas
 from app import supervisor
+from app import tools
 from app import web
 from app.api import module_proxy
+from app.api.v1 import connectors
 from app.api.v1 import gateway
 from app.api.v1 import identity
 from app.api.v1 import module_api
 from app.api.v1 import modules
 from app.api.v1 import people
+from app.api.v1 import roles
 from app.api.v1 import system
+from app.api.v1 import tools as tools_api
 
 _logger = logging.getLogger(__name__)
 
@@ -233,11 +237,15 @@ def create_app() -> fastapi.FastAPI:
     for router in (
         identity.router,
         people.router,
+        roles.router,
         modules.router,
         module_api.router,
         gateway.router,
+        tools_api.router,
+        connectors.router,
         system.router,
     ):
+        tools.annotate(router)
         app.include_router(router, prefix="/api/v1")
     app.include_router(module_proxy.router)
 

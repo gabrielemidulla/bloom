@@ -11,6 +11,7 @@ use an OpenAI client with base URL `/api/v1/inference/v1`.
 
 import http
 import json
+from typing import Annotated
 
 import fastapi
 from fastapi import concurrency
@@ -19,24 +20,28 @@ from app import deps
 from app import forwarding
 from app import manager_schemas as ms
 from app import model_manager
+from app import models
 from app import problems
 from app.api.v1 import module_api
 
 router = fastapi.APIRouter()
 models_router = fastapi.APIRouter(prefix="/models", tags=["models"])
 
+Reader = Annotated[models.User, deps.require("models:read")]
+Manager = Annotated[models.User, deps.require("models:manage")]
 
-@models_router.get("/catalog")
+
+@models_router.get("/catalog", openapi_extra=deps.tool("read"))
 async def models_get_catalog(
-    _: deps.CurrentUser, client: deps.ModelsClient
+    _: Reader, client: deps.ModelsClient
 ) -> ms.CatalogOut:
     """Returns the model catalog and which variants are downloaded."""
     return await model_manager.call(client, "GET", "/catalog")
 
 
-@models_router.get("/hardware")
+@models_router.get("/hardware", openapi_extra=deps.tool("read"))
 async def models_get_hardware(
-    _: deps.CurrentUser, client: deps.ModelsClient
+    _: Reader, client: deps.ModelsClient
 ) -> ms.Hardware:
     """Returns what this machine offers to models."""
     return await model_manager.call(client, "GET", "/hardware")
@@ -44,31 +49,37 @@ async def models_get_hardware(
 
 @models_router.post("/plan")
 async def models_plan_slots(
-    body: ms.PlanIn, _: deps.CurrentUser, client: deps.ModelsClient
+    body: ms.PlanIn, _: Reader, client: deps.ModelsClient
 ) -> ms.PlanOut:
     """Says how slots would resolve on this machine, as a dry run."""
     return await model_manager.call(client, "POST", "/plan", body)
 
 
-@models_router.get("/downloads")
+@models_router.get("/downloads", openapi_extra=deps.tool("read"))
 async def models_list_downloads(
-    _: deps.CurrentUser, client: deps.ModelsClient
+    _: Reader, client: deps.ModelsClient
 ) -> list[ms.Download]:
     """Lists downloads, running and finished."""
     return await model_manager.call(client, "GET", "/downloads")
 
 
-@models_router.post("/downloads", status_code=http.HTTPStatus.ACCEPTED)
+@models_router.post(
+    "/downloads",
+    status_code=http.HTTPStatus.ACCEPTED,
+    openapi_extra=deps.tool("write"),
+)
 async def models_create_download(
-    body: ms.DownloadIn, _: deps.AdminUser, client: deps.ModelsClient
+    body: ms.DownloadIn, _: Manager, client: deps.ModelsClient
 ) -> ms.Download:
     """Starts downloading a variant; progress arrives as events."""
     return await model_manager.call(client, "POST", "/downloads", body)
 
 
-@models_router.delete("/downloads/{download_id}")
+@models_router.delete(
+    "/downloads/{download_id}", openapi_extra=deps.tool("write")
+)
 async def models_cancel_download(
-    download_id: str, _: deps.AdminUser, client: deps.ModelsClient
+    download_id: str, _: Manager, client: deps.ModelsClient
 ) -> ms.Download:
     """Cancels a download."""
     return await model_manager.call(
@@ -76,53 +87,61 @@ async def models_cancel_download(
     )
 
 
-@models_router.get("/roles")
+@models_router.get("/roles", openapi_extra=deps.tool("read"))
 async def models_list_roles(
-    _: deps.CurrentUser, client: deps.ModelsClient
+    _: Reader, client: deps.ModelsClient
 ) -> list[ms.RoleOut]:
     """Lists bound roles and every system role, bound or not."""
     return await model_manager.call(client, "GET", "/roles")
 
 
-@models_router.put("/roles/{role}")
+@models_router.put("/roles/{role}", openapi_extra=deps.tool("write"))
 async def models_put_role(
-    role: str, body: ms.RoleIn, _: deps.AdminUser, client: deps.ModelsClient
+    role: str, body: ms.RoleIn, _: Manager, client: deps.ModelsClient
 ) -> ms.RoleOut:
     """Binds a role to a model, a variant or an external server."""
     return await model_manager.call(client, "PUT", f"/roles/{role}", body)
 
 
-@models_router.delete("/roles/{role}", status_code=http.HTTPStatus.NO_CONTENT)
+@models_router.delete(
+    "/roles/{role}",
+    status_code=http.HTTPStatus.NO_CONTENT,
+    openapi_extra=deps.tool("write"),
+)
 async def models_delete_role(
-    role: str, _: deps.AdminUser, client: deps.ModelsClient
+    role: str, _: Manager, client: deps.ModelsClient
 ) -> None:
     """Unbinds a role."""
     await model_manager.call(client, "DELETE", f"/roles/{role}")
 
 
-@models_router.get("/loaded")
+@models_router.get("/loaded", openapi_extra=deps.tool("read"))
 async def models_list_loaded(
-    _: deps.CurrentUser, client: deps.ModelsClient
+    _: Reader, client: deps.ModelsClient
 ) -> list[ms.Loaded]:
     """Lists loaded and loading instances."""
     return await model_manager.call(client, "GET", "/loaded")
 
 
 @models_router.post(
-    "/loaded/{instance_id}/unload", status_code=http.HTTPStatus.NO_CONTENT
+    "/loaded/{instance_id}/unload",
+    status_code=http.HTTPStatus.NO_CONTENT,
+    openapi_extra=deps.tool("write"),
 )
 async def models_unload_instance(
-    instance_id: str, _: deps.AdminUser, client: deps.ModelsClient
+    instance_id: str, _: Manager, client: deps.ModelsClient
 ) -> None:
     """Unloads an instance now."""
     await model_manager.call(client, "POST", f"/loaded/{instance_id}/unload")
 
 
-@models_router.post("/loaded/{instance_id}/pin")
+@models_router.post(
+    "/loaded/{instance_id}/pin", openapi_extra=deps.tool("write")
+)
 async def models_pin_instance(
     instance_id: str,
     body: ms.PinIn,
-    _: deps.AdminUser,
+    _: Manager,
     client: deps.ModelsClient,
 ) -> ms.Loaded:
     """Pins an instance, which is then never unloaded on its own."""
@@ -131,17 +150,17 @@ async def models_pin_instance(
     )
 
 
-@models_router.get("/storage")
+@models_router.get("/storage", openapi_extra=deps.tool("read"))
 async def models_get_storage(
-    _: deps.CurrentUser, client: deps.ModelsClient
+    _: Reader, client: deps.ModelsClient
 ) -> ms.StorageOut:
     """Returns the disk usage of the model store."""
     return await model_manager.call(client, "GET", "/storage")
 
 
-@models_router.post("/storage/reclaim")
+@models_router.post("/storage/reclaim", openapi_extra=deps.tool("destructive"))
 async def models_reclaim_storage(
-    _: deps.AdminUser, client: deps.ModelsClient
+    _: Manager, client: deps.ModelsClient
 ) -> ms.ReclaimOut:
     """Deletes variants no role uses, and partial downloads."""
     return await model_manager.call(client, "POST", "/storage/reclaim")

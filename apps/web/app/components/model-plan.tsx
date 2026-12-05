@@ -1,10 +1,9 @@
 import {CheckIcon, DownloadIcon, MinusIcon, XIcon} from 'lucide-react';
 
+import {Badge, cn} from '@bloom/ui';
 import {capability} from '~/components/capability';
-import {Badge} from '~/components/ui/badge';
 import type {ModelPlan, PlanSlot} from '~/data/types';
 import {formatBytes, formatMemory} from '~/lib/format';
-import {cn} from '~/lib/utils';
 
 function SlotStatus({slot}: {slot: PlanSlot}) {
   if (slot.status === 'ready') {

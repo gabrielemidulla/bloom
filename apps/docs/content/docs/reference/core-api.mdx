@@ -13,15 +13,18 @@ A request is made as one of four callers:
 | --- | --- | --- |
 | Browser session | The `bloom_session` cookie, set by `POST /api/v1/auth/login`. `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, valid 30 days. | The dashboard. |
 | Device | `Authorization: Bearer <device token>` from [pairing](/run/pair-phone). Never expires; revoked by deleting the device. | The phone, your scripts. |
-| Module | `Authorization: Bearer <BLOOM_MODULE_TOKEN>`, which core gave the running module process. | A module's backend, through [the SDK](/build/python-sdk). |
+| Module | `Authorization: Bearer <BLOOM_MODULE_TOKEN>`, which core gave the running module process. To [call tools](/build/agent) for a user it adds `X-Bloom-Delegation`, which core sent with that user's request. | A module's backend, through [the SDK](/build/python-sdk). |
 | Module UI | `Authorization: Bearer ui.…` from `POST /api/v1/modules/{id}/ui-token`. Ten minutes, one user, one module. | A module's UI, through [the bridge](/build/module-ui). |
 
 The **Who** column of the tables says which callers a route takes:
 
 - **Public**: no sign-in.
 - **Signed in**: a browser session or a device token.
-- **Admin**: the same, and the user's role is `admin`.
+- **A permission**, such as `users:manage`: signed in, with a [role](/concepts/roles-and-permissions) that has it. Without it the route answers `403` [`permission_denied`](/reference/errors#permission_denied).
 - **Module token**: only a running module's own token.
+- **Signed in, or a module for its user**: the [tool gateway](/concepts/tools), which a module with the `tools` permission calls for the user it serves.
+
+**tool, read** (or write, destructive) marks a route the assistant can also call as a [tool](/concepts/tools), named `core.<operation id>`, and the risk that decides whether it asks first.
 
 To script against Bloom, sign in and keep the cookie:
 
@@ -85,7 +88,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/auth/login` | Public | Signs in with an email and password; sets the session cookie. |
 | `POST` | `/api/v1/auth/logout` | Signed in | Ends the current session. |
-| `GET` | `/api/v1/auth/me` | Signed in | Returns the signed-in user. |
+| `GET` | `/api/v1/auth/me` | Signed in | Returns the signed-in user, their role and what it allows. |
 | `PATCH` | `/api/v1/auth/me` | Signed in | Changes your name or email. |
 | `POST` | `/api/v1/auth/password` | Signed in | Changes your password and signs out your other browsers. |
 
@@ -93,17 +96,17 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/users` | Admin | Lists every user, oldest first. |
-| `PATCH` | `/api/v1/users/{user_id}` | Admin | Renames a user or changes their role. |
-| `DELETE` | `/api/v1/users/{user_id}` | Admin | Deletes a user, their sessions and their devices. |
+| `GET` | `/api/v1/users` | `users:manage`; tool, read | Lists every user, oldest first. |
+| `PATCH` | `/api/v1/users/{user_id}` | `users:manage` | Renames a user or gives them another role. |
+| `DELETE` | `/api/v1/users/{user_id}` | `users:manage` | Deletes a user, their sessions and their devices. |
 
 ### Invitations
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/invitations` | Admin | Lists the invitations that can still be accepted, newest first. |
-| `POST` | `/api/v1/invitations` | Admin | Creates a single-use invitation link, valid for seven days. |
-| `DELETE` | `/api/v1/invitations/{invitation_id}` | Admin | Withdraws an invitation. |
+| `GET` | `/api/v1/invitations` | `users:manage` | Lists the invitations that can still be accepted, newest first. |
+| `POST` | `/api/v1/invitations` | `users:manage` | Creates a single-use invitation link, valid for seven days. |
+| `DELETE` | `/api/v1/invitations/{invitation_id}` | `users:manage` | Withdraws an invitation. |
 | `GET` | `/api/v1/invitations/lookup/{token}` | Public | Says what an invitation link invites to and who sent it, unused. |
 | `POST` | `/api/v1/invitations/accept` | Public | Creates an account with an invitation and signs it in. |
 
@@ -116,21 +119,31 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `POST` | `/api/v1/devices/pairings` | Signed in | Creates a single-use code, valid for ten minutes, to pair a device. |
 | `POST` | `/api/v1/devices/pair` | Public | Redeems a pairing code for a device token. |
 
+### Roles and permissions
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/permissions` | Signed in | Lists every permission a role can have, to show in a role editor. |
+| `GET` | `/api/v1/roles` | `users:manage` | Lists the roles, built-in ones first. |
+| `POST` | `/api/v1/roles` | `users:manage` | Creates a role. |
+| `PATCH` | `/api/v1/roles/{role_id}` | `users:manage` | Renames a role or changes what it allows; its users get it at once. |
+| `DELETE` | `/api/v1/roles/{role_id}` | `users:manage` | Deletes a role that no user or pending invitation has. |
+
 ### Modules
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/modules` | Signed in | Lists the installed modules. |
-| `POST` | `/api/v1/modules` | Admin | Installs a module from a git URL or a path on the server. |
-| `GET` | `/api/v1/modules/{module_id}` | Signed in | Returns one installed module. |
-| `DELETE` | `/api/v1/modules/{module_id}` | Admin | Uninstalls a module: stops it, deletes its code and virtualenv. |
-| `POST` | `/api/v1/modules/{module_id}/enable` | Admin | Enables a module. |
-| `POST` | `/api/v1/modules/{module_id}/disable` | Admin | Disables a module and stops its process. |
-| `GET` | `/api/v1/modules/{module_id}/plan` | Admin | Says which models would serve a module's slots, as a dry run. |
-| `GET` | `/api/v1/modules/{module_id}/settings` | Admin | Returns a module's settings and the schema of their form. |
-| `PUT` | `/api/v1/modules/{module_id}/settings` | Admin | Replaces a module's settings, after checking them against its schema. |
-| `GET` | `/api/v1/modules/{module_id}/logs` | Admin | Returns the last lines a module printed, and what core did to it. |
-| `POST` | `/api/v1/modules/{module_id}/ui-token` | Signed in | Mints a token for a module's UI to call that module's API. |
+| `GET` | `/api/v1/modules` | `modules:read`; tool, read | Lists the installed modules the caller's role may open. |
+| `POST` | `/api/v1/modules` | `modules:manage`; tool, destructive | Installs a module from a git URL or a path on the server. |
+| `GET` | `/api/v1/modules/{module_id}` | `modules:read`; tool, read | Returns one installed module, if the caller's role may open it. |
+| `DELETE` | `/api/v1/modules/{module_id}` | `modules:manage`; tool, destructive | Uninstalls a module: stops it, deletes its code and virtualenv. |
+| `POST` | `/api/v1/modules/{module_id}/enable` | `modules:manage`; tool, write | Enables a module. |
+| `POST` | `/api/v1/modules/{module_id}/disable` | `modules:manage`; tool, write | Disables a module and stops its process. |
+| `GET` | `/api/v1/modules/{module_id}/plan` | `modules:manage`; tool, read | Says which models would serve a module's slots, as a dry run. |
+| `GET` | `/api/v1/modules/{module_id}/settings` | `modules:manage`; tool, read | Returns a module's settings and the schema of their form. |
+| `PUT` | `/api/v1/modules/{module_id}/settings` | `modules:manage`; tool, write | Replaces a module's settings, after checking them against its schema. |
+| `GET` | `/api/v1/modules/{module_id}/logs` | `modules:manage`; tool, read | Returns the last lines a module printed, and what core did to it. |
+| `POST` | `/api/v1/modules/{module_id}/ui-token` | `modules:use` | Mints a token for a module's UI to call that module's API. |
 
 ### Calls a module makes
 
@@ -144,26 +157,49 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/models/catalog` | Signed in | Returns the model catalog and which variants are downloaded. |
-| `GET` | `/api/v1/models/hardware` | Signed in | Returns what this machine offers to models. |
-| `POST` | `/api/v1/models/plan` | Signed in | Says how slots would resolve on this machine, as a dry run. |
-| `GET` | `/api/v1/models/downloads` | Signed in | Lists downloads, running and finished. |
-| `POST` | `/api/v1/models/downloads` | Admin | Starts downloading a variant; progress arrives as events. |
-| `DELETE` | `/api/v1/models/downloads/{download_id}` | Admin | Cancels a download. |
-| `GET` | `/api/v1/models/roles` | Signed in | Lists bound roles and every system role, bound or not. |
-| `PUT` | `/api/v1/models/roles/{role}` | Admin | Binds a role to a model, a variant or an external server. |
-| `DELETE` | `/api/v1/models/roles/{role}` | Admin | Unbinds a role. |
-| `GET` | `/api/v1/models/loaded` | Signed in | Lists loaded and loading instances. |
-| `POST` | `/api/v1/models/loaded/{instance_id}/unload` | Admin | Unloads an instance now. |
-| `POST` | `/api/v1/models/loaded/{instance_id}/pin` | Admin | Pins an instance, which is then never unloaded on its own. |
-| `GET` | `/api/v1/models/storage` | Signed in | Returns the disk usage of the model store. |
-| `POST` | `/api/v1/models/storage/reclaim` | Admin | Deletes variants no role uses, and partial downloads. |
+| `GET` | `/api/v1/models/catalog` | `models:read`; tool, read | Returns the model catalog and which variants are downloaded. |
+| `GET` | `/api/v1/models/hardware` | `models:read`; tool, read | Returns what this machine offers to models. |
+| `POST` | `/api/v1/models/plan` | `models:read` | Says how slots would resolve on this machine, as a dry run. |
+| `GET` | `/api/v1/models/downloads` | `models:read`; tool, read | Lists downloads, running and finished. |
+| `POST` | `/api/v1/models/downloads` | `models:manage`; tool, write | Starts downloading a variant; progress arrives as events. |
+| `DELETE` | `/api/v1/models/downloads/{download_id}` | `models:manage`; tool, write | Cancels a download. |
+| `GET` | `/api/v1/models/roles` | `models:read`; tool, read | Lists bound roles and every system role, bound or not. |
+| `PUT` | `/api/v1/models/roles/{role}` | `models:manage`; tool, write | Binds a role to a model, a variant or an external server. |
+| `DELETE` | `/api/v1/models/roles/{role}` | `models:manage`; tool, write | Unbinds a role. |
+| `GET` | `/api/v1/models/loaded` | `models:read`; tool, read | Lists loaded and loading instances. |
+| `POST` | `/api/v1/models/loaded/{instance_id}/unload` | `models:manage`; tool, write | Unloads an instance now. |
+| `POST` | `/api/v1/models/loaded/{instance_id}/pin` | `models:manage`; tool, write | Pins an instance, which is then never unloaded on its own. |
+| `GET` | `/api/v1/models/storage` | `models:read`; tool, read | Returns the disk usage of the model store. |
+| `POST` | `/api/v1/models/storage/reclaim` | `models:manage`; tool, destructive | Deletes variants no role uses, and partial downloads. |
+
+### Tools, approvals and audit
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/tools` | Signed in, or a module for its user | Lists the tools the caller could call now, best matches of `q` first. |
+| `POST` | `/api/v1/tools/{name}/calls` | Signed in, or a module for its user | Calls a tool; or, for an agent, asks the user first. |
+| `GET` | `/api/v1/tools/calls/{call_id}` | Signed in, or a module for its user | Returns a call of yours; with `wait`, once it is no longer waiting. |
+| `POST` | `/api/v1/tools/calls/{call_id}/approve` | Signed in | Approves a call the assistant asked you for, and runs it. |
+| `POST` | `/api/v1/tools/calls/{call_id}/deny` | Signed in | Denies a call the assistant asked you for; it never runs. |
+| `GET` | `/api/v1/audit` | Signed in | Lists tool calls, newest first, refused ones included. |
+| `GET` | `/api/v1/agent/grants` | Signed in | Returns how you let the assistant use your permissions. |
+| `PUT` | `/api/v1/agent/grants` | Signed in | Replaces how you let the assistant use your permissions. |
+
+### Connectors
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/connectors` | `connectors:use`; tool, read | Lists your connectors and the shared ones; managers see all. |
+| `POST` | `/api/v1/connectors` | `connectors:use` | Adds a connector and lists its tools. |
+| `PATCH` | `/api/v1/connectors/{connector_id}` | `connectors:use` | Changes a connector, or marks which of its tools only read. |
+| `DELETE` | `/api/v1/connectors/{connector_id}` | `connectors:use` | Removes a connector and its secret. |
+| `POST` | `/api/v1/connectors/{connector_id}/refresh` | `connectors:use` | Connects to the server again and lists its tools: a health check. |
 
 ### System
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/system/info` | Signed in | Describes this Bloom instance. |
+| `GET` | `/api/v1/system/info` | `settings:read`; tool, read | Describes this Bloom instance. |
 | `GET` | `/api/v1/events` | Signed in | Streams events as Server-Sent Events, named by their `type`. |
 
 {/* reference:end */}

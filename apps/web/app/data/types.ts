@@ -53,19 +53,7 @@ export class ApiError extends Error {
   }
 }
 
-/** The subset of JSON Schema that Pydantic settings models produce. */
-export interface JsonSchema {
-  type?: string;
-  title?: string;
-  description?: string;
-  default?: unknown;
-  enum?: Array<string | number>;
-  minimum?: number;
-  maximum?: number;
-  format?: string;
-  properties?: Record<string, JsonSchema>;
-  required?: string[];
-}
+export type {JsonSchema} from '@bloom/ui';
 
 /** What `GET /events` pushes: `{type, data}`, named by `type`. */
 export interface ServerEvent {

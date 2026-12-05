@@ -1,24 +1,32 @@
-"""Chat: talk with the model running on this machine.
+"""The assistant: talk with the model running on this machine.
 
 Conversations belong to the user who started them. A reply streams as
-server-sent events while the model writes it; the question and the reply
-are saved together when it is complete, or stopped.
+server-sent events while the model writes it. The model may call tools on
+the user's behalf, within what the user may do and lets the assistant do;
+core asks the user before calls that change something. The question, the
+reply and the tools it called are saved together when it is complete, or
+stopped.
 """
 
 import asyncio
 from collections.abc import AsyncIterator
 import datetime
 import http
+import json
 import sqlite3
 from typing import Annotated, Literal
 import uuid
 
 import bloom_sdk
+from bloom_sdk import agent
+from bloom_sdk import tools
 import fastapi
 from fastapi import sse
 import pydantic
 
 _SLOT = "assistant"
+# Offered on every turn: what people most often ask a home server about.
+_PINNED = ("core.list_modules", "core.get_system_info")
 # How much of a conversation the model is shown, in characters: enough to
 # follow it, little enough for the small models a laptop runs.
 _HISTORY_CHARS = 16_000
@@ -33,7 +41,8 @@ EMPTY_ANSWER = "The model returned an empty answer. Try again."
 DEFAULT_SYSTEM_PROMPT = (
     "You are a helpful assistant running privately on the user's own "
     "computer. Answer clearly and concisely. Use Markdown when it helps, and "
-    "fenced code blocks for code."
+    "fenced code blocks for code. Use your tools to look things up or act "
+    "on Bloom when the user asks; never guess what a tool would return."
 )
 
 
@@ -53,7 +62,7 @@ class Settings(pydantic.BaseModel):
     )
 
 
-app = bloom_sdk.Module(settings=Settings, title="Chat")
+app = bloom_sdk.Module(settings=Settings, title="Assistant")
 
 
 class Conversation(pydantic.BaseModel):
@@ -83,6 +92,28 @@ class ConversationIn(pydantic.BaseModel):
     ]
 
 
+class ToolStep(pydantic.BaseModel):
+    """A tool the assistant called while writing a reply.
+
+    Attributes:
+        id: Core's id of the call.
+        name: The tool's name.
+        title: The tool's title.
+        args: Its arguments, with secret-looking values redacted.
+        risk: `read`, `write` or `destructive`.
+        status: How it ended; `stopped` if the reply was stopped first.
+        summary: The start of its result or error.
+    """
+
+    id: str
+    name: str
+    title: str
+    args: dict
+    risk: tools.Risk
+    status: Literal["ok", "denied", "expired", "error", "stopped"]
+    summary: str
+
+
 class Message(pydantic.BaseModel):
     """A message of a conversation.
 
@@ -92,6 +123,7 @@ class Message(pydantic.BaseModel):
         content: Its text, Markdown for the assistant.
         stopped: Whether the reply was stopped before it was complete.
         created_at: When it was saved.
+        tools: The tools the assistant called for it, in order.
     """
 
     id: int
@@ -99,6 +131,7 @@ class Message(pydantic.BaseModel):
     content: str
     stopped: bool
     created_at: datetime.datetime
+    tools: list[ToolStep] = []
 
 
 class MessageIn(pydantic.BaseModel):
@@ -110,13 +143,6 @@ class MessageIn(pydantic.BaseModel):
             strip_whitespace=True, min_length=1, max_length=32_000
         ),
     ]
-
-
-class Delta(pydantic.BaseModel):
-    """A piece of the reply, as the model writes it."""
-
-    type: Literal["delta"] = "delta"
-    text: str
 
 
 class Done(pydantic.BaseModel):
@@ -133,16 +159,15 @@ class Titled(pydantic.BaseModel):
     title: str
 
 
-class Failed(pydantic.BaseModel):
-    """The model failed while writing; what it wrote is saved."""
-
-    type: Literal["error"] = "error"
-    code: str
-    detail: str
-
-
 StreamEvent = Annotated[
-    Delta | Done | Titled | Failed, pydantic.Field(discriminator="type")
+    agent.Delta
+    | agent.ToolCall
+    | agent.ApprovalRequired
+    | agent.ToolResult
+    | Done
+    | Titled
+    | agent.Error,
+    pydantic.Field(discriminator="type"),
 ]
 _EVENT = pydantic.TypeAdapter(StreamEvent)
 
@@ -245,13 +270,28 @@ async def delete_conversation(conversation: OwnedConversation) -> None:
 
 @app.get("/conversations/{conversation_id}/messages")
 async def list_messages(conversation: OwnedConversation) -> list[Message]:
-    """Lists a conversation's messages, oldest first."""
+    """Lists a conversation's messages, oldest first, with their tools."""
     rows = await app.db.fetchall(
         "SELECT id, role, content, stopped, created_at FROM messages "
         "WHERE conversation_id = ? ORDER BY id",
         (conversation.id,),
     )
-    return [Message.model_validate(row) for row in rows]
+    steps = await app.db.fetchall(
+        "SELECT s.message_id, s.call_id AS id, s.name, s.title, s.args, "
+        "s.risk, s.status, s.summary FROM tool_steps s "
+        "JOIN messages m ON m.id = s.message_id "
+        "WHERE m.conversation_id = ? ORDER BY s.id",
+        (conversation.id,),
+    )
+    by_message: dict[int, list[ToolStep]] = {}
+    for step in steps:
+        by_message.setdefault(step["message_id"], []).append(
+            ToolStep.model_validate({**step, "args": json.loads(step["args"])})
+        )
+    return [
+        Message.model_validate({**row, "tools": by_message.get(row["id"], [])})
+        for row in rows
+    ]
 
 
 @app.post(
@@ -261,17 +301,23 @@ async def list_messages(conversation: OwnedConversation) -> list[Message]:
 async def send_message(
     conversation: Annotated[Conversation, fastapi.Depends(_idle_conversation)],
     body: MessageIn,
+    user: bloom_sdk.User,
 ) -> AsyncIterator[StreamEvent]:
     """Sends a message and streams the reply as server-sent events.
 
-    The events are `delta`s of the reply as it is written, then `done`
-    once the exchange is saved, then `title` if this named the
-    conversation. An `error` says the model failed: before it wrote a
-    word, nothing is saved. An empty answer is such an error, with code
-    `empty_answer`. Closing the stream stops the reply.
+    The events are `delta`s of the reply as it is written; `tool_call`,
+    `approval_required` and `tool_result` as the assistant calls tools;
+    then `done` once the exchange is saved, then `title` if this named the
+    conversation. An `error` says the model failed: if it neither wrote a
+    word nor called a tool, nothing is saved. An empty answer is such an
+    error, with code `empty_answer`. An `error` with code
+    `tools_unavailable` is only a notice: the reply goes on without tools.
+    Closing the stream stops the reply.
     """
     events: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
-    reply = asyncio.create_task(_reply(conversation, body.content, events))
+    reply = asyncio.create_task(
+        _reply(conversation, body.content, user, events)
+    )
     _replies[conversation.id] = reply
     reply.add_done_callback(lambda _: events.put_nowait(None))
     try:
@@ -319,23 +365,35 @@ async def _history(conversation_id: str) -> list[dict[str, str]]:
 async def _reply(
     conversation: Conversation,
     question: str,
+    user: bloom_sdk.User,
     events: asyncio.Queue[StreamEvent | None],
 ) -> None:
     """Writes the reply, saves the exchange and names the conversation."""
     parts: list[str] = []
+    steps: dict[str, ToolStep] = {}
     stopped = False
     try:
         settings = await app.settings()
+        assistant = agent.Agent(
+            _SLOT,
+            settings.system_prompt,
+            _PINNED,
+            app=app,
+            thinking=settings.thinking,
+        )
         messages = [
-            {"role": "system", "content": settings.system_prompt},
             *await _history(conversation.id),
             {"role": "user", "content": question},
         ]
-        async for piece in app.models.chat_stream(
-            _SLOT, messages, thinking=settings.thinking
-        ):
-            parts.append(piece)
-            events.put_nowait(Delta(text=piece))
+        async for event in assistant.run(messages, user):
+            if isinstance(event, agent.Done):
+                continue
+            if isinstance(event, agent.Error):
+                if event.code != "tools_unavailable":
+                    raise bloom_sdk.BloomError(event.detail, code=event.code)
+            else:
+                _track(event, parts, steps)
+            events.put_nowait(event)
     except asyncio.CancelledError:
         # Stopped by its user, or they left: keep what was written.
         task = asyncio.current_task()
@@ -343,38 +401,58 @@ async def _reply(
         task.uncancel()
         stopped = True
     except bloom_sdk.BloomError as e:
-        events.put_nowait(Failed(code=e.code or "model_error", detail=str(e)))
-        if not parts:
+        events.put_nowait(
+            agent.Error(code=e.code or "model_error", detail=str(e))
+        )
+        if not parts and not steps:
             return
         stopped = True
     finally:
         _replies.pop(conversation.id, None)
     answer = "".join(parts).strip()
-    if not answer and not stopped:
-        events.put_nowait(Failed(code="empty_answer", detail=EMPTY_ANSWER))
+    if not answer and not steps and not stopped:
+        events.put_nowait(agent.Error(code="empty_answer", detail=EMPTY_ANSWER))
         return
     message = await app.db.transaction(
-        lambda db: _save(db, conversation.id, question, answer, stopped)
+        lambda db: _save(
+            db,
+            conversation.id,
+            question,
+            answer,
+            stopped=stopped,
+            steps=[*steps.values()],
+        )
     )
     events.put_nowait(Done(message=message))
     if not conversation.title:
         title = _excerpt(question)
         if not stopped:
             title = await _title(question, answer) or title
-        changed = await app.db.execute(
-            "UPDATE conversations SET title = ? WHERE id = ? AND title = ''",
-            (title, conversation.id),
-        )
-        if changed:
-            events.put_nowait(Titled(title=title))
+        await _name(conversation, title, events)
 
 
-def _save(
+async def _name(
+    conversation: Conversation,
+    title: str,
+    events: asyncio.Queue[StreamEvent | None],
+) -> None:
+    """Titles a conversation, unless its user named it meanwhile."""
+    changed = await app.db.execute(
+        "UPDATE conversations SET title = ? WHERE id = ? AND title = ''",
+        (title, conversation.id),
+    )
+    if changed:
+        events.put_nowait(Titled(title=title))
+
+
+def _save(  # noqa: PLR0913 (one exchange, saved whole)
     db: sqlite3.Connection,
     conversation_id: str,
     question: str,
     answer: str,
+    *,
     stopped: bool,
+    steps: list[ToolStep],
 ) -> Message | None:
     now = _now()
     insert = (
@@ -387,12 +465,48 @@ def _save(
         "UPDATE conversations SET updated_at = ? WHERE id = ?",
         (now, conversation_id),
     )
-    if not answer:
+    if not answer and not steps:
         return None
     row = db.execute(
         insert, (conversation_id, "assistant", answer, stopped, now)
     ).fetchone()
-    return Message.model_validate(dict(row))
+    db.executemany(
+        "INSERT INTO tool_steps (message_id, call_id, name, title, args, "
+        "risk, status, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (
+                row["id"],
+                step.id,
+                step.name,
+                step.title,
+                json.dumps(step.args),
+                step.risk,
+                step.status,
+                step.summary,
+            )
+            for step in steps
+        ],
+    )
+    return Message.model_validate({**dict(row), "tools": steps})
+
+
+def _track(
+    event: agent.Event, parts: list[str], steps: dict[str, ToolStep]
+) -> None:
+    """Keeps what the reply has written and called so far, to save it."""
+    match event:
+        case agent.Delta():
+            parts.append(event.text)
+        case agent.ToolCall():
+            steps[event.id] = ToolStep(
+                **event.model_dump(exclude={"type"}),
+                status="stopped",
+                summary="",
+            )
+        case agent.ToolResult():
+            steps[event.id] = steps[event.id].model_copy(
+                update={"status": event.status, "summary": event.summary}
+            )
 
 
 async def _title(question: str, answer: str) -> str:

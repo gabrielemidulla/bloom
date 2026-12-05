@@ -13,10 +13,10 @@ def test_password_hashes_verify() -> None:
 
 
 def test_ui_token_is_bound_to_module_and_expiry() -> None:
-    token, _ = security.sign_ui_token("key", "notes", "user-1", 600)
-    expired, _ = security.sign_ui_token("key", "notes", "user-1", -1)
+    token, _ = security.sign_ui_token("key", "notes", "session-1", 600)
+    expired, _ = security.sign_ui_token("key", "notes", "session-1", -1)
 
-    assert security.verify_ui_token("key", token, "notes") == "user-1"
+    assert security.verify_ui_token("key", token, "notes") == "session-1"
     assert security.verify_ui_token("key", token, "other") is None
     assert security.verify_ui_token("other-key", token, "notes") is None
     assert security.verify_ui_token("key", expired, "notes") is None

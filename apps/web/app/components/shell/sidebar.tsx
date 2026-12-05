@@ -1,15 +1,13 @@
 import {BoxesIcon, HouseIcon, LayoutGridIcon, SettingsIcon} from 'lucide-react';
 import {Link, NavLink} from 'react-router';
 
+import {cn, Skeleton, Tooltip} from '@bloom/ui';
 import {BloomIcon, BloomWordmark} from '~/components/brand';
 import {isEnabled} from '~/components/module-bits';
 import {ModuleIcon} from '~/components/module-icon';
 import {UserMenu} from '~/components/shell/user-menu';
-import {Skeleton} from '~/components/ui/skeleton';
-import {Tooltip} from '~/components/ui/tooltip';
 import {useModules} from '~/data/queries';
 import type {Module} from '~/data/types';
-import {cn} from '~/lib/utils';
 
 function NavItem({
   to,

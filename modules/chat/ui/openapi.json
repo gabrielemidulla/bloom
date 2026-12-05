@@ -1,0 +1,742 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Assistant",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/conversations": {
+      "get": {
+        "summary": "List Conversations",
+        "description": "Lists the user's conversations, the most recently active first.",
+        "operationId": "list_conversations",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Conversation"
+                  },
+                  "type": "array",
+                  "title": "Response List Conversations"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Conversation",
+        "description": "Starts an empty conversation.",
+        "operationId": "create_conversation",
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/conversations/{conversation_id}": {
+      "patch": {
+        "summary": "Rename Conversation",
+        "description": "Renames a conversation.",
+        "operationId": "rename_conversation",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConversationIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Conversation"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Conversation",
+        "description": "Deletes a conversation and its messages, stopping its reply.",
+        "operationId": "delete_conversation",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/conversations/{conversation_id}/messages": {
+      "get": {
+        "summary": "List Messages",
+        "description": "Lists a conversation's messages, oldest first, with their tools.",
+        "operationId": "list_messages",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Message"
+                  },
+                  "title": "Response List Messages"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Send Message",
+        "description": "Sends a message and streams the reply as server-sent events.\n\nThe events are `delta`s of the reply as it is written; `tool_call`,\n`approval_required` and `tool_result` as the assistant calls tools;\nthen `done` once the exchange is saved, then `title` if this named the\nconversation. An `error` says the model failed: if it neither wrote a\nword nor called a tool, nothing is saved. An empty answer is such an\nerror, with code `empty_answer`. An `error` with code\n`tools_unavailable` is only a notice: the reply goes on without tools.\nClosing the stream stops the reply.",
+        "operationId": "send_message",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MessageIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string",
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/Delta"
+                          },
+                          {
+                            "$ref": "#/components/schemas/ToolCall"
+                          },
+                          {
+                            "$ref": "#/components/schemas/ApprovalRequired"
+                          },
+                          {
+                            "$ref": "#/components/schemas/ToolResult"
+                          },
+                          {
+                            "$ref": "#/components/schemas/Done"
+                          },
+                          {
+                            "$ref": "#/components/schemas/Titled"
+                          },
+                          {
+                            "$ref": "#/components/schemas/Error"
+                          }
+                        ],
+                        "discriminator": {
+                          "propertyName": "type",
+                          "mapping": {
+                            "delta": "#/components/schemas/Delta",
+                            "tool_call": "#/components/schemas/ToolCall",
+                            "approval_required": "#/components/schemas/ApprovalRequired",
+                            "tool_result": "#/components/schemas/ToolResult",
+                            "done": "#/components/schemas/Done",
+                            "title": "#/components/schemas/Titled",
+                            "error": "#/components/schemas/Error"
+                          }
+                        },
+                        "title": "Streamitem Send Message"
+                      }
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/conversations/{conversation_id}/stop": {
+      "post": {
+        "summary": "Stop Reply",
+        "description": "Stops the reply being written; what was written so far is kept.",
+        "operationId": "stop_reply",
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ApprovalRequired": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "approval_required",
+            "title": "Type",
+            "default": "approval_required"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "expires_at"
+        ],
+        "title": "ApprovalRequired",
+        "description": "The last tool call waits for the user's approval.\n\nApprove or deny it with `POST /api/v1/tools/calls/{id}/approve` or\n`/deny`, signed in as the user, and show it with\n`GET /api/v1/tools/calls/{id}`: never with what the model wrote.\n\nAttributes:\n    id: The call's id.\n    expires_at: When it expires if nobody answers."
+      },
+      "Conversation": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "Conversation",
+        "description": "A conversation of the signed-in user.\n\nAttributes:\n    id: Its id.\n    title: Its title; empty until the first reply names it.\n    created_at: When it was started.\n    updated_at: When it last had a message."
+      },
+      "ConversationIn": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ConversationIn",
+        "description": "A new title for a conversation."
+      },
+      "Delta": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "delta",
+            "title": "Type",
+            "default": "delta"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "Delta",
+        "description": "A piece of the answer, as the model writes it."
+      },
+      "Done": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "done",
+            "title": "Type",
+            "default": "done"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Message"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "Done",
+        "description": "The exchange is saved; `message` is None if no word was written."
+      },
+      "Error": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "error",
+            "title": "Type",
+            "default": "error"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "Error",
+        "description": "Something went wrong; with `tools_unavailable`, only a notice.\n\nAttributes:\n    code: Stable, e.g. `tools_unavailable` (the run goes on as plain\n        chat), `invalid_tool_arguments` or a model error's code.\n    detail: What happened, for people."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "Message": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "stopped": {
+            "type": "boolean",
+            "title": "Stopped"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/ToolStep"
+            },
+            "type": "array",
+            "title": "Tools",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "content",
+          "stopped",
+          "created_at"
+        ],
+        "title": "Message",
+        "description": "A message of a conversation.\n\nAttributes:\n    id: Its id; later messages have larger ids.\n    role: Who wrote it.\n    content: Its text, Markdown for the assistant.\n    stopped: Whether the reply was stopped before it was complete.\n    created_at: When it was saved.\n    tools: The tools the assistant called for it, in order."
+      },
+      "MessageIn": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "maxLength": 32000,
+            "minLength": 1,
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "MessageIn",
+        "description": "What the user says."
+      },
+      "Titled": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "title",
+            "title": "Type",
+            "default": "title"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "Titled",
+        "description": "The conversation was named after its first exchange."
+      },
+      "ToolCall": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "tool_call",
+            "title": "Type",
+            "default": "tool_call"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "args": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Args"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write",
+              "destructive"
+            ],
+            "title": "Risk"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "title",
+          "args",
+          "risk"
+        ],
+        "title": "ToolCall",
+        "description": "The model calls a tool; title and risk are core's, not the model's.\n\nAttributes:\n    id: Core's id of the call; for a call core refused outright, an id\n        of this run only.\n    name: The tool's name.\n    title: The tool's title.\n    args: The arguments, with secret-looking values redacted.\n    risk: `read`, `write` or `destructive`."
+      },
+      "ToolResult": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "tool_result",
+            "title": "Type",
+            "default": "tool_result"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "denied",
+              "expired",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "summary"
+        ],
+        "title": "ToolResult",
+        "description": "How a tool call ended.\n\nAttributes:\n    id: The call's id, as in its `tool_call`.\n    status: `ok`, `denied` (refused, or the user said no), `expired`\n        (nobody approved it in time) or `error`.\n    summary: The start of its result or error, for people."
+      },
+      "ToolStep": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "args": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Args"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "read",
+              "write",
+              "destructive"
+            ],
+            "title": "Risk"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "denied",
+              "expired",
+              "error",
+              "stopped"
+            ],
+            "title": "Status"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "title",
+          "args",
+          "risk",
+          "status",
+          "summary"
+        ],
+        "title": "ToolStep",
+        "description": "A tool the assistant called while writing a reply.\n\nAttributes:\n    id: Core's id of the call.\n    name: The tool's name.\n    title: The tool's title.\n    args: Its arguments, with secret-looking values redacted.\n    risk: `read`, `write` or `destructive`.\n    status: How it ended; `stopped` if the reply was stopped first.\n    summary: The start of its result or error."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}

@@ -15,17 +15,17 @@ Usage: ./bloom <command>
   up        Build and start Bloom, then print where to open it
   down      Stop Bloom (your data is kept)
   logs      Follow the logs (optionally: ./bloom logs core)
-  status    Show what is running
+  status    Show what is running, and where to open Bloom
   update    Pull the latest version and restart
   help      Show this message
 ```
 
 | Command | What it does |
 | --- | --- |
-| `./bloom up` | Writes `.env` with fresh secrets if there is none, picks the GPU or CPU setup, builds the images, starts the stack and waits until it is healthy. Prints `Bloom is running: http://localhost:4100`. Safe to run again: it applies changes. |
+| `./bloom up` | Writes `.env` with fresh secrets if there is none, picks the GPU or CPU setup, builds the images, starts the stack and waits until it is healthy. Then prints where to open Bloom, as a link and as a QR code for a phone: `BLOOM_PUBLIC_URL` if set, else this machine's address on the local network; its setup page until the first admin exists. Core draws the QR code, so the host needs nothing more; if it cannot, only the link is printed. Safe to run again: it applies changes. |
 | `./bloom down` | Stops and removes the containers. The volumes, and your data, stay. |
 | `./bloom logs [service]` | Follows the logs of all services, or of one: `postgres`, `core` or `models`. Press Ctrl-C to stop. |
-| `./bloom status` | Shows the containers, as `docker compose ps` does. |
+| `./bloom status` | Shows the containers, as `docker compose ps` does, then where to open Bloom, as `up` prints it. |
 | `./bloom update` | Runs `git pull --ff-only`, then `./bloom up`. |
 | `./bloom help` | Prints the usage. `-h` and `--help` do the same. |
 
@@ -44,9 +44,10 @@ Comes with the Python SDK. It creates, checks and runs a module on your machine,
 
 | Command | What it does |
 | --- | --- |
-| `bloom-module new <id>` | Creates a module directory with a manifest, a backend, a UI and a test that `uv run pytest` runs. |
-| `bloom-module check [directory]` | Validates the manifest and the layout. Exits non-zero on problems. |
-| `bloom-module dev [directory]` | Serves the backend on `127.0.0.1:4199` as a made-up user, reloading on changes. Options: `--port`, `--user`, `--role`, `--no-reload`. |
+| `bloom-module new <id>` | Creates a module directory with a manifest, a backend, a React UI on `@bloom/ui` and a test that `uv run pytest` runs. |
+| `bloom-module gen [directory]` | Writes the backend's OpenAPI schema to `ui/openapi.json` and builds the UI, which types its client. |
+| `bloom-module check [directory]` | Validates the manifest, the layout and that the UI's build is current. Exits non-zero on problems. |
+| `bloom-module dev [directory]` | Serves the backend on `127.0.0.1:4199` as a made-up user, reloading on changes, and rebuilds the UI on save. Options: `--port`, `--user`, `--role`, `--no-reload`. |
 
 How to run it, what each command checks and prints, and the options are in [The Python SDK](/build/python-sdk#the-bloom-module-command). For a walkthrough, see [Build your first module](/build/first-module).
 

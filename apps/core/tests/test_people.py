@@ -5,10 +5,16 @@ import json
 import httpx
 import sqlalchemy
 
+from app import config
 from app import db
+from app import main
+from app import permissions
 from app import security
 from app.api.v1 import people
 from tests import conftest
+
+ADMIN = str(permissions.ADMIN_ROLE_ID)
+MEMBER = str(permissions.MEMBER_ROLE_ID)
 
 
 def test_users_are_listed_for_admins_only(
@@ -22,7 +28,7 @@ def test_users_are_listed_for_admins_only(
         "bob@example.com",
     ]
     assert refused.status_code == httpx.codes.FORBIDDEN
-    assert refused.json()["code"] == "admin_required"
+    assert refused.json()["code"] == "permission_denied"
 
 
 def test_admin_promotes_and_renames_member(
@@ -31,7 +37,7 @@ def test_admin_promotes_and_renames_member(
     bob = member.get("/api/v1/auth/me").json()
 
     response = admin.patch(
-        f"/api/v1/users/{bob['id']}", json={"role": "admin", "name": "Rob"}
+        f"/api/v1/users/{bob['id']}", json={"role_id": ADMIN, "name": "Rob"}
     )
 
     assert response.json()["role"] == "admin"
@@ -42,7 +48,7 @@ def test_admin_promotes_and_renames_member(
 def test_last_admin_cannot_be_demoted_or_deleted(admin: httpx.Client) -> None:
     ada = admin.get("/api/v1/auth/me").json()
 
-    demote = admin.patch(f"/api/v1/users/{ada['id']}", json={"role": "member"})
+    demote = admin.patch(f"/api/v1/users/{ada['id']}", json={"role_id": MEMBER})
     delete = admin.delete(f"/api/v1/users/{ada['id']}")
 
     assert demote.json()["code"] == "last_admin"
@@ -66,7 +72,7 @@ def test_deleting_user_ends_their_sessions(
 
 def test_invitation_lifecycle(admin: httpx.Client) -> None:
     created = admin.post(
-        "/api/v1/invitations", json={"role": "admin", "note": "For Grace"}
+        "/api/v1/invitations", json={"role_id": ADMIN, "note": "For Grace"}
     ).json()
     token = created["token"]
 
@@ -125,7 +131,7 @@ def test_deleted_invitation_stops_working(admin: httpx.Client) -> None:
 
 def test_invitation_outlives_its_inviter(admin: httpx.Client) -> None:
     with httpx.Client(base_url=conftest.CORE_URL) as grace:
-        token = admin.post("/api/v1/invitations", json={"role": "admin"})
+        token = admin.post("/api/v1/invitations", json={"role_id": ADMIN})
         grace_user = grace.post(
             "/api/v1/invitations/accept",
             json={
@@ -174,6 +180,7 @@ def test_device_pairing_lifecycle(
     assert qr["v"] == 1
     assert qr["name"] == "Bloom"
     assert qr["urls"] == [conftest.CORE_URL]
+    assert pairing["url"] == f"{conftest.CORE_URL}/pair?code={qr['code']}"
     assert paired.status_code == httpx.codes.CREATED
     assert paired.json()["user"]["email"] == "ada@example.com"
     assert me.json()["email"] == "ada@example.com"
@@ -181,6 +188,24 @@ def test_device_pairing_lifecycle(
     assert [device["name"] for device in devices] == ["Ada's phone"]
     assert revoked.status_code == httpx.codes.NO_CONTENT
     assert after.status_code == httpx.codes.UNAUTHORIZED
+
+
+def test_pairing_link_uses_the_public_url(admin: httpx.Client) -> None:
+    public = config.get_settings().model_copy(
+        update={"public_url": "https://bloom.example.com/"}
+    )
+    main.app.dependency_overrides[config.get_settings] = lambda: public
+    try:
+        pairing = admin.post("/api/v1/devices/pairings").json()
+    finally:
+        main.app.dependency_overrides.clear()
+
+    code = pairing["code"]
+    assert pairing["url"] == f"https://bloom.example.com/pair?code={code}"
+    assert json.loads(pairing["qr"])["urls"] == [
+        "https://bloom.example.com",
+        conftest.CORE_URL,
+    ]
 
 
 def test_pairing_code_can_be_typed(admin: httpx.Client) -> None:

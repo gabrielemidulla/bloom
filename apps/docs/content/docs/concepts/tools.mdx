@@ -1,0 +1,61 @@
+---
+title: Tools
+description: The one list of things Bloom can do that the assistant, your scripts and modules call, with permissions, risk, approvals and an audit log.
+---
+
+A **tool** is one thing Bloom can do, described for a model: a name, a title, a description, a JSON Schema of its arguments, the permission it needs and its **risk**. Core keeps one registry of them and checks every call.
+
+## Where tools come from
+
+| Source | Named | Permission |
+| --- | --- | --- |
+| Core's own API, the routes marked as tools | `core.<operation id>`, such as `core.list_modules` | The route's own, such as `modules:read` |
+| Modules, with [`@app.tool`](/build/tools) | `<module>.<tool>`, such as `notes.count_notes` | `modules:use`, and the role must reach the module |
+| [Connectors](/concepts/connectors), MCP servers | `mcp.<connector>.<tool>` | `connectors:use` |
+
+Only some core routes are tools, marked `tool` in the [Core API](/reference/core-api) tables. Signing in and out, passwords, pairing, tokens, roles, agent grants and connector secrets never are: an assistant cannot change who may do what.
+
+A module's tools are read when it starts, so a module appears in the list once it has run.
+
+## Risk
+
+| Risk | Means | Examples |
+| --- | --- | --- |
+| `read` | Only reads. | List modules, see storage. |
+| `write` | Changes something that can be changed back. | Enable a module, download a model. |
+| `destructive` | Removes something, or cannot be undone. | Uninstall a module, reclaim storage. |
+
+A connector's tools are `write` unless the connector's owner marks them read.
+
+## Calling a tool
+
+```sh
+curl -b cookies.txt -H 'content-type: application/json' \
+  -d '{"args": {}}' http://localhost:4100/api/v1/tools/core.list_modules/calls
+```
+
+- `GET /api/v1/tools?q=disk%20space&limit=10` lists the tools you may call, best matches first.
+- `POST /api/v1/tools/{name}/calls` with `{"args": {…}}` calls one. It answers `200` with `status` `ok` and the `result`, or `error`. Arguments that do not fit the schema answer `422` [`invalid_arguments`](/reference/errors#invalid_arguments).
+- A tool you may not call answers `404` [`tool_not_found`](/reference/errors#tool_not_found), like one that does not exist.
+
+When you call a tool yourself, signed in, you act as yourself: your role decides and nothing asks. When the [assistant](/concepts/agent) calls one for you, your agent grants and the tool's risk decide too, and some calls wait for your approval.
+
+## Approvals
+
+A call that must be approved answers `202` with `status` `awaiting_approval` and `expires_at`, and core publishes the event `tool.approval_requested` to you. Then:
+
+- `POST /api/v1/tools/calls/{id}/approve` runs it, as you, with the arguments it was asked with. They cannot change after it asked.
+- `POST /api/v1/tools/calls/{id}/deny` refuses it.
+- After ten minutes unanswered it is `expired`.
+
+Only you can answer, signed in to Bloom: not another person, and not a module, even with your delegation. Either answer publishes `tool.approval_resolved`. `GET /api/v1/tools/calls/{id}?wait=30` waits up to that many seconds for the answer.
+
+## The audit log
+
+Every call is recorded, refused and invalid ones included: who, which tool, the arguments with secret-looking values (`password`, `token`, `secret`, `key`, …) shown as `[redacted]`, the decision, who approved it, how it ended and how long it took. `GET /api/v1/audit` lists them, newest first; filter by `user_id`, `tool` (a prefix, such as `mcp.`), `run_id` or `outcome`, and page with `before`. You see your own calls; with `audit:read`, everyone's. The log is append-only.
+
+## Next
+
+- [The assistant](/concepts/agent)
+- [Offer tools from a module](/build/tools)
+- [Connectors](/concepts/connectors)

@@ -2,30 +2,32 @@ import {CheckIcon, DownloadIcon, PinIcon, XIcon} from 'lucide-react';
 import {useSearchParams} from 'react-router';
 import {toast} from 'sonner';
 
-import {capability} from '~/components/capability';
-import {useConfirm} from '~/components/confirm';
-import {Spinner} from '~/components/form';
-import {useCrumbs} from '~/components/shell/crumbs';
 import {
-  EmptyState,
-  PageHeader,
-  QueryView,
-  SectionTitle,
-} from '~/components/states';
-import {Badge} from '~/components/ui/badge';
-import {Button} from '~/components/ui/button';
-import {Card, CardDescription, CardTitle} from '~/components/ui/card';
-import {Progress} from '~/components/ui/progress';
-import {
+  Badge,
+  Button,
+  Card,
+  CardDescription,
+  CardTitle,
+  cn,
+  Progress,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '~/components/ui/select';
-import {Skeleton} from '~/components/ui/skeleton';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '~/components/ui/tabs';
-import {Tooltip} from '~/components/ui/tooltip';
+  Skeleton,
+  Spinner,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Tooltip,
+  useConfirm,
+} from '@bloom/ui';
+import {EmptyState, PageHeader, SectionTitle} from '@bloom/ui/page';
+import {capability} from '~/components/capability';
+import {useCrumbs} from '~/components/shell/crumbs';
+import {QueryView} from '~/components/states';
 import {
   useBindRole,
   useCancelDownload,
@@ -50,7 +52,6 @@ import type {
   RoleBinding,
 } from '~/data/types';
 import {formatBytes, formatMemory, formatRelative} from '~/lib/format';
-import {cn} from '~/lib/utils';
 
 const AUTOMATIC = 'automatic';
 

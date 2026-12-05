@@ -187,6 +187,13 @@ export const useModuleLogs = (id: string) =>
 
 export const createUiToken = (id: string) => api.createUiToken({module_id: id});
 
+// Tool calls a module's assistant asks the user to approve, over the bridge.
+
+export const getToolCall = (id: string) => api.getToolCall({call_id: id});
+export const approveToolCall = (id: string) =>
+  api.approveToolCall({call_id: id});
+export const denyToolCall = (id: string) => api.denyToolCall({call_id: id});
+
 // Models
 
 const MODELS: QueryKey[] = [['models']];

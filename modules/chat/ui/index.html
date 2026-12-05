@@ -4,70 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Chat</title>
-    <link rel="stylesheet" href="/sdk/v1/bloom.css" />
-    <link rel="stylesheet" href="chat.css" />
   </head>
   <body>
-    <div class="app">
-      <aside class="sidebar" id="sidebar" aria-label="Conversations">
-        <div class="sidebar-head">
-          <button type="button" class="secondary new-chat" id="new-chat">
-            New chat
-          </button>
-          <button
-            type="button"
-            class="ghost icon-button close-sidebar"
-            id="close-sidebar"
-            aria-label="Close conversations"
-          ></button>
-        </div>
-        <nav class="conversations" id="conversations"></nav>
-      </aside>
-      <div class="scrim" id="scrim"></div>
-
-      <main class="thread">
-        <header class="topbar">
-          <button
-            type="button"
-            class="ghost icon-button"
-            id="open-sidebar"
-            aria-label="Conversations"
-          ></button>
-          <h1 id="title">Chat</h1>
-          <button
-            type="button"
-            class="ghost icon-button"
-            id="new-chat-small"
-            aria-label="New chat"
-          ></button>
-        </header>
-
-        <div class="scroller" id="scroller">
-          <section class="empty" id="empty" hidden>
-            <h1 id="greeting">Hello</h1>
-            <p class="muted">
-              Ask anything. The model runs on this machine, so the
-              conversation stays here.
-            </p>
-          </section>
-          <ol class="messages" id="messages" aria-live="polite"></ol>
-        </div>
-
-        <form class="composer" id="composer">
-          <div class="composer-box">
-            <textarea
-              id="input"
-              rows="1"
-              placeholder="Message Chat"
-              aria-label="Message"
-              maxlength="32000"
-            ></textarea>
-            <button type="submit" class="send" id="send" aria-label="Send">
-            </button>
-          </div>
-        </form>
-      </main>
-    </div>
-    <script type="module" src="app.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

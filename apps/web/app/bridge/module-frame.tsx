@@ -1,10 +1,3 @@
-import {
-  HOST_ROUTE,
-  PROTOCOL,
-  type HostMessage,
-  type InitState,
-  type ModuleMessage,
-} from '@bloom/sdk/protocol';
 import {useEffect, useRef, useState} from 'react';
 import {useLocation, useNavigate} from 'react-router';
 import {toast} from 'sonner';
@@ -14,12 +7,18 @@ import {
   canRecordAudio,
   useAudioRecorder,
 } from '~/bridge/audio-recorder';
-import {useConfirm} from '~/components/confirm';
-import {Spinner} from '~/components/form';
-import {ErrorState} from '~/components/states';
+import {
+  HOST_ROUTE,
+  type HostMessage,
+  type InitState,
+  type ModuleMessage,
+  PROTOCOL,
+} from '@bloom/ui/protocol';
+import {cn, Spinner, useConfirm} from '@bloom/ui';
+import {ErrorState} from '@bloom/ui/page';
+import {useToolCallReview} from '~/bridge/tool-call-review';
 import {useTheme} from '~/components/theme';
 import {createUiToken, useCurrentUser} from '~/data/queries';
-import {cn} from '~/lib/utils';
 
 /** How long a module's page gets to say `ready` before we call it stuck. */
 const READY_TIMEOUT_MS = 10_000;
@@ -52,6 +51,7 @@ function ModuleFrame({
   const {resolved: theme} = useTheme();
   const confirm = useConfirm();
   const recorder = useAudioRecorder(moduleName);
+  const review = useToolCallReview(moduleName);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -66,6 +66,8 @@ function ModuleFrame({
   latest.current = {user, theme, route, confirm, navigate, onTitle};
   const record = useRef(recorder.record);
   record.current = recorder.record;
+  const showCall = useRef(review.show);
+  showCall.current = review.show;
   // The route the module's page is showing, to tell its own navigation from
   // the host's (back, forward, a sidebar link).
   const moduleRoute = useRef<string>(undefined);
@@ -104,13 +106,19 @@ function ModuleFrame({
           moduleRoute.current = now.route;
           const state: InitState = {
             moduleId,
-            user: now.user,
+            // Bridge users stay `admin` or `member`; custom roles are members.
+            user: {
+              ...now.user,
+              role: now.user.role === 'admin' ? 'admin' : 'member',
+            },
             theme: now.theme,
             locale: navigator.language,
             platform: 'web',
             route: now.route,
             token: await token(),
-            features: canRecordAudio() ? ['recordAudio'] : [],
+            features: canRecordAudio()
+              ? ['recordAudio', 'approveToolCall']
+              : ['approveToolCall'],
           };
           return state;
         }
@@ -120,6 +128,8 @@ function ModuleFrame({
           return now.confirm(message.options);
         case 'recordAudio':
           return record.current();
+        case 'approveToolCall':
+          return showCall.current(message.callId);
         case 'ready':
           return setStatus('ready');
         case 'navigate':
@@ -243,6 +253,7 @@ function ModuleFrame({
         </div>
       )}
       {recorder.sheet}
+      {review.dialog}
     </div>
   );
 }

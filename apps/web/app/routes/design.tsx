@@ -3,19 +3,13 @@ import {useState} from 'react';
 import {Link} from 'react-router';
 import {toast} from 'sonner';
 
-import {BloomIcon, BloomWordmark} from '~/components/brand';
-import {useConfirm} from '~/components/confirm';
-import {Field, FormError, PasswordInput, Spinner} from '~/components/form';
-import {ModelPlanView} from '~/components/model-plan';
-import {ModuleStateBadge, ModuleTile} from '~/components/module-bits';
-import {Petals} from '~/components/petals';
-import {EmptyState, ErrorState} from '~/components/states';
-import {useTheme} from '~/components/theme';
-import {Avatar} from '~/components/ui/avatar';
-import {Badge} from '~/components/ui/badge';
-import {Button} from '~/components/ui/button';
-import {Card, CardDescription, CardTitle} from '~/components/ui/card';
 import {
+  Avatar,
+  Badge,
+  Button,
+  Card,
+  CardDescription,
+  CardTitle,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -23,28 +17,39 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from '~/components/ui/dialog';
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '~/components/ui/dropdown-menu';
-import {Input, Textarea} from '~/components/ui/input';
-import {Progress} from '~/components/ui/progress';
-import {
+  Field,
+  FormError,
+  Input,
+  PasswordInput,
+  Petals,
+  Progress,
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '~/components/ui/select';
-import {Skeleton} from '~/components/ui/skeleton';
-import {Switch} from '~/components/ui/switch';
-import {Tabs, TabsContent, TabsList, TabsTrigger} from '~/components/ui/tabs';
-import {Tooltip} from '~/components/ui/tooltip';
+  Skeleton,
+  Spinner,
+  Switch,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  Textarea,
+  Tooltip,
+  useConfirm,
+} from '@bloom/ui';
+import {EmptyState, ErrorState} from '@bloom/ui/page';
+import {BloomIcon, BloomWordmark} from '~/components/brand';
+import {ModelPlanView} from '~/components/model-plan';
+import {ModuleStateBadge, ModuleTile} from '~/components/module-bits';
+import {useTheme} from '~/components/theme';
 import type {ModelPlan, ModuleState, PlanSlot} from '~/data/types';
 
 const COLOURS = [

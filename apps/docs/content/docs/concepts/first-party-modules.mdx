@@ -1,11 +1,11 @@
 ---
 title: First-party modules
-description: Hello, Chat and Voice, the modules that ship with Bloom.
+description: Hello, the Assistant and Voice, the modules that ship with Bloom.
 ---
 
 Three modules ship with Bloom, in the repository's `modules/` directory. They use the same contract and the same `bloom-sdk` as any other module, with no private doors, so they are also worked examples. They are installed from the start and disabled until an admin enables them; they cannot be uninstalled, only disabled. See [Modules](/concepts/modules).
 
-None of their model slots has tiers: each uses this machine's default model for its capability. Chat and Voice's summarizer share `chat.default`, and so one download and one loaded instance. See [Models and roles](/concepts/models-and-roles).
+None of their model slots has tiers: each uses this machine's default model for its capability. The Assistant and Voice's summarizer share `chat.default`, and so one download and one loaded instance. See [Models and roles](/concepts/models-and-roles).
 
 ## Hello
 
@@ -17,13 +17,13 @@ The smallest module, to read before writing your own. It greets the signed-in pe
 
 Setting: `greeting` (default `Hello`), said before the person's name. Endpoints, under `/api/modules/hello`: `GET /hello` and `POST /poem` with `{"topic": "…"}`.
 
-## Chat
+## Assistant
 
-Talk with the model running on this machine. Each person has their own conversations, kept in the module's SQLite database. Replies stream in as they are written, can be stopped half way, and are saved when they end. If the model answers nothing, Chat says so, saves nothing and offers to try again. A new conversation is titled by the model after its first question, in a few words, or with the start of that question if the model offers nothing fit.
+Module id `chat`. Talk with the model running on this machine, which can [use tools](/concepts/agent) for you: look up the installed modules, the models, the hardware, or act on Bloom, always within what you may do and what you let it do. Writes wait for your approval. Each person has their own conversations, kept in the module's SQLite database, with the tools each reply called. Replies stream in as they are written, can be stopped half way, and are saved when they end. If the model answers nothing, the Assistant says so, saves nothing and offers to try again. If the bound model cannot call tools, it says so once and answers without them. A new conversation is titled by the model after its first question, in a few words, or with the start of that question if the model offers nothing fit.
 
 | Slot | Capability | Used for |
 | --- | --- | --- |
-| `assistant` | `chat` | Replies and titles. |
+| `assistant` | `chat` | Replies, tool calls and titles. Tools need a model with the `tools` feature, as every catalog chat model has. |
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

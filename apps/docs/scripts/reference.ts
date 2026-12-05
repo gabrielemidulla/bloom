@@ -5,9 +5,10 @@
 //   pnpm check:reference    fails if a page is out of date
 //
 // Only the text between the `reference:start` and `reference:end` comments of
-// each page is generated. Who may call a core route is not in its schema, so
-// it is listed here by operation id; a route missing from the schema, or one
-// that is neither listed nor signed-in-only, is a mistake and fails the run.
+// each page is generated. A core route's permission and tool risk come from
+// its schema (`x-bloom-permission`, `x-bloom-tool`); routes open to everyone
+// or to modules are listed here by operation id, and a listed id missing from
+// the schema fails the run.
 import {readFileSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 
@@ -20,6 +21,8 @@ type Operation = {
   tags?: string[];
   summary?: string;
   description?: string;
+  'x-bloom-permission'?: string;
+  'x-bloom-tool'?: {risk: string};
 };
 type Schema = {paths: Record<string, Record<string, Operation>>};
 
@@ -31,35 +34,20 @@ const PUBLIC = [
   'accept_invitation',
   'pair_device',
 ];
-const ADMIN = [
-  'list_users',
-  'update_user',
-  'delete_user',
-  'list_invitations',
-  'create_invitation',
-  'delete_invitation',
-  'install_module',
-  'uninstall_module',
-  'enable_module',
-  'disable_module',
-  'get_module_plan',
-  'get_module_settings',
-  'update_module_settings',
-  'get_module_logs',
-];
 const MODULE = ['get_own_settings', 'update_own_settings', 'publish_event'];
-// Everything else under /models is for any signed-in user, except these.
-const MODELS_READS_BY_POST = ['models_plan_slots'];
+// A user, or a module with the `tools` permission acting for one.
+const TOOL_GATEWAY = ['list_tools', 'call_tool', 'get_tool_call'];
 
-function coreAccess(method: string, id: string): string {
-  if (PUBLIC.includes(id)) return 'Public';
-  if (ADMIN.includes(id)) return 'Admin';
-  if (MODULE.includes(id)) return 'Module token';
-  if (id.startsWith('models_')) {
-    const reads = method === 'get' || MODELS_READS_BY_POST.includes(id);
-    return reads ? 'Signed in' : 'Admin';
-  }
-  return 'Signed in';
+function coreAccess(operation: Operation): string {
+  const id = operation.operationId;
+  const permission = operation['x-bloom-permission'];
+  const tool = operation['x-bloom-tool'];
+  let who = 'Signed in';
+  if (PUBLIC.includes(id)) who = 'Public';
+  else if (MODULE.includes(id)) who = 'Module token';
+  else if (TOOL_GATEWAY.includes(id)) who = 'Signed in, or a module for its user';
+  else if (permission) who = `\`${permission}\``;
+  return tool ? `${who}; tool, ${tool.risk}` : who;
 }
 
 const ACCESS_NOTE: Record<string, string> = {
@@ -91,7 +79,7 @@ function title(tag: string): string {
 function table(
   schema: Schema,
   prefix: string,
-  access: (method: string, id: string) => string,
+  access: (operation: Operation) => string,
   tagTitles: Record<string, string>,
 ): string {
   const groups = new Map<string, string[]>();
@@ -99,7 +87,7 @@ function table(
     for (const [method, operation] of Object.entries(methods)) {
       const tag = operation.tags?.[0] ?? 'other';
       const rows = groups.get(tag) ?? [];
-      const who = ACCESS_NOTE[operation.operationId] ?? access(method, operation.operationId);
+      const who = ACCESS_NOTE[operation.operationId] ?? access(operation);
       rows.push(
         `| \`${method.toUpperCase()}\` | \`${prefix}${route}\` | ${who} | ${mdx(firstParagraph(operation))} |`,
       );
@@ -144,7 +132,7 @@ const knownCore = new Set(
     Object.values(methods).map((operation) => operation.operationId),
   ),
 );
-for (const id of [...PUBLIC, ...ADMIN, ...MODULE]) {
+for (const id of [...PUBLIC, ...MODULE, ...TOOL_GATEWAY]) {
   if (!knownCore.has(id)) {
     throw new Error(`reference.ts lists ${id}, which is not in the core schema.`);
   }
@@ -159,9 +147,12 @@ const changed = [
       users: 'Users',
       invitations: 'Invitations',
       devices: 'Devices',
+      roles: 'Roles and permissions',
       modules: 'Modules',
       module: 'Calls a module makes',
       models: 'Models',
+      tools: 'Tools, approvals and audit',
+      connectors: 'Connectors',
       system: 'System',
     }),
   ),

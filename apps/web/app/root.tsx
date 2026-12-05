@@ -5,6 +5,7 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import {useState} from 'react';
+import {Button, ConfirmProvider, Toaster, TooltipProvider} from '@bloom/ui';
 import {
   isRouteErrorResponse,
   Link,
@@ -19,11 +20,7 @@ import {toast} from 'sonner';
 import type {Route} from './+types/root';
 import './app.css';
 import {BloomIcon} from './components/brand';
-import {ConfirmProvider} from './components/confirm';
-import {ThemeProvider, themeScript} from './components/theme';
-import {Button} from './components/ui/button';
-import {Toaster} from './components/ui/sonner';
-import {TooltipProvider} from './components/ui/tooltip';
+import {ThemeProvider, themeScript, useTheme} from './components/theme';
 import {ApiError} from './data/types';
 
 export const meta: Route.MetaFunction = () => [{title: 'Bloom'}];
@@ -86,6 +83,10 @@ function createQueryClient() {
   return client;
 }
 
+function ThemedToaster() {
+  return <Toaster theme={useTheme().resolved} />;
+}
+
 export default function App() {
   const [queryClient] = useState(createQueryClient);
   return (
@@ -96,7 +97,7 @@ export default function App() {
             <Outlet />
           </ConfirmProvider>
         </TooltipProvider>
-        <Toaster />
+        <ThemedToaster />
       </ThemeProvider>
     </QueryClientProvider>
   );

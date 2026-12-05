@@ -1,6 +1,6 @@
 ---
 title: Pair a phone
-description: How a phone pairs with your Bloom by scanning a QR code or typing its code, and what the code contains.
+description: How a phone pairs with your Bloom by opening a link, from a QR code or a message, or by typing its code.
 ---
 
 <Callout type="warn" title="The mobile app is planned">
@@ -9,9 +9,9 @@ The server side of pairing is built and tested. The mobile app that scans the co
 
 ## The flow
 
-1. **A signed-in user asks for a pairing.** The dashboard shows a QR code, and under it the same code as text, such as `K7PQ-M3XW`.
-2. **The phone scans it**, or the person types the code. The QR code holds Bloom's addresses and the one-time code.
-3. **The phone redeems the secret** and receives a device token.
+1. **A signed-in user asks for a pairing.** The dashboard shows a QR code of a pairing link, such as `https://bloom.example.com/pair?code=K7PQM3XW`, the link itself to share, and the code as text, such as `K7PQ-M3XW`.
+2. **The phone opens the link**: the camera scans the QR code, or the person taps the link in a message. The app handles it and reads the code. Without the link, the person types the code into the app.
+3. **The phone redeems the code** and receives a device token.
 4. **From then on** the phone calls Bloom with that token, as that user.
 
 ### 1. Create a pairing
@@ -22,13 +22,16 @@ The server side of pairing is built and tested. The mobile app that scans the co
 {
   "code": "K7PQM3XW",
   "expires_at": "2026-12-05T12:04:55.412929Z",
+  "url": "http://localhost:4110/pair?code=K7PQM3XW",
   "qr": "{\"v\":1,\"urls\":[\"http://localhost:4110\"],\"code\":\"K7PQM3XW\",\"name\":\"Bloom\"}"
 }
 ```
 
-`qr` is the exact text to encode in the QR code. Show `code` next to it as `XXXX-XXXX` for typing.
+`url` is what to encode in the QR code and what to share: `<address>/pair?code=<code>`, at `BLOOM_PUBLIC_URL` if set, else at the address the dashboard was opened at. Show `code` next to it as `XXXX-XXXX` for typing. Rate limits and expiry are the same however the code arrives.
 
-### The QR payload
+### The JSON payload
+
+`qr` carries the same code for an app that prefers JSON, with every address to try:
 
 | Field | Meaning |
 | --- | --- |
@@ -51,7 +54,7 @@ It answers `201` with the device token, shown once, plus the device and the user
 {
   "token": "…",
   "device": {"id": "…", "name": "Ada's phone", "created_at": "…", "last_used_at": "…"},
-  "user": {"id": "…", "email": "ada@example.com", "name": "Ada", "role": "admin", "created_at": "…"}
+  "user": {"id": "…", "email": "ada@example.com", "name": "Ada", "role": "admin", "role_id": "…", "created_at": "…"}
 }
 ```
 
@@ -71,7 +74,7 @@ curl -H "Authorization: Bearer <token>" https://bloom.example.com/api/v1/auth/me
 
 ## Make Bloom reachable from the phone
 
-The `urls` in the code come from what core knows about itself. If you opened the dashboard at `http://localhost:4100`, the code says `localhost`, which a phone cannot reach.
+The pairing link and the `urls` come from what core knows about itself. If you opened the dashboard at `http://localhost:4100`, the code says `localhost`, which a phone cannot reach.
 
 - Set `BLOOM_PUBLIC_URL` to an address the phone can reach, such as `https://bloom.example.com` or `http://192.168.1.20:4100`, then `./bloom up`. See [Install](/start/install).
 - Or open the dashboard at that address before you create the pairing.

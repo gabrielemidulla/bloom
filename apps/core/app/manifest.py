@@ -17,7 +17,7 @@ _SLOT_PATTERN = r"^[a-z][a-z0-9_-]*$"
 _ENTRYPOINT_PATTERN = r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$"
 
 Capability = Literal["chat", "embed", "stt", "tts", "image"]
-Permission = Literal["models", "events"]
+Permission = Literal["models", "events", "tools"]
 
 
 class _Strict(pydantic.BaseModel):
@@ -62,10 +62,13 @@ class Ui(_Strict):
     """The module's web UI.
 
     Attributes:
-        entry: Path of its HTML page, relative to the module directory.
+        entry: Path of its built HTML page, relative to the module directory.
+        sdk: Major version of the bridge and tokens it was built against;
+            this Bloom serves version 1 only.
     """
 
-    entry: str = "ui/index.html"
+    entry: str = "ui/dist/index.html"
+    sdk: Literal[1] = 1
 
 
 class Bloom(_Strict):
@@ -83,10 +86,27 @@ class Bloom(_Strict):
     models: list[ModelSlot] = []
 
 
+class Author(pydantic.BaseModel):
+    """Someone who made the module, from `[project] authors`.
+
+    Attributes:
+        name: Their name, or their team's.
+        email: How to reach them.
+        url: Their web page.
+    """
+
+    model_config = pydantic.ConfigDict(frozen=True)
+
+    name: Annotated[str, pydantic.StringConstraints(min_length=1)]
+    email: str | None = None
+    url: str | None = None
+
+
 class _Project(pydantic.BaseModel):
     name: Annotated[str, pydantic.StringConstraints(pattern=ID_PATTERN)]
     version: str
     description: str = ""
+    authors: list[Author] = []
 
 
 class _Tool(pydantic.BaseModel):
@@ -105,6 +125,7 @@ class Manifest(pydantic.BaseModel):
         id: The module id, from `[project].name`.
         version: From `[project].version`.
         description: From `[project].description`.
+        authors: From `[project].authors`.
         bloom: The `[tool.bloom]` table.
     """
 
@@ -113,6 +134,7 @@ class Manifest(pydantic.BaseModel):
     id: str
     version: str
     description: str
+    authors: list[Author] = []
     bloom: Bloom
 
 
@@ -145,6 +167,10 @@ _HINTS = {
     ),
     ("tool", "bloom", "entrypoint"): (
         " Use 'module:attribute', e.g. 'main:app'."
+    ),
+    ("tool", "bloom", "ui", "sdk"): (
+        " This Bloom serves module UIs built against @bloom/ui 1: rebuild the"
+        " UI with it, or update Bloom."
     ),
 }
 
@@ -205,6 +231,7 @@ def parse(text: str) -> Manifest:
         id=parsed.project.name,
         version=parsed.project.version,
         description=parsed.project.description,
+        authors=parsed.project.authors,
         bloom=parsed.tool.bloom,
     )
 

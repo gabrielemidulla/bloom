@@ -30,7 +30,7 @@ apps/models      bloom-models: catalog, hardware, blob store, scheduler, engines
 apps/web         Dashboard: React Router SPA, shadcn/ui, generated API client
 apps/docs        Documentation site (Fumadocs)
 packages/sdk-py  bloom-sdk: what a module's Python backend imports
-packages/sdk-js  @bloom/sdk: bridge + styles a module's UI loads (/sdk/v1/)
+packages/ui      @bloom/ui: design system, bridge and Vite plugin for UIs
 modules/         First-party modules, same contract as third-party ones
 catalog/         Curated model catalog (YAML)
 compose.yaml     Production stack; compose.gpu.yaml adds NVIDIA; compose.dev.yaml
@@ -60,6 +60,10 @@ browser / mobile app
 Three containers: `postgres`, `core`, `models`. Only core is published. Module
 processes are children of core. Engines are children of `models`. On macOS,
 `models` can run natively (for Metal) with core pointed at it by URL.
+`./bloom up` and `./bloom status` end with the address to open (the public
+URL, else the host's LAN address; the setup page until an admin exists) and a
+terminal QR code of it, drawn by `python -m app.address` in the core
+container so the host needs nothing more.
 
 ## Core (`apps/core`)
 
@@ -71,7 +75,16 @@ operation id = endpoint function name.
 - **Passwords**: argon2id. **Sessions**: opaque random tokens, stored hashed,
   sent as an `httpOnly; SameSite=Lax` cookie `bloom_session` (web) or as
   `Authorization: Bearer` (devices). No JWT for users.
-- **Roles**: `admin`, `member`.
+- **Roles and permissions**: a role is a set of permissions and the modules it
+  may open (`"*"` or a list of module ids). Permissions are a fixed catalog
+  (`app/permissions.py`): `settings:read|manage`, `modules:read|use|manage`,
+  `models:read|manage`, `users:manage`, `connectors:use|manage`, `agent:use`,
+  `audit:read`. Built-in roles `admin` (everything) and `member` (read and use,
+  personal connectors, the assistant) are immutable; others are created with
+  `users:manage`. Every route declares the permission it needs
+  (`deps.require`, published as `x-bloom-permission`); module requests, UI
+  tokens and module listings check the role's modules (`modules:manage` opens
+  all). A change applies at once. Someone always holds `admin`.
 - **First run**: `GET /setup/status` says whether setup is needed.
   `POST /setup` creates the first admin. The claim is atomic (a single
   transaction that fails if any user exists). If `BLOOM_SETUP_TOKEN` is set, it
@@ -79,8 +92,10 @@ operation id = endpoint function name.
   **invitations** (single-use links) for other users. Looking one up says
   who sent it and the instance's name.
 - **Devices** (mobile pairing): a signed-in user creates a pairing
-  (`POST /devices/pairings`) and is shown a QR code encoding
-  `{"v":1,"urls":[...],"code":"<single-use, 10 min>","name":"<instance>"}`.
+  (`POST /devices/pairings`), which returns a link,
+  `<public URL>/pair?code=<single-use, 10 min>`, shown as a QR code and
+  shareable; the app opens it as a deep link. The same code also comes as
+  JSON (`{"v":1,"urls":[...],"code":...,"name":"<instance>"}`) and as text.
   The code is 8 characters without look-alikes (no 0/O/1/I/L), also shown as
   `XXXX-XXXX` to type in. The app posts the code to `POST /devices/pair`
   (dash and case ignored) and receives a device token (stored hashed, listed
@@ -93,19 +108,76 @@ operation id = endpoint function name.
 | --- | --- |
 | setup | `GET /setup/status`, `POST /setup` |
 | auth | `POST /auth/login`, `POST /auth/logout`, `GET /auth/me`, `PATCH /auth/me`, `POST /auth/password` |
-| users (admin) | `GET /users`, `PATCH /users/{id}`, `DELETE /users/{id}` |
-| invitations | `GET /invitations`, `POST /invitations`, `DELETE /invitations/{id}` (admin); `GET /invitations/lookup/{token}`, `POST /invitations/accept` (public) |
+| users (`users:manage`) | `GET /users`, `PATCH /users/{id}` (name, `role_id`), `DELETE /users/{id}` |
+| roles | `GET /permissions` (signed in); `GET /roles`, `POST /roles`, `PATCH /roles/{id}`, `DELETE /roles/{id}` (`users:manage`) |
+| invitations | `GET /invitations`, `POST /invitations`, `DELETE /invitations/{id}` (`users:manage`); `GET /invitations/lookup/{token}`, `POST /invitations/accept` (public) |
 | devices | `GET /devices`, `DELETE /devices/{id}`, `POST /devices/pairings`, `POST /devices/pair` (public) |
 | modules | `GET /modules`, `GET /modules/{id}`, `POST /modules` (install), `POST /modules/{id}/enable`, `POST /modules/{id}/disable`, `DELETE /modules/{id}`, `GET /modules/{id}/plan`, `GET/PUT /modules/{id}/settings`, `GET /modules/{id}/logs`, `POST /modules/{id}/ui-token` |
-| models | `/models/*` — the model manager's API re-declared as typed endpoints (`models_*`), so the dashboard's client stays generated (reads: any user; changes: admin) |
+| models | `/models/*` — the model manager's API re-declared as typed endpoints (`models_*`), so the dashboard's client stays generated (`models:read`, `models:manage`) |
 | inference | `/inference/v1/*` — OpenAI-compatible, gateway to the model manager |
-| system | `GET /system/info`, `GET /events` (SSE: `module.state`, `module.event`, and the model manager's `download.*`, `instance.*`, `role.*`) |
+| tools | `GET /tools?q=&limit=`, `POST /tools/{name}/calls` (200, or 202 awaiting approval), `GET /tools/calls/{id}?wait=` (user or delegated module); `POST /tools/calls/{id}/approve`, `/deny` (the user's own session only); `GET /audit` |
+| agent | `GET /agent/grants`, `PUT /agent/grants` |
+| connectors | `GET /connectors`, `POST /connectors`, `PATCH /connectors/{id}`, `DELETE /connectors/{id}`, `POST /connectors/{id}/refresh` (`connectors:use`; shared and private-network ones `connectors:manage`) |
+| system | `GET /system/info`, `GET /events` (SSE: `module.state`, `module.event`, `tool.approval_requested`, `tool.approval_resolved`, and the model manager's `download.*`, `instance.*`, `role.*`) |
 
 A `downloading` module carries `download` (bytes done and total of the
 downloads it waits for), so every user sees its progress; plan, settings and
 logs stay admin-only. `module.state` is sent again as that progress moves.
 
 Errors are RFC 9457 problem documents with a stable `code`.
+
+### Tools
+
+One registry of things Bloom can do, for the assistant and scripts alike. A
+tool has a name, title, description, JSON Schema input, permission and risk
+(`read`, `write`, `destructive`).
+
+- **Core**: routes opted in with `openapi_extra=deps.tool(risk)`, named
+  `core.<operation id>`, needing the route's permission. Never setup, sign-in
+  and out, passwords, pairing, tokens, roles, users' roles, agent grants or
+  connector secrets. They run in process, as the calling session.
+- **Modules**: `@app.tool` functions, served at `GET /_bloom/tools` (read when
+  the module starts) and `POST /_bloom/tools/{name}`; named `<module>.<tool>`,
+  needing `modules:use` and the role's modules. The proxy refuses `/_bloom`.
+- **Connectors**: below; named `mcp.<connector>.<tool>`, needing
+  `connectors:use`.
+
+A user calling with their own session acts as themself: their role decides,
+nothing asks. A module with the `tools` permission calls with its token and
+`X-Bloom-Delegation`, which the proxy adds to each user request it forwards to
+such a module: random, stored hashed, bound to module and session, 15 minutes
+renewed on use, gone at sign-out. Its authority is the intersection of the
+user's permissions (which must include `agent:use`), the user's **agent
+grant** for the tool's permission (`allow`, `ask`, `deny`; defaults: read
+allow, write ask) and the risk: destructive always asks, and once a
+connector's result entered a run (`run_id`), its later writes ask. An asked
+call waits as `awaiting_approval` with its arguments frozen for 10 minutes,
+then `expired`; only the user's own session approves or denies it. Arguments
+are checked against the schema (422 `invalid_arguments`). Every call,
+refused and invalid ones included, goes to an append-only audit log with
+secret-looking arguments redacted; `audit:read` sees everyone's.
+
+### Agent
+
+The SDK's `bloom_sdk.agent.Agent(slot, instructions, tools, app=...)` is the
+loop, on the gateway's OpenAI tool calling and core's tool gateway: pinned
+tools plus the best lexical matches of the question plus `find_tools`, one
+call per turn, one repair turn for bad arguments, results cut to 4,000
+characters, a step cap. It yields `delta`, `tool_call`, `approval_required`,
+`tool_result`, `done` and `error` events. A slot whose catalog model lacks the
+`tools` feature answers `tools_unsupported`, and the agent falls back to plain
+chat with a `tools_unavailable` notice. The first-party Assistant (module
+`chat`) is this loop and keeps each reply's tool calls with the conversation.
+
+### Connectors
+
+MCP servers over Streamable HTTP. Personal (owner, `connectors:use`) or
+shared (`connectors:manage`). The secret is write-only, AES-GCM encrypted
+with a key derived from `BLOOM_SECRET_KEY`, sent as a bearer token. Only
+`connectors:manage` reaches loopback, private and other non-global addresses,
+checked by resolving the host at save and before each call. Tools are listed
+on save and on refresh (the health check); they are `write` unless the owner
+marks them read.
 
 ## Modules
 
@@ -117,6 +189,7 @@ A module is a directory with a `pyproject.toml`. The manifest is the
 name = "voice-notes"            # module id: [a-z][a-z0-9-]*, also the URL segment
 version = "0.1.0"
 description = "Record a thought, get a summary."
+authors = [{ name = "Ada Lovelace", email = "ada@example.com" }]
 requires-python = ">=3.12"
 dependencies = ["bloom-sdk>=0.1,<0.2"]
 
@@ -125,11 +198,12 @@ manifest = 1
 name = "Voice notes"            # display name
 icon = "mic"                    # lucide icon name
 entrypoint = "main:app"         # ASGI app built with bloom_sdk.Module
-permissions = ["models", "events"]   # shown to the admin at install
+permissions = ["models", "events", "tools"]   # shown at install
 idle_timeout = 600              # seconds; 0 = always on
 
 [tool.bloom.ui]
-entry = "ui/index.html"         # static files; build step optional
+entry = "ui/dist/index.html"    # the build of ui/, made with @bloom/ui
+sdk = 1                         # the @bloom/ui major version it targets
 
 [[tool.bloom.models]]
 slot = "summarizer"             # code says models.chat("summarizer", ...)
@@ -151,6 +225,8 @@ Settings are not declared in the manifest: the module defines a Pydantic model
 (`app = Module(settings=Settings)`); core stores values and the dashboard
 renders the form from its JSON Schema. Core reads the schema at every start of
 the module and keeps it, so reading settings does not start an idle module.
+The module's API object carries `authors` from `[project]` and `first_party`
+(shipped with Bloom).
 
 ### Lifecycle
 
@@ -184,28 +260,47 @@ and this environment:
 | `BLOOM_DATA_DIR` | The module's private, persistent directory |
 
 - Ready when `GET /_bloom/health` answers on the socket. The module also serves
-  `/openapi.json` and `GET /_bloom/settings-schema`.
+  `/openapi.json`, `GET /_bloom/settings-schema` and its tools at
+  `GET /_bloom/tools` and `POST /_bloom/tools/{name}`. Only core calls
+  `/_bloom`.
 - Core proxies `/api/modules/{id}/{path}` to the socket (streaming both ways,
   SSE and WebSocket included) and adds `X-Bloom-User-Id`, `-Name`, `-Email`,
-  `-Role`. Only core can reach the socket, so the module trusts these.
+  `-Role` (the role's name), and `X-Bloom-Delegation` for a module with the
+  `tools` permission. Only core can reach the socket, so the module trusts
+  these.
 - With its token, a module may call: `/api/v1/inference/v1/*` (its slots as the
-  `model` field), `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`.
-  Nothing else.
+  `model` field), `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`,
+  and with a delegation `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`,
+  `GET /api/v1/tools/calls/{id}`. Nothing else.
 - Module data: `BLOOM_DATA_DIR` (the SDK offers a SQLite database with numbered,
   forward-only SQL migrations in `migrations/`). No access to core's database.
 
 ### Module UI
 
 A module's UI is a static web app shown in a **sandboxed iframe** that fills
-the dashboard's content area at `/m/{id}/*`.
+the dashboard's content area at `/m/{id}/*`. It is written with React, Vite
+and `@bloom/ui` (`packages/ui`), the design system the dashboard itself uses:
+components, page layouts, chat parts, the bridge as hooks, and a Vite plugin.
+
+- The pnpm workspace at the root holds `packages/ui`, `apps/web` and
+  `modules/*/ui`. `@bloom/ui` ships source, which each consumer's Vite
+  compiles; third parties depend on it from Git
+  (`github:gabrielemidulla/bloom#path:/packages/ui`).
+- Core never runs Node. It serves `ui.entry`'s directory as it is: first-party
+  UIs are built in the image (and in a checkout by `pnpm --recursive build`),
+  third parties commit `ui/dist`. The plugin records the source's hash in
+  `dist/.bloom-build.json`, and `bloom-module check` refuses a stale build.
+- `bloom-module gen` writes the backend's OpenAPI schema to `ui/openapi.json`;
+  the build turns it into a typed client that `useApi` sends over the bridge.
 
 - Served from `/modules/{id}/ui/*` with `Content-Security-Policy: sandbox
   allow-scripts allow-forms allow-downloads allow-popups
   allow-popups-to-escape-sandbox` (the iframe's `sandbox` matches), so it
   always has an opaque origin and can never read the host session; links
   with `target=_blank` open a normal tab.
-- It loads `/sdk/v1/bloom.css` (Bloom's design tokens and base components) and
-  `/sdk/v1/bloom.js` (the bridge). Both are frozen per major version.
+- A build links `/sdk/v1/tokens.css` after its own styles, so it takes the
+  tokens of the Bloom serving it. `/sdk/v1/` also serves the fonts, and
+  `bloom.js` and `bloom.css` for UIs written before `@bloom/ui`, frozen.
 - Bridge protocol `bloom/1` over `postMessage`. After `connect()` the page has:
   `user`, `theme` (+ change events), `locale`, `platform`
   (`web|ios|android`), `fetch`/`api` (`get/post/put/patch/delete`; prefixes
@@ -213,10 +308,12 @@ the dashboard's content area at `/m/{id}/*`.
   `POST /modules/{id}/ui-token`, refreshes it over the bridge), `route` +
   `navigate()`, `toast()`, `confirm()`, `setTitle()` (what the page shows;
   the host puts it after the module's name, so it should not repeat it).
-- The `connect` reply lists optional host `features`. Today: `recordAudio`,
-  where the host records from the microphone with its own recorder (a
-  sandboxed page may not) and returns a `Blob`; offered only in secure
-  contexts (HTTPS or localhost). `navigate(path, {host: true})` opens a
+- The `connect` reply lists optional host `features`. `recordAudio`: the
+  host records from the microphone with its own recorder (a sandboxed page
+  may not) and returns a `Blob`; offered only in secure contexts (HTTPS or
+  localhost). `approveToolCall(id)`: the host reads the tool call from core,
+  shows it, and approves or denies it with core as the user; the page only
+  learns `approved`, `denied` or `expired`. `navigate(path, {host: true})` opens a
   dashboard page from an allow-list (`HOST_ROUTE`: `/`, `/models`,
   `/modules`, `/modules/{id}`, `/settings`, optional `?tab=`). A refused
   request rejects with `BloomBridgeError`, `code` `cancelled`, `denied` or
@@ -284,7 +381,7 @@ keeps its own state in SQLite so it needs nothing but a data directory.
 ## Dashboard (`apps/web`)
 
 React Router SPA, Tailwind v4, shadcn/ui, generated client from core's
-OpenAPI. Monochrome, light and dark, Geist, large radii, generous padding,
+OpenAPI. Monochrome, light and dark, Inter, large radii, generous padding,
 quiet transitions. In production core serves the built files.
 
 Screens: setup (first admin), sign in, accept invitation, home, modules
@@ -302,5 +399,8 @@ web-only; that is the part that must be right now.
 
 Image generation (the `image` capability is reserved), splitting a model over
 several GPUs, AMD/Intel GPU support, a module registry and signing,
-module-to-module calls, home-screen widgets, OS-level sandboxing of modules,
-remote access/VPN.
+module-to-module calls other than through tools, home-screen widgets, OS-level
+sandboxing of modules, remote access/VPN. For the agent: stdio and OAuth
+connectors, Bloom as an MCP server (`/mcp` with personal access tokens),
+background runs, sub-agents, memory, embedding-based tool retrieval,
+per-tool "always allow".

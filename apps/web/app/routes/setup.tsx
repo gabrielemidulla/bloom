@@ -2,11 +2,17 @@ import {CpuIcon, MemoryStickIcon, MicrochipIcon} from 'lucide-react';
 import {useState} from 'react';
 import {Navigate, useNavigate} from 'react-router';
 
-import {Field, FormError, PasswordInput, SubmitButton} from '~/components/form';
+import {
+  cn,
+  Field,
+  FormError,
+  Input,
+  PasswordInput,
+  Skeleton,
+  SubmitButton,
+  Switch,
+} from '@bloom/ui';
 import {ModuleTile} from '~/components/module-bits';
-import {Input} from '~/components/ui/input';
-import {Skeleton} from '~/components/ui/skeleton';
-import {Switch} from '~/components/ui/switch';
 import {
   useEnableModule,
   useHardware,
@@ -17,7 +23,6 @@ import {
 } from '~/data/queries';
 import type {Hardware} from '~/data/types';
 import {formatBytes, formatMemory} from '~/lib/format';
-import {cn} from '~/lib/utils';
 
 function Steps({current}: {current: 1 | 2}) {
   return (

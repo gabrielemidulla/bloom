@@ -57,6 +57,7 @@ def test_user_comes_from_core_headers(
         "name": "Bob Müller",
         "email": "bob@example.com",
         "role": "member",
+        "delegation": "",
         "is_admin": False,
     }
     assert anonymous.status_code == http.HTTPStatus.UNAUTHORIZED

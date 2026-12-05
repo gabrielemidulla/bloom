@@ -1,0 +1,33 @@
+[project]
+name = "__ID__"
+version = "0.1.0"
+description = "Greets you and writes a short poem."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk>=0.1,<0.2"]
+
+[dependency-groups]
+dev = ["pytest>=9.0"]
+
+[tool.uv.sources]
+bloom-sdk = __SDK_SOURCE__
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.bloom]
+manifest = 1
+name = "__TITLE__"
+icon = "hand"
+entrypoint = "main:app"
+permissions = ["models"]
+idle_timeout = 60
+
+[tool.bloom.ui]
+entry = "ui/dist/index.html"
+sdk = 1
+
+# No tiers: the system default chat model writes the poems.
+[[tool.bloom.models]]
+slot = "writer"
+capability = "chat"

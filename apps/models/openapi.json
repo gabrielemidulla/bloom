@@ -1015,7 +1015,7 @@
           "inference"
         ],
         "summary": "Create Chat Completion",
-        "description": "Creates a chat completion with the role's model.",
+        "description": "Creates a chat completion with the role's model.\n\nA request with `tools` is refused with `tools_unsupported` if the\nrole's catalog model lacks the `tools` feature, rather than letting a\nmodel that cannot call tools make something up. An external engine is\ntrusted to know what it supports.",
         "operationId": "create_chat_completion",
         "requestBody": {
           "content": {

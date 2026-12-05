@@ -11,7 +11,7 @@ Usage: ./bloom <command>
   up        Build and start Bloom, then print where to open it
   down      Stop Bloom (your data is kept)
   logs      Follow the logs (optionally: ./bloom logs core)
-  status    Show what is running
+  status    Show what is running, and where to open Bloom
   update    Pull the latest version and restart
   help      Show this message
 TEXT
@@ -74,12 +74,41 @@ up() {
     echo "No NVIDIA GPU found: models will run on CPU."
   fi
   compose up --build --detach --wait
-  local port
-  port="$(grep -E '^BLOOM_PORT=' .env | cut -d= -f2)"
-  port="${port:-4100}"
   echo
-  # BLOOM_PORT may carry a bind address, e.g. 127.0.0.1:4100.
-  echo "Bloom is running: http://localhost:${port##*:}"
+  where
+}
+
+env_value() {
+  grep -E "^$1=" .env 2>/dev/null | cut -d= -f2- || true
+}
+
+# The address to open Bloom at: the public URL if set, else this machine's
+# address on the local network, so a phone on the same Wi-Fi can scan it.
+address() {
+  local public port host=""
+  public="$(env_value BLOOM_PUBLIC_URL)"
+  if [[ -n "$public" ]]; then
+    echo "${public%/}"
+    return
+  fi
+  port="$(env_value BLOOM_PORT)"
+  port="${port:-4100}"
+  # BLOOM_PORT may carry a bind address, e.g. 127.0.0.1:4100: then only
+  # this machine can reach it.
+  if [[ "$port" != *:* ]]; then
+    host="$(hostname -I 2>/dev/null | awk '{print $1}')" || true
+    [[ -n "$host" ]] || host="$(ipconfig getifaddr en0 2>/dev/null)" || true
+  fi
+  echo "http://${host:-localhost}:${port##*:}"
+}
+
+# Prints the address and a QR code of it, drawn by core so the host needs
+# nothing installed; just the address if core cannot draw it.
+where() {
+  local url
+  url="$(address)"
+  compose exec -T core python -m app.address "$url" 2>/dev/null ||
+    echo "Open Bloom: $url"
 }
 
 update() {
@@ -95,7 +124,7 @@ main() {
     up) require_docker && up ;;
     down) require_docker && compose down ;;
     logs) require_docker && compose logs --follow "$@" ;;
-    status) require_docker && compose ps ;;
+    status) require_docker && compose ps && echo && where ;;
     update) require_docker && update ;;
     *) usage >&2 && exit 2 ;;
   esac

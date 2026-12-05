@@ -26,6 +26,9 @@ router = fastapi.APIRouter(prefix="/modules", tags=["modules"])
 
 UI_TOKEN_TTL = datetime.timedelta(minutes=10)
 
+Reader = Annotated[models.User, deps.require("modules:read")]
+Manager = Annotated[models.User, deps.require("modules:manage")]
+
 
 def view(
     module: registry.Installed, module_supervisor: supervisor.Supervisor
@@ -42,6 +45,8 @@ def view(
             description="",
             icon="box",
             builtin=module.builtin,
+            first_party=module.builtin,
+            authors=[],
             source=module.source,
             status=status,
             status_reason=reason,
@@ -58,6 +63,8 @@ def view(
         description=manifest.description,
         icon=manifest.bloom.icon,
         builtin=module.builtin,
+        first_party=module.builtin,
+        authors=manifest.authors,
         source=module.source,
         status=status,
         status_reason=reason,
@@ -70,10 +77,13 @@ def view(
 
 
 def _get(
-    module_registry: registry.Registry, module_id: str
+    module_registry: registry.Registry,
+    module_id: str,
+    user: models.User | None = None,
 ) -> registry.Installed:
+    """Returns an installed module, which the user, if given, may open."""
     module = module_registry.get(module_id)
-    if module is None:
+    if module is None or (user and not deps.can_open(user.role, module_id)):
         raise problems.ApiError(
             http.HTTPStatus.NOT_FOUND,
             "module_not_found",
@@ -83,9 +93,11 @@ def _get(
 
 
 def _get_valid(
-    module_registry: registry.Registry, module_id: str
+    module_registry: registry.Registry,
+    module_id: str,
+    user: models.User | None = None,
 ) -> registry.Installed:
-    module = _get(module_registry, module_id)
+    module = _get(module_registry, module_id, user)
     if module.manifest is None:
         raise problems.ApiError(
             http.HTTPStatus.CONFLICT,
@@ -111,34 +123,39 @@ def _save_state(
     session.commit()
 
 
-@router.get("")
+@router.get("", openapi_extra=deps.tool("read"))
 def list_modules(
-    _: deps.CurrentUser,
+    user: Reader,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
 ) -> list[schemas.Module]:
-    """Lists the installed modules."""
+    """Lists the installed modules the caller's role may open."""
     return [
         view(module, module_supervisor)
         for module in module_registry.scan().values()
+        if deps.can_open(user.role, module.id)
     ]
 
 
-@router.get("/{module_id}")
+@router.get("/{module_id}", openapi_extra=deps.tool("read"))
 def get_module(
     module_id: str,
-    _: deps.CurrentUser,
+    user: Reader,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
 ) -> schemas.Module:
-    """Returns one installed module."""
-    return view(_get(module_registry, module_id), module_supervisor)
+    """Returns one installed module, if the caller's role may open it."""
+    return view(_get(module_registry, module_id, user), module_supervisor)
 
 
-@router.post("", status_code=http.HTTPStatus.ACCEPTED)
+@router.post(
+    "",
+    status_code=http.HTTPStatus.ACCEPTED,
+    openapi_extra=deps.tool("destructive"),
+)
 async def install_module(
     body: schemas.ModuleInstall,
-    _: deps.AdminUser,
+    _: Manager,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
     models_client: deps.ModelsClient,
@@ -169,10 +186,10 @@ async def install_module(
     )
 
 
-@router.post("/{module_id}/enable")
+@router.post("/{module_id}/enable", openapi_extra=deps.tool("write"))
 async def enable_module(
     module_id: str,
-    _: deps.AdminUser,
+    _: Manager,
     session: deps.DbSession,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
@@ -235,10 +252,10 @@ async def enable_module(
     return view(module, module_supervisor)
 
 
-@router.post("/{module_id}/disable")
+@router.post("/{module_id}/disable", openapi_extra=deps.tool("write"))
 async def disable_module(
     module_id: str,
-    _: deps.AdminUser,
+    _: Manager,
     session: deps.DbSession,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
@@ -260,10 +277,14 @@ def _forget(session: orm.Session, module_id: str) -> None:
         session.commit()
 
 
-@router.delete("/{module_id}", status_code=http.HTTPStatus.NO_CONTENT)
+@router.delete(
+    "/{module_id}",
+    status_code=http.HTTPStatus.NO_CONTENT,
+    openapi_extra=deps.tool("destructive"),
+)
 async def uninstall_module(
     module_id: str,
-    _: deps.AdminUser,
+    _: Manager,
     session: deps.DbSession,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
@@ -303,10 +324,10 @@ async def uninstall_module(
     module_registry.remove(module)
 
 
-@router.get("/{module_id}/plan")
+@router.get("/{module_id}/plan", openapi_extra=deps.tool("read"))
 async def get_module_plan(
     module_id: str,
-    _: deps.AdminUser,
+    _: Manager,
     module_registry: deps.Registry,
     models_client: deps.ModelsClient,
 ) -> schemas.ModulePlan:
@@ -355,10 +376,10 @@ def stored_settings(session: orm.Session, module_id: str) -> dict[str, Any]:
     return dict(state.settings) if state else {}
 
 
-@router.get("/{module_id}/settings")
+@router.get("/{module_id}/settings", openapi_extra=deps.tool("read"))
 async def get_module_settings(
     module_id: str,
-    _: deps.AdminUser,
+    _: Manager,
     session: deps.DbSession,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
@@ -384,11 +405,11 @@ def store_settings(
     session.commit()
 
 
-@router.put("/{module_id}/settings")
+@router.put("/{module_id}/settings", openapi_extra=deps.tool("write"))
 async def update_module_settings(
     module_id: str,
     values: Annotated[dict[str, Any], fastapi.Body()],
-    _: deps.AdminUser,
+    _: Manager,
     session: deps.DbSession,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
@@ -416,10 +437,10 @@ async def update_module_settings(
     return schemas.ModuleSettings(schema=schema, values=values)
 
 
-@router.get("/{module_id}/logs")
+@router.get("/{module_id}/logs", openapi_extra=deps.tool("read"))
 def get_module_logs(
     module_id: str,
-    _: deps.AdminUser,
+    _: Manager,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
     limit: Annotated[int, fastapi.Query(ge=1, le=5000)] = 500,
@@ -432,7 +453,8 @@ def get_module_logs(
 @router.post("/{module_id}/ui-token")
 def create_ui_token(
     module_id: str,
-    user: deps.CurrentUser,
+    user_session: deps.CurrentSession,
+    _: Annotated[models.User, deps.require("modules:use")],
     settings: deps.Settings,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
@@ -441,9 +463,10 @@ def create_ui_token(
 
     The UI runs in a sandboxed iframe without cookies, so the dashboard
     passes it this token. It is valid for ten minutes, for this user and
-    `/api/modules/{module_id}/` only.
+    `/api/modules/{module_id}/` only, and ends with the session that
+    minted it.
     """
-    _get_valid(module_registry, module_id)
+    _get_valid(module_registry, module_id, user_session.user)
     status, _ = module_supervisor.status(module_id)
     if status in (
         schemas.ModuleStatus.DISABLED,
@@ -458,7 +481,7 @@ def create_ui_token(
     token, expires = security.sign_ui_token(
         settings.secret_key,
         module_id,
-        str(user.id),
+        str(user_session.id),
         int(UI_TOKEN_TTL.total_seconds()),
     )
     return schemas.UiToken(

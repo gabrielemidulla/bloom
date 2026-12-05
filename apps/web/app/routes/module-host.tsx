@@ -1,16 +1,15 @@
 import {useState} from 'react';
 import {Link, useParams} from 'react-router';
 
+import {Button, Spinner} from '@bloom/ui';
+import {ErrorState} from '@bloom/ui/page';
 import {ModuleFrame} from '~/bridge/module-frame';
-import {Spinner} from '~/components/form';
 import {
   isUsable,
   ModuleDownloadProgress,
   ModuleTile,
 } from '~/components/module-bits';
 import {useCrumbs} from '~/components/shell/crumbs';
-import {ErrorState} from '~/components/states';
-import {Button} from '~/components/ui/button';
 import {useIsAdmin, useModule} from '~/data/queries';
 import type {Module} from '~/data/types';
 

@@ -1,6 +1,6 @@
 """`Module`: the FastAPI app of a Bloom module."""
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 import contextlib
 import http
 import os
@@ -15,6 +15,7 @@ from bloom_sdk import core as core_lib
 from bloom_sdk import db as db_lib
 from bloom_sdk import events as events_lib
 from bloom_sdk import inference
+from bloom_sdk import tools as tools_lib
 
 Lifespan = Callable[
     [fastapi.FastAPI], contextlib.AbstractAsyncContextManager[Any]
@@ -53,6 +54,8 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         db: The module's SQLite database, in `data_dir`.
         models: The module's models, by slot.
         events: Events to push to the dashboards.
+        tools: Calls tools for the user being served; needs the `tools`
+            permission.
         core: The client for calls back to core.
     """
 
@@ -83,6 +86,9 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         self.core = core_lib.Core()
         self.models = inference.Models(self.core)
         self.events = events_lib.Events(self.core)
+        self.tools = tools_lib.Tools(self.core)
+        self._offered: dict[str, tools_lib._Offered] = {}
+        tools_lib.routes(self, self._offered)
         self.add_exception_handler(core_lib.BloomError, _bloom_error)
         self.add_exception_handler(ProblemError, _problem_error)
         self.add_api_route("/_bloom/health", _health, include_in_schema=False)
@@ -109,6 +115,38 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         if self._settings_model is None:
             return {"type": "object", "properties": {}}
         return self._settings_model.model_json_schema()
+
+    def tool[F: Callable[..., Awaitable[Any]]](
+        self, *, risk: tools_lib.Risk, name: str | None = None
+    ) -> Callable[[F], F]:
+        """Offers an async function as a tool, `<module id>.<name>`.
+
+            @app.tool(risk="read")
+            async def count_notes(user: bloom_sdk.User, tag: str = "") -> int:
+                \"\"\"Counts the user's notes, optionally with a tag.\"\"\"
+
+        Its arguments are its typed parameters, or one Pydantic model;
+        a `bloom_sdk.User` parameter gets the user it runs for. The
+        docstring is its description: the model reads it to decide when
+        to call it. It returns anything JSON can encode.
+
+        Args:
+            risk: `read` if it only reads, `write` if it changes something,
+                `destructive` if that cannot be undone. The assistant runs
+                read tools freely, asks before writes unless the user lets
+                it, and always asks before destructive ones.
+            name: Its name; the function's name if omitted.
+
+        Returns:
+            The decorator, which returns the function unchanged.
+        """
+
+        def register(function: F) -> F:
+            offered = tools_lib.describe(function, risk, name)
+            self._offered[offered.name] = offered
+            return function
+
+        return register
 
     async def settings(self) -> SettingsT:
         """Returns the module's settings, as stored by the admin.

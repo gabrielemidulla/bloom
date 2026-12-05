@@ -1,9 +1,14 @@
 import {Link, useNavigate, useParams} from 'react-router';
 
-import {Field, FormError, PasswordInput, SubmitButton} from '~/components/form';
-import {Button} from '~/components/ui/button';
-import {Input} from '~/components/ui/input';
-import {Skeleton} from '~/components/ui/skeleton';
+import {
+  Button,
+  Field,
+  FormError,
+  Input,
+  PasswordInput,
+  Skeleton,
+  SubmitButton,
+} from '@bloom/ui';
 import {useAcceptInvitation, useInvitationLookup} from '~/data/queries';
 import {formatRelative} from '~/lib/format';
 

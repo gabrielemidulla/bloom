@@ -12,7 +12,7 @@ bloom-sdk = { path = "../../../../../packages/sdk-py", editable = true }
 manifest = 1
 name = "Probe"
 entrypoint = "main:app"
-permissions = ["models", "events"]
+permissions = ["models", "events", "tools"]
 idle_timeout = 1
 
 [tool.bloom.ui]

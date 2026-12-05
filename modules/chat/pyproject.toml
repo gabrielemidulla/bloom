@@ -1,7 +1,8 @@
 [project]
 name = "chat"
 version = "0.1.0"
-description = "Talk with the model running on this machine."
+description = "Talk with the model running on this machine, which can use Bloom's tools for you."
+authors = [{ name = "Bloom team" }]
 requires-python = ">=3.12"
 dependencies = ["bloom-sdk>=0.1,<0.2"]
 
@@ -13,14 +14,15 @@ bloom-sdk = { path = "../../packages/sdk-py", editable = true }
 
 [tool.bloom]
 manifest = 1
-name = "Chat"
+name = "Assistant"
 icon = "message-circle"
 entrypoint = "main:app"
-permissions = ["models"]
+permissions = ["models", "tools"]
 idle_timeout = 600
 
 [tool.bloom.ui]
-entry = "ui/index.html"
+entry = "ui/dist/index.html"
+sdk = 1
 
 # No tiers: Chat talks with the system's default chat model, so it shares
 # that model's one loaded instance with every other module that does.

@@ -3,8 +3,7 @@
 # starts one on port 54329.
 
 PYTHON_PROJECTS := apps/core apps/models packages/sdk-py
-NODE_PROJECTS := packages/sdk-js apps/web
-MODULES := modules/chat modules/voice
+MODULES := modules/chat modules/hello modules/voice
 
 .PHONY: ci install lint lint-python lint-node test web docs api api-client compose workflows images db
 
@@ -12,37 +11,42 @@ ci: lint test web api-client compose workflows
 
 install:
 	for p in $(PYTHON_PROJECTS); do (cd $$p && uv sync --locked) || exit 1; done
-	for p in $(NODE_PROJECTS) apps/docs; do (cd $$p && pnpm install --frozen-lockfile) || exit 1; done
+	pnpm install --frozen-lockfile
+	cd apps/docs && pnpm install --frozen-lockfile
 
 lint: lint-python lint-node
 
 lint-python:
 	for p in $(PYTHON_PROJECTS); do (cd $$p && uv run ruff check . && uv run ruff format --check .) || exit 1; done
 
+# Every project of the pnpm workspace: @bloom/ui, the dashboard, module UIs.
 lint-node:
-	for p in $(NODE_PROJECTS); do (cd $$p && pnpm lint) || exit 1; done
+	pnpm --recursive lint
 
 test:
 	cd apps/core && uv run alembic upgrade head && uv run alembic check
 	for p in $(PYTHON_PROJECTS) $(MODULES); do (cd $$p && uv run pytest) || exit 1; done
 
-# The dashboard imports the module UI SDK, so the SDK is built first.
+# @bloom/ui, the dashboard and the module UIs; packages/ui/dist is /sdk/v1.
 web:
-	cd packages/sdk-js && pnpm typecheck && pnpm build
-	cd apps/web && pnpm typecheck && pnpm build
+	pnpm --recursive typecheck
+	pnpm --recursive build
 
 docs:
 	cd apps/docs && pnpm check:reference && pnpm typecheck && pnpm build && pnpm check:links
 
-# Exports the OpenAPI schemas and regenerates the dashboard's client.
+# Exports the OpenAPI schemas and regenerates the dashboard's client and the
+# first-party modules' (`bloom-module gen` writes ui/openapi.json and builds).
 api:
 	cd apps/models && uv run python -m app.export_openapi
 	cd apps/core && uv run python -m app.export_openapi
 	cd apps/web && pnpm gen:api
+	for m in $(MODULES); do (cd $$m && uv run bloom-module gen) || exit 1; done
 
 # Fails, showing the diff, if a committed schema or the client is out of date.
 api-client: api
-	git diff --exit-code -- apps/core/openapi.json apps/models/openapi.json apps/web/app/api/generated
+	git diff --exit-code -- apps/core/openapi.json apps/models/openapi.json \
+		apps/web/app/api/generated 'modules/*/ui/openapi.json' 'modules/*/ui/src/api'
 
 compose:
 	BLOOM_POSTGRES_PASSWORD=x BLOOM_SECRET_KEY=x BLOOM_MODELS_TOKEN=x \

@@ -3,6 +3,7 @@
 import datetime
 import http
 import json
+from typing import Annotated
 import uuid
 
 import fastapi
@@ -11,6 +12,7 @@ from sqlalchemy import orm
 
 from app import deps
 from app import models
+from app import permissions
 from app import problems
 from app import ratelimit
 from app import schemas
@@ -18,6 +20,8 @@ from app import security
 from app.api.v1 import identity
 
 router = fastapi.APIRouter()
+
+PeopleManager = Annotated[models.User, deps.require("users:manage")]
 
 INVITATION_TTL = datetime.timedelta(days=7)
 PAIRING_TTL = datetime.timedelta(minutes=10)
@@ -56,15 +60,13 @@ def _base_urls(request: fastapi.Request, settings: deps.Settings) -> list[str]:
 # Users.
 
 
-@router.get("/users", tags=["users"])
-def list_users(
-    _: deps.AdminUser, session: deps.DbSession
-) -> list[schemas.User]:
+@router.get("/users", tags=["users"], openapi_extra=deps.tool("read"))
+def list_users(_: PeopleManager, session: deps.DbSession) -> list[schemas.User]:
     """Lists every user, oldest first."""
     users = session.scalars(
         sqlalchemy.select(models.User).order_by(models.User.created_at)
     )
-    return [schemas.User.model_validate(user) for user in users]
+    return [schemas.User.of(user) for user in users]
 
 
 def _get_user(session: orm.Session, user_id: uuid.UUID) -> models.User:
@@ -74,15 +76,18 @@ def _get_user(session: orm.Session, user_id: uuid.UUID) -> models.User:
     return user
 
 
-def _ensure_another_admin(session: orm.Session, user: models.User) -> None:
-    """Refuses to leave the instance without an admin.
+def ensure_another_admin(session: orm.Session, user: models.User) -> None:
+    """Refuses to leave the instance without a user in the admin role.
 
     Raises:
         problems.ApiError: The user is the last admin.
     """
+    if user.role_id != permissions.ADMIN_ROLE_ID:
+        return
     admins = session.scalar(
         sqlalchemy.select(sqlalchemy.func.count()).where(
-            models.User.role == models.Role.ADMIN, models.User.id != user.id
+            models.User.role_id == permissions.ADMIN_ROLE_ID,
+            models.User.id != user.id,
         )
     )
     if not admins:
@@ -93,35 +98,50 @@ def _ensure_another_admin(session: orm.Session, user: models.User) -> None:
         )
 
 
+def get_role(session: orm.Session, role_id: uuid.UUID) -> models.Role:
+    """Returns a role.
+
+    Raises:
+        problems.ApiError: There is no such role.
+    """
+    role = session.get(models.Role, role_id)
+    if role is None:
+        # Not `role_not_found`: the model manager's code for a model role.
+        raise problems.ApiError(
+            http.HTTPStatus.NOT_FOUND,
+            "user_role_not_found",
+            "This role does not exist. It may have been deleted.",
+        )
+    return role
+
+
 @router.patch("/users/{user_id}", tags=["users"])
 def update_user(
     user_id: uuid.UUID,
     body: schemas.UserUpdate,
-    _: deps.AdminUser,
+    _: PeopleManager,
     session: deps.DbSession,
 ) -> schemas.User:
-    """Renames a user or changes their role."""
+    """Renames a user or gives them another role."""
     user = _get_user(session, user_id)
-    if body.role == models.Role.MEMBER and user.role == models.Role.ADMIN:
-        _ensure_another_admin(session, user)
-    if body.role is not None:
-        user.role = body.role
+    if body.role_id is not None and body.role_id != user.role_id:
+        ensure_another_admin(session, user)
+        user.role = get_role(session, body.role_id)
     if body.name is not None:
         user.name = body.name
     session.commit()
-    return schemas.User.model_validate(user)
+    return schemas.User.of(user)
 
 
 @router.delete(
     "/users/{user_id}", status_code=http.HTTPStatus.NO_CONTENT, tags=["users"]
 )
 def delete_user(
-    user_id: uuid.UUID, _: deps.AdminUser, session: deps.DbSession
+    user_id: uuid.UUID, _: PeopleManager, session: deps.DbSession
 ) -> None:
     """Deletes a user, their sessions and their devices."""
     user = _get_user(session, user_id)
-    if user.role == models.Role.ADMIN:
-        _ensure_another_admin(session, user)
+    ensure_another_admin(session, user)
     session.delete(user)
     session.commit()
 
@@ -131,7 +151,7 @@ def delete_user(
 
 @router.get("/invitations", tags=["invitations"])
 def list_invitations(
-    _: deps.AdminUser, session: deps.DbSession
+    _: PeopleManager, session: deps.DbSession
 ) -> list[schemas.Invitation]:
     """Lists the invitations that can still be accepted, newest first."""
     invitations = session.scalars(
@@ -139,7 +159,7 @@ def list_invitations(
         .where(models.Invitation.expires_at > _now())
         .order_by(models.Invitation.created_at.desc())
     )
-    return [schemas.Invitation.model_validate(i) for i in invitations]
+    return [schemas.Invitation.of(i) for i in invitations]
 
 
 @router.post(
@@ -148,7 +168,7 @@ def list_invitations(
 def create_invitation(
     body: schemas.InvitationCreate,
     request: fastapi.Request,
-    user: deps.AdminUser,
+    user: PeopleManager,
     session: deps.DbSession,
     settings: deps.Settings,
 ) -> schemas.CreatedInvitation:
@@ -161,7 +181,7 @@ def create_invitation(
     token = security.new_token()
     invitation = models.Invitation(
         token_hash=security.hash_token(token),
-        role=body.role,
+        role=get_role(session, body.role_id),
         note=body.note,
         invited_by_id=user.id,
         expires_at=_now() + INVITATION_TTL,
@@ -169,7 +189,7 @@ def create_invitation(
     session.add(invitation)
     session.commit()
     return schemas.CreatedInvitation(
-        invitation=schemas.Invitation.model_validate(invitation),
+        invitation=schemas.Invitation.of(invitation),
         token=token,
         url=f"{_base_urls(request, settings)[0]}/invite/{token}",
     )
@@ -181,7 +201,7 @@ def create_invitation(
     tags=["invitations"],
 )
 def delete_invitation(
-    invitation_id: uuid.UUID, _: deps.AdminUser, session: deps.DbSession
+    invitation_id: uuid.UUID, _: PeopleManager, session: deps.DbSession
 ) -> None:
     """Withdraws an invitation."""
     invitation = session.get(models.Invitation, invitation_id)
@@ -215,7 +235,7 @@ def look_up_invitation(
     """Says what an invitation link invites to and who sent it, unused."""
     invitation = _find_invitation(session, token)
     return schemas.InvitationLookup(
-        role=invitation.role,
+        role=invitation.role.name,
         note=invitation.note,
         expires_at=invitation.expires_at,
         invited_by=invitation.invited_by and invitation.invited_by.name,
@@ -248,7 +268,7 @@ def accept_invitation(
     token, _ = deps.create_session(session, user)
     session.commit()
     deps.set_session_cookie(request, response, token)
-    return schemas.User.model_validate(user)
+    return schemas.User.of(user)
 
 
 # Devices.
@@ -300,7 +320,8 @@ def create_pairing(
     """Creates a single-use code, valid for ten minutes, to pair a device.
 
     The code is eight characters without look-alikes (no 0, O, 1, I or L),
-    so it can be typed as well as scanned.
+    so it can be typed as well as scanned. `url` carries it as a link to
+    show as a QR code or to share: the app opens it and pairs.
     """
     session.execute(
         sqlalchemy.delete(models.Pairing).where(
@@ -315,15 +336,17 @@ def create_pairing(
     )
     session.add(pairing)
     session.commit()
+    urls = _base_urls(request, settings)
     qr = {
         "v": 1,
-        "urls": _base_urls(request, settings),
+        "urls": urls,
         "code": code,
         "name": settings.instance_name,
     }
     return schemas.Pairing(
         code=code,
         expires_at=pairing.expires_at,
+        url=f"{urls[0]}/pair?code={code}",
         qr=json.dumps(qr, separators=(",", ":")),
     )
 
@@ -380,5 +403,5 @@ def pair_device(
     return schemas.PairedDevice(
         token=token,
         device=schemas.Device.model_validate(device),
-        user=schemas.User.model_validate(user),
+        user=schemas.User.of(user),
     )

@@ -6,8 +6,9 @@ without requests, and is restarted with backoff if it crashes. A module with
 `idle_timeout = 0` is always on: it also starts as soon as it may run, when
 core starts or its models finish downloading. Its output is appended to
 `<data dir>/logs/<id>.log`. Each start also reads the module's settings
-schema and keeps it in `<data dir>/settings-schemas/<id>.json`, so the
-settings form opens without starting the module.
+schema and its tools and keeps them in `<data dir>/settings-schemas/` and
+`<data dir>/tools/`, so the settings form opens and the tools are listed
+without starting the module.
 
 The supervisor keeps its state in memory, so core runs as one process.
 """
@@ -300,19 +301,42 @@ class Supervisor:
         except (FileNotFoundError, ValueError):
             return None
 
-    async def _save_settings_schema(
+    def _tools_path(self, module_id: str) -> pathlib.Path:
+        return self._data_dir / "tools" / f"{module_id}.json"
+
+    def tools(self, module_id: str) -> list[dict[str, Any]]:
+        """Returns the tools a module served at its last start.
+
+        Args:
+            module_id: The module.
+
+        Returns:
+            Its tools as `GET /_bloom/tools` lists them; empty if it has
+            not started since its code was installed or updated.
+        """
+        try:
+            tools = json.loads(self._tools_path(module_id).read_text())
+        except (FileNotFoundError, ValueError):
+            return []
+        return tools if isinstance(tools, list) else []
+
+    async def _save_descriptions(
         self, module_id: str, client: httpx.AsyncClient
     ) -> None:
-        try:
-            response = await client.get("/_bloom/settings-schema")
-            response.raise_for_status()
-            schema = response.json()
-        except (httpx.HTTPError, ValueError) as e:
-            self._log(module_id, f"[bloom] No settings schema: {e}")
-            return
-        path = self._schema_path(module_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(schema))
+        """Keeps the settings schema and tools the module describes."""
+        for endpoint, path in (
+            ("/_bloom/settings-schema", self._schema_path(module_id)),
+            ("/_bloom/tools", self._tools_path(module_id)),
+        ):
+            try:
+                response = await client.get(endpoint)
+                response.raise_for_status()
+                described = response.json()
+            except (httpx.HTTPError, ValueError) as e:
+                self._log(module_id, f"[bloom] Nothing at {endpoint}: {e}")
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(described))
 
     def data_dir(self, module_id: str) -> pathlib.Path:
         """Returns a module's private data directory."""
@@ -384,6 +408,7 @@ class Supervisor:
             self._log(module.id, "[bloom] Installing dependencies (uv sync)")
             # The code may have changed: the next start reads it again.
             self._schema_path(module.id).unlink(missing_ok=True)
+            self._tools_path(module.id).unlink(missing_ok=True)
             process = await asyncio.create_subprocess_exec(
                 "uv",
                 "sync",
@@ -527,7 +552,7 @@ class Supervisor:
             await self._discard(record)
             self._crashed(record, str(e))
             raise
-        await self._save_settings_schema(module.id, client)
+        await self._save_descriptions(module.id, client)
         record.runtime = Status.RUNNING
         record.idle_timeout = module.manifest.bloom.idle_timeout
         self._notify(record)
@@ -655,6 +680,7 @@ class Supervisor:
         self._records.pop(module_id, None)
         shutil.rmtree(self._venv(module_id), ignore_errors=True)
         self._schema_path(module_id).unlink(missing_ok=True)
+        self._tools_path(module_id).unlink(missing_ok=True)
         if purge:
             shutil.rmtree(self.data_dir(module_id), ignore_errors=True)
             self.log_path(module_id).unlink(missing_ok=True)

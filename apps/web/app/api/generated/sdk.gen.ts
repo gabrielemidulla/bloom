@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AcceptInvitationErrors, AcceptInvitationResponses, ChangePasswordErrors, ChangePasswordResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteUserErrors, DeleteUserResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModulesErrors, ListModulesResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModuleEvent, ModuleInstall, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, PublishEventErrors, PublishEventResponses, RevokeDeviceErrors, RevokeDeviceResponses, RoleIn, SetUpErrors, SetupRequest, SetUpResponses, StreamEventsErrors, StreamEventsResponses, UninstallModuleErrors, UninstallModuleResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate } from './types.gen';
+import type { AcceptInvitationErrors, AcceptInvitationResponses, AgentGrant, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModuleEvent, ModuleInstall, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RevokeDeviceErrors, RevokeDeviceResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -90,7 +90,7 @@ export const logOut = <ThrowOnError extends boolean = true>(options?: Options<ne
 /**
  * Get Me
  *
- * Returns the signed-in user.
+ * Returns the signed-in user, their role and what it allows.
  */
 export const getMe = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<GetMeResponses, GetMeErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<GetMeResponses, GetMeErrors, ThrowOnError, 'data'>({
     responseStyle: 'data',
@@ -175,7 +175,7 @@ export const deleteUser = <ThrowOnError extends boolean = true>(parameters: {
 /**
  * Update User
  *
- * Renames a user or changes their role.
+ * Renames a user or gives them another role.
  */
 export const updateUser = <ThrowOnError extends boolean = true>(parameters: {
     user_id: string;
@@ -318,7 +318,8 @@ export const revokeDevice = <ThrowOnError extends boolean = true>(parameters: {
  * Creates a single-use code, valid for ten minutes, to pair a device.
  *
  * The code is eight characters without look-alikes (no 0, O, 1, I or L),
- * so it can be typed as well as scanned.
+ * so it can be typed as well as scanned. `url` carries it as a link to
+ * show as a QR code or to share: the app opens it and pairs.
  */
 export const createPairing = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<CreatePairingResponses, CreatePairingErrors, ThrowOnError, 'data'> => (options?.client ?? client).post<CreatePairingResponses, CreatePairingErrors, ThrowOnError, 'data'>({
     responseStyle: 'data',
@@ -353,9 +354,93 @@ export const pairDevice = <ThrowOnError extends boolean = true>(parameters: {
 };
 
 /**
+ * List Permissions
+ *
+ * Lists every permission a role can have, to show in a role editor.
+ */
+export const listPermissions = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ListPermissionsResponses, ListPermissionsErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ListPermissionsResponses, ListPermissionsErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/permissions',
+    ...options
+});
+
+/**
+ * List Roles
+ *
+ * Lists the roles, built-in ones first.
+ */
+export const listRoles = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ListRolesResponses, ListRolesErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ListRolesResponses, ListRolesErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/roles',
+    ...options
+});
+
+/**
+ * Create Role
+ *
+ * Creates a role.
+ */
+export const createRole = <ThrowOnError extends boolean = true>(parameters: {
+    roleCreate: RoleCreate;
+}, options?: Options<never, ThrowOnError>): RequestResult<CreateRoleResponses, CreateRoleErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ key: 'roleCreate', map: 'body' }] }]);
+    return (options?.client ?? client).post<CreateRoleResponses, CreateRoleErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/roles',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Delete Role
+ *
+ * Deletes a role that no user or pending invitation has.
+ */
+export const deleteRole = <ThrowOnError extends boolean = true>(parameters: {
+    role_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<DeleteRoleResponses, DeleteRoleErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'role_id' }] }]);
+    return (options?.client ?? client).delete<DeleteRoleResponses, DeleteRoleErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/roles/{role_id}',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Update Role
+ *
+ * Renames a role or changes what it allows; its users get it at once.
+ */
+export const updateRole = <ThrowOnError extends boolean = true>(parameters: {
+    role_id: string;
+    roleUpdate: RoleUpdate;
+}, options?: Options<never, ThrowOnError>): RequestResult<UpdateRoleResponses, UpdateRoleErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'role_id' }, { key: 'roleUpdate', map: 'body' }] }]);
+    return (options?.client ?? client).patch<UpdateRoleResponses, UpdateRoleErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/roles/{role_id}',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
  * List Modules
  *
- * Lists the installed modules.
+ * Lists the installed modules the caller's role may open.
  */
 export const listModules = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ListModulesResponses, ListModulesErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ListModulesResponses, ListModulesErrors, ThrowOnError, 'data'>({
     responseStyle: 'data',
@@ -416,7 +501,7 @@ export const uninstallModule = <ThrowOnError extends boolean = true>(parameters:
 /**
  * Get Module
  *
- * Returns one installed module.
+ * Returns one installed module, if the caller's role may open it.
  */
 export const getModule = <ThrowOnError extends boolean = true>(parameters: {
     module_id: string;
@@ -555,7 +640,8 @@ export const getModuleLogs = <ThrowOnError extends boolean = true>(parameters: {
  *
  * The UI runs in a sandboxed iframe without cookies, so the dashboard
  * passes it this token. It is valid for ten minutes, for this user and
- * `/api/modules/{module_id}/` only.
+ * `/api/modules/{module_id}/` only, and ends with the session that
+ * minted it.
  */
 export const createUiToken = <ThrowOnError extends boolean = true>(parameters: {
     module_id: string;
@@ -843,6 +929,278 @@ export const modelsReclaimStorage = <ThrowOnError extends boolean = true>(option
     url: '/api/v1/models/storage/reclaim',
     ...options
 });
+
+/**
+ * List Tools
+ *
+ * Lists the tools the caller could call now, best matches of `q` first.
+ *
+ * Without `q`, every such tool, by name. A module acting for a user does
+ * not see the tools the user's agent grants deny.
+ */
+export const listTools = <ThrowOnError extends boolean = true>(parameters?: {
+    q?: string;
+    limit?: number;
+}, options?: Options<never, ThrowOnError>): RequestResult<ListToolsResponses, ListToolsErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'query', key: 'q' }, { in: 'query', key: 'limit' }] }]);
+    return (options?.client ?? client).get<ListToolsResponses, ListToolsErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/tools',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Call Tool
+ *
+ * Calls a tool; or, for an agent, asks the user first.
+ *
+ * Answers 200 with the result (`status` `ok` or `error`), or 202 with
+ * `status` `awaiting_approval` when the user must approve it: wait for
+ * it with `GET /tools/calls/{id}?wait=`. 403 if it is refused, 422 if
+ * the arguments do not fit the tool's schema. A user calling with their
+ * own session acts as themself and is never asked.
+ */
+export const callTool = <ThrowOnError extends boolean = true>(parameters: {
+    name: string;
+    toolCallRequest: ToolCallRequest;
+}, options?: Options<never, ThrowOnError>): RequestResult<CallToolResponses, CallToolErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'name' }, { key: 'toolCallRequest', map: 'body' }] }]);
+    return (options?.client ?? client).post<CallToolResponses, CallToolErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/tools/{name}/calls',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Get Tool Call
+ *
+ * Returns a call of yours; with `wait`, once it is no longer waiting.
+ *
+ * `wait` holds the answer up to that many seconds while the call awaits
+ * approval. A call nobody approves within ten minutes ends `expired`.
+ */
+export const getToolCall = <ThrowOnError extends boolean = true>(parameters: {
+    call_id: string;
+    wait?: number;
+}, options?: Options<never, ThrowOnError>): RequestResult<GetToolCallResponses, GetToolCallErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'call_id' }, { in: 'query', key: 'wait' }] }]);
+    return (options?.client ?? client).get<GetToolCallResponses, GetToolCallErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/tools/calls/{call_id}',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Approve Tool Call
+ *
+ * Approves a call the assistant asked you for, and runs it.
+ *
+ * Only you, signed in, can approve your calls; a module cannot. It runs
+ * with the arguments as they were when it asked, as you.
+ */
+export const approveToolCall = <ThrowOnError extends boolean = true>(parameters: {
+    call_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ApproveToolCallResponses, ApproveToolCallErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'call_id' }] }]);
+    return (options?.client ?? client).post<ApproveToolCallResponses, ApproveToolCallErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/tools/calls/{call_id}/approve',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Deny Tool Call
+ *
+ * Denies a call the assistant asked you for; it never runs.
+ */
+export const denyToolCall = <ThrowOnError extends boolean = true>(parameters: {
+    call_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<DenyToolCallResponses, DenyToolCallErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'call_id' }] }]);
+    return (options?.client ?? client).post<DenyToolCallResponses, DenyToolCallErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/tools/calls/{call_id}/deny',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * List Audit
+ *
+ * Lists tool calls, newest first, refused ones included.
+ *
+ * With `audit:read`, everyone's; otherwise your own. Filter by user,
+ * tool name (a prefix, e.g. `mcp.`), run or outcome; page with `before`.
+ */
+export const listAudit = <ThrowOnError extends boolean = true>(parameters?: {
+    user_id?: string | null;
+    tool?: string | null;
+    run_id?: string | null;
+    outcome?: 'awaiting_approval' | 'running' | 'ok' | 'error' | 'denied' | 'expired' | 'invalid' | null;
+    before?: string | null;
+    limit?: number;
+}, options?: Options<never, ThrowOnError>): RequestResult<ListAuditResponses, ListAuditErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [
+                { in: 'query', key: 'user_id' },
+                { in: 'query', key: 'tool' },
+                { in: 'query', key: 'run_id' },
+                { in: 'query', key: 'outcome' },
+                { in: 'query', key: 'before' },
+                { in: 'query', key: 'limit' }
+            ] }]);
+    return (options?.client ?? client).get<ListAuditResponses, ListAuditErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/audit',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Get Agent Grants
+ *
+ * Returns how you let the assistant use your permissions.
+ */
+export const getAgentGrants = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<GetAgentGrantsResponses, GetAgentGrantsErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<GetAgentGrantsResponses, GetAgentGrantsErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/agent/grants',
+    ...options
+});
+
+/**
+ * Update Agent Grants
+ *
+ * Replaces how you let the assistant use your permissions.
+ *
+ * A permission left out goes back to the defaults. Grants never add to
+ * what your role allows, and `allow` never skips asking for destructive
+ * tools.
+ */
+export const updateAgentGrants = <ThrowOnError extends boolean = true>(parameters: {
+    body: Array<AgentGrant>;
+}, options?: Options<never, ThrowOnError>): RequestResult<UpdateAgentGrantsResponses, UpdateAgentGrantsErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ key: 'body', map: 'body' }] }]);
+    return (options?.client ?? client).put<UpdateAgentGrantsResponses, UpdateAgentGrantsErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/agent/grants',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * List Connectors
+ *
+ * Lists your connectors and the shared ones; managers see all.
+ */
+export const listConnectors = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ListConnectorsResponses, ListConnectorsErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ListConnectorsResponses, ListConnectorsErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/connectors',
+    ...options
+});
+
+/**
+ * Create Connector
+ *
+ * Adds a connector and lists its tools.
+ *
+ * It is added even if its server cannot be reached; `status` and
+ * `error` say why, and `POST /connectors/{id}/refresh` tries again.
+ */
+export const createConnector = <ThrowOnError extends boolean = true>(parameters: {
+    connectorCreate: ConnectorCreate;
+}, options?: Options<never, ThrowOnError>): RequestResult<CreateConnectorResponses, CreateConnectorErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ key: 'connectorCreate', map: 'body' }] }]);
+    return (options?.client ?? client).post<CreateConnectorResponses, CreateConnectorErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/connectors',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Delete Connector
+ *
+ * Removes a connector and its secret.
+ */
+export const deleteConnector = <ThrowOnError extends boolean = true>(parameters: {
+    connector_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<DeleteConnectorResponses, DeleteConnectorErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'connector_id' }] }]);
+    return (options?.client ?? client).delete<DeleteConnectorResponses, DeleteConnectorErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/connectors/{connector_id}',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Update Connector
+ *
+ * Changes a connector, or marks which of its tools only read.
+ */
+export const updateConnector = <ThrowOnError extends boolean = true>(parameters: {
+    connector_id: string;
+    connectorUpdate: ConnectorUpdate;
+}, options?: Options<never, ThrowOnError>): RequestResult<UpdateConnectorResponses, UpdateConnectorErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'connector_id' }, { key: 'connectorUpdate', map: 'body' }] }]);
+    return (options?.client ?? client).patch<UpdateConnectorResponses, UpdateConnectorErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/connectors/{connector_id}',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Refresh Connector
+ *
+ * Connects to the server again and lists its tools: a health check.
+ *
+ * `status` and `error` say whether it worked and, if not, why.
+ */
+export const refreshConnector = <ThrowOnError extends boolean = true>(parameters: {
+    connector_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<RefreshConnectorResponses, RefreshConnectorErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'connector_id' }] }]);
+    return (options?.client ?? client).post<RefreshConnectorResponses, RefreshConnectorErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/connectors/{connector_id}/refresh',
+        ...options,
+        ...params
+    });
+};
 
 /**
  * Get System Info

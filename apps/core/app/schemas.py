@@ -10,6 +10,7 @@ import pydantic
 from app import manager_schemas
 from app import manifest
 from app import models
+from app import permissions
 
 Name = Annotated[
     str,
@@ -66,14 +67,48 @@ class LoginRequest(pydantic.BaseModel):
     password: Annotated[str, pydantic.Field(max_length=256)]
 
 
-class User(_Orm):
-    """A person with an account."""
+class User(pydantic.BaseModel):
+    """A person with an account.
+
+    Attributes:
+        id: Their id.
+        email: Their sign-in name.
+        name: Their display name.
+        role: The name of their role.
+        role_id: The id of their role.
+        created_at: When the account was created.
+    """
 
     id: uuid.UUID
     email: str
     name: str
-    role: models.Role
+    role: str
+    role_id: uuid.UUID
     created_at: datetime.datetime
+
+    @classmethod
+    def of(cls, user: models.User) -> "User":
+        """Describes a user for the API."""
+        return cls(
+            id=user.id,
+            email=user.email,
+            name=user.name,
+            role=user.role.name,
+            role_id=user.role_id,
+            created_at=user.created_at,
+        )
+
+
+class Me(User):
+    """The signed-in user, and what their role allows.
+
+    Attributes:
+        permissions: The permissions of their role.
+        modules: The modules their role may open: `*` for all.
+    """
+
+    permissions: list[str]
+    modules: Literal["*"] | list[str]
 
 
 class ProfileUpdate(pydantic.BaseModel):
@@ -91,31 +126,58 @@ class PasswordChange(pydantic.BaseModel):
 
 
 class UserUpdate(pydantic.BaseModel):
-    """Changes an admin makes to a user; omitted fields stay as they are."""
+    """Changes to a user; omitted fields stay as they are.
+
+    Attributes:
+        name: Their new display name.
+        role_id: The id of their new role.
+    """
 
     name: Name | None = None
-    role: models.Role | None = None
+    role_id: uuid.UUID | None = None
 
 
-class Invitation(_Orm):
-    """A pending invitation. Its link is only shown once, at creation."""
+class Invitation(pydantic.BaseModel):
+    """A pending invitation. Its link is only shown once, at creation.
+
+    Attributes:
+        id: Its id.
+        role: The name of the role the new user gets.
+        role_id: The id of that role.
+        note: Who it is for.
+        created_at: When it was created.
+        expires_at: When it stops working.
+    """
 
     id: uuid.UUID
-    role: models.Role
+    role: str
+    role_id: uuid.UUID
     note: str
     created_at: datetime.datetime
     expires_at: datetime.datetime
+
+    @classmethod
+    def of(cls, invitation: models.Invitation) -> "Invitation":
+        """Describes an invitation for the API."""
+        return cls(
+            id=invitation.id,
+            role=invitation.role.name,
+            role_id=invitation.role_id,
+            note=invitation.note,
+            created_at=invitation.created_at,
+            expires_at=invitation.expires_at,
+        )
 
 
 class InvitationCreate(pydantic.BaseModel):
     """An invitation to create.
 
     Attributes:
-        role: The role the new user gets.
+        role_id: The id of the role the new user gets; `member` if omitted.
         note: Who it is for, to recognize it in the list.
     """
 
-    role: models.Role = models.Role.MEMBER
+    role_id: uuid.UUID = permissions.MEMBER_ROLE_ID
     note: Annotated[
         str,
         pydantic.StringConstraints(
@@ -142,7 +204,7 @@ class InvitationLookup(pydantic.BaseModel):
     """What someone holding an invitation link is invited to, and as what.
 
     Attributes:
-        role: The role the new account gets.
+        role: The name of the role the new account gets.
         note: Who it is for, as the admin wrote it.
         expires_at: When the link stops working.
         invited_by: Name of the admin who created it; None if their account
@@ -150,7 +212,7 @@ class InvitationLookup(pydantic.BaseModel):
         instance_name: Name of this Bloom (`BLOOM_INSTANCE_NAME`).
     """
 
-    role: models.Role
+    role: str
     note: str
     expires_at: datetime.datetime
     invited_by: str | None
@@ -176,19 +238,23 @@ class Device(_Orm):
 
 
 class Pairing(pydantic.BaseModel):
-    """A single-use pairing code, to show as a QR code and as text.
+    """A single-use pairing code, as a link and as text.
 
     Attributes:
         code: The code, eight characters from `A-Z` and `2-9` without
             look-alikes; the device posts it to `POST /devices/pair`. Show it
             as `XXXX-XXXX` for typing.
         expires_at: When the code stops working.
-        qr: The text to encode in the QR code: JSON with `v`, `urls`, `code`
-            and `name`.
+        url: `<address>/pair?code=<code>`, at the public URL if one is set:
+            show it as the QR code, or share it. The app opens it as a link
+            and pairs with the code.
+        qr: The same for apps that scan JSON: `v`, `urls` (every address
+            of this instance, the public one first), `code` and `name`.
     """
 
     code: str
     expires_at: datetime.datetime
+    url: str
     qr: str
 
 
@@ -217,6 +283,70 @@ class PairedDevice(pydantic.BaseModel):
     token: str
     device: Device
     user: User
+
+
+class Permission(pydantic.BaseModel):
+    """Something a role may allow.
+
+    Attributes:
+        name: Its stable identifier, e.g. `modules:manage`.
+        title: A short label, for people.
+        description: What it allows, for people.
+    """
+
+    name: str
+    title: str
+    description: str
+
+
+ModuleAccess = Annotated[
+    Literal["*"]
+    | list[
+        Annotated[str, pydantic.StringConstraints(pattern=manifest.ID_PATTERN)]
+    ],
+    pydantic.Field(
+        description="The modules the role may open: `*` for every module, "
+        "or their ids."
+    ),
+]
+PermissionName = Literal[tuple(sorted(permissions.NAMES))]
+
+
+class Role(pydantic.BaseModel):
+    """A role: what its users may do, and which modules they may open.
+
+    Attributes:
+        id: Its id.
+        name: Its name, unique.
+        builtin: Whether it ships with Bloom (`admin`, `member`); built-in
+            roles cannot be changed or deleted.
+        permissions: What its users may do.
+        modules: The modules its users may open.
+        users: How many users have it.
+    """
+
+    id: uuid.UUID
+    name: str
+    builtin: bool
+    permissions: list[str]
+    modules: ModuleAccess
+    users: int
+
+
+class RoleCreate(pydantic.BaseModel):
+    """A role to create."""
+
+    name: Name
+    permissions: list[PermissionName] = []
+    modules: ModuleAccess = []
+
+
+class RoleUpdate(pydantic.BaseModel):
+    """Changes to a role; omitted fields stay as they are."""
+
+    name: Name | None = None
+    permissions: list[PermissionName] | None = None
+    modules: ModuleAccess | None = None
 
 
 # Modules.
@@ -262,6 +392,9 @@ class Module(pydantic.BaseModel):
         description: One sentence about what it does.
         icon: A lucide icon name.
         builtin: Whether it ships with Bloom.
+        first_party: Whether the Bloom team makes it: it ships in Bloom's
+            own repository.
+        authors: Who made it, from its `[project] authors`.
         source: Where it was installed from: `<git URL>@<ref>` or a path
             on the server; None for first-party modules.
         status: Where it is in its lifecycle.
@@ -279,6 +412,8 @@ class Module(pydantic.BaseModel):
     description: str
     icon: str
     builtin: bool
+    first_party: bool
+    authors: list[manifest.Author]
     source: str | None
     status: ModuleStatus
     status_reason: str | None
@@ -424,6 +559,270 @@ class ModuleEvent(pydantic.BaseModel):
     user_id: uuid.UUID | None = None
 
 
+# Tools.
+
+Risk = Literal["read", "write", "destructive"]
+GrantMode = Literal["deny", "ask", "allow"]
+ToolStatus = Literal[
+    "awaiting_approval",
+    "running",
+    "ok",
+    "error",
+    "denied",
+    "expired",
+    "invalid",
+]
+
+
+class Tool(pydantic.BaseModel):
+    """A tool: something the assistant, or you, may call.
+
+    Attributes:
+        name: `core.<operation id>`, `<module>.<tool>` or
+            `mcp.<connector>.<tool>`.
+        title: A short label, for people.
+        description: What it does.
+        input_schema: JSON Schema of its arguments, an object.
+        permission: The permission it needs.
+        risk: `read`, `write`, or `destructive` (the assistant always asks
+            before running those).
+        source: `core`, `module` or `connector`.
+    """
+
+    name: str
+    title: str
+    description: str
+    input_schema: dict[str, Any]
+    permission: str
+    risk: Risk
+    source: Literal["core", "module", "connector"]
+
+
+class ToolCallRequest(pydantic.BaseModel):
+    """A call of a tool.
+
+    Attributes:
+        args: Its arguments, as its `input_schema` describes them.
+        run_id: The agent run it belongs to, chosen by the caller. Once a
+            connector's result is in a run, its later writes always ask.
+    """
+
+    args: dict[str, Any] = {}
+    run_id: (
+        Annotated[str, pydantic.StringConstraints(min_length=1, max_length=64)]
+        | None
+    ) = None
+
+
+class ToolCall(pydantic.BaseModel):
+    """A call of a tool, as core recorded it.
+
+    Title, description and risk come from core's descriptor of the tool,
+    never from what a model wrote: show these when asking for approval.
+
+    Attributes:
+        id: Its id.
+        tool: The tool's name.
+        title: The tool's title.
+        description: The tool's description.
+        risk: The tool's risk.
+        args: The arguments, with secret-looking values redacted.
+        status: `awaiting_approval`, `running` (approved, still
+            running), `ok`, `error`, `denied` (refused,
+            or the user denied it), `expired` (nobody approved it in
+            time) or `invalid` (the arguments did not fit the schema).
+        result: What the tool returned, when `ok`.
+        error: What went wrong, for people.
+        run_id: The agent run it belongs to.
+        actor: `user`, or the module that called for the user.
+        at: When it was requested.
+        expires_at: Until when it may be approved, while it waits.
+    """
+
+    id: uuid.UUID
+    tool: str
+    title: str
+    description: str
+    risk: Risk
+    args: dict[str, Any]
+    status: ToolStatus
+    result: Any = None
+    error: str | None
+    run_id: str | None
+    actor: str
+    at: datetime.datetime
+    expires_at: datetime.datetime | None
+
+
+class AuditEntry(pydantic.BaseModel):
+    """One tool call in the audit log.
+
+    Attributes:
+        id: The call's id.
+        at: When it was requested.
+        user_id: Whose authority it used; None if they were deleted.
+        actor: `user`, or the module that called for the user.
+        run_id: The agent run it belongs to.
+        tool: The tool's name.
+        args: Its arguments, with secret-looking values redacted.
+        risk: The tool's risk.
+        decision: `allow`, `ask` or `deny`.
+        approved_by: Who approved it, if it asked.
+        outcome: How it ended, as `ToolCall.status`.
+        ms: How long it ran, in milliseconds.
+    """
+
+    model_config = pydantic.ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    at: datetime.datetime
+    user_id: uuid.UUID | None
+    actor: str
+    run_id: str | None
+    tool: str
+    args: dict[str, Any] = pydantic.Field(validation_alias="args_redacted")
+    risk: Risk
+    decision: GrantMode
+    approved_by: uuid.UUID | None
+    outcome: ToolStatus
+    ms: int | None
+
+
+class AuditPage(pydantic.BaseModel):
+    """A page of the audit log, newest first.
+
+    Attributes:
+        entries: The calls.
+        next_before: Pass as `before` for the next page; None at the end.
+    """
+
+    entries: list[AuditEntry]
+    next_before: datetime.datetime | None
+
+
+class AgentGrant(pydantic.BaseModel):
+    """How the assistant may use one of your permissions.
+
+    Attributes:
+        permission: The permission.
+        mode: `deny`: never; `ask`: ask you each time; `allow`: without
+            asking, except destructive tools, which always ask.
+    """
+
+    permission: PermissionName
+    mode: GrantMode
+
+
+class AgentGrants(pydantic.BaseModel):
+    """Your agent grants, and the defaults where you set none.
+
+    Attributes:
+        grants: The grants you set.
+        defaults: What applies to a permission without a grant: read
+            tools are allowed, writes ask, destructive tools always ask.
+    """
+
+    grants: list[AgentGrant]
+    defaults: dict[Risk, GrantMode]
+
+
+# Connectors.
+
+ConnectorName = Annotated[
+    str, pydantic.StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+]
+
+
+class ConnectorTool(pydantic.BaseModel):
+    """A tool a connector's server offers.
+
+    Attributes:
+        name: Its name on the server; Bloom calls it
+            `mcp.<connector>.<name>`.
+        title: Its title.
+        description: Its description, as the server wrote it.
+        read: Whether the owner marked it as only reading; otherwise the
+            assistant asks before each call.
+    """
+
+    name: str
+    title: str
+    description: str
+    read: bool
+
+
+class Connector(pydantic.BaseModel):
+    """An MCP server whose tools Bloom offers.
+
+    Attributes:
+        id: Its id.
+        name: Its name, in its tools' names.
+        url: Its Streamable HTTP endpoint.
+        shared: Whether everyone may use it; otherwise only its owner.
+        owner_id: Who added it, for a personal connector.
+        has_secret: Whether a secret is set. The secret is never returned.
+        enabled: Whether its tools are offered.
+        tools: Its tools, as last listed.
+        status: `ok`, or `error` when it last failed.
+        error: Why it last failed, for people.
+        refreshed_at: When its tools were last listed.
+    """
+
+    id: uuid.UUID
+    name: str
+    url: str
+    shared: bool
+    owner_id: uuid.UUID | None
+    has_secret: bool
+    enabled: bool
+    tools: list[ConnectorTool]
+    status: Literal["ok", "error"]
+    error: str | None
+    refreshed_at: datetime.datetime | None
+
+
+class ConnectorCreate(pydantic.BaseModel):
+    """A connector to add.
+
+    Attributes:
+        name: Lowercase letters, digits and dashes, unique.
+        url: Its Streamable HTTP endpoint, usually ending in `/mcp`.
+        secret: A bearer token, if the server needs one. Write-only.
+        shared: Offer it to everyone; needs `connectors:manage`.
+    """
+
+    name: ConnectorName
+    url: Annotated[
+        str,
+        pydantic.StringConstraints(strip_whitespace=True, max_length=2048),
+    ]
+    secret: str | None = None
+    shared: bool = False
+
+
+class ConnectorUpdate(pydantic.BaseModel):
+    """Changes to a connector; omitted fields stay as they are.
+
+    Attributes:
+        url: A new endpoint.
+        secret: A new bearer token; an empty string removes it.
+        enabled: Whether its tools are offered.
+        read_tools: The tools that only read, which the assistant may run
+            without asking. The server's own hints are not trusted.
+    """
+
+    url: (
+        Annotated[
+            str,
+            pydantic.StringConstraints(strip_whitespace=True, max_length=2048),
+        ]
+        | None
+    ) = None
+    secret: str | None = None
+    enabled: bool | None = None
+    read_tools: list[str] | None = None
+
+
 # System.
 
 
@@ -452,7 +851,9 @@ class Event(pydantic.BaseModel):
             `module.event` (data: `module`, `name`, `data`), or the model
             manager's own, unchanged: `download.*`, `instance.*` and
             `role.*` (data: the download, instance or role, as the
-            `/models/*` endpoints return it).
+            `/models/*` endpoints return it), and, to its user only,
+            `tool.approval_requested` and `tool.approval_resolved` (data:
+            the tool call, as `GET /tools/calls/{id}` returns it).
         data: Details, as JSON.
     """
 

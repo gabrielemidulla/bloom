@@ -2,6 +2,8 @@ import {ChevronRightIcon, PlusIcon} from 'lucide-react';
 import {useState} from 'react';
 import {Link, useSearchParams} from 'react-router';
 
+import {EmptyState, PageHeader} from '@bloom/ui/page';
+import {Button, Card, Skeleton, Switch} from '@bloom/ui';
 import {InstallDialog} from '~/components/install-dialog';
 import {
   isEnabled,
@@ -10,11 +12,7 @@ import {
   ModuleTile,
 } from '~/components/module-bits';
 import {useCrumbs} from '~/components/shell/crumbs';
-import {EmptyState, PageHeader, QueryView} from '~/components/states';
-import {Button} from '~/components/ui/button';
-import {Card} from '~/components/ui/card';
-import {Skeleton} from '~/components/ui/skeleton';
-import {Switch} from '~/components/ui/switch';
+import {QueryView} from '~/components/states';
 import {useDisableModule, useIsAdmin, useModules} from '~/data/queries';
 import type {Module} from '~/data/types';
 

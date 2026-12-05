@@ -1,0 +1,71 @@
+---
+title: Offer tools
+description: Turn a module's async functions into tools that the assistant, scripts and other modules can call, with @app.tool.
+---
+
+A module can offer [tools](/concepts/tools): things the assistant can do for a person with the module's data. Decorate an async function:
+
+```python
+import bloom_sdk
+import pydantic
+
+app = bloom_sdk.Module()
+
+
+@app.tool(risk="read")
+async def count_notes(user: bloom_sdk.User, tag: str = "") -> int:
+    """Counts the user's notes, optionally only those with a tag."""
+    ...
+
+
+class Note(pydantic.BaseModel):
+    title: str
+    body: str = ""
+
+
+@app.tool(risk="write", name="save_note")
+async def save(note: Note, user: bloom_sdk.User) -> dict[str, str]:
+    """Saves a note for the user."""
+    ...
+```
+
+Core lists them as `<module id>.<name>`, such as `notes.count_notes`, once the module has started, and needs nothing in the manifest for it.
+
+## What becomes the tool
+
+| From | Becomes |
+| --- | --- |
+| The function's name, or `name=` | The tool's name: lowercase letters, digits and `_`. |
+| The docstring | Its description, which is what the model reads to choose it. Say what it does and when to use it. |
+| The parameters and their type hints | The JSON Schema of its arguments. A single Pydantic model parameter is the whole schema. Unknown arguments are refused. |
+| A `bloom_sdk.User` parameter | Not an argument: the person the call is for. |
+| `risk` | `read`, `write` or `destructive`. Be honest: it decides whether the assistant asks first. |
+
+The return value is sent back as JSON, and the model reads the start of it, so return what answers the question, not everything you have.
+
+A function that is not async, a bad name or an unknown risk fails with `TypeError` when the module is imported, not when the tool is called.
+
+## Who may call it
+
+Core checks every call before it reaches your module: the person's role must have `modules:use` and reach your module, and when an assistant calls for them, their [agent grants](/concepts/agent#agent-grants) and the risk decide whether it runs or waits for their approval. Your function runs only once that is settled, as that person. Treat `user` as you would in an endpoint: key data by `user.id`.
+
+Arguments that do not fit the schema never reach your function: core answers [`invalid_arguments`](/reference/errors#invalid_arguments).
+
+## Test it
+
+`FakeCore` serves the tool routes like core does:
+
+```python
+def test_count_notes(tmp_path):
+    core = testing.FakeCore(main.app, tmp_path)
+    with core.client() as client:
+        listed = client.get("/_bloom/tools").json()
+        counted = client.post("/_bloom/tools/count_notes", json={"tag": "home"})
+    assert listed[0]["name"] == "count_notes"
+    assert counted.json() == 0
+```
+
+## Next
+
+- [Build an agent](/build/agent)
+- [Tools](/concepts/tools)

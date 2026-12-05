@@ -1,0 +1,606 @@
+"""Tools: what the assistant (or a person) may call, and who may call what.
+
+Every tool has a descriptor: `name`, `title`, `description`, `input_schema`,
+`permission`, `risk` and `source`. Tools come from three places:
+
+- core's own routes that opt in with `deps.tool(risk)`, named
+  `core.<operation id>`. Their schema is the operation's and their
+  permission is the one the route requires; calling one runs the route
+  itself, in process, as the user.
+- modules, which serve `GET /_bloom/tools`, named `<module>.<tool>`; core
+  keeps the list from the module's last start. They need `modules:use` on
+  that module.
+- connectors (MCP servers), named `mcp.<connector>.<tool>`. They need
+  `connectors:use` and are `write` unless the connector's owner marked them
+  as only reading.
+
+A call is decided at the time it is made: the user's permissions, then, if
+a module calls for the user (a delegation), the user's agent grant for the
+tool's permission, the tool's risk and whether the run has read anything
+from a connector.
+"""
+
+from collections.abc import Iterable
+import dataclasses
+import http
+import re
+import time
+from typing import Any
+import urllib.parse
+import uuid
+
+import fastapi
+from fastapi import routing
+import httpx
+import sqlalchemy
+from sqlalchemy import orm
+
+from app import config
+from app import connectors
+from app import deps
+from app import models
+from app import problems
+from app import registry
+from app import schemas
+from app import supervisor
+
+RISKS = ("read", "write", "destructive")
+MODES = ("deny", "ask", "allow")
+_MODULE_TOOL = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+# Argument names whose values the audit log never keeps.
+_SECRET = re.compile(
+    r"pass|secret|token|key|auth|credential|cookie|session", re.IGNORECASE
+)
+_MAX_REF_DEPTH = 8
+_SEARCH_WORD = re.compile(r"[a-z0-9]+")
+_UNAVAILABLE = frozenset(
+    {
+        schemas.ModuleStatus.INSTALLING,
+        schemas.ModuleStatus.DISABLED,
+        schemas.ModuleStatus.BLOCKED,
+        schemas.ModuleStatus.DOWNLOADING,
+        schemas.ModuleStatus.FAILED,
+    }
+)
+
+
+@dataclasses.dataclass(frozen=True)
+class Tool:
+    """A tool's descriptor, and where its calls go.
+
+    Attributes:
+        name: `core.<operation id>`, `<module>.<tool>` or
+            `mcp.<connector>.<tool>`.
+        title: A short label, for people.
+        description: What it does, for the model and for people.
+        input_schema: JSON Schema of its arguments, an object.
+        permission: The permission it needs.
+        risk: `read`, `write` or `destructive`.
+        source: `core`, `module` or `connector`.
+        target: Its name where it runs: the operation id, the module's
+            tool name or the MCP server's tool name.
+        module_id: The module it belongs to, for module tools.
+        connector_id: The connector it belongs to, for connector tools.
+    """
+
+    name: str
+    title: str
+    description: str
+    input_schema: dict[str, Any]
+    permission: str
+    risk: str
+    source: str
+    target: str
+    module_id: str | None = None
+    connector_id: uuid.UUID | None = None
+
+    def view(self) -> schemas.Tool:
+        """Describes the tool for the API."""
+        return schemas.Tool(
+            name=self.name,
+            title=self.title,
+            description=self.description,
+            input_schema=self.input_schema,
+            permission=self.permission,
+            risk=self.risk,
+            source=self.source,
+        )
+
+
+@dataclasses.dataclass(frozen=True)
+class _Operation:
+    """How to call a core route with a tool's flat arguments."""
+
+    method: str
+    path: str
+    # Where each argument goes: `path`, `query`, `body` (a field of the
+    # body) or `whole` (the body itself).
+    locations: dict[str, str]
+
+
+def route_permission(
+    route: routing.APIRoute | routing.RouteContext,
+) -> str | None:
+    """Returns the permission a route requires with `deps.require`."""
+    stack = list(route.dependant.dependencies)
+    while stack:
+        dependency = stack.pop()
+        if isinstance(dependency.call, deps.Require):
+            return dependency.call.permission
+        stack.extend(dependency.dependencies)
+    return None
+
+
+def annotate(router: fastapi.APIRouter) -> None:
+    """Writes each route's permission into its OpenAPI operation.
+
+    As `x-bloom-permission`, so that documentation and clients can say who
+    may call it. Run it on a router before it is included anywhere.
+    """
+    for route in router.routes:
+        if isinstance(route, routing.APIRoute):
+            permission = route_permission(route)
+            if permission is not None:
+                route.openapi_extra = {
+                    **(route.openapi_extra or {}),
+                    "x-bloom-permission": permission,
+                }
+            if (route.openapi_extra or {}).get("x-bloom-tool"):
+                assert permission, f"{route.name} offers a tool without one"
+        elif hasattr(route, "original_router"):
+            annotate(route.original_router)
+
+
+def _inline(schema: Any, components: dict[str, Any], depth: int = 0) -> Any:
+    """Replaces `$ref`s with what they point to.
+
+    Small models read flat schemas better than references.
+    """
+    if isinstance(schema, list):
+        return [_inline(item, components, depth) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    ref = schema.get("$ref", "")
+    if ref.startswith("#/components/schemas/") and depth < _MAX_REF_DEPTH:
+        target = components[ref.rsplit("/", 1)[1]]
+        rest = {key: value for key, value in schema.items() if key != "$ref"}
+        return _inline({**target, **rest}, components, depth + 1)
+    return {
+        key: _inline(value, components, depth) for key, value in schema.items()
+    }
+
+
+def _core_tools(
+    app: fastapi.FastAPI,
+) -> tuple[dict[str, Tool], dict[str, _Operation]]:
+    """Builds the descriptors of core's routes that offer a tool."""
+    document = app.openapi()
+    components = document.get("components", {}).get("schemas", {})
+    tools, operations = {}, {}
+    for route in routing.iter_route_contexts(app.routes):
+        if not isinstance(route.original_route, routing.APIRoute):
+            continue
+        extra = (route.openapi_extra or {}).get("x-bloom-tool")
+        if not extra:
+            continue
+        method = sorted(route.methods)[0]
+        operation = document["paths"][route.path_format][method.lower()]
+        properties: dict[str, Any] = {}
+        required: list[str] = []
+        locations: dict[str, str] = {}
+        for parameter in operation.get("parameters", []):
+            if parameter["in"] not in ("path", "query"):
+                continue
+            prop = dict(parameter["schema"])
+            if parameter.get("description"):
+                prop["description"] = parameter["description"]
+            properties[parameter["name"]] = prop
+            locations[parameter["name"]] = parameter["in"]
+            if parameter.get("required"):
+                required.append(parameter["name"])
+        request_body = operation.get("requestBody", {})
+        body = request_body.get("content", {}).get("application/json", {})
+        if "schema" in body:
+            resolved = _inline(body["schema"], components)
+            if resolved.get("properties"):
+                for field, prop in resolved["properties"].items():
+                    properties[field] = prop
+                    locations[field] = "body"
+                required += resolved.get("required", [])
+            else:
+                assert route.body_field is not None
+                field = route.body_field.alias
+                properties[field] = resolved
+                locations[field] = "whole"
+                if request_body.get("required"):
+                    required.append(field)
+        name = f"core.{route.name}"
+        tools[name] = Tool(
+            name=name,
+            title=operation.get("summary", route.name),
+            description=operation.get("description", ""),
+            input_schema=_inline(
+                {
+                    "type": "object",
+                    "properties": properties,
+                    "required": required,
+                    "additionalProperties": False,
+                },
+                components,
+            ),
+            permission=route_permission(route) or "",
+            risk=extra["risk"],
+            source="core",
+            target=route.name,
+        )
+        operations[name] = _Operation(method, route.path_format, locations)
+    return tools, operations
+
+
+def _core(
+    app: fastapi.FastAPI,
+) -> tuple[dict[str, Tool], dict[str, _Operation]]:
+    if not hasattr(app.state, "core_tools"):
+        app.state.core_tools = _core_tools(app)
+    return app.state.core_tools
+
+
+def available(
+    app: fastapi.FastAPI, session: orm.Session, user: models.User
+) -> list[Tool]:
+    """Lists the tools a user's permissions let them call now.
+
+    Args:
+        app: Core, whose state holds the module registry and supervisor.
+        session: The database session.
+        user: The user.
+
+    Returns:
+        The tools, by source, then name.
+    """
+    granted = deps.permissions_of(user.role)
+    tools = [
+        tool for tool in _core(app)[0].values() if tool.permission in granted
+    ]
+    module_registry: registry.Registry = app.state.registry
+    module_supervisor: supervisor.Supervisor = app.state.supervisor
+    for module in module_registry.scan().values():
+        if (
+            module.manifest is None
+            or module_supervisor.status(module.id)[0] in _UNAVAILABLE
+            or not deps.can_open(user.role, module.id)
+        ):
+            continue
+        for spec in module_supervisor.tools(module.id):
+            try:
+                tool_name, risk = spec["name"], spec["risk"]
+            except (KeyError, TypeError):
+                continue
+            if not _MODULE_TOOL.match(str(tool_name)) or risk not in RISKS:
+                continue
+            tools.append(
+                Tool(
+                    name=f"{module.id}.{tool_name}",
+                    title=str(spec.get("title") or tool_name),
+                    description=str(spec.get("description") or ""),
+                    input_schema=spec.get("input_schema")
+                    or {"type": "object", "properties": {}},
+                    permission="modules:use",
+                    risk=risk,
+                    source="module",
+                    target=tool_name,
+                    module_id=module.id,
+                )
+            )
+    if "connectors:use" in granted:
+        for connector in session.scalars(
+            sqlalchemy.select(models.Connector).where(
+                models.Connector.enabled,
+                sqlalchemy.or_(
+                    models.Connector.owner_user_id.is_(None),
+                    models.Connector.owner_user_id == user.id,
+                ),
+            )
+        ):
+            for spec in connector.tools:
+                tools.append(
+                    Tool(
+                        name=f"mcp.{connector.name}.{spec['name']}",
+                        title=spec.get("title") or spec["name"],
+                        description=spec.get("description") or "",
+                        input_schema=spec.get("input_schema")
+                        or {"type": "object", "properties": {}},
+                        permission="connectors:use",
+                        risk="read"
+                        if spec["name"] in connector.read_tools
+                        else "write",
+                        source="connector",
+                        target=spec["name"],
+                        connector_id=connector.id,
+                    )
+                )
+    return tools
+
+
+def search(tools: Iterable[Tool], query: str, limit: int) -> list[Tool]:
+    """Ranks tools by how well their name, title and description match.
+
+    Args:
+        tools: The tools to rank.
+        query: Words to look for; empty lists every tool by name.
+        limit: The most tools to return.
+
+    Returns:
+        The best matches first; tools matching no word are left out.
+    """
+    words = _SEARCH_WORD.findall(query.lower())
+    if not words:
+        return sorted(tools, key=lambda tool: tool.name)[:limit]
+    scored = []
+    for tool in tools:
+        name, title = tool.name.lower(), tool.title.lower()
+        description = tool.description.lower()
+        score = sum(
+            3 * (word in name) + 2 * (word in title) + (word in description)
+            for word in words
+        )
+        if score:
+            scored.append((-score, tool.name, tool))
+    return [tool for _, _, tool in sorted(scored)[:limit]]
+
+
+def grants(session: orm.Session, user_id: uuid.UUID) -> dict[str, str]:
+    """Returns a user's agent grants: permission to mode."""
+    return {
+        grant.permission: grant.mode
+        for grant in session.scalars(
+            sqlalchemy.select(models.AgentGrant).where(
+                models.AgentGrant.user_id == user_id
+            )
+        )
+    }
+
+
+def tainted(session: orm.Session, user_id: uuid.UUID, run_id: str) -> bool:
+    """Says whether a connector's result has entered a run of a user's."""
+    return bool(
+        session.scalar(
+            sqlalchemy.select(
+                sqlalchemy.exists().where(
+                    models.ToolCall.user_id == user_id,
+                    models.ToolCall.run_id == run_id,
+                    models.ToolCall.tool.startswith("mcp."),
+                    models.ToolCall.outcome == "ok",
+                )
+            )
+        )
+    )
+
+
+def decide(
+    granted: frozenset[str],
+    tool: Tool,
+    agent: bool,
+    grant: str | None,
+    is_tainted: bool,
+) -> tuple[str, str | None]:
+    """Decides whether a call runs, asks the user first, or is refused.
+
+    Args:
+        granted: The permissions of the user's role.
+        tool: The tool.
+        agent: Whether a module calls for the user, rather than the user.
+        grant: The user's agent grant for the tool's permission, if set.
+        is_tainted: Whether the run has read anything from a connector.
+
+    Returns:
+        `allow`, `ask` or `deny`, and for `deny` the code of the refusal.
+    """
+    if tool.permission not in granted:
+        return "deny", "permission_denied"
+    if not agent:
+        return "allow", None
+    if "agent:use" not in granted:
+        return "deny", "agent_not_allowed"
+    mode = grant or ("allow" if tool.risk == "read" else "ask")
+    if mode == "deny":
+        return "deny", "agent_denied"
+    if tool.risk == "destructive" or (is_tainted and tool.risk != "read"):
+        mode = "ask"
+    return mode, None
+
+
+def redact(value: Any) -> Any:
+    """Returns arguments with the values of secret-looking fields hidden."""
+    if isinstance(value, dict):
+        return {
+            key: "[redacted]" if _SECRET.search(str(key)) else redact(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [redact(item) for item in value]
+    return value
+
+
+async def _call_core(
+    app: fastapi.FastAPI,
+    operation: _Operation,
+    args: dict[str, Any],
+    session_id: uuid.UUID,
+) -> tuple[bool, Any]:
+    """Runs a core route in process, as the user of a session."""
+    path, query = operation.path, {}
+    body: Any = None
+    for name, value in args.items():
+        where = operation.locations.get(name)
+        if where == "path":
+            segment = urllib.parse.quote(str(value), safe="")
+            path = path.replace(f"{{{name}}}", segment)
+        elif where == "query":
+            query[name] = (
+                str(value).lower() if isinstance(value, bool) else value
+            )
+        elif where == "body":
+            body = {**(body or {}), name: value}
+        elif where == "whole":
+            body = value
+    if body is None and "body" in operation.locations.values():
+        body = {}
+
+    async def acting(scope: dict, receive: Any, send: Any) -> None:
+        await app({**scope, deps.ACTING_SESSION: session_id}, receive, send)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=acting), base_url="http://core"
+    ) as client:
+        response = await client.request(
+            operation.method,
+            path,
+            params=query,
+            json=body if body is not None else None,
+        )
+    return _outcome(response)
+
+
+def _outcome(response: httpx.Response) -> tuple[bool, Any]:
+    """Reads a tool's HTTP answer: its JSON, or its problem's detail."""
+    try:
+        content = response.json() if response.content else None
+    except ValueError:
+        content = response.text
+    if response.is_success:
+        return True, content
+    if isinstance(content, dict) and "detail" in content:
+        return False, f"{content['detail']} ({content.get('code', 'error')})"
+    return False, f"The tool failed with HTTP {response.status_code}."
+
+
+async def _call_module(
+    app: fastapi.FastAPI, tool: Tool, args: dict[str, Any], user: models.User
+) -> tuple[bool, Any]:
+    """Runs a module's tool, starting the module if it is idle."""
+    module_registry: registry.Registry = app.state.registry
+    module_supervisor: supervisor.Supervisor = app.state.supervisor
+    module = module_registry.get(tool.module_id or "")
+    if module is None or module.manifest is None:
+        return False, "The module of this tool is no longer installed."
+    try:
+        client = await module_supervisor.acquire(module)
+    except supervisor.StartError as e:
+        return False, str(e)
+    try:
+        response = await client.post(
+            f"/_bloom/tools/{tool.target}",
+            json=args,
+            headers=deps.identity_headers(user),
+        )
+    except httpx.HTTPError:
+        return False, "The module stopped while running the tool. See its logs."
+    finally:
+        module_supervisor.release(module.id)
+    return _outcome(response)
+
+
+def connector_access(
+    session: orm.Session, connector_id: uuid.UUID
+) -> tuple[str, str | None, bool] | None:
+    """Returns how to reach a connector: URL, secret, private access.
+
+    It may be on a private network if its owner manages connectors, or it
+    is shared, which only they can do.
+
+    Raises:
+        connectors.ConnectorError: Its secret cannot be read.
+    """
+    connector = session.get(models.Connector, connector_id)
+    if connector is None or not connector.enabled:
+        return None
+    secret = None
+    if connector.secret_encrypted is not None:
+        secret = connectors.decrypt(
+            config.get_settings().secret_key, connector.secret_encrypted
+        )
+    owner = (
+        session.get(models.User, connector.owner_user_id)
+        if connector.owner_user_id
+        else None
+    )
+    private = owner is None or "connectors:manage" in deps.permissions_of(
+        owner.role
+    )
+    return connector.url, secret, private
+
+
+async def run(
+    app: fastapi.FastAPI,
+    tool: Tool,
+    args: dict[str, Any],
+    user_session: models.Session,
+    access: tuple[str, str | None, bool] | None = None,
+) -> tuple[bool, Any, int]:
+    """Runs a tool as the user of a session.
+
+    Args:
+        app: Core.
+        tool: The tool.
+        args: Its arguments, already checked against its schema.
+        user_session: The session to act in.
+        access: For a connector tool, from `connector_access`.
+
+    Returns:
+        Whether it succeeded, its result (or what went wrong, for people),
+        and how long it took in milliseconds.
+    """
+    started = time.monotonic()
+    if tool.source == "core":
+        ok, result = await _call_core(
+            app, _core(app)[1][tool.name], args, user_session.id
+        )
+    elif tool.source == "module":
+        ok, result = await _call_module(app, tool, args, user_session.user)
+    elif access is None:
+        ok, result = False, "The connector was removed or turned off."
+    else:
+        try:
+            ok, result = await connectors.call_tool(*access, tool.target, args)
+        except connectors.ConnectorError as e:
+            ok, result = False, str(e)
+    return ok, result, int((time.monotonic() - started) * 1000)
+
+
+def view(call: models.ToolCall, tool: Tool | None) -> schemas.ToolCall:
+    """Describes a tool call; title, description and risk are core's."""
+    return schemas.ToolCall(
+        id=call.id,
+        tool=call.tool,
+        title=tool.title if tool else call.tool,
+        description=tool.description if tool else "",
+        risk=call.risk,
+        args=call.args_redacted,
+        status=call.outcome,
+        result=call.result if call.outcome == "ok" else None,
+        error=call.error,
+        run_id=call.run_id,
+        actor=call.actor,
+        at=call.at,
+        expires_at=call.expires_at,
+    )
+
+
+def find(
+    app: fastapi.FastAPI, session: orm.Session, user: models.User, name: str
+) -> Tool | None:
+    """Returns a tool the user's permissions let them call, by name."""
+    return next(
+        (tool for tool in available(app, session, user) if tool.name == name),
+        None,
+    )
+
+
+def not_found(name: str) -> problems.ApiError:
+    """Returns the error for a tool the caller cannot see."""
+    return problems.ApiError(
+        http.HTTPStatus.NOT_FOUND,
+        "tool_not_found",
+        f"There is no tool {name!r} you may call. List them with GET /tools.",
+    )

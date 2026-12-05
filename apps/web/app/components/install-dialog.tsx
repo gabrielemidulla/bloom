@@ -2,21 +2,24 @@ import {ShieldCheckIcon} from 'lucide-react';
 import {useState} from 'react';
 import {toast} from 'sonner';
 
-import {Field, FormError, Spinner, SubmitButton} from '~/components/form';
-import {ModelPlanView} from '~/components/model-plan';
-import {describePermission, ModuleTile} from '~/components/module-bits';
-import {ErrorState} from '~/components/states';
-import {Button} from '~/components/ui/button';
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '~/components/ui/dialog';
-import {Input} from '~/components/ui/input';
-import {Skeleton} from '~/components/ui/skeleton';
+  Field,
+  FormError,
+  Input,
+  Skeleton,
+  Spinner,
+  SubmitButton,
+} from '@bloom/ui';
+import {ErrorState} from '@bloom/ui/page';
+import {ModelPlanView} from '~/components/model-plan';
+import {describePermission, ModuleTile} from '~/components/module-bits';
 import {
   useEnableModule,
   useInstallModule,

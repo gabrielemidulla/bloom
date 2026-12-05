@@ -121,7 +121,11 @@ def test_reply_streams_is_saved_and_names_the_conversation(
         ("user", "How do I sort a list?"),
         ("assistant", "Use `sorted`."),
     ]
-    stream, title = (json.loads(r.content) for r in core.requests[1:])
+    stream, title = (
+        json.loads(r.content)
+        for r in core.requests
+        if r.url.path.endswith(_CHAT)
+    )
     assert stream["model"] == "assistant"
     assert stream["messages"][0] == {"role": "system", "content": "Be brief."}
     assert stream["thinking"] is False
@@ -307,3 +311,122 @@ def test_title_that_repeats_the_instructions_falls_back_to_the_question(
     title = _titled(core, "In two to six words.")
 
     assert title == "How do I sort a list in Python, quickly?"
+
+
+def _agent_model(request: httpx.Request) -> httpx.Response:
+    """Calls a tool first, then answers with what it returned."""
+    body = json.loads(request.content)
+    if not body.get("stream"):
+        return testing.chat_reply("Installed modules")
+    if body["messages"][-1]["role"] == "tool":
+        return testing.chat_stream_reply(["Only Chat is installed."])
+    name = body["tools"][0]["function"]["name"]
+    assert name == "core_list_modules"
+    return testing.chat_stream_tool_call("core.list_modules", {})
+
+
+def test_the_assistant_calls_tools_and_keeps_them_with_the_reply(
+    core: testing.FakeCore,
+) -> None:
+    core.tool(
+        "core.list_modules",
+        [{"id": "chat"}],
+        title="List modules",
+        description="Lists the installed modules.",
+    )
+    core.on("POST", _CHAT, _agent_model)
+    with core.client() as client:
+        conversation = _start(client)
+        response = client.post(
+            f"/conversations/{conversation}/messages",
+            json={"content": "Which modules are installed?"},
+        )
+        messages = client.get(f"/conversations/{conversation}/messages")
+
+    events = _events(response)
+    assert [event["type"] for event in events] == [
+        "tool_call",
+        "tool_result",
+        "delta",
+        "done",
+        "title",
+    ]
+    assert events[0]["name"] == "core.list_modules"
+    assert events[1]["status"] == "ok"
+    step = {
+        "id": events[0]["id"],
+        "name": "core.list_modules",
+        "title": "List modules",
+        "args": {},
+        "risk": "read",
+        "status": "ok",
+        "summary": '[{"id": "chat"}]',
+    }
+    assert events[3]["message"]["tools"] == [step]
+    question, answer = messages.json()
+    assert question["tools"] == []
+    assert answer["content"] == "Only Chat is installed."
+    assert answer["tools"] == [step]
+    assert core.tool_calls[0]["name"] == "core.list_modules"
+
+
+def test_a_call_waiting_for_approval_is_streamed(
+    core: testing.FakeCore,
+) -> None:
+    core.tool(
+        "core.list_modules",
+        None,
+        risk="write",
+        approval="denied",
+    )
+    core.on("POST", _CHAT, _agent_model)
+    with core.client() as client:
+        conversation = _start(client)
+        response = client.post(
+            f"/conversations/{conversation}/messages",
+            json={"content": "Disable it."},
+        )
+        messages = client.get(f"/conversations/{conversation}/messages")
+
+    events = _events(response)
+    assert [event["type"] for event in events][:3] == [
+        "tool_call",
+        "approval_required",
+        "tool_result",
+    ]
+    assert events[2]["status"] == "denied"
+    assert messages.json()[1]["tools"][0]["status"] == "denied"
+
+
+def test_without_tools_the_assistant_says_so_and_answers(
+    core: testing.FakeCore,
+) -> None:
+    def model(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if "tools" in body:
+            return testing.problem(
+                http.HTTPStatus.BAD_REQUEST,
+                "tools_unsupported",
+                "This model cannot call tools.",
+            )
+        if body.get("stream"):
+            return testing.chat_stream_reply(["Hello."])
+        return testing.chat_reply("Greeting")
+
+    core.tool("core.list_modules", [])
+    core.on("POST", _CHAT, model)
+    with core.client() as client:
+        conversation = _start(client)
+        response = client.post(
+            f"/conversations/{conversation}/messages", json={"content": "Hi"}
+        )
+
+    events = _events(response)
+    assert events[0]["type"] == "error"
+    assert events[0]["code"] == "tools_unavailable"
+    assert [event["type"] for event in events[1:]] == [
+        "delta",
+        "done",
+        "title",
+    ]
+    assert events[2]["message"]["content"] == "Hello."

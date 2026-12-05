@@ -1,7 +1,6 @@
 import {Navigate, useNavigate} from 'react-router';
 
-import {Field, FormError, PasswordInput, SubmitButton} from '~/components/form';
-import {Input} from '~/components/ui/input';
+import {Field, FormError, Input, PasswordInput, SubmitButton} from '@bloom/ui';
 import {useLogin, useSetupStatus} from '~/data/queries';
 
 export default function Login() {

@@ -104,6 +104,40 @@ class Models:
         Raises:
             bloom_sdk.BloomError: The call failed.
         """
+        async for delta in self.chat_deltas(
+            slot, messages, thinking=thinking, **options
+        ):
+            content = delta.get("content")
+            if content:
+                yield content
+
+    async def chat_deltas(
+        self,
+        slot: str,
+        messages: Messages,
+        *,
+        thinking: bool | None = None,
+        **options: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Asks a chat model and yields each streamed `delta` as it comes.
+
+        For what `chat_stream` leaves out, such as `tool_calls` when
+        `tools` are passed in `options`.
+
+        Args:
+            slot: The slot name.
+            messages: OpenAI-style messages, or a single user message.
+            thinking: Whether a reasoning model may think first; see
+                `chat`.
+            **options: Other chat completion parameters, e.g. `tools`.
+
+        Yields:
+            The `delta` of each chunk's first choice, as the engine sent it.
+
+        Raises:
+            bloom_sdk.BloomError: The call failed. A model without tool
+                calling, sent `tools`, fails with code `tools_unsupported`.
+        """
         body = {**_chat_body(slot, messages, thinking, options), "stream": True}
         try:
             async with self._core.client().stream(
@@ -118,10 +152,8 @@ class Models:
                         continue
                     if data == "[DONE]":
                         return
-                    for choice in json.loads(data).get("choices", []):
-                        content = (choice.get("delta") or {}).get("content")
-                        if content:
-                            yield content
+                    for choice in json.loads(data).get("choices", [])[:1]:
+                        yield choice.get("delta") or {}
         except httpx.TransportError as e:
             raise core_lib.BloomError(f"Cannot reach Bloom core: {e}") from e
 

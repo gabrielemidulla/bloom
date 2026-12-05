@@ -1,0 +1,62 @@
+---
+title: Roles and permissions
+description: What each permission allows, the two built-in roles, roles of your own, and limiting a role to some modules.
+---
+
+Every person in Bloom has one **role**. A role is a set of **permissions** and the list of **modules** it may open. Core checks the permission on every route, every module request and every [tool](/concepts/tools) call, and a change to someone's role applies at once.
+
+## Permissions
+
+| Permission | Lets a person |
+| --- | --- |
+| `settings:read` | See system information: name, version, whether the model manager is reachable. |
+| `settings:manage` | Change instance-wide settings. |
+| `modules:read` | See the modules their role may open. |
+| `modules:use` | Open those modules, and use their tools. |
+| `modules:manage` | Install, enable, disable, configure and uninstall modules, and read their logs. Opens every module. |
+| `models:read` | See the model catalog, hardware, model roles, downloads and storage. |
+| `models:manage` | Download and delete models, bind model roles, unload and pin instances. |
+| `users:manage` | Invite people, change their names and roles, remove them, and edit roles. |
+| `connectors:use` | Add personal [connectors](/concepts/connectors) and use connectors' tools. |
+| `connectors:manage` | Add connectors for everyone, including ones on this machine or the local network. |
+| `agent:use` | Let the [assistant](/concepts/agent) call tools for them, within their own permissions. |
+| `audit:read` | Read everyone's tool calls. Without it, people see their own. |
+
+`GET /api/v1/permissions` lists them with a title and description, for a role editor. Any signed-in user may read it.
+
+## Built-in roles
+
+| Role | Permissions | Modules |
+| --- | --- | --- |
+| `admin` | All of them. | All. |
+| `member` | `settings:read`, `modules:read`, `modules:use`, `models:read`, `connectors:use`, `agent:use`. | All. |
+
+They cannot be renamed, changed or deleted ([`builtin_role`](/reference/errors#builtin_role)). Bloom never leaves itself without someone in the `admin` role ([`last_admin`](/reference/errors#last_admin)).
+
+## Roles of your own
+
+Someone with `users:manage` creates roles with `POST /api/v1/roles`:
+
+```json
+{"name": "Family", "permissions": ["modules:read", "modules:use", "agent:use"], "modules": ["chat", "voice"]}
+```
+
+- `modules` is `"*"` for every module, or a list of module ids. A person whose role does not list a module does not see it, cannot open it, and its tools are not theirs. `modules:manage` opens every module regardless.
+- Change a role with `PATCH /api/v1/roles/{id}`; it applies to its people at once. Delete it with `DELETE /api/v1/roles/{id}` once no person or pending invitation has it ([`role_in_use`](/reference/errors#role_in_use)).
+- Give someone a role with `PATCH /api/v1/users/{id}` and `{"role_id": "…"}`, or invite them with one: `POST /api/v1/invitations` with `{"role_id": "…"}`.
+
+A route someone's role does not allow answers `403` [`permission_denied`](/reference/errors#permission_denied), naming the permission.
+
+## What modules see
+
+A module learns who calls it from the `X-Bloom-User-*` headers core adds. `X-Bloom-User-Role` is the role's name, such as `admin`, `member` or `Family`. Use it for display, not for security: core has already decided the person may open the module.
+
+## Your own permissions
+
+`GET /api/v1/auth/me` returns the signed-in person with `role`, `role_id`, `permissions` and `modules`, so an app can hide what they cannot do.
+
+## Next
+
+- [Users and invitations](/run/users)
+- [Tools](/concepts/tools)
+- [Security and trust](/concepts/security)

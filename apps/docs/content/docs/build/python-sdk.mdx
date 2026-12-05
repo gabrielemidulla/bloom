@@ -29,9 +29,10 @@ async def hello(user: bloom_sdk.User) -> dict[str, str]:
 | --- | --- |
 | `bloom_sdk.Module` | The app: FastAPI plus everything below. |
 | `bloom_sdk.User` | An endpoint parameter type that resolves to the calling user. |
-| `bloom_sdk.UserInfo` | The user object: `id`, `name`, `email`, `role`, `is_admin`. |
+| `bloom_sdk.UserInfo` | The user object: `id`, `name`, `email`, `role`, `is_admin`, `delegation`. |
 | `bloom_sdk.BloomError` | Raised when a call to core fails. |
 | `bloom_sdk.ProblemError` | Raise it to answer a request with a problem document. |
+| `bloom_sdk.agent` | An agent loop that calls tools for a user. See [Build an agent](/build/agent). |
 | `bloom_sdk.testing` | A fake core for tests. |
 
 ## Depending on it
@@ -68,9 +69,12 @@ Attributes:
 | `app.db` | The module's SQLite database. |
 | `app.models` | Model calls, by slot. |
 | `app.events` | Events to push to dashboards. |
+| `app.tools` | Tools to search and call for a user, with the `tools` permission. See [Build an agent](/build/agent). |
 | `app.core` | The client for calls back to core. `await app.core.request("GET", "/module/settings")` calls a path under `/api/v1` with the module's token. |
 
-`Module` also serves two routes that Bloom uses and that are left out of your OpenAPI schema: `GET /_bloom/health` and `GET /_bloom/settings-schema`.
+`app.tool(risk=...)` offers a function as a tool. See [Offer tools](/build/tools).
+
+`Module` also serves routes that Bloom uses and that are left out of your OpenAPI schema: `GET /_bloom/health`, `GET /_bloom/settings-schema`, and `GET /_bloom/tools` with `POST /_bloom/tools/{name}`. Only core reaches them: the proxy refuses paths under `/_bloom`.
 
 Your own routes are served by Bloom under `/api/modules/{id}/`. A module's validation errors are FastAPI's default shape, `{"detail": [...]}`. A `ProblemError` you raise, and a failed call to core, become problem documents: see [Errors](#errors).
 
@@ -87,8 +91,9 @@ async def me(user: bloom_sdk.User) -> dict[str, str]:
 | `id` | A stable id. Key per-user data by it. |
 | `name` | The display name. |
 | `email` | The email address. |
-| `role` | `admin` or `member`. |
-| `is_admin` | `True` for an admin. |
+| `role` | The name of the user's [role](/concepts/roles-and-permissions): `admin`, `member`, or one an admin made. For display; core has already decided they may open the module. |
+| `is_admin` | `True` for the `admin` role. |
+| `delegation` | With the `tools` permission, the token that lets the module call tools for this user, from `X-Bloom-Delegation`. `app.tools` sends it for you. Empty otherwise. |
 
 Core puts the user in the headers `X-Bloom-User-Id`, `-Name`, `-Email` and `-Role` of every proxied request. Only core can reach the module's socket, so the module trusts them. A request without them answers 401 with "No Bloom user".
 
@@ -241,18 +246,24 @@ def test_poem(tmp_path):
 | `testing.chat_reply(text)`, `testing.chat_stream_reply(pieces)` | Chat completion responses to return from a handler. |
 | `testing.problem(status, code, detail)` | A problem document response, as core sends one, for testing error paths, such as `testing.problem(409, "model_not_downloaded", "Not yet.")`. |
 | `testing.headers(user)` | The `X-Bloom-User-*` headers for a user. |
+| `core.tool(name, result, risk=..., approval=..., refuse=...)` | Offers a tool on `GET /tools` and answers its calls with `result`; `approval` (`approved`, `denied`, `expired`) makes calls wait for one, and `refuse` (a code) refuses them with 403. `core.tool_calls` lists the calls. |
+| `testing.chat_stream_tool_call(name, args)` | A streamed chat completion in which the model calls a tool. |
 
 Run tests from the module directory, where `migrations/` is. A module made with `bloom-module new` is set up for it: `uv run pytest`. Otherwise add `pytest` to a `dev` dependency group and `pythonpath = ["."]` to `[tool.pytest.ini_options]`, so tests can `import main`.
 
 ## The `bloom-module` command
 
-Create, check and run a module without Bloom. `uvx --from bloom-sdk bloom-module` works once the SDK is on PyPI; before that, run it from the SDK's project with `uv run --project <bloom>/packages/sdk-py bloom-module`. Inside a module that depends on `bloom-sdk`, `uv run bloom-module` is enough.
+Create, build, check and run a module without Bloom. `uvx --from bloom-sdk bloom-module` works once the SDK is on PyPI; before that, run it from the SDK's project with `uv run --project <bloom>/packages/sdk-py bloom-module`. Inside a module that depends on `bloom-sdk`, `uv run bloom-module` is enough.
 
 ### `bloom-module new <id>`
 
-Creates `./<id>` with a manifest, `main.py`, `ui/index.html`, an empty `migrations/`, a test in `tests/test_main.py` that uses `FakeCore`, and a `.gitignore`. The id must match `[a-z][a-z0-9-]*`. It refuses to overwrite an existing directory.
+Creates `./<id>` with a manifest, `main.py`, a React UI in `ui/` on [`@bloom/ui`](/build/module-ui), an empty `migrations/`, a test in `tests/test_main.py` that uses `FakeCore`, and a `.gitignore`. The id must match `[a-z][a-z0-9-]*`. It refuses to overwrite an existing directory.
 
-The `pyproject.toml` has a `dev` dependency group with `pytest` and the pytest settings, so `uv run pytest` works at once. Its `[tool.uv.sources]` points `bloom-sdk` at the public repository, or, inside a Bloom checkout (such as its `modules/` directory), at the checkout's `packages/sdk-py`, editable.
+The `pyproject.toml` has a `dev` dependency group with `pytest` and the pytest settings, so `uv run pytest` works at once. Its `[tool.uv.sources]` points `bloom-sdk` at the public repository, or, inside a Bloom checkout (such as its `modules/` directory), at the checkout's `packages/sdk-py`, editable. Likewise `ui/package.json` takes `@bloom/ui` from the repository, or from the checkout's pnpm workspace in its `modules/`.
+
+### `bloom-module gen [directory]`
+
+Imports the module's `entrypoint`, writes its OpenAPI schema to `ui/openapi.json`, and runs `pnpm run build` in `ui/` (installing first if `node_modules` is missing). The build generates the typed client in `ui/src/api/` and writes `ui/dist`. Run it after you change an endpoint. It needs [pnpm](https://pnpm.io).
 
 ### `bloom-module check [directory]`
 
@@ -262,7 +273,7 @@ Validates the module in a directory (default `.`) and exits non-zero on problems
 notes 0.1.0: the module is valid.
 ```
 
-It checks the manifest, that the entrypoint's file exists, that `ui.entry` exists if you declared a UI, that `bloom-sdk` is a dependency and that migrations are named correctly. A broken manifest looks like this:
+It checks the manifest, that the entrypoint's file exists, that `ui.entry` exists if you declared a UI, that the build in `ui/dist` was made from the source in `ui/` as it is now, that `bloom-sdk` is a dependency and that migrations are named correctly. A broken manifest looks like this:
 
 ```text
 /home/you/notes: 1 problem(s).
@@ -271,7 +282,7 @@ It checks the manifest, that the entrypoint's file exists, that `ui.entry` exist
 
 ### `bloom-module dev [directory]`
 
-Serves the module's API on `http://127.0.0.1:4199` as a made-up signed-in user, reloading on changes. It runs `check` first.
+Serves the module's API on `http://127.0.0.1:4199` as a made-up signed-in user, reloading on changes. It runs `check` first. If the module has a UI, it also runs `pnpm run watch` in `ui/`, which rebuilds `ui/dist` on save.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -280,7 +291,7 @@ Serves the module's API on `http://127.0.0.1:4199` as a made-up signed-in user, 
 | `--role` | `admin` | `admin` or `member`. |
 | `--no-reload` | reload on | Do not reload on changes. |
 
-`/docs` shows the interactive API. Settings are the defaults, data is in `.bloom/data`, model and event calls fail without core, and the UI is not served.
+`/docs` shows the interactive API. Settings are the defaults, data is in `.bloom/data`, and model and event calls fail without core. The UI is not served here: it needs the bridge, so see it in a Bloom on your machine that has the module installed from its directory, where a reload shows the last build.
 
 ## Environment
 

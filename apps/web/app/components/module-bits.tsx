@@ -1,10 +1,7 @@
+import {Badge, cn, Progress, Spinner} from '@bloom/ui';
 import {ModuleIcon} from '~/components/module-icon';
-import {Spinner} from '~/components/form';
-import {Badge} from '~/components/ui/badge';
-import {Progress} from '~/components/ui/progress';
 import type {Module, ModuleState} from '~/data/types';
 import {formatBytes} from '~/lib/format';
-import {cn} from '~/lib/utils';
 
 const STATES: Record<
   ModuleState,

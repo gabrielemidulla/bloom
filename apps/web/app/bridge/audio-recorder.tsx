@@ -1,17 +1,16 @@
-import type {BridgeErrorCode} from '@bloom/sdk/protocol';
 import {MicIcon, MicOffIcon} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
-
-import {Spinner} from '~/components/form';
-import {Button} from '~/components/ui/button';
+import {type BridgeErrorCode} from '@bloom/ui/protocol';
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '~/components/ui/dialog';
+  Spinner,
+} from '@bloom/ui';
 
 /** A request the host turned down, with the code the module sees. */
 export class BridgeRefusal extends Error {

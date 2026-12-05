@@ -1,11 +1,14 @@
 """Tests of the OpenAI-compatible inference endpoints."""
 
 import json
+import pathlib
 
 from fastapi import testclient
+import pytest
 
 from tests import conftest
 
+_TOOLS = [{"type": "function", "function": {"name": "f"}}]
 _CHAT = {
     "model": "chat.default",
     "messages": [{"role": "user", "content": "Hi"}],
@@ -272,3 +275,42 @@ def test_list_models_lists_bound_roles(client: testclient.TestClient) -> None:
             "capability": "chat",
         }
     ]
+
+
+@pytest.fixture
+def toolless(catalog_dir: pathlib.Path) -> None:
+    """Takes the `tools` feature from tiny-chat; ask for it before client."""
+    models = [
+        {**model, "features": []} if model["id"] == "tiny-chat" else model
+        for model in conftest.CATALOG["models"]
+    ]
+    catalog = {**conftest.CATALOG, "models": models}
+    (catalog_dir / "test.yaml").write_text(json.dumps(catalog))
+
+
+def test_tools_need_a_model_with_the_tools_feature(
+    toolless: None,
+    client: testclient.TestClient,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bind(client, "chat.default", "tiny-q4")
+    refused = client.post(
+        "/v1/chat/completions", json={**_CHAT, "tools": _TOOLS}
+    )
+    plain = client.post("/v1/chat/completions", json=_CHAT)
+
+    assert refused.status_code == 400
+    assert refused.json()["code"] == "tools_unsupported"
+    assert plain.status_code == 200
+
+
+def test_tools_reach_a_model_with_the_tools_feature(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    _bind(client, "chat.default", "tiny-q4")
+    response = client.post(
+        "/v1/chat/completions", json={**_CHAT, "tools": _TOOLS}
+    )
+
+    assert response.status_code == 200
+    assert json.loads(network.requests[-1].content)["tools"] == _TOOLS
