@@ -44,7 +44,7 @@ services:
     volumes: [core:/data]
     depends_on:
       postgres: { condition: service_healthy }
-      models: { condition: service_started }
+      models: { condition: service_healthy }
 
 volumes:
   postgres:
