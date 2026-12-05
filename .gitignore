@@ -29,3 +29,6 @@ dist/
 *.swp
 .DS_Store
 Thumbs.db
+
+# Module data written when a module runs outside Bloom
+.bloom/
