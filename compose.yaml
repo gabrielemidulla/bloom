@@ -25,6 +25,11 @@ services:
     environment:
       BLOOM_MODELS_TOKEN: ${BLOOM_MODELS_TOKEN:?run ./bloom up}
       BLOOM_MODELS_DATA_DIR: /data
+      # Optional: a Hugging Face token for gated models, and memory budgets
+      # when the detected ones are wrong (see the GPU setup page).
+      BLOOM_MODELS_HF_TOKEN: ${BLOOM_MODELS_HF_TOKEN:-}
+      BLOOM_MODELS_GPU_MB: ${BLOOM_MODELS_GPU_MB:-}
+      BLOOM_MODELS_RAM_MB: ${BLOOM_MODELS_RAM_MB:-}
     volumes: [models:/data]
 
   core:
@@ -35,11 +40,17 @@ services:
     environment:
       BLOOM_DATABASE_URL: postgresql+psycopg://bloom:${BLOOM_POSTGRES_PASSWORD}@postgres:5432/bloom
       BLOOM_SECRET_KEY: ${BLOOM_SECRET_KEY:?run ./bloom up}
-      BLOOM_MODELS_URL: http://models:4101
+      # Point this elsewhere to use a model manager running outside Docker,
+      # e.g. natively on a Mac for Metal.
+      BLOOM_MODELS_URL: ${BLOOM_MODELS_URL:-http://models:4101}
       BLOOM_MODELS_TOKEN: ${BLOOM_MODELS_TOKEN}
       BLOOM_PUBLIC_URL: ${BLOOM_PUBLIC_URL:-}
       BLOOM_SETUP_TOKEN: ${BLOOM_SETUP_TOKEN:-}
       BLOOM_DATA_DIR: /data
+      # Whose X-Forwarded-* headers to believe. Behind a reverse proxy
+      # (Dokploy, Traefik, Caddy) set BLOOM_TRUSTED_PROXIES=* and do not
+      # publish the port to the internet.
+      FORWARDED_ALLOW_IPS: ${BLOOM_TRUSTED_PROXIES:-127.0.0.1}
     ports: ["${BLOOM_PORT:-4100}:4100"]
     volumes: [core:/data]
     depends_on:

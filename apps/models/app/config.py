@@ -37,7 +37,7 @@ class Settings(pydantic_settings.BaseSettings):
     """
 
     model_config = pydantic_settings.SettingsConfigDict(
-        env_prefix="BLOOM_MODELS_", env_file=".env"
+        env_parse_none_str="", env_prefix="BLOOM_MODELS_", env_file=".env"
     )
 
     token: pydantic.SecretStr
