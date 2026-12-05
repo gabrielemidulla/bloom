@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "Bloom",
+    "slug": "bloom",
+    "scheme": "bloom",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "ai.bloom.mobile",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": true},
+        "NSLocalNetworkUsageDescription": "Bloom connects to the Bloom server on your network."
+      }
+    },
+    "android": {
+      "package": "ai.bloom.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#ffffff",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-foreground.png"
+      }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-font",
+      "expo-localization",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 96,
+          "backgroundColor": "#ffffff",
+          "dark": {
+            "image": "./assets/splash-icon-dark.png",
+            "backgroundColor": "#0e0e0e"
+          }
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Bloom uses the camera to scan the pairing code your dashboard shows.",
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Bloom uses the microphone when a module asks to record, such as a voice note."
+        }
+      ],
+      ["expo-build-properties", {"android": {"usesCleartextTraffic": true}}]
+    ],
+    "experiments": {"typedRoutes": true}
+  }
+}

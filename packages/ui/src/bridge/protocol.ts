@@ -5,7 +5,8 @@
  * Every message is a plain object with `protocol: 'bloom/1'` and a `type`.
  * Requests carry a numeric `id`; the host answers each with one `reply`.
  * On the web the transport is `window.postMessage`; in a React Native
- * WebView it is `ReactNativeWebView.postMessage` with JSON strings.
+ * WebView it is `ReactNativeWebView.postMessage` with JSON strings, so
+ * binary results travel as an `EncodedBlob`.
  *
  * This file is the one definition both sides import.
  */
@@ -67,6 +68,15 @@ export interface InitState {
   features?: HostFeature[];
 }
 
+/**
+ * A `Blob` where the transport is JSON: its media type and its bytes in
+ * base64. The SDK turns it back into a `Blob` before the page sees it.
+ */
+export interface EncodedBlob {
+  type: string;
+  base64: string;
+}
+
 export interface ConfirmOptions {
   title: string;
   message?: string;
@@ -84,8 +94,11 @@ export interface RequestResults {
   connect: InitState;
   token: BridgeToken;
   confirm: boolean;
-  /** The recording, in whatever container the browser makes (webm, mp4). */
-  recordAudio: Blob;
+  /**
+   * The recording, in whatever container the host makes: webm or mp4 from
+   * a browser, mp4 (AAC) from the mobile app, which sends it encoded.
+   */
+  recordAudio: Blob | EncodedBlob;
   approveToolCall: ToolCallDecision;
 }
 

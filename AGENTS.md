@@ -22,8 +22,8 @@ than you found it, and prefer deleting code to adding it.
 - **pnpm, never npm or npx. uv, never pip.**
 - **OpenAPI is the only API contract.** Endpoint function name = operation id.
   After changing an endpoint or schema run `make api`; commit the exported
-  schema and the generated client; never edit either by hand. Never write a
-  `fetch` to core by hand in the dashboard.
+  schema and the generated clients; never edit either by hand. Never write a
+  `fetch` to core by hand in the dashboard or the mobile app.
 - **Database**: after changing a model, `uv run alembic revision --autogenerate
   -m "<what changed>"` in `apps/core`, then read the migration.
 - **Modules never load models**, never import from `apps/`, and only use
@@ -47,6 +47,7 @@ than you found it, and prefer deleting code to adding it.
 | `apps/core` | API, auth, module supervisor, gateway | FastAPI, SQLAlchemy, Alembic, uv |
 | `apps/models` | Model manager | FastAPI, uv |
 | `apps/web` | Dashboard | React Router, Tailwind v4, shadcn/ui, pnpm |
+| `apps/mobile` | Mobile app | Expo, React Native, pnpm |
 | `apps/docs` | Documentation | Fumadocs, pnpm |
 | `packages/sdk-py` | `bloom-sdk` for module backends | Python |
 | `packages/ui` | `@bloom/ui`: design system, bridge and build for module UIs | TypeScript, React |

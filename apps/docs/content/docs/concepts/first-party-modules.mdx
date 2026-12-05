@@ -36,7 +36,7 @@ Its API and the events of its reply stream are in `modules/chat/README.md`.
 
 Turns recordings into notes. Upload a voice memo or a meeting, or record one, and Voice writes it down, sums it up and gives it a title, all on this machine. Any note can be read aloud.
 
-Recording goes through the dashboard with [`bloom.recordAudio()`](/build/module-ui#recording-audio): the dashboard shows its own recorder, since a sandboxed page may not use the microphone. Browsers allow the microphone only over HTTPS or on `localhost`, so elsewhere Voice offers an upload only.
+Recording goes through the host with [`bloom.recordAudio()`](/build/module-ui#recording-audio): the dashboard or the mobile app shows its own recorder, since a sandboxed page may not use the microphone. Browsers allow the microphone only over HTTPS or on `localhost`, so elsewhere the dashboard's Voice offers an upload only; the [mobile app](/run/pair-phone) records wherever it can reach Bloom.
 
 | Slot | Capability | Used for |
 | --- | --- | --- |

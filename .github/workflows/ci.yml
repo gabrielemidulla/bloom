@@ -87,7 +87,7 @@ jobs:
           SANDBOX_DATABASE_URL: postgresql+psycopg://bloom:bloom@localhost:${{ job.services.postgres.ports['5432'] }}/bloom
 
   web:
-    name: Dashboard, design system and module UIs
+    name: Dashboard, design system, module UIs and mobile app
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -99,9 +99,13 @@ jobs:
         with:
           node-version-file: apps/web/.nvmrc
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: |
+          pnpm install --frozen-lockfile
+          cd apps/mobile && pnpm install --frozen-lockfile
       - name: Typecheck and build
         run: make web
+      - name: Typecheck the mobile app
+        run: make mobile
       - name: Lint
         run: make lint-node
 
@@ -126,6 +130,7 @@ jobs:
           (cd apps/core && uv sync --locked)
           (cd apps/models && uv sync --locked)
           pnpm install --frozen-lockfile
+          (cd apps/mobile && pnpm install --frozen-lockfile)
       - name: Regenerate and compare
         run: make api-client
 

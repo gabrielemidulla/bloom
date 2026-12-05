@@ -30,6 +30,7 @@ apps/core        FastAPI: auth, users, devices, module supervisor + proxy,
                  gateway to the model manager, serves the built dashboard
 apps/models      bloom-models: catalog, hardware, blob store, scheduler, engines
 apps/web         Dashboard: React Router SPA, shadcn/ui, generated API client
+apps/mobile      Mobile app: Expo (React Native), generated API client
 apps/docs        Documentation site (Fumadocs)
 packages/sdk-py  bloom-sdk: what a module's Python backend imports
 packages/ui      @bloom/ui: design system, bridge and Vite plugin for UIs
@@ -404,15 +405,21 @@ components, page layouts, chat parts, the bridge as hooks, and a Vite plugin.
   the host puts it after the module's name, so it should not repeat it).
 - The `connect` reply lists optional host `features`. `recordAudio`: the
   host records from the microphone with its own recorder (a sandboxed page
-  may not) and returns a `Blob`; offered only in secure contexts (HTTPS or
-  localhost). `approveToolCall(id)`: the host reads the tool call from core,
+  may not) and the page gets a `Blob`. The dashboard offers it only in
+  secure contexts (HTTPS or localhost) and records what the browser makes
+  (WebM or MP4); the mobile app always offers it and records AAC in MP4,
+  ten minutes at most. `approveToolCall(id)`: the host reads the tool call from core,
   shows it, and approves or denies it with core as the user; the page only
   learns `approved`, `denied` or `expired`. `navigate(path, {host: true})` opens a
   dashboard page from an allow-list (`HOST_ROUTE`: `/`, `/models`,
   `/modules`, `/modules/{id}`, `/settings`, optional `?tab=`). A refused
   request rejects with `BloomBridgeError`, `code` `cancelled`, `denied` or
   `unavailable`.
-- The same page runs in the mobile app's WebView; only the transport differs.
+- The same page runs in the mobile app's WebView; only the transport
+  differs. Messages are JSON strings there (`ReactNativeWebView.postMessage`
+  out, `message` events in), so a binary result travels encoded, as
+  `{type, base64}` in one reply, and `bloom.js` turns it back into a `Blob`.
+  The WebView shows that one page: other links open in the browser.
 
 Runtime-loaded React components and server-driven UI are deliberately out:
 the first makes React a permanent ABI and puts third-party code in the admin's
@@ -497,11 +504,32 @@ keeps no conversations. Home is a composer that opens
 with the person's other modules that have a UI below it ("Jump back in"). A
 command palette (⌘K) reaches every page, module and common action.
 
-## Mobile
+## Mobile (`apps/mobile`)
 
-A native Expo app, later. It pairs by QR, keeps a device token, and shows
-module UIs in a WebView through the same bridge. Nothing in the server is
-web-only; that is the part that must be right now.
+A native Expo app (React Native) in the dashboard's design language, with its
+own client generated from core's OpenAPI. It is for using Bloom: installing
+modules, models, users and settings stay in the dashboard. Nothing in the
+server is web-only or mobile-only.
+
+It is paired with one Bloom at a time, by scanning the pairing QR code. The
+code may hold the JSON payload or a pairing link, `<address>/pair?code=<code>`;
+`bloom://pair?url=<address>&code=<code>` opens the app and pairs. Entering the
+address and the code by hand is the fallback. The app tries the code's `urls`
+in order and keeps the device token in the platform's secure storage. Forgetting the server revokes
+the device; a 401 means it was revoked from the dashboard, and the app returns
+to pairing.
+
+Screens: pair, home (the user's enabled modules and the machine at a glance),
+a module, the paired server. A module's UI runs in a WebView behind the host
+side of `bloom/1`: `confirm()` is a native alert, `recordAudio` a native
+recorder, and `navigate(path, {host: true})` goes home for `/` and opens the
+other allowed dashboard pages in the browser, which has those screens. Back
+steps through the module's routes before it leaves the module. A recording
+stops by itself at ten minutes, since it crosses the bridge in one message.
+
+The WebView serves one document. Whatever else the page navigates to opens in
+the browser, after asking unless a tap led there, and a document that replaced
+the page gets no answers.
 
 ## Deferred, on purpose
 

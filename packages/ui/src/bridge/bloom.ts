@@ -15,6 +15,7 @@ import {
   type BridgeToken,
   type BridgeUser,
   type ConfirmOptions,
+  type EncodedBlob,
   type HostMessage,
   type InitState,
   type ModuleEvent,
@@ -110,9 +111,10 @@ export interface Bloom {
   /**
    * Records from the microphone through the host, which shows its own
    * recorder: a sandboxed page may not use the microphone itself. Resolves
-   * with the recording; rejects with a `BloomBridgeError` whose code is
-   * `cancelled`, `denied` or `unavailable`. Absent when the host cannot
-   * record (an older host, or a page not served over HTTPS or localhost).
+   * with the recording (webm or mp4; read its `type`); rejects with a
+   * `BloomBridgeError` whose code is `cancelled`, `denied` or `unavailable`.
+   * Absent when the host cannot record (an older host, or a dashboard not
+   * served over HTTPS or localhost).
    */
   readonly recordAudio?: () => Promise<Blob>;
   /**
@@ -163,6 +165,11 @@ function applyTheme(theme: Theme) {
   const root = document.documentElement;
   root.classList.toggle('dark', theme === 'dark');
   root.style.colorScheme = theme;
+}
+
+function decodeBlob({type, base64}: EncodedBlob): Blob {
+  const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
+  return new Blob([bytes], {type});
 }
 
 function listeners<T>() {
@@ -306,7 +313,10 @@ async function open(): Promise<Bloom> {
     confirm: options => request<'confirm'>({type: 'confirm', options}),
     setTitle: title => send({type: 'setTitle', title}),
     recordAudio: state.features?.includes('recordAudio')
-      ? () => request<'recordAudio'>({type: 'recordAudio'})
+      ? async () => {
+          const audio = await request<'recordAudio'>({type: 'recordAudio'});
+          return audio instanceof Blob ? audio : decodeBlob(audio);
+        }
       : undefined,
     approveToolCall: state.features?.includes('approveToolCall')
       ? callId => request<'approveToolCall'>({type: 'approveToolCall', callId})
