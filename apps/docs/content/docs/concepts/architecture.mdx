@@ -1,0 +1,53 @@
+---
+title: Architecture
+description: Three containers, one published port, and narrow HTTP seams between the parts.
+---
+
+Bloom is three containers: `postgres`, `core` and `models`. Only core is published, on one origin, by default port 4100.
+
+```text
+browser / mobile app
+        │  one origin, default port 4100
+        ▼
+┌──────────────── core ────────────────┐      ┌──── models ────┐
+│ /                dashboard (static)  │      │ catalog        │
+│ /api/v1/*        core API            │ HTTP │ blob store     │
+│ /api/v1/models/* ───────────────────────────▶ scheduler      │
+│ /api/v1/inference/v1/* (OpenAI) ────────────▶ engines         │
+│ /api/modules/{id}/*  ──┐             │      └────────────────┘
+│ /modules/{id}/ui/*     │ unix socket │
+│ /sdk/v1/*              ▼             │
+│   module processes (uv venv each)    │
+└──────────────────────────────────────┘
+        │
+     postgres (core only)
+```
+
+## The parts
+
+| Part | What it does |
+| --- | --- |
+| Core (`apps/core`) | Auth, users, devices, the module supervisor and proxy, a gateway to the model manager, and the built dashboard. |
+| Model manager (`apps/models`) | The catalog, hardware detection, the blob store, the scheduler and the inference engines. |
+| Dashboard (`apps/web`) | A React Router single-page app. In production core serves the built files. |
+| Modules (`modules/`) | Separate processes that core starts and proxies. |
+
+Module processes are children of core. Engines are children of the model manager. On macOS the model manager can run natively, for Metal, with core pointed at it by URL.
+
+## Principles
+
+1. **Modules never touch models.** One download, one loaded instance, however many modules use it.
+2. **Everything is OpenAPI.** Clients are generated.
+3. **Isolation by process, honesty about trust.** A module is its own process with its own virtualenv and a scoped token. That is isolation, not a sandbox.
+4. **Small core, narrow seams.** Each seam is HTTP with a schema, so any side can be replaced without touching the other.
+5. **Works on a laptop, scales to a workstation.** CPU-only is the default path.
+
+## Deferred on purpose
+
+Image generation (the `image` capability is reserved), splitting a model over several GPUs, AMD and Intel GPU support, a module registry and signing, module-to-module calls, home-screen widgets, OS-level sandboxing of modules, and remote access or VPN.
+
+## Next
+
+- [Modules](/concepts/modules)
+- [Models and roles](/concepts/models-and-roles)
+- [Security and trust](/concepts/security)

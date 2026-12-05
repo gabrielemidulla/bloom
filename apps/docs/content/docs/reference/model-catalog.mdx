@@ -1,0 +1,38 @@
+---
+title: Model catalog format
+description: How catalog/*.yaml describes the models Bloom can download and run.
+---
+
+The curated catalog lives in `catalog/*.yaml`. Admins can add local entries.
+
+## What an entry holds
+
+A catalog entry is a model with:
+
+- a **capability**,
+- **features**,
+- a **license**,
+- one or more **variants**.
+
+## What a variant holds
+
+| Field | Meaning |
+| --- | --- |
+| engine | Which engine runs it: `llamacpp`, `speech` or `external`. |
+| source | The repository, file and revision to download. |
+| `sha256` | The hash the download is verified against. |
+| size | The download size. |
+| memory estimate | A prior for how much memory it needs. Actual usage is measured after load. |
+| devices | Where it can run. |
+| quality | Used to pick the best variant that fits. |
+
+{/* TODO(phase 2): exact YAML key names and an example entry, once the schema is final. */}
+
+## How it is used
+
+A role is bound to a variant. For a module's slot, Bloom picks the best-quality variant that fits the largest single device. `GET /catalog` lists the catalog and `POST /plan` shows what a slot would resolve to.
+
+## Next
+
+- [Models and roles](/concepts/models-and-roles)
+- [Model manager API](/reference/model-manager-api)

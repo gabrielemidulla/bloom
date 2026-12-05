@@ -1,0 +1,39 @@
+---
+title: Security and trust
+description: What Bloom protects, and what installing a module means for your trust.
+---
+
+Bloom isolates by process and is honest about what that does and does not cover.
+
+## Installing a module is an admin decision
+
+A module is its own process with its own virtualenv and a scoped token. That is isolation, not a sandbox. Only install modules you would run on your own machine. The manifest's `permissions` list is shown to the admin at install.
+
+OS-level sandboxing of modules, a module registry and signing are deferred.
+
+## What a module can reach
+
+- Its own data directory, `BLOOM_DATA_DIR`. It has no access to core's database.
+- Core, only with its per-run token, and only `/api/v1/inference/v1/*`, `GET/PUT /api/v1/module/settings` and `POST /api/v1/module/events`.
+- Models, only through the model manager, never directly.
+
+Only core can reach a module's socket, so the `X-Bloom-User-*` headers core adds can be trusted.
+
+## Module UIs are sandboxed
+
+A module's UI runs in a sandboxed iframe served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads`. It always has an opaque origin and can never read the dashboard's session. It reaches its backend through the bridge, with a 10-minute module-scoped token.
+
+## Accounts and sessions
+
+- Passwords use argon2id.
+- Sessions are opaque random tokens, stored hashed. The web app gets them as an `httpOnly; SameSite=Lax` cookie named `bloom_session`; devices send `Authorization: Bearer`. There is no JWT for users.
+- Roles are `admin` and `member`.
+- The first-admin claim is atomic: one transaction that fails if any user exists. If `BLOOM_SETUP_TOKEN` is set, it must be supplied. After that, registration is closed and admins create single-use invitations.
+- Device tokens are stored hashed, and listed and revocable per device.
+- The model manager trusts core through a shared secret, `BLOOM_MODELS_TOKEN`.
+
+## Next
+
+- [Modules](/concepts/modules)
+- [Module UI and the bridge](/build/module-ui)
+- [Errors](/reference/errors)

@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# The one command. `./bloom up` starts Bloom; `./bloom help` lists the rest.
+
+set -euo pipefail
+cd "$(dirname "$0")"
+
+usage() {
+  cat <<'TEXT'
+Usage: ./bloom <command>
+
+  up        Build and start Bloom, then print where to open it
+  down      Stop Bloom (your data is kept)
+  logs      Follow the logs (optionally: ./bloom logs core)
+  status    Show what is running
+  update    Pull the latest version and restart
+  help      Show this message
+TEXT
+}
+
+die() {
+  echo "bloom: $*" >&2
+  exit 1
+}
+
+secret() {
+  head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'
+}
+
+# Writes `.env` on first run: generated secrets, nothing to fill in by hand.
+ensure_env() {
+  [[ -f .env ]] && return
+  umask 077
+  cat >.env <<TEXT
+# Written by ./bloom up. Keep it private; delete it only with your data.
+BLOOM_PORT=4100
+BLOOM_POSTGRES_PASSWORD=$(secret)
+BLOOM_SECRET_KEY=$(secret)
+BLOOM_MODELS_TOKEN=$(secret)
+# The address people use to reach Bloom, e.g. https://bloom.example.com.
+BLOOM_PUBLIC_URL=
+TEXT
+  echo "Wrote .env with fresh secrets."
+}
+
+# A GPU is used only if both the driver and Docker's NVIDIA runtime are there.
+has_gpu() {
+  command -v nvidia-smi >/dev/null 2>&1 &&
+    nvidia-smi >/dev/null 2>&1 &&
+    docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q nvidia
+}
+
+compose() {
+  local files=(-f compose.yaml)
+  if has_gpu; then files+=(-f compose.gpu.yaml); fi
+  docker compose "${files[@]}" "$@"
+}
+
+require_docker() {
+  command -v docker >/dev/null 2>&1 ||
+    die "Docker is not installed. See https://docs.docker.com/engine/install/"
+  docker compose version >/dev/null 2>&1 ||
+    die "Docker Compose v2 is required. See https://docs.docker.com/compose/install/"
+}
+
+up() {
+  ensure_env
+  if has_gpu; then
+    echo "NVIDIA GPU found: models will use it."
+  elif command -v nvidia-smi >/dev/null 2>&1; then
+    echo "NVIDIA GPU found, but Docker cannot use it yet. Running on CPU."
+    echo "To enable it, install the NVIDIA Container Toolkit:"
+    echo "  https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html"
+  else
+    echo "No NVIDIA GPU found: models will run on CPU."
+  fi
+  compose up --build --detach --wait
+  local port
+  port="$(grep -E '^BLOOM_PORT=' .env | cut -d= -f2)"
+  echo
+  echo "Bloom is running: http://localhost:${port:-4100}"
+}
+
+update() {
+  git pull --ff-only
+  up
+}
+
+main() {
+  local command="${1:-help}"
+  shift || true
+  case "$command" in
+    help | -h | --help) usage ;;
+    up) require_docker && up ;;
+    down) require_docker && compose down ;;
+    logs) require_docker && compose logs --follow "$@" ;;
+    status) require_docker && compose ps ;;
+    update) require_docker && update ;;
+    *) usage >&2 && exit 2 ;;
+  esac
+}
+
+main "$@"

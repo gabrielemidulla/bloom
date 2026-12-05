@@ -4,10 +4,22 @@
 !.env.example
 !.env.*.example
 
-# Terraform working files and state (state holds secrets)
-.terraform/
-*.tfstate
-*.tfstate.*
+# Runtime data when running outside Docker
+/data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+build/
+dist/
+.react-router/
+.source/
 
 # Editors and OS
 .idea/
@@ -15,7 +27,3 @@
 *.swp
 .DS_Store
 Thumbs.db
-
-# Terraform settings with secrets: commit the *.example files instead.
-*.auto.tfvars
-infra/platform/terraform.tfvars

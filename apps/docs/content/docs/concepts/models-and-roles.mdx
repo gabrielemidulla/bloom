@@ -1,0 +1,56 @@
+---
+title: Models and roles
+description: Modules ask for a role; the model manager decides which model file serves it.
+---
+
+Modules never name a loaded model. They ask for a **role**, and the model manager binds that role to a model variant from its catalog.
+
+## Roles
+
+- **System roles:** `chat.default`, `embed.default`, `stt.default` and `tts.default`.
+- **Module slots:** a slot a module declares is the role `<module>.<slot>`. The module's code calls `models.chat("summarizer", ...)`, and the `model` field of the OpenAI-compatible request carries the role.
+- **Binding:** a role is bound to a catalog variant. Admins can rebind it.
+
+Sharing a role is what shares the loaded instance.
+
+## How a slot resolves
+
+The model manager takes the first rule that applies:
+
+1. An admin override.
+2. An existing binding that satisfies the slot's capability and features.
+3. The first tier that fits this machine, using the best-quality variant that fits the largest single device.
+4. Otherwise the slot is unsatisfied, with a reason.
+
+`POST /plan` returns this as a dry run: what will run, where, the download size and the license. That is what the install dialog shows.
+
+## Engines
+
+Bloom wraps only **leaf engines**, never another model manager, or two things would own the VRAM. An engine implements `estimate`, `spawn`, `health` and `stop`.
+
+| Engine | What it runs |
+| --- | --- |
+| `llamacpp` | One `llama-server` per loaded model: chat and embeddings. |
+| `speech` | A Bloom worker: faster-whisper for STT, Kokoro for TTS. |
+| `external` | Any OpenAI-compatible URL. |
+
+## The scheduler
+
+- A per-device memory ledger, single-flight loads and 10% headroom.
+- Models load on demand and unload after the keep-alive (default 5 minutes).
+- Idle instances are evicted least-recently-used first. Pinned instances stay.
+- If only busy instances block a load, the request queues. The queue is bounded; beyond it the answer is 429 with `Retry-After`.
+- Falls back to CPU if the variant allows it.
+- Memory estimates are priors. Actual usage is measured after load and remembered.
+
+## The store
+
+Files live in a content-addressed store at `blobs/sha256/<hash>`. Downloads resume and are hash-verified, with progress events. Role bindings are the references, so unbound variants can be reclaimed ("free 12 GB").
+
+Hardware comes from NVML for GPUs and psutil plus cgroup limits for RAM. Admins can override it.
+
+## Next
+
+- [Model catalog format](/reference/model-catalog)
+- [The manifest](/build/manifest)
+- [Modules](/concepts/modules)

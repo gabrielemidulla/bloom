@@ -1,0 +1,52 @@
+# The whole of Bloom. Start it with `./bloom up`, which writes `.env` first.
+# Only core is published; postgres and models are reachable from core alone.
+
+name: bloom
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: bloom
+      POSTGRES_PASSWORD: ${BLOOM_POSTGRES_PASSWORD:?run ./bloom up}
+      POSTGRES_DB: bloom
+    volumes: [postgres:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bloom -d bloom"]
+      interval: 5s
+      retries: 10
+
+  models:
+    build:
+      context: .
+      dockerfile: apps/models/Dockerfile
+    restart: unless-stopped
+    environment:
+      BLOOM_MODELS_TOKEN: ${BLOOM_MODELS_TOKEN:?run ./bloom up}
+      BLOOM_MODELS_DATA_DIR: /data
+    volumes: [models:/data]
+
+  core:
+    build:
+      context: .
+      dockerfile: apps/core/Dockerfile
+    restart: unless-stopped
+    environment:
+      BLOOM_DATABASE_URL: postgresql+psycopg://bloom:${BLOOM_POSTGRES_PASSWORD}@postgres:5432/bloom
+      BLOOM_SECRET_KEY: ${BLOOM_SECRET_KEY:?run ./bloom up}
+      BLOOM_MODELS_URL: http://models:4101
+      BLOOM_MODELS_TOKEN: ${BLOOM_MODELS_TOKEN}
+      BLOOM_PUBLIC_URL: ${BLOOM_PUBLIC_URL:-}
+      BLOOM_SETUP_TOKEN: ${BLOOM_SETUP_TOKEN:-}
+      BLOOM_DATA_DIR: /data
+    ports: ["${BLOOM_PORT:-4100}:4100"]
+    volumes: [core:/data]
+    depends_on:
+      postgres: { condition: service_healthy }
+      models: { condition: service_started }
+
+volumes:
+  postgres:
+  models:
+  core:

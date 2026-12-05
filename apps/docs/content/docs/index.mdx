@@ -1,0 +1,25 @@
+---
+title: What is Bloom
+description: Bloom is a self-hosted platform for running personal AI on your own hardware.
+---
+
+You start Bloom with one command and manage it from a multi-user dashboard. **Modules** add features. One **model manager** owns every model file and runs all inference.
+
+## The idea in four lines
+
+- **You own it.** Bloom runs on your machine. A laptop works; a GPU is an upgrade, never a requirement.
+- **Modules add features.** A module is a small project with a manifest, a Python backend and an optional web UI.
+- **Modules never touch models.** A module declares what it needs and asks the model manager. One download and one loaded instance serve every module that uses it.
+- **Everything is OpenAPI.** Core, the model manager and every module describe their HTTP surface, so clients are generated, never hand-written.
+
+## Who these docs are for
+
+- **People running Bloom.** Start with Install, then Run Bloom.
+- **People building modules.** Read Concepts, then Build a module.
+- **Coding agents.** Every page has a Markdown twin at `<page>.md`, and [llms.txt](/llms.txt) lists them all. Use Copy page on any page to paste it into your agent.
+
+## Next
+
+- [Architecture](/concepts/architecture): how the parts fit together.
+- [Modules](/concepts/modules): what a module is and how it runs.
+- [The manifest](/build/manifest): every `[tool.bloom]` field.

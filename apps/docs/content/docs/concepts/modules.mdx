@@ -1,0 +1,47 @@
+---
+title: Modules
+description: A module is a directory with a pyproject.toml that Bloom installs, runs as its own process and proxies.
+---
+
+A module is a directory with a `pyproject.toml`. Its manifest is the `[tool.bloom]` table: one file, readable without running any code.
+
+A module has a Python backend (an ASGI app) and may have a static web UI. First-party modules use the same contract as third-party ones, with no private doors.
+
+## Lifecycle
+
+```text
+install(git URL @ ref | local path) → installing (uv sync) → disabled
+disabled → enable (resolve model slots, run migrations) → idle | blocked(reason)
+idle ⇄ starting → running → idle (after idle_timeout)
+running → crashed → restart with backoff ×3 → failed
+disabled → uninstall (code + venv removed; data kept unless purge)
+```
+
+- **Install** takes a git URL at a ref, or a local path, and builds the module's virtualenv with `uv sync`. The module starts out disabled.
+- **Enable** resolves the module's model slots and runs its migrations. A module that cannot run yet is `blocked`, with a reason.
+- **Idle timeout.** A running module stops after `idle_timeout` seconds without use. `0` keeps it always on.
+- **Crashes** restart with backoff three times, then the module is `failed`.
+- **Uninstall** removes the code and the virtualenv. Data is kept unless you purge it.
+
+## How core runs a module
+
+Core starts a module with `uv run --project <dir> python -m bloom_sdk.run` and this environment:
+
+| Variable | Meaning |
+| --- | --- |
+| `BLOOM_MODULE_ID` | The module id. |
+| `BLOOM_SOCKET` | Unix socket path to serve ASGI on. |
+| `BLOOM_CORE_URL` | Base URL of core, for calls back. |
+| `BLOOM_MODULE_TOKEN` | Bearer token for those calls; valid for this run only. |
+| `BLOOM_DATA_DIR` | The module's private, persistent directory. |
+
+- The module is ready when `GET /_bloom/health` answers on the socket. It also serves `/openapi.json` and `GET /_bloom/settings-schema`.
+- Core proxies `/api/modules/{id}/{path}` to the socket, streaming both ways, SSE and WebSocket included. It adds the headers `X-Bloom-User-Id`, `X-Bloom-User-Name`, `X-Bloom-User-Email` and `X-Bloom-User-Role`. Only core can reach the socket, so the module can trust them.
+- With its token, a module may call `/api/v1/inference/v1/*` (its slots as the `model` field), `GET/PUT /api/v1/module/settings` and `POST /api/v1/module/events`. Nothing else.
+- A module's data lives in `BLOOM_DATA_DIR`. It has no access to core's database.
+
+## Next
+
+- [The manifest](/build/manifest)
+- [Module UI and the bridge](/build/module-ui)
+- [Security and trust](/concepts/security)

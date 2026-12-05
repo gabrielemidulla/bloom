@@ -1,0 +1,25 @@
+---
+title: Design language
+description: Monochrome, Geist, large radii and quiet motion, in light and dark.
+---
+
+Bloom's dashboard, module UI kit and these docs share one design language.
+
+## Rules
+
+- **Monochrome.** Black, white and greys. Colour only for state, such as destructive and success.
+- **Type.** Geist for text, Geist Mono for code.
+- **Shape.** Large radii and generous padding. One clear action per view.
+- **Motion.** Transitions are short (150 to 250 ms), ease-out, and only on opacity, transform and colour.
+- **Themes.** Light and dark are equals.
+
+## In practice
+
+- Use the design tokens. Never hard-code a colour, radius or duration.
+- Look at what you build. Take a screenshot in light and dark, at desktop and phone width, and fix what is off before calling it finished.
+- Module UIs get the tokens and base components from `/sdk/v1/bloom.css`.
+
+## Next
+
+- [Module UI and the bridge](/build/module-ui)
+- [Contributing](/project/contributing)
