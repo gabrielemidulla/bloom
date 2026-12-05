@@ -10,6 +10,7 @@ Bloom is a monorepo. Each part runs on its own, so you can work on one without t
 | `apps/core` | API, auth, module supervisor, gateway | FastAPI, SQLAlchemy, Alembic, uv |
 | `apps/models` | Model manager | FastAPI, uv |
 | `apps/web` | Dashboard | React Router, Tailwind v4, shadcn/ui, pnpm |
+| `apps/mobile` | Mobile app | Expo, React Native, pnpm |
 | `apps/docs` | These docs | Fumadocs, pnpm |
 | `packages/sdk-py` | `bloom-sdk` for module backends | Python |
 | `packages/ui` | `@bloom/ui`: design system, bridge and build for module UIs | TypeScript, React |
@@ -50,9 +51,12 @@ cd apps/web && pnpm dev
 
 # These docs, on 4103.
 cd apps/docs && pnpm dev
+
+# The mobile app, in Expo Go on a phone or an emulator.
+cd apps/mobile && pnpm start
 ```
 
-Core serves what the pnpm workspace builds: `pnpm --recursive build` (or `make web`) writes `packages/ui/dist`, served at `/sdk/v1/`, and each first-party module's `ui/dist`, which core serves from the module's directory. Their `dist` is not committed, so build again after you change a module's UI, or run `pnpm watch` in its `ui/` while you work. For a complete stack in containers, use `./bloom up`.
+Core serves what the pnpm workspace builds: `pnpm --recursive build` (or `make web`) writes `packages/ui/dist`, served at `/sdk/v1/`, and each first-party module's `ui/dist`, which core serves from the module's directory. Their `dist` is not committed, so build again after you change a module's UI, or run `pnpm watch` in its `ui/` while you work. For a complete stack in containers, use `./bloom up`. The mobile app is outside the workspace, with its own lockfile, and pairs with a running Bloom; `apps/mobile/README.md` says how to reach one from an emulator.
 
 ## Check your change
 
@@ -60,7 +64,7 @@ Core serves what the pnpm workspace builds: `pnpm --recursive build` (or `make w
 make ci
 ```
 
-It runs what CI runs: lint and tests for the Python projects, lint, typecheck and build for the dashboard, `@bloom/ui` and the module UIs, the API client check, the Compose files and the workflows. Run it before you say you are done. A narrower target is faster while you work: `make lint`, `make test`, `make web`, `make docs`.
+It runs what CI runs: lint and tests for the Python projects, lint, typecheck and build for the dashboard, `@bloom/ui` and the module UIs, lint and typecheck for the mobile app, the API client check, the Compose files and the workflows. Run it before you say you are done. A narrower target is faster while you work: `make lint`, `make test`, `make web`, `make mobile`, `make docs`.
 
 To check the dashboard against a running Bloom, run its browser smoke test once Chromium is installed:
 
@@ -88,8 +92,8 @@ On a fresh instance it creates the first admin (pass `BLOOM_SETUP_TOKEN` if the 
 OpenAPI is the only contract. The function name of an endpoint is its operation id.
 
 1. Change the endpoint or schema.
-2. Run `make api`. It exports `apps/core/openapi.json` and `apps/models/openapi.json` and regenerates the dashboard's client.
-3. Commit the exported schemas and the generated client. Never edit either by hand. CI fails, with the diff, if they are out of date.
+2. Run `make api`. It exports `apps/core/openapi.json` and `apps/models/openapi.json` and regenerates the dashboard's and the mobile app's clients.
+3. Commit the exported schemas and the generated clients. Never edit either by hand. CI fails, with the diff, if they are out of date.
 
 The dashboard never calls core with a hand-written `fetch`.
 

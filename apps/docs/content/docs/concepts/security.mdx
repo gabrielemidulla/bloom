@@ -77,7 +77,7 @@ A personal [access token](/run/connect-tools) lets a script or an MCP client act
 
 A module's UI is a guest in the dashboard. It runs in an iframe served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox`, so it always has an opaque origin. It can never read the dashboard's cookies or storage, and never sends them. It may open a link in a new tab, which is an ordinary tab outside the sandbox, but it cannot navigate the dashboard itself: `bloom.navigate` with `host: true` opens only an allow-listed set of dashboard pages.
 
-It cannot use the microphone either. `bloom.recordAudio()` asks the dashboard, which shows its own recorder, so the person always sees when they are being recorded and can cancel.
+It cannot use the microphone either. `bloom.recordAudio()` asks the host (the dashboard or the mobile app), which shows its own recorder, so the person always sees when they are being recorded and can cancel.
 
 It reaches its backend through the bridge, with a UI token: signed with `BLOOM_SECRET_KEY`, good for ten minutes, for one user and one module, and accepted only on `/api/modules/{id}/`. A UI cannot use it on any other module or on core.
 

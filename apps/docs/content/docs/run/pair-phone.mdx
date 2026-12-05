@@ -1,19 +1,44 @@
 ---
 title: Pair a phone
-description: How a phone pairs with your Bloom by opening a link, from a QR code or a message, or by typing its code.
+description: Pair the Bloom mobile app with your Bloom by opening a link, from a QR code or a message, or by typing its code, and what happens underneath.
 ---
 
-<Callout type="warn" title="The mobile app is planned">
-The server side of pairing is built and tested. The mobile app that scans the code is not released yet: it will be a native app that pairs by QR, keeps a device token, and shows module UIs in a WebView through the same [bridge](/build/module-ui) as the dashboard. This page describes the flow that app will use, and what you can do with it today.
+The mobile app puts your modules on your phone: it lists the ones you have enabled, shows how the machine is doing, and opens a module's UI through the same [bridge](/build/module-ui) as the dashboard. It signs in by pairing, so you never type your password on the phone.
+
+<Callout type="warn" title="Not in the app stores yet">
+The app is built from source for now. It lives in `apps/mobile`: run `pnpm install` and `pnpm start` there, then open it in [Expo Go](https://expo.dev/go) on a phone or an emulator. It has been tested on the Android emulator, not yet on a physical phone or on iOS.
 </Callout>
 
-## In the dashboard
+## Pair the app
 
-Open **Settings**, then **Devices**, and **Pair a device**. The dialog shows a QR code of the pairing link, the code as `XXXX-XXXX` and the link, each with a copy button, and counts down the ten minutes; once the code expires, **New code** makes another. Your paired devices are listed there with when each was last used, and **Unpair** signs one out at once.
+1. In the dashboard, open **Settings**, then **Devices**, and choose **Pair a device**. The dialog shows a QR code of the pairing link, the code as `XXXX-XXXX` and the link, each with a copy button, and counts down the ten minutes; once the code expires, **New code** makes another. A code works once.
+2. In the app, choose **Scan the code** and point the camera at it. The camera is only used to read the code.
+3. That is all. The app shows your modules.
 
-The pairing link opens a page in the browser if the app does not catch it: **Open in the Bloom app** hands it to the app as `bloom://pair?url=<address>&code=<code>`, and the page also shows the code and the address to type in. It needs no sign-in.
+Without the app's scanner, open the pairing link on the phone: scan the QR code with the phone's camera, or send yourself the link. It opens a page in the browser that needs no sign-in. **Open in the Bloom app** hands the code to the app as `bloom://pair?url=<address>&code=<code>`, and the page also shows the code and the address to type in.
 
-## The flow
+To type them, choose **Enter manually** in the app, and enter Bloom's address, such as `192.168.1.20:4100`, and the code. The address is `http://` unless you write `https://`.
+
+The phone must be able to reach Bloom: see [Make Bloom reachable from the phone](#make-bloom-reachable-from-the-phone). If the app says Bloom did not answer, that is the reason.
+
+### Unpair
+
+- **On the phone**, tap your initial at the top of the home screen, then **Forget this server**. The phone is signed out and removed from your devices.
+- **In the dashboard**, open **Settings**, then **Devices**, where your paired devices are listed with when each was last used, and choose **Unpair** next to the phone. The app returns to the pairing screen the next time it talks to Bloom. Do this if the phone is lost.
+
+The app is paired with one Bloom at a time. The device token is kept in the phone's secure storage (the Keychain on iOS, the Keystore on Android).
+
+### In a module
+
+A module looks and works as it does in the dashboard. Where a module records audio, such as Voice, the app shows its own recorder and asks for the microphone the first time. A recording stops by itself after ten minutes. Unlike a browser, the app can record over plain HTTP on your home network.
+
+When the assistant wants to do something that needs your approval, the app shows what it is and what it reads, changes or deletes, and you allow it once or deny it, as in the dashboard.
+
+Installing modules, models, people and settings stay in the dashboard. A module's link to one of those pages opens it in the phone's browser.
+
+## How pairing works
+
+This is what the app does, and what any other client can do.
 
 1. **A signed-in user asks for a pairing.** The dashboard shows a QR code of a pairing link, such as `https://bloom.example.com/pair?code=K7PQM3XW`, the link itself to share, and the code as text, such as `K7PQ-M3XW`.
 2. **The phone opens the link**: the camera scans the QR code, or the person taps the link in a message. The app handles it and reads the code. Without the link, the person types the code into the app.

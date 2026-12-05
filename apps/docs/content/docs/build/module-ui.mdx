@@ -204,7 +204,7 @@ Only these pages are allowed, optionally with `?tab=<name>`: `/`, `/models`, `/m
 
 ### Recording audio
 
-A sandboxed page cannot use the microphone, so the host records for it: it shows its own recorder, asks for the microphone, and hands the page the recording as a `Blob`, in whatever container the browser makes (WebM or MP4).
+A sandboxed page cannot use the microphone, so the host records for it: it shows its own recorder, asks for the microphone, and hands the page the recording as a `Blob`. The container depends on the host: the dashboard records what the browser makes (WebM or MP4), the mobile app records AAC in MP4, ten minutes at most. Read `recording.type` rather than assuming one.
 
 ```ts
 if (bloom.recordAudio) {
@@ -219,7 +219,7 @@ if (bloom.recordAudio) {
 }
 ```
 
-`recordAudio` is only there when the host offers it. Browsers allow the microphone in secure contexts only, so the dashboard offers it over HTTPS or on `localhost`, not over plain HTTP from another machine. Check for it and offer an upload instead.
+`recordAudio` is only there when the host offers it. Browsers allow the microphone in secure contexts only, so the dashboard offers it over HTTPS or on `localhost`, not over plain HTTP from another machine. The mobile app records natively and always offers it. Check for it and offer an upload instead.
 
 ### Tool calls
 
@@ -246,7 +246,7 @@ Before `@bloom/ui`, a module's UI was plain HTML that loaded `/sdk/v1/bloom.css`
 
 The bridge protocol is `bloom/1`. You rarely need it; use the bridge. A host such as the mobile app implements it.
 
-Every message is a plain object with `protocol: "bloom/1"` and a `type`. On the web the transport is `window.postMessage` between the iframe and the dashboard; in a React Native WebView it is `ReactNativeWebView.postMessage` with JSON strings.
+Every message is a plain object with `protocol: "bloom/1"` and a `type`. On the web the transport is `window.postMessage` between the iframe and the dashboard; in a React Native WebView it is `ReactNativeWebView.postMessage` with JSON strings. JSON cannot carry a `Blob`, so a host on that transport answers `recordAudio` with `{type, base64}`: the media type and the bytes in base64, in one reply. `bloom.js` turns it back into a `Blob`.
 
 | Direction | Type | Meaning |
 | --- | --- | --- |
