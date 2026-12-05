@@ -4,6 +4,7 @@
 
 PYTHON_PROJECTS := apps/core apps/models packages/sdk-py
 NODE_PROJECTS := packages/sdk-js apps/web
+MODULES := modules/chat modules/voice
 
 .PHONY: ci install lint lint-python lint-node test web docs api api-client compose workflows images db
 
@@ -23,7 +24,7 @@ lint-node:
 
 test:
 	cd apps/core && uv run alembic upgrade head && uv run alembic check
-	for p in $(PYTHON_PROJECTS); do (cd $$p && uv run pytest) || exit 1; done
+	for p in $(PYTHON_PROJECTS) $(MODULES); do (cd $$p && uv run pytest) || exit 1; done
 
 # The dashboard imports the module UI SDK, so the SDK is built first.
 web:

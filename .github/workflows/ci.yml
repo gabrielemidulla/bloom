@@ -32,10 +32,6 @@ jobs:
           --health-cmd "pg_isready -U bloom -d bloom"
           --health-interval 5s
           --health-retries 10
-    env:
-      BLOOM_DATABASE_URL: postgresql+psycopg://bloom:bloom@localhost:${{ job.services.postgres.ports['5432'] }}/bloom
-      BLOOM_SECRET_KEY: ci
-      BLOOM_MODELS_TOKEN: ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,6 +49,10 @@ jobs:
         run: make lint-python
       - name: Migrations and tests
         run: make test
+        env:
+          BLOOM_DATABASE_URL: postgresql+psycopg://bloom:bloom@localhost:${{ job.services.postgres.ports['5432'] }}/bloom
+          BLOOM_SECRET_KEY: ci
+          BLOOM_MODELS_TOKEN: ci
 
   web:
     name: Dashboard and SDK
@@ -73,10 +73,11 @@ jobs:
           for p in packages/sdk-js apps/web; do
             (cd "$p" && pnpm install --frozen-lockfile)
           done
-      - name: Lint
-        run: make lint-node
+      # The dashboard's lint and types need the SDK's build output.
       - name: Typecheck and build
         run: make web
+      - name: Lint
+        run: make lint-node
 
   api-client:
     name: API client is up to date
