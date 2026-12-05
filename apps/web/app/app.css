@@ -1,49 +1,158 @@
-:root {
-  font-family: system-ui, sans-serif;
-  color-scheme: light dark;
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+@import '@bloom/sdk/tokens.css';
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Tailwind's theme is only a view of the tokens in @bloom/sdk/tokens.css.
+ * The default palette, radii and shadows are removed so a hard-coded value
+ * cannot be reached by accident.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-frame: var(--frame);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+
+  --radius-*: initial;
+  --radius-sm: var(--radius-chip);
+  --radius-md: var(--radius-item);
+  --radius-lg: var(--radius-control);
+  --radius-xl: var(--radius-card);
+  --radius-2xl: var(--radius-dialog);
+
+  --shadow-*: initial;
+  --shadow-xs: var(--shadow-soft);
+  --shadow-sm: var(--shadow-raised);
+  --shadow-lg: var(--shadow-overlay);
+
+  --font-sans: var(--font-text);
+  --font-mono: var(--font-code);
+
+  --ease-out: var(--ease);
+  --default-transition-duration: var(--duration-fast);
+  --default-transition-timing-function: var(--ease);
 }
 
-main {
-  max-width: 32rem;
-  margin: 4rem auto;
-  padding: 0 1rem;
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply bg-frame font-sans text-foreground antialiased;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply text-sm;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  [role='button'],
+  [role='menuitem'],
+  [role='tab'] {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
 }
 
-form {
-  display: flex;
-  gap: 0.5rem;
+@utility page {
+  @apply mx-auto w-full max-w-6xl px-(--space-page) pt-(--space-page) pb-(--space-section);
 }
 
-form.new-todo {
-  flex-direction: column;
-  margin-bottom: 1.5rem;
+/* tw-animate-css enter/exit animations follow the motion tokens. */
+@utility motion-enter {
+  @apply animate-in duration-(--duration-base) ease-out fade-in-0;
 }
 
-form.edit-todo,
-input[name="text"],
-li span {
-  flex: 1;
+@utility motion-exit {
+  @apply animate-out duration-(--duration-fast) ease-out fade-out-0;
 }
 
-input,
-button {
-  font: inherit;
-  padding: 0.4rem 0.6rem;
+/*
+ * Route changes: only the content area moves. The frame (sidebar, top bar)
+ * stays still. Browsers without view transitions simply swap.
+ */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
 }
 
-ul {
-  list-style: none;
-  padding: 0;
+.content-transition {
+  view-transition-name: content;
 }
 
-li {
-  display: flex;
-  gap: 0.5rem;
-  padding: 0.5rem 0;
-  border-bottom: 1px solid #8884;
+::view-transition-old(content) {
+  animation: content-out var(--duration-fast) var(--ease) both;
 }
 
-li span {
-  align-self: center;
-  overflow-wrap: anywhere;
+::view-transition-new(content) {
+  animation: content-in var(--duration-slow) var(--ease) both;
+}
+
+/* A theme switch cross-fades the whole page instead. */
+.theme-transition::view-transition-old(root),
+.theme-transition::view-transition-new(root) {
+  animation-name: -ua-view-transition-fade-out;
+  animation-duration: var(--duration-slow);
+  animation-timing-function: var(--ease);
+  animation-fill-mode: both;
+}
+
+.theme-transition::view-transition-new(root) {
+  animation-name: -ua-view-transition-fade-in;
+}
+
+.theme-transition::view-transition-group(content) {
+  animation: none;
+}
+
+.theme-transition::view-transition-old(content),
+.theme-transition::view-transition-new(content) {
+  animation: none;
+}
+
+@keyframes content-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes content-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.375rem);
+  }
 }

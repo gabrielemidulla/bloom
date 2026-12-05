@@ -1,0 +1,194 @@
+import {
+  PROTOCOL,
+  type HostMessage,
+  type InitState,
+  type ModuleMessage,
+} from '@bloom/sdk/protocol';
+import {useEffect, useRef, useState} from 'react';
+import {useLocation, useNavigate} from 'react-router';
+import {toast} from 'sonner';
+
+import {useConfirm} from '~/components/confirm';
+import {Spinner} from '~/components/form';
+import {ErrorState} from '~/components/states';
+import {useTheme} from '~/components/theme';
+import {createModuleUiToken, useCurrentUser} from '~/data/queries';
+import {cn} from '~/lib/utils';
+
+/** How long a module's page gets to say `ready` before we call it stuck. */
+const READY_TIMEOUT_MS = 10_000;
+
+type HostEvent = HostMessage extends infer M
+  ? M extends {protocol: string}
+    ? Omit<M, 'protocol'>
+    : never
+  : never;
+
+/**
+ * The host side of the `bloom/1` bridge: a sandboxed iframe showing a
+ * module's UI, and the answers to everything it asks over `postMessage`.
+ */
+function ModuleFrame({
+  moduleId,
+  onTitle,
+}: {
+  moduleId: string;
+  onTitle: (title: string) => void;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'stuck'>(
+    'loading',
+  );
+  const [attempt, setAttempt] = useState(0);
+  const user = useCurrentUser();
+  const {resolved: theme} = useTheme();
+  const confirm = useConfirm();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const base = `/m/${moduleId}`;
+  const route =
+    (location.pathname.slice(base.length) || '/') +
+    location.search +
+    location.hash;
+
+  // The message handler outlives renders; it reads the latest values here.
+  const latest = useRef({user, theme, route, confirm, navigate, onTitle});
+  latest.current = {user, theme, route, confirm, navigate, onTitle};
+  // The route the module's page is showing, to tell its own navigation from
+  // the host's (back, forward, a sidebar link).
+  const moduleRoute = useRef<string>(undefined);
+
+  function post(message: HostEvent) {
+    // The page's origin is opaque (CSP sandbox), so no target origin can
+    // match it; the window reference is what scopes the message.
+    frame.current?.contentWindow?.postMessage(
+      {protocol: PROTOCOL, ...message},
+      '*',
+    );
+  }
+
+  useEffect(() => {
+    setStatus('loading');
+    moduleRoute.current = undefined;
+    const timer = setTimeout(
+      () => setStatus(current => (current === 'ready' ? current : 'stuck')),
+      READY_TIMEOUT_MS,
+    );
+
+    async function token() {
+      const {token, expiresAt} = await createModuleUiToken(moduleId);
+      return {value: token, expiresAt: new Date(expiresAt).getTime()};
+    }
+
+    async function answer(message: ModuleMessage) {
+      const now = latest.current;
+      switch (message.type) {
+        case 'connect': {
+          moduleRoute.current = now.route;
+          const state: InitState = {
+            moduleId,
+            user: now.user,
+            theme: now.theme,
+            locale: navigator.language,
+            platform: 'web',
+            route: now.route,
+            token: await token(),
+          };
+          return state;
+        }
+        case 'token':
+          return token();
+        case 'confirm':
+          return now.confirm(message.options);
+        case 'ready':
+          return setStatus('ready');
+        case 'navigate':
+          moduleRoute.current = message.path;
+          return now.navigate(base + message.path, {replace: message.replace});
+        case 'setTitle':
+          return now.onTitle(message.title);
+        case 'toast':
+          return message.kind === 'success' || message.kind === 'error'
+            ? toast[message.kind](message.message)
+            : toast(message.message);
+      }
+    }
+
+    async function receive(event: MessageEvent) {
+      const message: ModuleMessage | null = event.data;
+      if (
+        event.source !== frame.current?.contentWindow ||
+        message?.protocol !== PROTOCOL
+      ) {
+        return;
+      }
+      if (!('id' in message)) return answer(message);
+      try {
+        post({
+          type: 'reply',
+          id: message.id,
+          ok: true,
+          result: await answer(message),
+        });
+      } catch (error) {
+        post({type: 'reply', id: message.id, ok: false, error: String(error)});
+      }
+    }
+
+    window.addEventListener('message', receive);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('message', receive);
+    };
+  }, [moduleId, attempt, base]);
+
+  useEffect(() => {
+    if (moduleRoute.current !== undefined) post({type: 'theme', theme});
+  }, [theme]);
+
+  useEffect(() => {
+    if (moduleRoute.current !== undefined && moduleRoute.current !== route) {
+      moduleRoute.current = route;
+      post({type: 'route', path: route});
+    }
+  }, [route]);
+
+  return (
+    <div className="relative min-h-0 flex-1">
+      <iframe
+        key={attempt}
+        ref={frame}
+        src={`/modules/${moduleId}/ui/`}
+        title="Module"
+        // The response's CSP sandboxes the page too; this covers a server
+        // that forgets the header.
+        sandbox="allow-scripts allow-forms allow-downloads"
+        className={cn(
+          'absolute inset-0 size-full transition-opacity duration-(--duration-slow)',
+          status === 'ready' ? 'opacity-100' : 'opacity-0',
+        )}
+      />
+      {status === 'loading' && (
+        <div className="absolute inset-0 flex items-center justify-center text-muted-foreground motion-enter delay-300 fill-mode-backwards">
+          <Spinner className="size-5" />
+        </div>
+      )}
+      {status === 'stuck' && (
+        <div className="absolute inset-0 flex items-center justify-center p-(--space-page) motion-enter">
+          <ErrorState
+            className="w-full max-w-md border-0"
+            error={
+              new Error(
+                'The module’s page did not answer. It may still be starting, or its interface failed to load.',
+              )
+            }
+            onRetry={() => setAttempt(count => count + 1)}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export {ModuleFrame};
