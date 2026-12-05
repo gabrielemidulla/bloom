@@ -1,6 +1,6 @@
 import {useState} from 'react';
 
-import {Field, SubmitButton} from '~/components/form';
+import {Field, FormError, humanise, SubmitButton} from '~/components/form';
 import {Input} from '~/components/ui/input';
 import {Label} from '~/components/ui/label';
 import {
@@ -14,11 +14,6 @@ import {Switch} from '~/components/ui/switch';
 import type {JsonSchema} from '~/data/types';
 
 type Values = Record<string, unknown>;
-
-function humanise(key: string): string {
-  const words = key.replaceAll('_', ' ');
-  return words[0].toUpperCase() + words.slice(1);
-}
 
 const INPUT_TYPES: Record<string, string> = {
   uri: 'url',
@@ -93,11 +88,13 @@ function SchemaForm({
   schema,
   values: initial,
   pending,
+  error,
   onSubmit,
 }: {
   schema: JsonSchema;
   values: Values;
   pending: boolean;
+  error: Error | null;
   onSubmit: (values: Values) => void;
 }) {
   const [values, setValues] = useState(initial);
@@ -148,6 +145,7 @@ function SchemaForm({
           </Field>
         );
       })}
+      <FormError error={error} />
       <SubmitButton pending={pending} className="self-start">
         Save settings
       </SubmitButton>

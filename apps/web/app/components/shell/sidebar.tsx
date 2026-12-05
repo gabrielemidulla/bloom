@@ -2,22 +2,14 @@ import {BoxesIcon, HouseIcon, LayoutGridIcon, SettingsIcon} from 'lucide-react';
 import {Link, NavLink} from 'react-router';
 
 import {BloomIcon, BloomWordmark} from '~/components/brand';
+import {isEnabled} from '~/components/module-bits';
 import {ModuleIcon} from '~/components/module-icon';
 import {UserMenu} from '~/components/shell/user-menu';
 import {Skeleton} from '~/components/ui/skeleton';
 import {Tooltip} from '~/components/ui/tooltip';
 import {useModules} from '~/data/queries';
-import type {Module, ModuleState} from '~/data/types';
+import type {Module} from '~/data/types';
 import {cn} from '~/lib/utils';
-
-/** A module is in the sidebar once it is enabled, whatever it is doing. */
-const ENABLED: ModuleState[] = [
-  'idle',
-  'starting',
-  'running',
-  'blocked',
-  'failed',
-];
 
 function NavItem({
   to,
@@ -72,13 +64,18 @@ function NavItem({
 }
 
 function StateDot({module}: {module: Module}) {
-  if (module.state === 'running' || module.state === 'starting') {
+  if (module.status === 'running' || module.status === 'starting') {
     return <span className="size-1.5 rounded-full bg-success" />;
   }
-  if (module.state === 'blocked') {
+  if (module.status === 'downloading') {
+    return (
+      <span className="size-1.5 animate-pulse rounded-full bg-muted-foreground" />
+    );
+  }
+  if (module.status === 'crashed') {
     return <span className="size-1.5 rounded-full bg-warning" />;
   }
-  if (module.state === 'failed') {
+  if (module.status === 'failed') {
     return <span className="size-1.5 rounded-full bg-destructive" />;
   }
   return null;
@@ -93,7 +90,7 @@ function Sidebar({
 }) {
   const modules = useModules();
   const enabled = modules.data?.filter(
-    module => module.hasUi && ENABLED.includes(module.state),
+    module => module.has_ui && isEnabled(module),
   );
   const shared = {collapsed, onNavigate};
   return (

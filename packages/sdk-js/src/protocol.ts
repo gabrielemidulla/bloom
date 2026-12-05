@@ -16,6 +16,25 @@ export type Theme = 'light' | 'dark';
 export type Platform = 'web' | 'ios' | 'android';
 export type ToastKind = 'info' | 'success' | 'error';
 
+/** What a host can do beyond the basics; it lists them in `InitState`. */
+export type HostFeature = 'recordAudio';
+
+/**
+ * Why a request failed, when the module can act on it:
+ * - `cancelled`: the person said no (closed the recorder, for one).
+ * - `denied`: the browser or the person refused a permission.
+ * - `unavailable`: this host or device cannot do it right now.
+ */
+export type BridgeErrorCode = 'cancelled' | 'denied' | 'unavailable';
+
+/**
+ * Dashboard pages a module may send people to with `navigate` and
+ * `host: true`: `/`, `/models`, `/modules`, `/modules/{id}` and `/settings`,
+ * optionally with `?tab=<name>`. The host ignores anything else.
+ */
+export const HOST_ROUTE =
+  /^\/(models|modules(\/[a-z][a-z0-9-]*)?|settings)?(\?tab=[a-z]+)?$/;
+
 export interface BridgeUser {
   id: string;
   name: string;
@@ -41,6 +60,8 @@ export interface InitState {
   /** The module's own route, starting with `/`. */
   route: string;
   token: BridgeToken;
+  /** Absent from hosts older than the features it lists. */
+  features?: HostFeature[];
 }
 
 export interface ConfirmOptions {
@@ -60,18 +81,26 @@ export interface RequestResults {
   connect: InitState;
   token: BridgeToken;
   confirm: boolean;
+  /** The recording, in whatever container the browser makes (webm, mp4). */
+  recordAudio: Blob;
 }
 
 export type ModuleRequest =
   | {type: 'connect'; id: number}
   | {type: 'token'; id: number}
-  | {type: 'confirm'; id: number; options: ConfirmOptions};
+  | {type: 'confirm'; id: number; options: ConfirmOptions}
+  /** The host records from the microphone, which a sandboxed page may not. */
+  | {type: 'recordAudio'; id: number};
 
 /** Notifications from the module; no reply. */
 export type ModuleEvent =
   /** The page has applied the theme and can be shown. */
   | {type: 'ready'}
-  | {type: 'navigate'; path: string; replace?: boolean}
+  /**
+   * `path` is the module's own route, or with `host` a dashboard page that
+   * matches `HOST_ROUTE`.
+   */
+  | {type: 'navigate'; path: string; replace?: boolean; host?: boolean}
   | {type: 'setTitle'; title: string}
   | {type: 'toast'; message: string; kind?: ToastKind};
 
@@ -80,7 +109,13 @@ export type ModuleMessage = Envelope & (ModuleRequest | ModuleEvent);
 export type HostMessage = Envelope &
   (
     | {type: 'reply'; id: number; ok: true; result: unknown}
-    | {type: 'reply'; id: number; ok: false; error: string}
+    | {
+        type: 'reply';
+        id: number;
+        ok: false;
+        error: string;
+        code?: BridgeErrorCode;
+      }
     | {type: 'theme'; theme: Theme}
     /** The host's location changed (back, forward, a link). */
     | {type: 'route'; path: string}

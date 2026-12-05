@@ -1,7 +1,10 @@
 import {ModuleIcon} from '~/components/module-icon';
 import {Spinner} from '~/components/form';
 import {Badge} from '~/components/ui/badge';
+import {Progress} from '~/components/ui/progress';
+import {useDownloads, useIsAdmin, useModulePlan} from '~/data/queries';
 import type {Module, ModuleState} from '~/data/types';
+import {formatBytes} from '~/lib/format';
 import {cn} from '~/lib/utils';
 
 const STATES: Record<
@@ -10,24 +13,32 @@ const STATES: Record<
 > = {
   installing: {label: 'Installing', variant: 'secondary'},
   disabled: {label: 'Disabled', variant: 'outline'},
+  downloading: {label: 'Downloading', variant: 'secondary'},
   idle: {label: 'Idle', variant: 'secondary'},
   starting: {label: 'Starting', variant: 'secondary'},
   running: {label: 'Running', variant: 'success'},
+  crashed: {label: 'Restarting', variant: 'warning'},
   blocked: {label: 'Blocked', variant: 'warning'},
   failed: {label: 'Failed', variant: 'destructive'},
 };
 
-/** States in which a module can be opened. */
+const BUSY: ModuleState[] = ['installing', 'downloading', 'starting'];
+
+/** States of a module an admin has turned on, whatever it is doing. */
 export function isEnabled(module: Module): boolean {
-  return module.state !== 'disabled' && module.state !== 'installing';
+  return !['disabled', 'installing', 'blocked'].includes(module.status);
+}
+
+/** States in which a module's UI can be opened. */
+export function isUsable(module: Module): boolean {
+  return ['idle', 'starting', 'running', 'crashed'].includes(module.status);
 }
 
 export function ModuleStateBadge({state}: {state: ModuleState}) {
   const {label, variant} = STATES[state];
-  const busy = state === 'installing' || state === 'starting';
   return (
     <Badge variant={variant}>
-      {busy ? (
+      {BUSY.includes(state) ? (
         <Spinner className="size-3" />
       ) : (
         state !== 'disabled' && (
@@ -36,6 +47,50 @@ export function ModuleStateBadge({state}: {state: ModuleState}) {
       )}
       {label}
     </Badge>
+  );
+}
+
+/**
+ * How far along the downloads a `downloading` module waits for are. Admins
+ * see a bar (the plan, which says which variants, is theirs to read);
+ * everyone sees the reason core gives.
+ */
+export function ModuleDownloadProgress({
+  module,
+  className,
+}: {
+  module: Module;
+  className?: string;
+}) {
+  const admin = useIsAdmin();
+  const downloading = module.status === 'downloading';
+  const plan = useModulePlan(module.id, admin && downloading).data;
+  const downloads = useDownloads().data ?? [];
+  if (!downloading) return null;
+  const variants = new Set(plan?.slots.map(slot => slot.variant));
+  const mine = downloads.filter(
+    download => download.status === 'running' && variants.has(download.variant),
+  );
+  const done = mine.reduce((sum, download) => sum + download.bytes_done, 0);
+  const total = mine.reduce((sum, download) => sum + download.bytes_total, 0);
+  return (
+    <div className={cn('space-y-2', className)}>
+      {total > 0 && (
+        <div className="flex items-center gap-3">
+          <Progress
+            className="flex-1"
+            value={done / total}
+            label={`Downloading models for ${module.name}`}
+          />
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {formatBytes(done)} of {formatBytes(total)}
+          </span>
+        </div>
+      )}
+      <p className="text-[0.8125rem] text-muted-foreground">
+        {module.status_reason}
+      </p>
+    </div>
   );
 }
 

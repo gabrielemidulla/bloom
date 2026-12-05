@@ -5,6 +5,7 @@ import {Link, useSearchParams} from 'react-router';
 import {InstallDialog} from '~/components/install-dialog';
 import {
   isEnabled,
+  ModuleDownloadProgress,
   ModuleStateBadge,
   ModuleTile,
 } from '~/components/module-bits';
@@ -14,7 +15,7 @@ import {Button} from '~/components/ui/button';
 import {Card} from '~/components/ui/card';
 import {Skeleton} from '~/components/ui/skeleton';
 import {Switch} from '~/components/ui/switch';
-import {useDisableModule, useModules} from '~/data/queries';
+import {useDisableModule, useIsAdmin, useModules} from '~/data/queries';
 import type {Module} from '~/data/types';
 
 function ModuleRow({
@@ -24,6 +25,7 @@ function ModuleRow({
   module: Module;
   onEnable: (module: Module) => void;
 }) {
+  const admin = useIsAdmin();
   const disable = useDisableModule();
   const enabled = isEnabled(module);
   return (
@@ -41,24 +43,34 @@ function ModuleRow({
           <span className="text-xs text-muted-foreground">
             {module.version}
           </span>
-          <ModuleStateBadge state={module.state} />
+          <ModuleStateBadge state={module.status} />
         </div>
         <p className="text-muted-foreground">{module.description}</p>
-        {module.reason && (
-          <p className="max-w-prose pt-1 text-[0.8125rem] text-foreground/80">
-            {module.reason}
-          </p>
+        {module.status === 'downloading' ? (
+          <ModuleDownloadProgress module={module} className="max-w-md pt-1" />
+        ) : (
+          module.status_reason && (
+            <p className="max-w-prose pt-1 text-[0.8125rem] break-words text-foreground/80">
+              {module.status_reason}
+            </p>
+          )
         )}
       </div>
       <div className="relative flex h-11 items-center gap-3">
-        <Switch
-          aria-label={`Enable ${module.name}`}
-          checked={enabled}
-          disabled={module.state === 'installing' || disable.isPending}
-          onCheckedChange={checked =>
-            checked ? onEnable(module) : disable.mutate(module.id)
-          }
-        />
+        {admin && (
+          <Switch
+            aria-label={`Enable ${module.name}`}
+            checked={enabled}
+            disabled={
+              module.status === 'installing' ||
+              module.manifest_errors.length > 0 ||
+              disable.isPending
+            }
+            onCheckedChange={checked =>
+              checked ? onEnable(module) : disable.mutate(module.id)
+            }
+          />
+        )}
         <ChevronRightIcon className="pointer-events-none size-4 text-muted-foreground max-sm:hidden" />
       </div>
     </li>
@@ -81,14 +93,15 @@ const skeleton = (
 
 export default function Modules() {
   useCrumbs({label: 'Modules'});
+  const admin = useIsAdmin();
   const modules = useModules();
   const [params, setParams] = useSearchParams();
   const [enabling, setEnabling] = useState<Module>();
-  const installing = params.has('install');
+  const installing = admin && params.has('install');
 
   const setInstalling = (open: boolean) =>
     setParams(open ? {install: ''} : {}, {replace: true});
-  const installButton = (
+  const installButton = admin && (
     <Button onClick={() => setInstalling(true)}>
       <PlusIcon />
       Install module
@@ -99,7 +112,11 @@ export default function Modules() {
     <div className="page">
       <PageHeader
         title="Modules"
-        description="Features you add to Bloom. Each one runs as its own process and asks Bloom for the models it needs."
+        description={
+          admin
+            ? 'Features you add to Bloom. Each one runs as its own process and asks Bloom for the models it needs.'
+            : 'Features added to this Bloom. Admins install and enable them.'
+        }
         action={installButton}
       />
       <QueryView query={modules} skeleton={skeleton}>
@@ -107,7 +124,11 @@ export default function Modules() {
           list.length === 0 ? (
             <EmptyState
               title="Nothing installed yet"
-              description="Install a module from a git repository or a folder on this machine. You will see which models it needs before it is enabled."
+              description={
+                admin
+                  ? 'Install a module from a git repository or a folder on this machine. You will see which models it needs before it is enabled.'
+                  : 'An admin can install modules from a git repository or a folder on this machine.'
+              }
               action={installButton}
             />
           ) : (

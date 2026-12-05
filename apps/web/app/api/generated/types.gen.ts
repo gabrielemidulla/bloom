@@ -5,29 +5,1600 @@ export type ClientOptions = {
 };
 
 /**
- * HTTPValidationError
+ * BindingOut
+ *
+ * A role's binding.
  */
-export type HttpValidationError = {
+export type BindingOut = {
     /**
-     * Detail
+     * Model
      */
-    detail?: Array<ValidationError>;
+    model: string | null;
+    /**
+     * Variant
+     */
+    variant: string | null;
+    external: ExternalOut | null;
+    /**
+     * Dimensions
+     */
+    dimensions: number | null;
+    /**
+     * Keep Alive
+     */
+    keep_alive: number | null;
+    /**
+     * Origin
+     */
+    origin: 'admin' | 'auto';
+    /**
+     * Updated At
+     */
+    updated_at: string;
 };
 
 /**
- * Todo
+ * CatalogOut
  *
- * A to-do as returned by the API.
+ * The catalog with what is already downloaded.
+ *
+ * Attributes:
+ * models: Every catalog model.
+ * roles: How each system role picks a model when unbound.
+ * downloaded: Ids of variants whose files are all in the store.
  */
-export type Todo = {
+export type CatalogOut = {
+    /**
+     * Models
+     */
+    models: Array<Model>;
+    /**
+     * Roles
+     */
+    roles: {
+        [key: string]: RoleDefault;
+    };
+    /**
+     * Downloaded
+     */
+    downloaded: Array<string>;
+};
+
+/**
+ * ComputeDevice
+ *
+ * A device the model manager places instances on.
+ *
+ * Attributes:
+ * id: `cuda:<index>`, `metal` or `cpu`.
+ * kind: `cuda`, `metal` or `cpu`.
+ * total_mb: Total memory of the device.
+ * budget_mb: What Bloom may use of it.
+ */
+export type ComputeDevice = {
     /**
      * Id
      */
-    id: number;
+    id: string;
     /**
-     * Text
+     * Kind
      */
-    text: string;
+    kind: string;
+    /**
+     * Total Mb
+     */
+    total_mb: number;
+    /**
+     * Budget Mb
+     */
+    budget_mb: number;
+};
+
+/**
+ * CreatedInvitation
+ *
+ * A new invitation and its single-use link.
+ *
+ * Attributes:
+ * invitation: The invitation.
+ * token: The secret to accept it with. It cannot be shown again.
+ * url: The link to send, if core knows its public address.
+ */
+export type CreatedInvitation = {
+    invitation: Invitation;
+    /**
+     * Token
+     */
+    token: string;
+    /**
+     * Url
+     */
+    url: string | null;
+};
+
+/**
+ * Device
+ *
+ * A paired device, such as a phone with the Bloom app.
+ */
+export type Device = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Last Used At
+     */
+    last_used_at: string;
+};
+
+/**
+ * Download
+ *
+ * A download of one variant.
+ */
+export type Download = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Variant
+     */
+    variant: string;
+    /**
+     * Status
+     */
+    status: 'running' | 'completed' | 'failed' | 'cancelled';
+    /**
+     * Bytes Total
+     */
+    bytes_total: number;
+    /**
+     * Bytes Done
+     */
+    bytes_done: number;
+    /**
+     * Error
+     */
+    error?: string | null;
+    /**
+     * Started At
+     */
+    started_at: string;
+    /**
+     * Finished At
+     */
+    finished_at?: string | null;
+};
+
+/**
+ * DownloadIn
+ *
+ * Which variant to download.
+ */
+export type DownloadIn = {
+    /**
+     * Variant
+     */
+    variant: string;
+};
+
+/**
+ * Event
+ *
+ * Something that happened, pushed to dashboards over `GET /events`.
+ *
+ * Attributes:
+ * type: `module.state` (data: `id`, `status`, `status_reason`),
+ * `module.event` (data: `module`, `name`, `data`), or the model
+ * manager's own, unchanged: `download.*`, `instance.*` and
+ * `role.*` (data: the download, instance or role, as the
+ * `/models*` endpoints return it).
+ * data: Details, as JSON.
+ */
+export type Event = {
+    /**
+     * Type
+     */
+    type: string;
+    /**
+     * Data
+     */
+    data: {
+        [key: string]: unknown;
+    };
+};
+
+/**
+ * ExternalIn
+ *
+ * An OpenAI-compatible server to bind a role to.
+ *
+ * Attributes:
+ * base_url: Base URL up to and including `/v1`.
+ * model: Model name to send upstream.
+ * api_key: Bearer token, if the server needs one; never returned.
+ * dimensions: Embedding size, for embed roles.
+ */
+export type ExternalIn = {
+    /**
+     * Base Url
+     */
+    base_url: string;
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Api Key
+     */
+    api_key?: string | null;
+    /**
+     * Dimensions
+     */
+    dimensions?: number | null;
+};
+
+/**
+ * ExternalOut
+ *
+ * An external target, without its key.
+ */
+export type ExternalOut = {
+    /**
+     * Base Url
+     */
+    base_url: string;
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Has Api Key
+     */
+    has_api_key: boolean;
+};
+
+/**
+ * FieldError
+ *
+ * One invalid field of a request.
+ *
+ * Attributes:
+ * loc: Where the field is, e.g. `["body", "email"]`.
+ * message: What is wrong with it.
+ */
+export type FieldError = {
+    /**
+     * Loc
+     */
+    loc: Array<string | number>;
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
+ * Gpu
+ *
+ * An NVIDIA GPU.
+ */
+export type Gpu = {
+    /**
+     * Index
+     */
+    index: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Total Mb
+     */
+    total_mb: number;
+    /**
+     * Free Mb
+     */
+    free_mb: number;
+};
+
+/**
+ * Hardware
+ *
+ * What this machine offers.
+ *
+ * Attributes:
+ * cpu_name: CPU model name, if the OS says.
+ * cpu_count: Logical CPUs (threads) available.
+ */
+export type Hardware = {
+    /**
+     * Platform
+     */
+    platform: string;
+    /**
+     * Cpu Name
+     */
+    cpu_name: string | null;
+    /**
+     * Cpu Count
+     */
+    cpu_count: number;
+    /**
+     * Ram Total Mb
+     */
+    ram_total_mb: number;
+    /**
+     * Ram Available Mb
+     */
+    ram_available_mb: number;
+    /**
+     * Gpus
+     */
+    gpus: Array<Gpu>;
+    /**
+     * Metal
+     */
+    metal: boolean;
+    /**
+     * Overridden
+     */
+    overridden: boolean;
+    /**
+     * Devices
+     */
+    devices: Array<ComputeDevice>;
+};
+
+/**
+ * InstalledModule
+ *
+ * A module just installed, and what enabling it would take.
+ *
+ * Attributes:
+ * module: The module, `installing` its dependencies.
+ * plan: The plan for its model slots, or None if the model manager
+ * could not be asked.
+ */
+export type InstalledModule = {
+    module: Module;
+    plan: ModulePlan | null;
+};
+
+/**
+ * Invitation
+ *
+ * A pending invitation. Its link is only shown once, at creation.
+ */
+export type Invitation = {
+    /**
+     * Id
+     */
+    id: string;
+    role: Role;
+    /**
+     * Note
+     */
+    note: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Expires At
+     */
+    expires_at: string;
+};
+
+/**
+ * InvitationAccept
+ *
+ * The account to create with an invitation.
+ */
+export type InvitationAccept = {
+    /**
+     * Token
+     */
+    token: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Email
+     */
+    email: string;
+    /**
+     * Password
+     */
+    password: string;
+};
+
+/**
+ * InvitationCreate
+ *
+ * An invitation to create.
+ *
+ * Attributes:
+ * role: The role the new user gets.
+ * note: Who it is for, to recognize it in the list.
+ */
+export type InvitationCreate = {
+    role?: Role;
+    /**
+     * Note
+     */
+    note?: string;
+};
+
+/**
+ * InvitationLookup
+ *
+ * What someone holding an invitation link is invited as.
+ */
+export type InvitationLookup = {
+    role: Role;
+    /**
+     * Note
+     */
+    note: string;
+    /**
+     * Expires At
+     */
+    expires_at: string;
+};
+
+/**
+ * License
+ *
+ * License terms of a model, shown before download.
+ */
+export type License = {
+    /**
+     * Spdx
+     */
+    spdx: string;
+    /**
+     * Commercial
+     */
+    commercial: boolean;
+    /**
+     * Gated
+     */
+    gated?: boolean;
+};
+
+/**
+ * Loaded
+ *
+ * A loaded (or loading) instance.
+ */
+export type Loaded = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Model
+     */
+    model: string | null;
+    /**
+     * Variant
+     */
+    variant: string | null;
+    /**
+     * Engine
+     */
+    engine: string;
+    /**
+     * Device
+     */
+    device: string;
+    /**
+     * State
+     */
+    state: 'loading' | 'ready' | 'stopping';
+    /**
+     * Estimate Mb
+     */
+    estimate_mb: number;
+    /**
+     * Measured Mb
+     */
+    measured_mb: number | null;
+    /**
+     * Reserved Mb
+     */
+    reserved_mb: number;
+    /**
+     * Pinned
+     */
+    pinned: boolean;
+    /**
+     * Busy
+     */
+    busy: number;
+    /**
+     * Keep Alive
+     */
+    keep_alive: number;
+    /**
+     * Unloads In
+     */
+    unloads_in: number | null;
+    /**
+     * Loaded At
+     */
+    loaded_at: string | null;
+    /**
+     * Roles
+     */
+    roles: Array<string>;
+};
+
+/**
+ * LoginRequest
+ *
+ * Credentials to sign in with.
+ */
+export type LoginRequest = {
+    /**
+     * Email
+     */
+    email: string;
+    /**
+     * Password
+     */
+    password: string;
+};
+
+/**
+ * Memory
+ *
+ * Prior estimate of the memory a loaded variant needs, in MiB.
+ */
+export type Memory = {
+    /**
+     * Weights Mb
+     */
+    weights_mb: number;
+    /**
+     * Per 1K Ctx Mb
+     */
+    per_1k_ctx_mb?: number;
+    /**
+     * Overhead Mb
+     */
+    overhead_mb?: number;
+};
+
+/**
+ * Model
+ *
+ * A catalog entry.
+ */
+export type Model = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Capability
+     */
+    capability: 'chat' | 'embed' | 'stt' | 'tts' | 'image';
+    /**
+     * Features
+     */
+    features?: Array<string>;
+    license: License;
+    /**
+     * Context Max
+     */
+    context_max?: number | null;
+    /**
+     * Dimensions
+     */
+    dimensions?: number | null;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Variants
+     */
+    variants: Array<Variant>;
+};
+
+/**
+ * ModelSlot
+ *
+ * A model the module needs, named by what it is for.
+ *
+ * Attributes:
+ * slot: Name the code uses, e.g. `models.chat("summarizer", ...)`.
+ * capability: What the model must do.
+ * features: What else it must support, e.g. `json_schema`.
+ * required: Whether the module is blocked without it.
+ * tiers: Preferred models, best first; none means the system default.
+ */
+export type ModelSlot = {
+    /**
+     * Slot
+     */
+    slot: string;
+    /**
+     * Capability
+     */
+    capability: 'chat' | 'embed' | 'stt' | 'tts' | 'image';
+    /**
+     * Features
+     */
+    features?: Array<string>;
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Tiers
+     */
+    tiers?: Array<Tier>;
+};
+
+/**
+ * Module
+ *
+ * An installed module.
+ *
+ * Attributes:
+ * id: The module id, also its URL segment.
+ * name: Display name.
+ * version: Its version.
+ * description: One sentence about what it does.
+ * icon: A lucide icon name.
+ * builtin: Whether it ships with Bloom.
+ * source: Where it was installed from: `<git URL>@<ref>` or a path
+ * on the server; None for first-party modules.
+ * status: Where it is in its lifecycle.
+ * status_reason: Why it is blocked or failed, for people.
+ * permissions: What it may do, shown to the admin.
+ * has_ui: Whether it has a UI at `/modules/{id}/ui/`.
+ * models: The model slots it declares.
+ * manifest_errors: Why its manifest is invalid, if it is.
+ */
+export type Module = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Version
+     */
+    version: string;
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Icon
+     */
+    icon: string;
+    /**
+     * Builtin
+     */
+    builtin: boolean;
+    /**
+     * Source
+     */
+    source: string | null;
+    status: ModuleStatus;
+    /**
+     * Status Reason
+     */
+    status_reason: string | null;
+    /**
+     * Permissions
+     */
+    permissions: Array<'models' | 'events'>;
+    /**
+     * Has Ui
+     */
+    has_ui: boolean;
+    /**
+     * Models
+     */
+    models: Array<ModelSlot>;
+    /**
+     * Manifest Errors
+     */
+    manifest_errors: Array<string>;
+};
+
+/**
+ * ModuleEvent
+ *
+ * An event a module publishes to the dashboard.
+ *
+ * Attributes:
+ * name: What happened, e.g. `note.created`.
+ * data: Details, as JSON.
+ * user_id: Deliver only to this user's sessions; everyone if omitted.
+ */
+export type ModuleEvent = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Data
+     */
+    data?: {
+        [key: string]: unknown;
+    };
+    /**
+     * User Id
+     */
+    user_id?: string | null;
+};
+
+/**
+ * ModuleInstall
+ *
+ * Where to install a module from.
+ *
+ * Attributes:
+ * source: A git URL, or an absolute path on the server.
+ * ref: For git, the branch, tag or commit; the default branch if empty.
+ */
+export type ModuleInstall = {
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Ref
+     */
+    ref?: string;
+};
+
+/**
+ * ModuleLogs
+ *
+ * The most recent lines a module printed, oldest first.
+ */
+export type ModuleLogs = {
+    /**
+     * Lines
+     */
+    lines: Array<string>;
+};
+
+/**
+ * ModulePlan
+ *
+ * What enabling a module will run and download, as a dry run.
+ *
+ * Attributes:
+ * can_enable: Whether every required slot can be served; enabling
+ * then downloads what is missing.
+ * download_bytes: Bytes to download first, for all slots.
+ * disk_free_bytes: Free space where models are stored.
+ * slots: One plan per model slot.
+ */
+export type ModulePlan = {
+    /**
+     * Can Enable
+     */
+    can_enable: boolean;
+    /**
+     * Download Bytes
+     */
+    download_bytes: number;
+    /**
+     * Disk Free Bytes
+     */
+    disk_free_bytes: number | null;
+    /**
+     * Slots
+     */
+    slots: Array<ModuleSlotPlan>;
+};
+
+/**
+ * ModuleSettings
+ *
+ * A module's settings and the JSON Schema of the form to edit them.
+ *
+ * Attributes:
+ * settings_schema: JSON Schema of the settings, from the module; sent
+ * as `schema`, a name pydantic reserves.
+ * values: The stored values.
+ */
+export type ModuleSettings = {
+    /**
+     * Schema
+     */
+    schema: {
+        [key: string]: unknown;
+    };
+    /**
+     * Values
+     */
+    values: {
+        [key: string]: unknown;
+    };
+};
+
+/**
+ * ModuleSlotPlan
+ *
+ * How a module's model slot will be served.
+ *
+ * Attributes:
+ * slot: The slot name in the manifest.
+ * role: Its model manager role, `<module>.<slot>`.
+ * capability: What the model must do.
+ * required: Whether the module cannot be enabled without it.
+ * status: `ready` (bound or bindable, files present), `download`
+ * (enabling downloads it first) or `unsatisfied`.
+ * source: Why this model: `admin` or `binding` (the role is bound
+ * already), `tier` (the module's preference that fits) or
+ * `default` (the system default for its capability).
+ * model: Catalog model id, if a local model serves it.
+ * model_name: Display name of that model.
+ * variant: Catalog variant id (quantization, format).
+ * external: Upstream base URL, if an external server serves it.
+ * device: Where it would load, e.g. `cuda:0` or `cpu`.
+ * memory_mb: Expected memory use there.
+ * download_bytes: Bytes still to download.
+ * license: License of the model.
+ * shared_with: Other roles bound to the same variant, which share
+ * its loaded instance.
+ * reason: Why this model, or why none, for people.
+ */
+export type ModuleSlotPlan = {
+    /**
+     * Slot
+     */
+    slot: string;
+    /**
+     * Role
+     */
+    role: string;
+    /**
+     * Capability
+     */
+    capability: 'chat' | 'embed' | 'stt' | 'tts' | 'image';
+    /**
+     * Required
+     */
+    required: boolean;
+    /**
+     * Status
+     */
+    status: 'ready' | 'download' | 'unsatisfied';
+    /**
+     * Source
+     */
+    source: 'admin' | 'binding' | 'tier' | 'default' | null;
+    /**
+     * Model
+     */
+    model: string | null;
+    /**
+     * Model Name
+     */
+    model_name: string | null;
+    /**
+     * Variant
+     */
+    variant: string | null;
+    /**
+     * External
+     */
+    external: string | null;
+    /**
+     * Device
+     */
+    device: string | null;
+    /**
+     * Memory Mb
+     */
+    memory_mb: number | null;
+    /**
+     * Download Bytes
+     */
+    download_bytes: number;
+    license: License | null;
+    /**
+     * Shared With
+     */
+    shared_with: Array<string>;
+    /**
+     * Reason
+     */
+    reason: string;
+};
+
+/**
+ * ModuleStatus
+ *
+ * Where a module is in its lifecycle.
+ *
+ * `downloading` is an enabled module waiting for its required models; it
+ * becomes `idle` when they are downloaded, or `blocked` if one fails.
+ */
+export type ModuleStatus = 'installing' | 'disabled' | 'downloading' | 'blocked' | 'idle' | 'starting' | 'running' | 'crashed' | 'failed';
+
+/**
+ * PairRequest
+ *
+ * A device redeeming a pairing code.
+ *
+ * Attributes:
+ * code: The code from the QR code.
+ * name: What to call the device, e.g. "Ada's phone".
+ */
+export type PairRequest = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Name
+     */
+    name: string;
+};
+
+/**
+ * PairedDevice
+ *
+ * A device that was just paired.
+ *
+ * Attributes:
+ * token: The device's bearer token. It cannot be shown again.
+ * device: The device.
+ * user: Who the device acts as.
+ */
+export type PairedDevice = {
+    /**
+     * Token
+     */
+    token: string;
+    device: Device;
+    user: User;
+};
+
+/**
+ * Pairing
+ *
+ * A single-use pairing code, to show as a QR code.
+ *
+ * Attributes:
+ * code: The code; the device posts it to `POST /devices/pair`.
+ * expires_at: When the code stops working.
+ * qr: The text to encode in the QR code: JSON with `v`, `urls`, `code`
+ * and `name`.
+ */
+export type Pairing = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Expires At
+     */
+    expires_at: string;
+    /**
+     * Qr
+     */
+    qr: string;
+};
+
+/**
+ * PasswordChange
+ *
+ * A new password, confirmed with the current one.
+ */
+export type PasswordChange = {
+    /**
+     * Current Password
+     */
+    current_password: string;
+    /**
+     * New Password
+     */
+    new_password: string;
+};
+
+/**
+ * PinIn
+ *
+ * Pin or unpin an instance.
+ */
+export type PinIn = {
+    /**
+     * Pinned
+     */
+    pinned?: boolean;
+};
+
+/**
+ * PlanIn
+ *
+ * Slots to resolve, as a dry run.
+ */
+export type PlanIn = {
+    /**
+     * Slots
+     */
+    slots: Array<SlotIn>;
+};
+
+/**
+ * PlanOut
+ *
+ * What would run, where, and what must be downloaded first.
+ */
+export type PlanOut = {
+    /**
+     * Slots
+     */
+    slots: Array<SlotPlan>;
+    /**
+     * Download Bytes
+     */
+    download_bytes: number;
+    /**
+     * Satisfied
+     */
+    satisfied: boolean;
+};
+
+/**
+ * ProblemDetails
+ *
+ * An error, as an RFC 9457 problem document.
+ *
+ * Attributes:
+ * type: A URI identifying the kind of problem.
+ * title: A short summary of the kind of problem.
+ * status: The HTTP status code.
+ * detail: What happened and what to do next, for people.
+ * code: A stable identifier of the problem, for programs.
+ * errors: The invalid fields, for validation problems.
+ */
+export type ProblemDetails = {
+    /**
+     * Type
+     */
+    type?: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Status
+     */
+    status: number;
+    /**
+     * Detail
+     */
+    detail: string;
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Errors
+     */
+    errors?: Array<FieldError> | null;
+};
+
+/**
+ * ProfileUpdate
+ *
+ * Changes to your own profile; omitted fields stay as they are.
+ */
+export type ProfileUpdate = {
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Email
+     */
+    email?: string | null;
+};
+
+/**
+ * ReclaimOut
+ *
+ * What a reclaim freed.
+ */
+export type ReclaimOut = {
+    /**
+     * Freed Bytes
+     */
+    freed_bytes: number;
+    /**
+     * Removed Files
+     */
+    removed_files: number;
+};
+
+/**
+ * Role
+ *
+ * What a user may do: admins manage the instance, members use it.
+ */
+export type Role = 'admin' | 'member';
+
+/**
+ * RoleDefault
+ *
+ * How a system role picks its model when nobody has bound it.
+ */
+export type RoleDefault = {
+    /**
+     * Capability
+     */
+    capability: 'chat' | 'embed' | 'stt' | 'tts' | 'image';
+    /**
+     * Features
+     */
+    features?: Array<string>;
+    /**
+     * Tiers
+     */
+    tiers: Array<Tier>;
+};
+
+/**
+ * RoleIn
+ *
+ * A new binding for a role: one of `model`, `variant` or `external`.
+ *
+ * Attributes:
+ * model: Catalog model id; its best variant that fits is chosen.
+ * variant: Catalog variant id.
+ * external: Upstream server instead of a local model.
+ * capability: Required with `external`.
+ * keep_alive: Seconds the instance stays loaded when idle.
+ * origin: `admin` is always honoured; `auto` re-resolves when it stops
+ * fitting.
+ * acknowledge_reindex: Confirms rebinding an embedding role to another
+ * model, which makes existing vectors useless.
+ */
+export type RoleIn = {
+    /**
+     * Model
+     */
+    model?: string | null;
+    /**
+     * Variant
+     */
+    variant?: string | null;
+    external?: ExternalIn | null;
+    /**
+     * Capability
+     */
+    capability?: 'chat' | 'embed' | 'stt' | 'tts' | 'image' | null;
+    /**
+     * Keep Alive
+     */
+    keep_alive?: number | null;
+    /**
+     * Origin
+     */
+    origin?: 'admin' | 'auto';
+    /**
+     * Acknowledge Reindex
+     */
+    acknowledge_reindex?: boolean;
+};
+
+/**
+ * RoleOut
+ *
+ * A role: its binding, if any, and how it resolves on this machine.
+ */
+export type RoleOut = {
+    /**
+     * Role
+     */
+    role: string;
+    /**
+     * Capability
+     */
+    capability: 'chat' | 'embed' | 'stt' | 'tts' | 'image';
+    /**
+     * System
+     */
+    system: boolean;
+    binding: BindingOut | null;
+    plan: SlotPlan;
+};
+
+/**
+ * SetupRequest
+ *
+ * The first admin, created by `POST /setup`.
+ */
+export type SetupRequest = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Email
+     */
+    email: string;
+    /**
+     * Password
+     */
+    password: string;
+    /**
+     * Setup Token
+     */
+    setup_token?: string;
+};
+
+/**
+ * SetupStatus
+ *
+ * Whether this instance still needs its first admin.
+ *
+ * Attributes:
+ * needs_setup: No user exists yet.
+ * requires_token: Setup needs the token set in `BLOOM_SETUP_TOKEN`.
+ */
+export type SetupStatus = {
+    /**
+     * Needs Setup
+     */
+    needs_setup: boolean;
+    /**
+     * Requires Token
+     */
+    requires_token: boolean;
+};
+
+/**
+ * SlotIn
+ *
+ * A model slot to resolve: a module's or a system role's.
+ */
+export type SlotIn = {
+    /**
+     * Role
+     */
+    role: string;
+    /**
+     * Capability
+     */
+    capability: 'chat' | 'embed' | 'stt' | 'tts' | 'image';
+    /**
+     * Features
+     */
+    features?: Array<string>;
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Tiers
+     */
+    tiers?: Array<Tier>;
+};
+
+/**
+ * SlotPlan
+ *
+ * How one slot resolves.
+ *
+ * Attributes:
+ * role: The slot's role.
+ * status: `ok`, or `unsatisfied` when nothing fits.
+ * source: `admin`, `binding`, `tier` or `default` (the system default
+ * role, which the slot then shares).
+ * model: Catalog model id.
+ * variant: Catalog variant id.
+ * external: Upstream base URL for an external role.
+ * device: Device it would load on, e.g. `cuda:0` or `cpu`.
+ * engine: Engine that runs it.
+ * downloaded: Whether every file is already in the store.
+ * download_bytes: Bytes still to download.
+ * memory_mb: Expected memory use on `device`.
+ * license: License of the model.
+ * dimensions: Embedding size, for embed slots.
+ * required: Copied from the slot.
+ * reason: A sentence for people: why this choice, or why none.
+ */
+export type SlotPlan = {
+    /**
+     * Role
+     */
+    role: string;
+    /**
+     * Status
+     */
+    status: 'ok' | 'unsatisfied';
+    /**
+     * Source
+     */
+    source?: 'admin' | 'binding' | 'tier' | 'default' | null;
+    /**
+     * Model
+     */
+    model?: string | null;
+    /**
+     * Variant
+     */
+    variant?: string | null;
+    /**
+     * External
+     */
+    external?: string | null;
+    /**
+     * Device
+     */
+    device?: string | null;
+    /**
+     * Engine
+     */
+    engine?: string | null;
+    /**
+     * Downloaded
+     */
+    downloaded?: boolean;
+    /**
+     * Download Bytes
+     */
+    download_bytes?: number;
+    /**
+     * Memory Mb
+     */
+    memory_mb?: number | null;
+    license?: License | null;
+    /**
+     * Dimensions
+     */
+    dimensions?: number | null;
+    /**
+     * Required
+     */
+    required?: boolean;
+    /**
+     * Reason
+     */
+    reason: string;
+};
+
+/**
+ * Source
+ *
+ * A pinned Hugging Face revision a variant's files come from.
+ */
+export type Source = {
+    /**
+     * Hf Repo
+     */
+    hf_repo: string;
+    /**
+     * Revision
+     */
+    revision: string;
+    /**
+     * Files
+     */
+    files: Array<SourceFile>;
+};
+
+/**
+ * SourceFile
+ *
+ * One file of a variant.
+ */
+export type SourceFile = {
+    /**
+     * Path
+     */
+    path: string;
+    /**
+     * Bytes
+     */
+    bytes: number;
+    /**
+     * Sha256
+     */
+    sha256: string;
+};
+
+/**
+ * StorageOut
+ *
+ * Disk usage of the model store.
+ */
+export type StorageOut = {
+    /**
+     * Disk Total Bytes
+     */
+    disk_total_bytes: number;
+    /**
+     * Disk Free Bytes
+     */
+    disk_free_bytes: number;
+    /**
+     * Used Bytes
+     */
+    used_bytes: number;
+    /**
+     * Partial Bytes
+     */
+    partial_bytes: number;
+    /**
+     * Reclaimable Bytes
+     */
+    reclaimable_bytes: number;
+    /**
+     * Variants
+     */
+    variants: Array<StoredVariant>;
+};
+
+/**
+ * StoredVariant
+ *
+ * A variant with files in the store.
+ */
+export type StoredVariant = {
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Variant
+     */
+    variant: string;
+    /**
+     * Bytes
+     */
+    bytes: number;
+    /**
+     * Complete
+     */
+    complete: boolean;
+    /**
+     * Roles
+     */
+    roles: Array<string>;
+    /**
+     * Reclaimable
+     */
+    reclaimable: boolean;
+};
+
+/**
+ * SystemInfo
+ *
+ * About this Bloom instance.
+ *
+ * Attributes:
+ * name: The instance name.
+ * version: Core's version.
+ * public_url: The address people use to reach it, if configured.
+ * models_reachable: Whether core can reach the model manager.
+ */
+export type SystemInfo = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Version
+     */
+    version: string;
+    /**
+     * Public Url
+     */
+    public_url: string | null;
+    /**
+     * Models Reachable
+     */
+    models_reachable: boolean;
+};
+
+/**
+ * Tier
+ *
+ * A model to use for a slot if this machine has enough memory.
+ *
+ * Attributes:
+ * model: Catalog id of the model.
+ * device: Run on this kind of device only.
+ * min_vram_gb: Fits only with this much GPU memory.
+ * min_ram_gb: Fits only with this much RAM.
+ */
+export type Tier = {
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Device
+     */
+    device?: 'cuda' | 'metal' | 'cpu' | null;
+    /**
+     * Min Vram Gb
+     */
+    min_vram_gb?: number | null;
+    /**
+     * Min Ram Gb
+     */
+    min_ram_gb?: number | null;
+};
+
+/**
+ * UiToken
+ *
+ * A token for a module's UI to call that module's API.
+ *
+ * Attributes:
+ * token: Send it as `Authorization: Bearer` to `/api/modules/{id}/`.
+ * expires_at: When it stops working; mint another before then.
+ */
+export type UiToken = {
+    /**
+     * Token
+     */
+    token: string;
+    /**
+     * Expires At
+     */
+    expires_at: string;
+};
+
+/**
+ * User
+ *
+ * A person with an account.
+ */
+export type User = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Email
+     */
+    email: string;
+    /**
+     * Name
+     */
+    name: string;
+    role: Role;
     /**
      * Created At
      */
@@ -35,152 +1606,1636 @@ export type Todo = {
 };
 
 /**
- * TodoIn
+ * UserUpdate
  *
- * Body used to create or edit a to-do.
+ * Changes an admin makes to a user; omitted fields stay as they are.
  */
-export type TodoIn = {
+export type UserUpdate = {
     /**
-     * Text
+     * Name
      */
-    text: string;
+    name?: string | null;
+    role?: Role | null;
 };
 
 /**
- * ValidationError
+ * Variant
+ *
+ * One runnable form of a model (a quantization, a file format).
+ *
+ * Attributes:
+ * downloaded: Whether all its files are in the store; added by core.
+ * fit: How it fits this machine.
  */
-export type ValidationError = {
+export type Variant = {
     /**
-     * Location
+     * Id
      */
-    loc: Array<string | number>;
+    id: string;
     /**
-     * Message
+     * Engine
      */
-    msg: string;
+    engine: 'llamacpp' | 'speech';
+    source: Source;
+    memory: Memory;
     /**
-     * Error Type
+     * Devices
      */
-    type: string;
+    devices: Array<'cuda' | 'metal' | 'cpu'>;
     /**
-     * Input
+     * Quality
      */
-    input?: unknown;
+    quality: number;
     /**
-     * Context
+     * Downloaded
      */
-    ctx?: {
-        [key: string]: unknown;
-    };
+    downloaded?: boolean;
+    fit: VariantFit;
 };
 
-export type ListTodosData = {
+/**
+ * VariantFit
+ *
+ * How a variant fits this machine when nothing else is loaded.
+ *
+ * Attributes:
+ * kind: `gpu`, `cpu`, or `none` when it fits no device.
+ * device: The device it would load on, e.g. `cuda:0`.
+ * memory_mb: Memory it is expected to need there (on the closest
+ * device when it fits none).
+ * reason: A sentence for people.
+ */
+export type VariantFit = {
+    /**
+     * Kind
+     */
+    kind: 'gpu' | 'cpu' | 'none';
+    /**
+     * Device
+     */
+    device: string | null;
+    /**
+     * Memory Mb
+     */
+    memory_mb: number | null;
+    /**
+     * Reason
+     */
+    reason: string;
+};
+
+export type GetSetupStatusData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/v1/todos';
+    url: '/api/v1/setup/status';
 };
 
-export type ListTodosResponses = {
+export type GetSetupStatusErrors = {
     /**
-     * Response List Todos
-     *
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetSetupStatusError = GetSetupStatusErrors[keyof GetSetupStatusErrors];
+
+export type GetSetupStatusResponses = {
+    /**
      * Successful Response
      */
-    200: Array<Todo>;
+    200: SetupStatus;
 };
 
-export type ListTodosResponse = ListTodosResponses[keyof ListTodosResponses];
+export type GetSetupStatusResponse = GetSetupStatusResponses[keyof GetSetupStatusResponses];
 
-export type CreateTodoData = {
-    body: TodoIn;
+export type SetUpData = {
+    body: SetupRequest;
     path?: never;
     query?: never;
-    url: '/api/v1/todos';
+    url: '/api/v1/setup';
 };
 
-export type CreateTodoErrors = {
+export type SetUpErrors = {
     /**
-     * Validation Error
+     * Client error
      */
-    422: HttpValidationError;
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
 };
 
-export type CreateTodoError = CreateTodoErrors[keyof CreateTodoErrors];
+export type SetUpError = SetUpErrors[keyof SetUpErrors];
 
-export type CreateTodoResponses = {
+export type SetUpResponses = {
     /**
      * Successful Response
      */
-    201: Todo;
+    201: User;
 };
 
-export type CreateTodoResponse = CreateTodoResponses[keyof CreateTodoResponses];
+export type SetUpResponse = SetUpResponses[keyof SetUpResponses];
 
-export type DeleteTodoData = {
-    body?: never;
-    path: {
-        /**
-         * Todo Id
-         */
-        todo_id: number;
-    };
+export type LogInData = {
+    body: LoginRequest;
+    path?: never;
     query?: never;
-    url: '/api/v1/todos/{todo_id}';
+    url: '/api/v1/auth/login';
 };
 
-export type DeleteTodoErrors = {
+export type LogInErrors = {
     /**
-     * Not found
+     * Client error
      */
-    404: unknown;
+    '4XX': ProblemDetails;
     /**
-     * Validation Error
+     * Server error
      */
-    422: HttpValidationError;
+    '5XX': ProblemDetails;
 };
 
-export type DeleteTodoError = DeleteTodoErrors[keyof DeleteTodoErrors];
+export type LogInError = LogInErrors[keyof LogInErrors];
 
-export type DeleteTodoResponses = {
+export type LogInResponses = {
+    /**
+     * Successful Response
+     */
+    200: User;
+};
+
+export type LogInResponse = LogInResponses[keyof LogInResponses];
+
+export type LogOutData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/logout';
+};
+
+export type LogOutErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type LogOutError = LogOutErrors[keyof LogOutErrors];
+
+export type LogOutResponses = {
     /**
      * Successful Response
      */
     204: void;
 };
 
-export type DeleteTodoResponse = DeleteTodoResponses[keyof DeleteTodoResponses];
+export type LogOutResponse = LogOutResponses[keyof LogOutResponses];
 
-export type UpdateTodoData = {
-    body: TodoIn;
-    path: {
-        /**
-         * Todo Id
-         */
-        todo_id: number;
-    };
+export type GetMeData = {
+    body?: never;
+    path?: never;
     query?: never;
-    url: '/api/v1/todos/{todo_id}';
+    url: '/api/v1/auth/me';
 };
 
-export type UpdateTodoErrors = {
+export type GetMeErrors = {
     /**
-     * Not found
+     * Client error
      */
-    404: unknown;
+    '4XX': ProblemDetails;
     /**
-     * Validation Error
+     * Server error
      */
-    422: HttpValidationError;
+    '5XX': ProblemDetails;
 };
 
-export type UpdateTodoError = UpdateTodoErrors[keyof UpdateTodoErrors];
+export type GetMeError = GetMeErrors[keyof GetMeErrors];
 
-export type UpdateTodoResponses = {
+export type GetMeResponses = {
     /**
      * Successful Response
      */
-    200: Todo;
+    200: User;
 };
 
-export type UpdateTodoResponse = UpdateTodoResponses[keyof UpdateTodoResponses];
+export type GetMeResponse = GetMeResponses[keyof GetMeResponses];
+
+export type UpdateMeData = {
+    body: ProfileUpdate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/me';
+};
+
+export type UpdateMeErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type UpdateMeError = UpdateMeErrors[keyof UpdateMeErrors];
+
+export type UpdateMeResponses = {
+    /**
+     * Successful Response
+     */
+    200: User;
+};
+
+export type UpdateMeResponse = UpdateMeResponses[keyof UpdateMeResponses];
+
+export type ChangePasswordData = {
+    body: PasswordChange;
+    path?: never;
+    query?: never;
+    url: '/api/v1/auth/password';
+};
+
+export type ChangePasswordErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ChangePasswordError = ChangePasswordErrors[keyof ChangePasswordErrors];
+
+export type ChangePasswordResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ChangePasswordResponse = ChangePasswordResponses[keyof ChangePasswordResponses];
+
+export type ListUsersData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/users';
+};
+
+export type ListUsersErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListUsersError = ListUsersErrors[keyof ListUsersErrors];
+
+export type ListUsersResponses = {
+    /**
+     * Response List Users
+     *
+     * Successful Response
+     */
+    200: Array<User>;
+};
+
+export type ListUsersResponse = ListUsersResponses[keyof ListUsersResponses];
+
+export type DeleteUserData = {
+    body?: never;
+    path: {
+        /**
+         * User Id
+         */
+        user_id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{user_id}';
+};
+
+export type DeleteUserErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type DeleteUserError = DeleteUserErrors[keyof DeleteUserErrors];
+
+export type DeleteUserResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteUserResponse = DeleteUserResponses[keyof DeleteUserResponses];
+
+export type UpdateUserData = {
+    body: UserUpdate;
+    path: {
+        /**
+         * User Id
+         */
+        user_id: string;
+    };
+    query?: never;
+    url: '/api/v1/users/{user_id}';
+};
+
+export type UpdateUserErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type UpdateUserError = UpdateUserErrors[keyof UpdateUserErrors];
+
+export type UpdateUserResponses = {
+    /**
+     * Successful Response
+     */
+    200: User;
+};
+
+export type UpdateUserResponse = UpdateUserResponses[keyof UpdateUserResponses];
+
+export type ListInvitationsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/invitations';
+};
+
+export type ListInvitationsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListInvitationsError = ListInvitationsErrors[keyof ListInvitationsErrors];
+
+export type ListInvitationsResponses = {
+    /**
+     * Response List Invitations
+     *
+     * Successful Response
+     */
+    200: Array<Invitation>;
+};
+
+export type ListInvitationsResponse = ListInvitationsResponses[keyof ListInvitationsResponses];
+
+export type CreateInvitationData = {
+    body: InvitationCreate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/invitations';
+};
+
+export type CreateInvitationErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type CreateInvitationError = CreateInvitationErrors[keyof CreateInvitationErrors];
+
+export type CreateInvitationResponses = {
+    /**
+     * Successful Response
+     */
+    201: CreatedInvitation;
+};
+
+export type CreateInvitationResponse = CreateInvitationResponses[keyof CreateInvitationResponses];
+
+export type DeleteInvitationData = {
+    body?: never;
+    path: {
+        /**
+         * Invitation Id
+         */
+        invitation_id: string;
+    };
+    query?: never;
+    url: '/api/v1/invitations/{invitation_id}';
+};
+
+export type DeleteInvitationErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type DeleteInvitationError = DeleteInvitationErrors[keyof DeleteInvitationErrors];
+
+export type DeleteInvitationResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteInvitationResponse = DeleteInvitationResponses[keyof DeleteInvitationResponses];
+
+export type LookUpInvitationData = {
+    body?: never;
+    path: {
+        /**
+         * Token
+         */
+        token: string;
+    };
+    query?: never;
+    url: '/api/v1/invitations/lookup/{token}';
+};
+
+export type LookUpInvitationErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type LookUpInvitationError = LookUpInvitationErrors[keyof LookUpInvitationErrors];
+
+export type LookUpInvitationResponses = {
+    /**
+     * Successful Response
+     */
+    200: InvitationLookup;
+};
+
+export type LookUpInvitationResponse = LookUpInvitationResponses[keyof LookUpInvitationResponses];
+
+export type AcceptInvitationData = {
+    body: InvitationAccept;
+    path?: never;
+    query?: never;
+    url: '/api/v1/invitations/accept';
+};
+
+export type AcceptInvitationErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type AcceptInvitationError = AcceptInvitationErrors[keyof AcceptInvitationErrors];
+
+export type AcceptInvitationResponses = {
+    /**
+     * Successful Response
+     */
+    201: User;
+};
+
+export type AcceptInvitationResponse = AcceptInvitationResponses[keyof AcceptInvitationResponses];
+
+export type ListDevicesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/devices';
+};
+
+export type ListDevicesErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListDevicesError = ListDevicesErrors[keyof ListDevicesErrors];
+
+export type ListDevicesResponses = {
+    /**
+     * Response List Devices
+     *
+     * Successful Response
+     */
+    200: Array<Device>;
+};
+
+export type ListDevicesResponse = ListDevicesResponses[keyof ListDevicesResponses];
+
+export type RevokeDeviceData = {
+    body?: never;
+    path: {
+        /**
+         * Device Id
+         */
+        device_id: string;
+    };
+    query?: never;
+    url: '/api/v1/devices/{device_id}';
+};
+
+export type RevokeDeviceErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type RevokeDeviceError = RevokeDeviceErrors[keyof RevokeDeviceErrors];
+
+export type RevokeDeviceResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RevokeDeviceResponse = RevokeDeviceResponses[keyof RevokeDeviceResponses];
+
+export type CreatePairingData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/devices/pairings';
+};
+
+export type CreatePairingErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type CreatePairingError = CreatePairingErrors[keyof CreatePairingErrors];
+
+export type CreatePairingResponses = {
+    /**
+     * Successful Response
+     */
+    201: Pairing;
+};
+
+export type CreatePairingResponse = CreatePairingResponses[keyof CreatePairingResponses];
+
+export type PairDeviceData = {
+    body: PairRequest;
+    path?: never;
+    query?: never;
+    url: '/api/v1/devices/pair';
+};
+
+export type PairDeviceErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type PairDeviceError = PairDeviceErrors[keyof PairDeviceErrors];
+
+export type PairDeviceResponses = {
+    /**
+     * Successful Response
+     */
+    201: PairedDevice;
+};
+
+export type PairDeviceResponse = PairDeviceResponses[keyof PairDeviceResponses];
+
+export type ListModulesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/modules';
+};
+
+export type ListModulesErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListModulesError = ListModulesErrors[keyof ListModulesErrors];
+
+export type ListModulesResponses = {
+    /**
+     * Response List Modules
+     *
+     * Successful Response
+     */
+    200: Array<Module>;
+};
+
+export type ListModulesResponse = ListModulesResponses[keyof ListModulesResponses];
+
+export type InstallModuleData = {
+    body: ModuleInstall;
+    path?: never;
+    query?: never;
+    url: '/api/v1/modules';
+};
+
+export type InstallModuleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type InstallModuleError = InstallModuleErrors[keyof InstallModuleErrors];
+
+export type InstallModuleResponses = {
+    /**
+     * Successful Response
+     */
+    202: InstalledModule;
+};
+
+export type InstallModuleResponse = InstallModuleResponses[keyof InstallModuleResponses];
+
+export type UninstallModuleData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: {
+        /**
+         * Purge
+         */
+        purge?: boolean;
+    };
+    url: '/api/v1/modules/{module_id}';
+};
+
+export type UninstallModuleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type UninstallModuleError = UninstallModuleErrors[keyof UninstallModuleErrors];
+
+export type UninstallModuleResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type UninstallModuleResponse = UninstallModuleResponses[keyof UninstallModuleResponses];
+
+export type GetModuleData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}';
+};
+
+export type GetModuleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetModuleError = GetModuleErrors[keyof GetModuleErrors];
+
+export type GetModuleResponses = {
+    /**
+     * Successful Response
+     */
+    200: Module;
+};
+
+export type GetModuleResponse = GetModuleResponses[keyof GetModuleResponses];
+
+export type EnableModuleData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}/enable';
+};
+
+export type EnableModuleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type EnableModuleError = EnableModuleErrors[keyof EnableModuleErrors];
+
+export type EnableModuleResponses = {
+    /**
+     * Successful Response
+     */
+    200: Module;
+};
+
+export type EnableModuleResponse = EnableModuleResponses[keyof EnableModuleResponses];
+
+export type DisableModuleData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}/disable';
+};
+
+export type DisableModuleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type DisableModuleError = DisableModuleErrors[keyof DisableModuleErrors];
+
+export type DisableModuleResponses = {
+    /**
+     * Successful Response
+     */
+    200: Module;
+};
+
+export type DisableModuleResponse = DisableModuleResponses[keyof DisableModuleResponses];
+
+export type GetModulePlanData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}/plan';
+};
+
+export type GetModulePlanErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetModulePlanError = GetModulePlanErrors[keyof GetModulePlanErrors];
+
+export type GetModulePlanResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModulePlan;
+};
+
+export type GetModulePlanResponse = GetModulePlanResponses[keyof GetModulePlanResponses];
+
+export type GetModuleSettingsData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}/settings';
+};
+
+export type GetModuleSettingsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetModuleSettingsError = GetModuleSettingsErrors[keyof GetModuleSettingsErrors];
+
+export type GetModuleSettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModuleSettings;
+};
+
+export type GetModuleSettingsResponse = GetModuleSettingsResponses[keyof GetModuleSettingsResponses];
+
+export type UpdateModuleSettingsData = {
+    /**
+     * Values
+     */
+    body: {
+        [key: string]: unknown;
+    };
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}/settings';
+};
+
+export type UpdateModuleSettingsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type UpdateModuleSettingsError = UpdateModuleSettingsErrors[keyof UpdateModuleSettingsErrors];
+
+export type UpdateModuleSettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModuleSettings;
+};
+
+export type UpdateModuleSettingsResponse = UpdateModuleSettingsResponses[keyof UpdateModuleSettingsResponses];
+
+export type GetModuleLogsData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: {
+        /**
+         * Limit
+         */
+        limit?: number;
+    };
+    url: '/api/v1/modules/{module_id}/logs';
+};
+
+export type GetModuleLogsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetModuleLogsError = GetModuleLogsErrors[keyof GetModuleLogsErrors];
+
+export type GetModuleLogsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModuleLogs;
+};
+
+export type GetModuleLogsResponse = GetModuleLogsResponses[keyof GetModuleLogsResponses];
+
+export type CreateUiTokenData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}/ui-token';
+};
+
+export type CreateUiTokenErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type CreateUiTokenError = CreateUiTokenErrors[keyof CreateUiTokenErrors];
+
+export type CreateUiTokenResponses = {
+    /**
+     * Successful Response
+     */
+    200: UiToken;
+};
+
+export type CreateUiTokenResponse = CreateUiTokenResponses[keyof CreateUiTokenResponses];
+
+export type GetOwnSettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/module/settings';
+};
+
+export type GetOwnSettingsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetOwnSettingsError = GetOwnSettingsErrors[keyof GetOwnSettingsErrors];
+
+export type GetOwnSettingsResponses = {
+    /**
+     * Response Get Own Settings
+     *
+     * Successful Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type GetOwnSettingsResponse = GetOwnSettingsResponses[keyof GetOwnSettingsResponses];
+
+export type UpdateOwnSettingsData = {
+    /**
+     * Values
+     */
+    body: {
+        [key: string]: unknown;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/v1/module/settings';
+};
+
+export type UpdateOwnSettingsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type UpdateOwnSettingsError = UpdateOwnSettingsErrors[keyof UpdateOwnSettingsErrors];
+
+export type UpdateOwnSettingsResponses = {
+    /**
+     * Response Update Own Settings
+     *
+     * Successful Response
+     */
+    200: {
+        [key: string]: unknown;
+    };
+};
+
+export type UpdateOwnSettingsResponse = UpdateOwnSettingsResponses[keyof UpdateOwnSettingsResponses];
+
+export type PublishEventData = {
+    body: ModuleEvent;
+    path?: never;
+    query?: never;
+    url: '/api/v1/module/events';
+};
+
+export type PublishEventErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type PublishEventError = PublishEventErrors[keyof PublishEventErrors];
+
+export type PublishEventResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type PublishEventResponse = PublishEventResponses[keyof PublishEventResponses];
+
+export type ModelsGetCatalogData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/catalog';
+};
+
+export type ModelsGetCatalogErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsGetCatalogError = ModelsGetCatalogErrors[keyof ModelsGetCatalogErrors];
+
+export type ModelsGetCatalogResponses = {
+    /**
+     * Successful Response
+     */
+    200: CatalogOut;
+};
+
+export type ModelsGetCatalogResponse = ModelsGetCatalogResponses[keyof ModelsGetCatalogResponses];
+
+export type ModelsGetHardwareData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/hardware';
+};
+
+export type ModelsGetHardwareErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsGetHardwareError = ModelsGetHardwareErrors[keyof ModelsGetHardwareErrors];
+
+export type ModelsGetHardwareResponses = {
+    /**
+     * Successful Response
+     */
+    200: Hardware;
+};
+
+export type ModelsGetHardwareResponse = ModelsGetHardwareResponses[keyof ModelsGetHardwareResponses];
+
+export type ModelsPlanSlotsData = {
+    body: PlanIn;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/plan';
+};
+
+export type ModelsPlanSlotsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsPlanSlotsError = ModelsPlanSlotsErrors[keyof ModelsPlanSlotsErrors];
+
+export type ModelsPlanSlotsResponses = {
+    /**
+     * Successful Response
+     */
+    200: PlanOut;
+};
+
+export type ModelsPlanSlotsResponse = ModelsPlanSlotsResponses[keyof ModelsPlanSlotsResponses];
+
+export type ModelsListDownloadsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/downloads';
+};
+
+export type ModelsListDownloadsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsListDownloadsError = ModelsListDownloadsErrors[keyof ModelsListDownloadsErrors];
+
+export type ModelsListDownloadsResponses = {
+    /**
+     * Response Models List Downloads
+     *
+     * Successful Response
+     */
+    200: Array<Download>;
+};
+
+export type ModelsListDownloadsResponse = ModelsListDownloadsResponses[keyof ModelsListDownloadsResponses];
+
+export type ModelsCreateDownloadData = {
+    body: DownloadIn;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/downloads';
+};
+
+export type ModelsCreateDownloadErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsCreateDownloadError = ModelsCreateDownloadErrors[keyof ModelsCreateDownloadErrors];
+
+export type ModelsCreateDownloadResponses = {
+    /**
+     * Successful Response
+     */
+    202: Download;
+};
+
+export type ModelsCreateDownloadResponse = ModelsCreateDownloadResponses[keyof ModelsCreateDownloadResponses];
+
+export type ModelsCancelDownloadData = {
+    body?: never;
+    path: {
+        /**
+         * Download Id
+         */
+        download_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/downloads/{download_id}';
+};
+
+export type ModelsCancelDownloadErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsCancelDownloadError = ModelsCancelDownloadErrors[keyof ModelsCancelDownloadErrors];
+
+export type ModelsCancelDownloadResponses = {
+    /**
+     * Successful Response
+     */
+    200: Download;
+};
+
+export type ModelsCancelDownloadResponse = ModelsCancelDownloadResponses[keyof ModelsCancelDownloadResponses];
+
+export type ModelsListRolesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/roles';
+};
+
+export type ModelsListRolesErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsListRolesError = ModelsListRolesErrors[keyof ModelsListRolesErrors];
+
+export type ModelsListRolesResponses = {
+    /**
+     * Response Models List Roles
+     *
+     * Successful Response
+     */
+    200: Array<RoleOut>;
+};
+
+export type ModelsListRolesResponse = ModelsListRolesResponses[keyof ModelsListRolesResponses];
+
+export type ModelsDeleteRoleData = {
+    body?: never;
+    path: {
+        /**
+         * Role
+         */
+        role: string;
+    };
+    query?: never;
+    url: '/api/v1/models/roles/{role}';
+};
+
+export type ModelsDeleteRoleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsDeleteRoleError = ModelsDeleteRoleErrors[keyof ModelsDeleteRoleErrors];
+
+export type ModelsDeleteRoleResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ModelsDeleteRoleResponse = ModelsDeleteRoleResponses[keyof ModelsDeleteRoleResponses];
+
+export type ModelsPutRoleData = {
+    body: RoleIn;
+    path: {
+        /**
+         * Role
+         */
+        role: string;
+    };
+    query?: never;
+    url: '/api/v1/models/roles/{role}';
+};
+
+export type ModelsPutRoleErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsPutRoleError = ModelsPutRoleErrors[keyof ModelsPutRoleErrors];
+
+export type ModelsPutRoleResponses = {
+    /**
+     * Successful Response
+     */
+    200: RoleOut;
+};
+
+export type ModelsPutRoleResponse = ModelsPutRoleResponses[keyof ModelsPutRoleResponses];
+
+export type ModelsListLoadedData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/loaded';
+};
+
+export type ModelsListLoadedErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsListLoadedError = ModelsListLoadedErrors[keyof ModelsListLoadedErrors];
+
+export type ModelsListLoadedResponses = {
+    /**
+     * Response Models List Loaded
+     *
+     * Successful Response
+     */
+    200: Array<Loaded>;
+};
+
+export type ModelsListLoadedResponse = ModelsListLoadedResponses[keyof ModelsListLoadedResponses];
+
+export type ModelsUnloadInstanceData = {
+    body?: never;
+    path: {
+        /**
+         * Instance Id
+         */
+        instance_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/loaded/{instance_id}/unload';
+};
+
+export type ModelsUnloadInstanceErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsUnloadInstanceError = ModelsUnloadInstanceErrors[keyof ModelsUnloadInstanceErrors];
+
+export type ModelsUnloadInstanceResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ModelsUnloadInstanceResponse = ModelsUnloadInstanceResponses[keyof ModelsUnloadInstanceResponses];
+
+export type ModelsPinInstanceData = {
+    body: PinIn;
+    path: {
+        /**
+         * Instance Id
+         */
+        instance_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/loaded/{instance_id}/pin';
+};
+
+export type ModelsPinInstanceErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsPinInstanceError = ModelsPinInstanceErrors[keyof ModelsPinInstanceErrors];
+
+export type ModelsPinInstanceResponses = {
+    /**
+     * Successful Response
+     */
+    200: Loaded;
+};
+
+export type ModelsPinInstanceResponse = ModelsPinInstanceResponses[keyof ModelsPinInstanceResponses];
+
+export type ModelsGetStorageData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/storage';
+};
+
+export type ModelsGetStorageErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsGetStorageError = ModelsGetStorageErrors[keyof ModelsGetStorageErrors];
+
+export type ModelsGetStorageResponses = {
+    /**
+     * Successful Response
+     */
+    200: StorageOut;
+};
+
+export type ModelsGetStorageResponse = ModelsGetStorageResponses[keyof ModelsGetStorageResponses];
+
+export type ModelsReclaimStorageData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/storage/reclaim';
+};
+
+export type ModelsReclaimStorageErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsReclaimStorageError = ModelsReclaimStorageErrors[keyof ModelsReclaimStorageErrors];
+
+export type ModelsReclaimStorageResponses = {
+    /**
+     * Successful Response
+     */
+    200: ReclaimOut;
+};
+
+export type ModelsReclaimStorageResponse = ModelsReclaimStorageResponses[keyof ModelsReclaimStorageResponses];
+
+export type GetSystemInfoData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/system/info';
+};
+
+export type GetSystemInfoErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetSystemInfoError = GetSystemInfoErrors[keyof GetSystemInfoErrors];
+
+export type GetSystemInfoResponses = {
+    /**
+     * Successful Response
+     */
+    200: SystemInfo;
+};
+
+export type GetSystemInfoResponse = GetSystemInfoResponses[keyof GetSystemInfoResponses];
+
+export type StreamEventsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/events';
+};
+
+export type StreamEventsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type StreamEventsError = StreamEventsErrors[keyof StreamEventsErrors];
+
+export type StreamEventsResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};

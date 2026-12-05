@@ -65,6 +65,14 @@ const PROBLEMS = {
   ],
 };
 
+/** Problems the Models page can explain or fix. */
+const MODEL_PROBLEMS = new Set([
+  'model_not_downloaded',
+  'role_not_bound',
+  'engine_failed',
+  'engine_error',
+]);
+
 const STEPS = [
   ['transcribing', 'Writing down what was said'],
   ['summarizing', 'Summing it up'],
@@ -332,7 +340,7 @@ function renderDetail() {
     el('h1', '', title),
     el('p', 'muted', when(note.created_at, true)),
   );
-  bloom.setTitle(`${title} · Voice`);
+  bloom.setTitle(title);
   const parts = [back, header];
 
   if (processing(note)) {
@@ -351,7 +359,17 @@ function renderDetail() {
     const again = el('button', 'secondary', 'Try again');
     again.type = 'button';
     again.addEventListener('click', () => retry(note));
-    notice.append(el('strong', '', what), el('p', 'muted', hint), again);
+    const actions = el('div', 'notice-actions');
+    actions.append(again);
+    if (MODEL_PROBLEMS.has(note.error?.code)) {
+      const models = el('button', 'secondary', 'Open Models');
+      models.type = 'button';
+      models.addEventListener('click', () =>
+        bloom.navigate('/models?tab=roles', {host: true}),
+      );
+      actions.append(models);
+    }
+    notice.append(el('strong', '', what), el('p', 'muted', hint), actions);
     parts.push(notice);
   }
 
@@ -513,6 +531,8 @@ async function upload(audio, name) {
 
 /** Whether this frame may ask for the microphone at all. */
 function microphoneAllowed() {
+  // The host records for us, as a sandboxed frame may not.
+  if (bloom.recordAudio) return true;
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
     return false;
   }
@@ -530,7 +550,37 @@ function recordingUnavailable(reason) {
   view.hint.textContent = reason;
 }
 
+/**
+ * Names a recording after its media type, so the backend can tell it apart.
+ * @param {string} type
+ * @return {string}
+ */
+function recordingName(type) {
+  const extension = type.includes('mp4')
+    ? '.m4a'
+    : type.includes('ogg')
+      ? '.ogg'
+      : '.webm';
+  return `recording${extension}`;
+}
+
+/** Records through the host, which shows its own recorder. */
+async function recordThroughHost() {
+  let blob;
+  try {
+    blob = await bloom.recordAudio();
+  } catch (error) {
+    // The host has already said why when the microphone was refused.
+    if (error.code !== 'cancelled' && error.code !== 'denied') {
+      bloom.toast('Could not record. Upload a recording instead.', 'error');
+    }
+    return;
+  }
+  upload(blob, recordingName(blob.type || 'audio/webm'));
+}
+
 async function startRecording() {
+  if (bloom.recordAudio) return recordThroughHost();
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({audio: true});
@@ -575,12 +625,7 @@ async function startRecording() {
     state.recorder = null;
     if (recorder.keep) {
       const type = recorder.mimeType || 'audio/webm';
-      const extension = type.includes('mp4')
-        ? '.m4a'
-        : type.includes('ogg')
-          ? '.ogg'
-          : '.webm';
-      upload(new Blob(chunks, {type}), `recording${extension}`);
+      upload(new Blob(chunks, {type}), recordingName(type));
     } else {
       showCapture('idle');
     }

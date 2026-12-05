@@ -1,8 +1,25 @@
 /**
- * The one seam between the dashboard and core's API.
- *
- * Today it re-exports the fixtures. When core's OpenAPI schema lands, run
- * `make api` and re-export the generated operations from `~/api` here
- * instead, then delete `./fixtures`. Screens only ever import `./queries`.
+ * The one seam between the dashboard and core: the generated client, set up
+ * once. Every operation resolves to its response body or throws an
+ * `ApiError`. Screens only ever import `./queries`.
  */
-export * from './fixtures/api';
+
+import {client} from '~/api/generated/client.gen';
+
+import {ApiError, type Problem} from './types';
+
+client.interceptors.error.use((error, response) => {
+  const problem = error as Partial<Problem> | undefined;
+  if (problem?.title && problem.status) return new ApiError(problem as Problem);
+  // No problem document: the server is down or a proxy answered.
+  return new ApiError({
+    status: response?.status ?? 0,
+    code: 'unreachable',
+    title: 'Bloom did not answer',
+    detail: response
+      ? `The server answered ${response.status}. Try again in a moment.`
+      : 'Check that Bloom is running and this device is online.',
+  });
+});
+
+export * from '~/api/generated/sdk.gen';

@@ -3,28 +3,40 @@ import {Link, useParams} from 'react-router';
 
 import {ModuleFrame} from '~/bridge/module-frame';
 import {Spinner} from '~/components/form';
-import {isEnabled, ModuleTile} from '~/components/module-bits';
+import {
+  isUsable,
+  ModuleDownloadProgress,
+  ModuleTile,
+} from '~/components/module-bits';
 import {useCrumbs} from '~/components/shell/crumbs';
 import {ErrorState} from '~/components/states';
 import {Button} from '~/components/ui/button';
-import {useModule} from '~/data/queries';
+import {useIsAdmin, useModule} from '~/data/queries';
 import type {Module} from '~/data/types';
 
+const TITLES: Partial<Record<Module['status'], string>> = {
+  failed: 'keeps stopping',
+  blocked: 'can’t run yet',
+  downloading: 'is downloading its models',
+  installing: 'is being installed',
+};
+
 function Unavailable({module}: {module: Module}) {
-  const title =
-    module.state === 'failed'
-      ? `${module.name} keeps stopping`
-      : module.state === 'blocked'
-        ? `${module.name} is waiting on a model`
-        : `${module.name} is disabled`;
+  const admin = useIsAdmin();
+  const title = `${module.name} ${TITLES[module.status] ?? 'is disabled'}`;
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 p-(--space-page) text-center">
       <ModuleTile icon={module.icon} className="size-14 [&>svg]:size-6" />
       <div className="space-y-2">
         <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        <p className="max-w-md text-balance text-muted-foreground">
-          {module.reason ?? 'Enable it to use it.'}
-        </p>
+        {module.status === 'downloading' ? (
+          <ModuleDownloadProgress module={module} className="w-80 max-w-full" />
+        ) : (
+          <p className="max-w-md text-balance break-words text-muted-foreground">
+            {module.status_reason ??
+              (admin ? 'Enable it to use it.' : 'An admin can enable it.')}
+          </p>
+        )}
       </div>
       <Button asChild variant="secondary">
         <Link to={`/modules/${module.id}`} viewTransition>
@@ -40,7 +52,9 @@ export default function ModuleHost() {
   const module = useModule(id);
   const [title, setTitle] = useState<{id: string; text: string}>();
   const name = module.data?.name ?? id;
-  const pageTitle = title?.id === id ? title.text : undefined;
+  // A page titled like the module itself adds nothing to the crumbs.
+  const pageTitle =
+    title?.id === id && title.text !== name ? title.text : undefined;
   useCrumbs(
     ...(pageTitle
       ? [{label: name, to: `/m/${id}`}, {label: pageTitle}]
@@ -65,15 +79,14 @@ export default function ModuleHost() {
       </div>
     );
   }
-  const usable =
-    isEnabled(module.data) &&
-    module.data.state !== 'blocked' &&
-    module.data.state !== 'failed';
-  if (!usable) return <Unavailable module={module.data} />;
+  if (!isUsable(module.data) || !module.data.has_ui) {
+    return <Unavailable module={module.data} />;
+  }
   return (
     <ModuleFrame
       key={id}
       moduleId={id}
+      moduleName={name}
       onTitle={text => setTitle({id, text})}
     />
   );

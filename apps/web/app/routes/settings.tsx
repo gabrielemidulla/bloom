@@ -47,17 +47,17 @@ import {
   useCreateInvitation,
   useCreatePairing,
   useCurrentUser,
-  useDeleteDevice,
   useDeleteInvitation,
   useDeleteUser,
   useDevices,
   useInvitations,
+  useRevokeDevice,
   useSystemInfo,
   useUpdateMe,
   useUpdateUser,
   useUsers,
 } from '~/data/queries';
-import type {Invitation, Role, User} from '~/data/types';
+import type {CreatedInvitation, Role, User} from '~/data/types';
 import {formatDate, formatRelative} from '~/lib/format';
 
 const listSkeleton = <Skeleton className="h-44 rounded-xl" />;
@@ -113,8 +113,8 @@ function ProfileTab() {
     const form = new FormData(element);
     password.mutate(
       {
-        currentPassword: String(form.get('current')),
-        newPassword: String(form.get('new')),
+        current_password: String(form.get('current')),
+        new_password: String(form.get('new')),
       },
       {
         onSuccess: () => {
@@ -265,7 +265,9 @@ function InviteDialog({
 }) {
   const create = useCreateInvitation();
   const [role, setRole] = useState<Role>('member');
-  const [created, setCreated] = useState<Invitation>();
+  const [created, setCreated] = useState<CreatedInvitation>();
+  const link =
+    created && (created.url ?? `${location.origin}/invite/${created.token}`);
 
   function change(next: boolean) {
     onOpenChange(next);
@@ -274,31 +276,32 @@ function InviteDialog({
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const email = String(new FormData(event.currentTarget).get('email'));
-    create.mutate({email: email || null, role}, {onSuccess: setCreated});
+    const note = String(new FormData(event.currentTarget).get('note'));
+    create.mutate({note: note.trim(), role}, {onSuccess: setCreated});
   }
 
   return (
     <Dialog open={open} onOpenChange={change}>
       <DialogContent className="max-w-md">
-        {created ? (
+        {created && link ? (
           <>
             <DialogHeader>
               <DialogTitle>Invitation ready</DialogTitle>
               <DialogDescription>
                 Send this link yourself. It works once and expires{' '}
-                {formatRelative(created.expiresAt)}.
+                {formatRelative(created.invitation.expires_at)}. Copy it now:
+                Bloom does not show it again.
               </DialogDescription>
             </DialogHeader>
             <div className="flex gap-2">
               <Input
                 readOnly
-                value={created.url}
+                value={link}
                 aria-label="Invitation link"
                 className="font-mono text-[0.8125rem]"
                 onFocus={event => event.currentTarget.select()}
               />
-              <Button onClick={() => copy(created.url, 'Link')}>
+              <Button onClick={() => copy(link, 'Link')}>
                 <CopyIcon />
                 Copy
               </Button>
@@ -312,13 +315,17 @@ function InviteDialog({
                 Bloom makes a single-use link. It does not send email.
               </DialogDescription>
             </DialogHeader>
-            <Field label="Email" hint="Optional. Fills in the form for them.">
+            <Field
+              label="Note"
+              hint="Optional. Who it is for; they see it when they open the link."
+            >
               {id => (
                 <Input
                   id={id}
-                  name="email"
-                  type="email"
-                  placeholder="friend@example.com"
+                  name="note"
+                  placeholder="For Noor"
+                  maxLength={200}
+                  autoComplete="off"
                   autoFocus
                 />
               )}
@@ -393,23 +400,16 @@ function UsersTab() {
                     >
                       <div className="min-w-0 flex-1 basis-48">
                         <p className="truncate font-medium">
-                          {invitation.email ?? 'Anyone with the link'}
+                          {invitation.note || 'Anyone with the link'}
                         </p>
                         <p className="text-muted-foreground">
-                          Expires {formatRelative(invitation.expiresAt)}
+                          Made {formatRelative(invitation.created_at)} · Expires{' '}
+                          {formatRelative(invitation.expires_at)}
                         </p>
                       </div>
                       <Badge variant="outline" className="capitalize">
                         {invitation.role}
                       </Badge>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => copy(invitation.url, 'Link')}
-                      >
-                        <CopyIcon />
-                        Copy link
-                      </Button>
                       <Button
                         variant="ghost"
                         size="sm"
@@ -456,7 +456,7 @@ function PairDialog({
             <Spinner className="size-5 text-muted-foreground" />
           ) : pairing.data ? (
             <QrCode
-              value={pairing.data.payload}
+              value={pairing.data.qr}
               className="size-full motion-enter"
             />
           ) : (
@@ -465,14 +465,6 @@ function PairDialog({
             </p>
           )}
         </div>
-        {pairing.data && !pairing.isPending && (
-          <p className="text-center text-muted-foreground">
-            Or type the code{' '}
-            <span className="font-mono font-medium tracking-widest text-foreground">
-              {pairing.data.code}
-            </span>
-          </p>
-        )}
       </DialogContent>
     </Dialog>
   );
@@ -480,7 +472,7 @@ function PairDialog({
 
 function DevicesTab() {
   const devices = useDevices();
-  const revoke = useDeleteDevice();
+  const revoke = useRevokeDevice();
   const confirm = useConfirm();
   const pairing = useCreatePairing();
   const [pairOpen, setPairOpen] = useState(false);
@@ -536,9 +528,8 @@ function DevicesTab() {
                     <div className="min-w-0 flex-1 basis-48">
                       <p className="truncate font-medium">{device.name}</p>
                       <p className="text-muted-foreground">
-                        {device.platform === 'ios' ? 'iOS' : 'Android'} · Paired{' '}
-                        {formatDate(device.createdAt)} · Seen{' '}
-                        {formatRelative(device.lastSeenAt)}
+                        Paired {formatDate(device.created_at)} · Last used{' '}
+                        {formatRelative(device.last_used_at)}
                       </p>
                     </div>
                     <Button
@@ -576,19 +567,20 @@ function SystemTab() {
           <Card className="p-0">
             <dl className="divide-y">
               {[
-                ['Name', info.instanceName],
+                ['Name', info.name],
                 ['Version', info.version],
-                ['Addresses', info.urls.join('\n')],
-                ['Running since', formatRelative(info.startedAt)],
-                ['Host', info.os],
-                ['Data', info.dataDir],
+                ['Address', info.public_url ?? location.origin],
+                [
+                  'Model manager',
+                  info.models_reachable ? 'Connected' : 'Not reachable',
+                ],
               ].map(([label, value]) => (
                 <div
                   key={label}
                   className="flex flex-wrap gap-x-6 gap-y-1 px-(--space-card) py-4"
                 >
                   <dt className="w-40 text-muted-foreground">{label}</dt>
-                  <dd className="min-w-0 flex-1 basis-48 whitespace-pre-line">
+                  <dd className="min-w-0 flex-1 basis-48 break-words">
                     {value}
                   </dd>
                 </div>

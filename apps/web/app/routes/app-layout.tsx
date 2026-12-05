@@ -124,7 +124,7 @@ export default function AppLayout() {
   const setup = useSetupStatus();
   const me = useMe();
 
-  if (setup.data?.needsSetup) return <Navigate to="/setup" replace />;
+  if (setup.data?.needs_setup) return <Navigate to="/setup" replace />;
   if (me.error instanceof ApiError && me.error.problem.status === 401) {
     return <Navigate to="/login" replace />;
   }

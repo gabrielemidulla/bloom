@@ -45,9 +45,7 @@ import {Skeleton} from '~/components/ui/skeleton';
 import {Switch} from '~/components/ui/switch';
 import {Tabs, TabsContent, TabsList, TabsTrigger} from '~/components/ui/tabs';
 import {Tooltip} from '~/components/ui/tooltip';
-import {getScenario, setScenario, type Scenario} from '~/data/fixtures/api';
-import {plans} from '~/data/fixtures/data';
-import type {ModuleState} from '~/data/types';
+import type {ModelPlan, ModuleState, PlanSlot} from '~/data/types';
 
 const COLOURS = [
   'frame',
@@ -74,11 +72,61 @@ const STATES: ModuleState[] = [
   'idle',
   'starting',
   'installing',
+  'downloading',
   'disabled',
+  'crashed',
   'blocked',
   'failed',
 ];
-const SCENARIOS: Scenario[] = ['ok', 'empty', 'error', 'loading'];
+
+const SLOT: PlanSlot = {
+  slot: 'writer',
+  role: 'notes.writer',
+  capability: 'chat',
+  required: true,
+  status: 'ready',
+  source: 'tier',
+  model: 'qwen3.5-4b',
+  model_name: 'Qwen3.5 4B',
+  variant: 'qwen3.5-4b-q4_k_m',
+  external: null,
+  device: 'cuda:0',
+  memory_mb: 3777,
+  download_bytes: 0,
+  license: {spdx: 'Apache-2.0', commercial: true},
+  shared_with: ['chat.default'],
+  reason: '',
+};
+
+/** A plan with one slot in each state, to see them side by side. */
+const PLAN: ModelPlan = {
+  can_enable: false,
+  download_bytes: 148_000_000,
+  disk_free_bytes: 17_000_000_000,
+  slots: [
+    SLOT,
+    {
+      ...SLOT,
+      slot: 'transcriber',
+      capability: 'stt',
+      status: 'download',
+      model_name: 'Whisper base',
+      variant: 'whisper-base-ct2',
+      device: 'cpu',
+      memory_mb: 442,
+      download_bytes: 148_000_000,
+      license: {spdx: 'MIT', commercial: true},
+      shared_with: [],
+    },
+    {
+      ...SLOT,
+      slot: 'artist',
+      capability: 'image',
+      status: 'unsatisfied',
+      reason: 'No catalog model has the image capability yet.',
+    },
+  ],
+};
 
 function Section({
   title,
@@ -138,7 +186,6 @@ function Motion({name}: {name: string}) {
 export default function Design() {
   const {resolved, setTheme} = useTheme();
   const confirm = useConfirm();
-  const [scenario, setLocalScenario] = useState(getScenario);
   return (
     <div className="min-h-dvh bg-background">
       <title>Design · Bloom</title>
@@ -150,24 +197,6 @@ export default function Design() {
             <span className="ml-2 text-muted-foreground">Design</span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Select
-              value={scenario}
-              onValueChange={value => {
-                setScenario(value as Scenario);
-                setLocalScenario(value as Scenario);
-              }}
-            >
-              <SelectTrigger className="w-44" aria-label="Fixture scenario">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {SCENARIOS.map(option => (
-                  <SelectItem key={option} value={option}>
-                    Fixtures: {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
             <Button
               variant="secondary"
               onClick={() => setTheme(resolved === 'dark' ? 'light' : 'dark')}
@@ -421,7 +450,7 @@ export default function Design() {
 
         <Section title="Model plan">
           <div className="max-w-2xl">
-            <ModelPlanView plan={plans['meeting-minutes']} />
+            <ModelPlanView plan={PLAN} />
           </div>
         </Section>
 

@@ -8,7 +8,8 @@
     "typecheck": "react-router typegen && tsc",
     "lint": "gts lint",
     "fix": "gts fix",
-    "gen:api": "openapi-ts"
+    "gen:api": "openapi-ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@bloom/sdk": "link:../../packages/sdk-js",
@@ -28,6 +29,7 @@
   },
   "devDependencies": {
     "@hey-api/openapi-ts": "^0.99.0",
+    "@playwright/test": "1.65.2",
     "@react-router/dev": "^8.5.3",
     "@react-router/node": "^8.5.3",
     "@tailwindcss/vite": "^4.3.5",

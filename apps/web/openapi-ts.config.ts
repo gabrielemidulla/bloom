@@ -6,8 +6,10 @@ export default defineConfig({
   input: '../core/openapi.json',
   output: 'app/api/generated',
   plugins: [
-    // The base URL is set at runtime in app/api/index.ts.
+    // Same origin: the base URL is the page's own (see app/data/api.ts).
     {name: '@hey-api/client-fetch', baseUrl: false, throwOnError: true},
-    '@hey-api/sdk',
+    // Operations resolve to their response body and take one flat object,
+    // e.g. `getModule({module_id})`.
+    {name: '@hey-api/sdk', responseStyle: 'data', paramsStructure: 'flat'},
   ],
 });

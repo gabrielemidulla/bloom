@@ -10,12 +10,13 @@ import {Switch} from '~/components/ui/switch';
 import {
   useEnableModule,
   useHardware,
+  useModulePlan,
   useModules,
   useSetup,
   useSetupStatus,
 } from '~/data/queries';
 import type {Hardware} from '~/data/types';
-import {formatBytes} from '~/lib/format';
+import {formatBytes, formatMemory} from '~/lib/format';
 import {cn} from '~/lib/utils';
 
 function Steps({current}: {current: 1 | 2}) {
@@ -51,6 +52,7 @@ function AccountStep({onDone}: {onDone: (name: string) => void}) {
         name,
         email: String(form.get('email')),
         password: String(form.get('password')),
+        setup_token: form.get('token')?.toString(),
       },
       {onSuccess: () => onDone(name)},
     );
@@ -103,12 +105,21 @@ function AccountStep({onDone}: {onDone: (name: string) => void}) {
           />
         )}
       </Field>
-      {status.data?.tokenRequired && (
+      {status.data?.requires_token && (
         <Field
           label="Setup token"
           hint="The value of BLOOM_SETUP_TOKEN on the server."
         >
-          {id => <Input id={id} name="token" required />}
+          {id => (
+            <Input
+              id={id}
+              name="token"
+              autoComplete="off"
+              spellCheck={false}
+              className="font-mono"
+              required
+            />
+          )}
         </Field>
       )}
       <FormError error={setup.error} />
@@ -124,34 +135,49 @@ function HardwareSummary({hardware}: {hardware: Hardware}) {
     ...hardware.gpus.map(gpu => ({
       icon: <MicrochipIcon />,
       label: gpu.name,
-      value: `${formatBytes(gpu.vramTotalBytes)} VRAM`,
+      value: `${formatMemory(gpu.total_mb)} VRAM`,
     })),
     {
       icon: <MemoryStickIcon />,
       label: 'Memory',
-      value: formatBytes(hardware.ram.totalBytes),
+      value: formatMemory(hardware.ram_total_mb),
     },
     {
       icon: <CpuIcon />,
-      label: hardware.cpu.name,
-      value: `${hardware.cpu.threads} threads`,
+      label: hardware.cpu_name ?? hardware.platform,
+      value: `${hardware.cpu_count} threads`,
     },
   ];
   return (
     <ul className="divide-y rounded-lg border">
       {rows.map(row => (
         <li
-          key={row.label}
+          key={row.label + row.value}
           className="flex items-center gap-3 px-3.5 py-3 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground"
         >
           {row.icon}
           <span className="min-w-0 flex-1 truncate font-medium">
             {row.label}
           </span>
-          <span className="text-muted-foreground">{row.value}</span>
+          <span className="shrink-0 text-muted-foreground">{row.value}</span>
         </li>
       ))}
     </ul>
+  );
+}
+
+/** What enabling a module costs here, so a first pick is not a surprise. */
+function PlanNote({id}: {id: string}) {
+  const plan = useModulePlan(id).data;
+  if (!plan) return <Skeleton className="mt-1 h-3.5 w-32" />;
+  return (
+    <span className="block text-[0.8125rem] text-muted-foreground">
+      {!plan.can_enable
+        ? 'Can’t run on this machine yet'
+        : plan.download_bytes > 0
+          ? `Downloads ${formatBytes(plan.download_bytes)} of models`
+          : 'Ready to run'}
+    </span>
   );
 }
 
@@ -163,17 +189,14 @@ function NextStep({name}: {name: string}) {
   const [picked, setPicked] = useState<Record<string, boolean>>({});
 
   // First-party modules ship with Bloom, so they are safe first picks.
-  const bundled = modules.data?.filter(module =>
-    module.source.startsWith('modules/'),
+  const bundled = modules.data?.filter(
+    module => module.builtin && module.manifest_errors.length === 0,
   );
-  const isPicked = (id: string, state: string) =>
-    picked[id] ?? state !== 'disabled';
 
   async function finish(event: React.FormEvent) {
     event.preventDefault();
     const toEnable = bundled?.filter(
-      module =>
-        module.state === 'disabled' && isPicked(module.id, module.state),
+      module => module.status === 'disabled' && picked[module.id],
     );
     await Promise.all(
       toEnable?.map(module => enable.mutateAsync(module.id)) ?? [],
@@ -212,9 +235,11 @@ function NextStep({name}: {name: string}) {
                 <span className="block truncate text-[0.8125rem] text-muted-foreground">
                   {module.description}
                 </span>
+                <PlanNote id={module.id} />
               </span>
               <Switch
-                checked={isPicked(module.id, module.state)}
+                checked={picked[module.id] ?? module.status !== 'disabled'}
+                disabled={module.status !== 'disabled'}
                 onCheckedChange={checked =>
                   setPicked(current => ({...current, [module.id]: checked}))
                 }
@@ -235,7 +260,7 @@ export default function Setup() {
   const [adminName, setAdminName] = useState<string>();
 
   if (adminName !== undefined) return <NextStep name={adminName} />;
-  if (status.data && !status.data.needsSetup) {
+  if (status.data && !status.data.needs_setup) {
     return <Navigate to="/login" replace />;
   }
   return (

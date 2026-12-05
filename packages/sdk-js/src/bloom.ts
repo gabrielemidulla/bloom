@@ -8,6 +8,7 @@
 
 import {
   PROTOCOL,
+  type BridgeErrorCode,
   type BridgeToken,
   type BridgeUser,
   type ConfirmOptions,
@@ -23,6 +24,7 @@ import {
 } from './protocol';
 
 export type {
+  BridgeErrorCode,
   BridgeUser,
   ConfirmOptions,
   Platform,
@@ -50,10 +52,25 @@ export class BloomApiError extends Error {
   }
 }
 
+/**
+ * Thrown when the host turns a request down. `code` says why, when the
+ * module can do something about it; see `BridgeErrorCode`.
+ */
+export class BloomBridgeError extends Error {
+  constructor(
+    message: string,
+    readonly code?: BridgeErrorCode,
+  ) {
+    super(message);
+    this.name = 'BloomBridgeError';
+  }
+}
+
 export interface BloomApi {
   get<T = unknown>(path: string): Promise<T>;
   post<T = unknown>(path: string, body?: unknown): Promise<T>;
   put<T = unknown>(path: string, body?: unknown): Promise<T>;
+  patch<T = unknown>(path: string, body?: unknown): Promise<T>;
   delete<T = unknown>(path: string): Promise<T>;
 }
 
@@ -71,12 +88,28 @@ export interface Bloom {
   fetch(path: string, init?: RequestInit): Promise<Response>;
   /** JSON helpers over `fetch`; they throw `BloomApiError` on failure. */
   readonly api: BloomApi;
-  navigate(path: string, options?: {replace?: boolean}): void;
+  /**
+   * Goes to one of the module's routes, or with `host: true` to a dashboard
+   * page such as `/models` (see `HOST_ROUTE` for the ones allowed).
+   */
+  navigate(path: string, options?: {replace?: boolean; host?: boolean}): void;
   onRouteChange(listener: (route: string) => void): Unsubscribe;
   onThemeChange(listener: (theme: Theme) => void): Unsubscribe;
   toast(message: string, kind?: ToastKind): void;
   confirm(options: ConfirmOptions): Promise<boolean>;
+  /**
+   * Names what the page shows, such as an open document. The host shows it
+   * after the module's name, so it should not repeat it.
+   */
   setTitle(title: string): void;
+  /**
+   * Records from the microphone through the host, which shows its own
+   * recorder: a sandboxed page may not use the microphone itself. Resolves
+   * with the recording; rejects with a `BloomBridgeError` whose code is
+   * `cancelled`, `denied` or `unavailable`. Absent when the host cannot
+   * record (an older host, or a page not served over HTTPS or localhost).
+   */
+  readonly recordAudio?: () => Promise<Blob>;
 }
 
 /** Refresh this long before the token expires. */
@@ -144,7 +177,7 @@ export function connect(): Promise<Bloom> {
 async function open(): Promise<Bloom> {
   const pending = new Map<
     number,
-    {resolve(value: unknown): void; reject(reason: Error): void}
+    {resolve(value: unknown): void; reject(reason: BloomBridgeError): void}
   >();
   const routeListeners = listeners<string>();
   const themeListeners = listeners<Theme>();
@@ -155,7 +188,7 @@ async function open(): Promise<Bloom> {
       const request = pending.get(message.id);
       pending.delete(message.id);
       if (message.ok) request?.resolve(message.result);
-      else request?.reject(new Error(message.error));
+      else request?.reject(new BloomBridgeError(message.error, message.code));
     } else if (message.type === 'theme') {
       state.theme = message.theme;
       applyTheme(message.theme);
@@ -242,9 +275,14 @@ async function open(): Promise<Bloom> {
       get: path => json('GET', path),
       post: (path, body) => json('POST', path, body),
       put: (path, body) => json('PUT', path, body),
+      patch: (path, body) => json('PATCH', path, body),
       delete: path => json('DELETE', path),
     },
     navigate(path, options) {
+      if (options?.host) {
+        send({type: 'navigate', path, host: true});
+        return;
+      }
       if (path === state.route) return;
       state.route = path;
       send({type: 'navigate', path, replace: options?.replace});
@@ -255,6 +293,9 @@ async function open(): Promise<Bloom> {
     toast: (message, kind) => send({type: 'toast', message, kind}),
     confirm: options => request<'confirm'>({type: 'confirm', options}),
     setTitle: title => send({type: 'setTitle', title}),
+    recordAudio: state.features?.includes('recordAudio')
+      ? () => request<'recordAudio'>({type: 'recordAudio'})
+      : undefined,
   };
 
   send({type: 'ready'});

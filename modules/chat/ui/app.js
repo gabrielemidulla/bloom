@@ -65,6 +65,15 @@ const PROBLEMS = {
   ],
 };
 
+/** Problems the Models page can explain or fix. */
+const MODEL_PROBLEMS = new Set([
+  'model_not_downloaded',
+  'role_not_bound',
+  'variant_not_in_catalog',
+  'engine_failed',
+  'engine_error',
+]);
+
 const state = {
   /** @type {!Array<{id: string, title: string}>} */
   conversations: [],
@@ -174,7 +183,7 @@ function showTitle() {
   const conversation = state.conversations.find(c => c.id === state.current);
   const title = conversation?.title || (state.current ? 'New chat' : 'Chat');
   view.title.textContent = title;
-  bloom.setTitle(title === 'Chat' ? 'Chat' : `${title} · Chat`);
+  bloom.setTitle(title);
 }
 
 function renderConversations() {
@@ -226,9 +235,10 @@ function rename(conversation, item) {
     const title = input.value.trim();
     if (save && title && title !== conversation.title) {
       try {
-        const renamed = await patch(`/conversations/${conversation.id}`, {
-          title,
-        });
+        const renamed = await bloom.api.patch(
+          `/conversations/${conversation.id}`,
+          {title},
+        );
         conversation.title = renamed.title;
       } catch {
         bloom.toast('Could not rename the conversation.', 'error');
@@ -245,22 +255,6 @@ function rename(conversation, item) {
   item.replaceChildren(input);
   input.focus();
   input.select();
-}
-
-/**
- * Sends a JSON `PATCH` to the module, which `bloom.api` has no helper for.
- * @param {string} path
- * @param {!Object} body
- * @return {!Promise<!Object>}
- */
-async function patch(path, body) {
-  const response = await bloom.fetch(path, {
-    method: 'PATCH',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error(`Status ${response.status}`);
-  return response.json();
 }
 
 /**
@@ -342,12 +336,22 @@ function noticeElement(problem, retry) {
   const notice = el('li', 'notice');
   notice.setAttribute('role', 'alert');
   notice.append(el('strong', '', title), el('p', 'muted', hint));
+  const actions = el('div', 'notice-actions');
   if (retry) {
     const again = el('button', 'secondary', 'Try again');
     again.type = 'button';
     again.addEventListener('click', retry);
-    notice.append(again);
+    actions.append(again);
   }
+  if (MODEL_PROBLEMS.has(problem.code)) {
+    const models = el('button', 'secondary', 'Open Models');
+    models.type = 'button';
+    models.addEventListener('click', () =>
+      bloom.navigate('/models?tab=roles', {host: true}),
+    );
+    actions.append(models);
+  }
+  if (actions.childElementCount) notice.append(actions);
   return notice;
 }
 

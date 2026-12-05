@@ -17,9 +17,22 @@ import {
 } from '~/components/ui/dialog';
 import {Input} from '~/components/ui/input';
 import {Skeleton} from '~/components/ui/skeleton';
-import {useEnableModule, useInstallModule, useModulePlan} from '~/data/queries';
+import {
+  useEnableModule,
+  useInstallModule,
+  useModule,
+  useModulePlan,
+} from '~/data/queries';
 import type {Module} from '~/data/types';
 import {formatBytes} from '~/lib/format';
+
+/** `https://host/repo@v1` → the URL and `v1`; a path or a bare URL as is. */
+function parseSource(text: string) {
+  const match = text.trim().match(/^(.+)@([^@/:]+)$/);
+  return match && !match[1].startsWith('/')
+    ? {source: match[1], ref: match[2]}
+    : {source: text.trim()};
+}
 
 function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
   const install = useInstallModule();
@@ -27,7 +40,9 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const source = String(new FormData(event.currentTarget).get('source'));
-    install.mutate({source: source.trim()}, {onSuccess: onInstalled});
+    install.mutate(parseSource(source), {
+      onSuccess: ({module}) => onInstalled(module),
+    });
   }
 
   return (
@@ -44,7 +59,7 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
         hint={
           <>
             A git URL, optionally with <code className="font-mono">@ref</code>,
-            or a path such as{' '}
+            or an absolute path on the server such as{' '}
             <code className="font-mono">/srv/modules/notes</code>.
           </>
         }
@@ -75,21 +90,39 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
       </DialogFooter>
       {install.isPending && (
         <p className="-mt-2 text-right text-[0.8125rem] text-muted-foreground motion-enter">
-          Fetching the code and its dependencies. This can take a minute.
+          Fetching the code. This can take a minute.
         </p>
       )}
     </form>
   );
 }
 
-function PlanStep({module, onClose}: {module: Module; onClose: () => void}) {
+function PlanStep({
+  module: initial,
+  onClose,
+}: {
+  module: Module;
+  onClose: () => void;
+}) {
+  // A module just installed is still getting its dependencies: follow it.
+  const module = useModule(initial.id).data ?? initial;
   const plan = useModulePlan(module.id);
   const enable = useEnableModule();
+  const installing = module.status === 'installing';
+  const download = plan.data?.download_bytes ?? 0;
 
   function confirm() {
     enable.mutate(module.id, {
-      onSuccess: () => {
-        toast.success(`${module.name} is enabled`);
+      onSuccess: enabled => {
+        if (enabled.status === 'blocked') {
+          toast.error(enabled.status_reason ?? `${module.name} is blocked`);
+        } else if (enabled.status === 'downloading') {
+          toast.success(
+            `${module.name} is enabled. It starts once its models are downloaded.`,
+          );
+        } else {
+          toast.success(`${module.name} is enabled`);
+        }
         onClose();
       },
     });
@@ -146,7 +179,13 @@ function PlanStep({module, onClose}: {module: Module; onClose: () => void}) {
         ) : (
           <ModelPlanView plan={plan.data} />
         )}
-        {plan.data && !plan.data.canEnable && (
+        {module.status === 'failed' && (
+          <p role="alert" className="text-destructive break-words">
+            {module.status_reason ??
+              'Installing its dependencies failed. Its logs say why.'}
+          </p>
+        )}
+        {plan.data && !plan.data.can_enable && (
           <p role="alert" className="text-destructive">
             A model this module requires can’t run here, so it can’t be enabled
             yet. It stays installed and disabled.
@@ -160,13 +199,15 @@ function PlanStep({module, onClose}: {module: Module; onClose: () => void}) {
           Not now
         </Button>
         <Button
-          disabled={!plan.data?.canEnable || enable.isPending}
+          disabled={!plan.data?.can_enable || installing || enable.isPending}
           onClick={confirm}
         >
-          {enable.isPending && <Spinner />}
-          {plan.data && plan.data.downloadBytes > 0
-            ? `Download ${formatBytes(plan.data.downloadBytes)} and enable`
-            : 'Enable'}
+          {(enable.isPending || installing) && <Spinner />}
+          {installing
+            ? 'Installing dependencies'
+            : download > 0
+              ? `Download ${formatBytes(download)} and enable`
+              : 'Enable'}
         </Button>
       </DialogFooter>
     </div>

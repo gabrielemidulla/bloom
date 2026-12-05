@@ -12,6 +12,16 @@ export function formatBytes(bytes: number): string {
   return `${Number(value.toFixed(digits))} ${UNITS[unit]}`;
 }
 
+/**
+ * Formats memory as the model manager counts it, in MiB, the way people say
+ * it: `844 MB`, `12 GB`.
+ */
+export function formatMemory(mb: number): string {
+  if (mb < 1024) return `${Math.round(mb)} MB`;
+  const gb = mb / 1024;
+  return `${Number(gb.toFixed(gb >= 100 ? 0 : 1))} GB`;
+}
+
 const RELATIVE = new Intl.RelativeTimeFormat('en', {numeric: 'auto'});
 const STEPS: Array<[Intl.RelativeTimeFormatUnit, number]> = [
   ['year', 31_536_000],

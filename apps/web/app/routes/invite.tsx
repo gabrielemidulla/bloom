@@ -5,6 +5,7 @@ import {Button} from '~/components/ui/button';
 import {Input} from '~/components/ui/input';
 import {Skeleton} from '~/components/ui/skeleton';
 import {useAcceptInvitation, useInvitationLookup} from '~/data/queries';
+import {formatRelative} from '~/lib/format';
 
 export default function Invite() {
   const {token = ''} = useParams();
@@ -60,17 +61,24 @@ export default function Invite() {
     );
   }
 
-  const {instanceName, invitedBy, email} = lookup.data;
+  const {role, note, expires_at: expiresAt} = lookup.data;
   return (
     <form onSubmit={submit} className="flex flex-col gap-6">
       <title>Join · Bloom</title>
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">
-          Join {instanceName}
+          You’re invited
         </h1>
         <p className="text-muted-foreground">
-          {invitedBy} invited you. Create your account to get in.
+          Create your account to join this Bloom as{' '}
+          {role === 'admin' ? 'an admin' : 'a member'}. The invitation works
+          once and expires {formatRelative(expiresAt)}.
         </p>
+        {note && (
+          <p className="rounded-lg bg-muted px-3.5 py-2.5 text-[0.8125rem] break-words">
+            {note}
+          </p>
+        )}
       </div>
       <Field label="Name">
         {id => (
@@ -84,7 +92,6 @@ export default function Invite() {
             name="email"
             type="email"
             autoComplete="username"
-            defaultValue={email ?? ''}
             required
           />
         )}

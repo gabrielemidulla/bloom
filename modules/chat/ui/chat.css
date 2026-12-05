@@ -289,7 +289,10 @@ body {
   margin: 0.25rem 0 0;
 }
 
-.notice button {
+.notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   margin-top: 1rem;
 }
 

@@ -1,4 +1,5 @@
 import {
+  HOST_ROUTE,
   PROTOCOL,
   type HostMessage,
   type InitState,
@@ -8,11 +9,16 @@ import {useEffect, useRef, useState} from 'react';
 import {useLocation, useNavigate} from 'react-router';
 import {toast} from 'sonner';
 
+import {
+  BridgeRefusal,
+  canRecordAudio,
+  useAudioRecorder,
+} from '~/bridge/audio-recorder';
 import {useConfirm} from '~/components/confirm';
 import {Spinner} from '~/components/form';
 import {ErrorState} from '~/components/states';
 import {useTheme} from '~/components/theme';
-import {createModuleUiToken, useCurrentUser} from '~/data/queries';
+import {createUiToken, useCurrentUser} from '~/data/queries';
 import {cn} from '~/lib/utils';
 
 /** How long a module's page gets to say `ready` before we call it stuck. */
@@ -30,19 +36,22 @@ type HostEvent = HostMessage extends infer M
  */
 function ModuleFrame({
   moduleId,
+  moduleName,
   onTitle,
 }: {
   moduleId: string;
+  moduleName: string;
   onTitle: (title: string) => void;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'stuck'>(
+  const [status, setStatus] = useState<'loading' | 'ready' | 'stuck' | 'left'>(
     'loading',
   );
   const [attempt, setAttempt] = useState(0);
   const user = useCurrentUser();
   const {resolved: theme} = useTheme();
   const confirm = useConfirm();
+  const recorder = useAudioRecorder(moduleName);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -55,9 +64,15 @@ function ModuleFrame({
   // The message handler outlives renders; it reads the latest values here.
   const latest = useRef({user, theme, route, confirm, navigate, onTitle});
   latest.current = {user, theme, route, confirm, navigate, onTitle};
+  const record = useRef(recorder.record);
+  record.current = recorder.record;
   // The route the module's page is showing, to tell its own navigation from
   // the host's (back, forward, a sidebar link).
   const moduleRoute = useRef<string>(undefined);
+  // Frame loads in this attempt. The module's page is a single document; a
+  // second load means it navigated (or was navigated) to something else,
+  // which must not inherit the bridge, its user and its token.
+  const loads = useRef(0);
 
   function post(message: HostEvent) {
     // The page's origin is opaque (CSP sandbox), so no target origin can
@@ -71,14 +86,15 @@ function ModuleFrame({
   useEffect(() => {
     setStatus('loading');
     moduleRoute.current = undefined;
+    loads.current = 0;
     const timer = setTimeout(
-      () => setStatus(current => (current === 'ready' ? current : 'stuck')),
+      () => setStatus(current => (current === 'loading' ? 'stuck' : current)),
       READY_TIMEOUT_MS,
     );
 
     async function token() {
-      const {token, expiresAt} = await createModuleUiToken(moduleId);
-      return {value: token, expiresAt: new Date(expiresAt).getTime()};
+      const {token, expires_at} = await createUiToken(moduleId);
+      return {value: token, expiresAt: new Date(expires_at).getTime()};
     }
 
     async function answer(message: ModuleMessage) {
@@ -94,6 +110,7 @@ function ModuleFrame({
             platform: 'web',
             route: now.route,
             token: await token(),
+            features: canRecordAudio() ? ['recordAudio'] : [],
           };
           return state;
         }
@@ -101,9 +118,20 @@ function ModuleFrame({
           return token();
         case 'confirm':
           return now.confirm(message.options);
+        case 'recordAudio':
+          return record.current();
         case 'ready':
           return setStatus('ready');
         case 'navigate':
+          if (message.host) {
+            if (HOST_ROUTE.test(message.path)) {
+              return now.navigate(message.path, {viewTransition: true});
+            }
+            // Only the module's author sees this; the page stays put.
+            return console.warn(
+              `Bloom: ${message.path} is not a dashboard page a module may open.`,
+            );
+          }
           moduleRoute.current = message.path;
           return now.navigate(base + message.path, {replace: message.replace});
         case 'setTitle':
@@ -119,7 +147,8 @@ function ModuleFrame({
       const message: ModuleMessage | null = event.data;
       if (
         event.source !== frame.current?.contentWindow ||
-        message?.protocol !== PROTOCOL
+        message?.protocol !== PROTOCOL ||
+        loads.current > 1
       ) {
         return;
       }
@@ -132,7 +161,13 @@ function ModuleFrame({
           result: await answer(message),
         });
       } catch (error) {
-        post({type: 'reply', id: message.id, ok: false, error: String(error)});
+        post({
+          type: 'reply',
+          id: message.id,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+          code: error instanceof BridgeRefusal ? error.code : undefined,
+        });
       }
     }
 
@@ -142,6 +177,14 @@ function ModuleFrame({
       window.removeEventListener('message', receive);
     };
   }, [moduleId, attempt, base]);
+
+  function onLoad() {
+    loads.current += 1;
+    if (loads.current > 1) {
+      moduleRoute.current = undefined;
+      setStatus('left');
+    }
+  }
 
   useEffect(() => {
     if (moduleRoute.current !== undefined) post({type: 'theme', theme});
@@ -154,39 +197,51 @@ function ModuleFrame({
     }
   }, [route]);
 
+  const failed = status === 'stuck' || status === 'left';
   return (
     <div className="relative min-h-0 flex-1">
-      <iframe
-        key={attempt}
-        ref={frame}
-        src={`/modules/${moduleId}/ui/`}
-        title="Module"
-        // The response's CSP sandboxes the page too; this covers a server
-        // that forgets the header.
-        sandbox="allow-scripts allow-forms allow-downloads"
-        className={cn(
-          'absolute inset-0 size-full transition-opacity duration-(--duration-slow)',
-          status === 'ready' ? 'opacity-100' : 'opacity-0',
-        )}
-      />
+      {/* Gone once it fails: nothing keeps running unseen behind the notice. */}
+      {!failed && (
+        <iframe
+          key={attempt}
+          ref={frame}
+          src={`/modules/${moduleId}/ui/`}
+          title="Module"
+          onLoad={onLoad}
+          // The response's CSP sandboxes the page too; this covers a server
+          // that forgets the header.
+          // Popups let links with target=_blank open in a normal tab.
+          sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"
+          // Copy buttons; the microphone goes through `recordAudio` instead,
+          // as an opaque origin may not have it even when allowed.
+          allow="clipboard-write"
+          className={cn(
+            'absolute inset-0 size-full transition-opacity duration-(--duration-slow)',
+            status === 'ready' ? 'opacity-100' : 'opacity-0',
+          )}
+        />
+      )}
       {status === 'loading' && (
         <div className="absolute inset-0 flex items-center justify-center text-muted-foreground motion-enter delay-300 fill-mode-backwards">
           <Spinner className="size-5" />
         </div>
       )}
-      {status === 'stuck' && (
+      {failed && (
         <div className="absolute inset-0 flex items-center justify-center p-(--space-page) motion-enter">
           <ErrorState
             className="w-full max-w-md border-0"
             error={
               new Error(
-                'The module’s page did not answer. It may still be starting, or its interface failed to load.',
+                status === 'left'
+                  ? 'The module’s page navigated away, so Bloom stopped serving it. Reload it to carry on.'
+                  : 'The module’s page did not answer. It may still be starting, or its interface failed to load.',
               )
             }
             onRetry={() => setAttempt(count => count + 1)}
           />
         </div>
       )}
+      {recorder.sheet}
     </div>
   );
 }

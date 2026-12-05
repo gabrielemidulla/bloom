@@ -4,7 +4,14 @@ import {useId, useState} from 'react';
 import {Button} from '~/components/ui/button';
 import {Input} from '~/components/ui/input';
 import {Label} from '~/components/ui/label';
+import {ApiError} from '~/data/types';
 import {cn} from '~/lib/utils';
+
+/** `setup_token` → `Setup token`. */
+function humanise(key: string): string {
+  const words = key.replaceAll('_', ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
 
 function Spinner({className}: {className?: string}) {
   return <LoaderCircleIcon className={cn('size-4 animate-spin', className)} />;
@@ -61,13 +68,19 @@ function PasswordInput({className, ...props}: React.ComponentProps<'input'>) {
 /** What went wrong with a form, said once, above its button. */
 function FormError({error}: {error: Error | null}) {
   if (!error) return null;
+  const fields = error instanceof ApiError ? (error.problem.errors ?? []) : [];
   return (
-    <p
+    <div
       role="alert"
-      className="rounded-lg bg-destructive/10 px-3.5 py-2.5 text-destructive motion-enter"
+      className="space-y-1 rounded-lg bg-destructive/10 px-3.5 py-2.5 break-words text-destructive motion-enter"
     >
-      {error.message}
-    </p>
+      <p>{error.message}</p>
+      {fields.map(field => (
+        <p key={field.loc.join('.')} className="text-[0.8125rem]">
+          {humanise(String(field.loc.at(-1)))}: {field.message}
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -84,4 +97,4 @@ function SubmitButton({
   );
 }
 
-export {Field, FormError, PasswordInput, Spinner, SubmitButton};
+export {Field, FormError, humanise, PasswordInput, Spinner, SubmitButton};

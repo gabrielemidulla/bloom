@@ -1,5 +1,6 @@
 import {
   AudioLinesIcon,
+  BoxIcon,
   ImageIcon,
   MessageSquareIcon,
   MicIcon,
@@ -18,3 +19,8 @@ export const CAPABILITIES: Record<
   tts: {label: 'Text to speech', icon: AudioLinesIcon},
   image: {label: 'Images', icon: ImageIcon},
 };
+
+/** A capability's label and icon; an unknown one is shown as it is named. */
+export function capability(name: string) {
+  return CAPABILITIES[name as Capability] ?? {label: name, icon: BoxIcon};
+}

@@ -3,3 +3,5 @@ build/
 .react-router/
 .env
 *.log
+test-results/
+playwright-report/

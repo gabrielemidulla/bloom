@@ -9,7 +9,7 @@ export default function Login() {
   const login = useLogin();
   const navigate = useNavigate();
 
-  if (setup.data?.needsSetup) return <Navigate to="/setup" replace />;
+  if (setup.data?.needs_setup) return <Navigate to="/setup" replace />;
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

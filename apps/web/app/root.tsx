@@ -1,5 +1,6 @@
 import {
   MutationCache,
+  QueryCache,
   QueryClient,
   QueryClientProvider,
 } from '@tanstack/react-query';
@@ -23,6 +24,7 @@ import {ThemeProvider, themeScript} from './components/theme';
 import {Button} from './components/ui/button';
 import {Toaster} from './components/ui/sonner';
 import {TooltipProvider} from './components/ui/tooltip';
+import {ApiError} from './data/types';
 
 export const meta: Route.MetaFunction = () => [{title: 'Bloom'}];
 
@@ -47,14 +49,41 @@ export function Layout({children}: {children: React.ReactNode}) {
 }
 
 function createQueryClient() {
-  return new QueryClient({
-    defaultOptions: {queries: {staleTime: 15_000, retry: 1}},
+  // A session that ended (signed out elsewhere, expired) fails any request
+  // with 401: asking who is signed in again lets the shell send them to
+  // /login.
+  const signedOut = (error: Error) => {
+    const ended = error instanceof ApiError && error.problem.status === 401;
+    if (ended) void client.invalidateQueries({queryKey: ['me']});
+    return ended;
+  };
+  const client: QueryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 15_000,
+        // A 4xx says something definite; asking again will not change it.
+        retry: (count, error) =>
+          count < 1 &&
+          !(
+            error instanceof ApiError &&
+            Math.floor(error.problem.status / 100) === 4
+          ),
+      },
+    },
+    queryCache: new QueryCache({
+      onError: (error, query) => {
+        if (query.queryKey[0] !== 'me') signedOut(error);
+      },
+    }),
     mutationCache: new MutationCache({
       onError: (error, _input, _context, mutation) => {
-        if (!mutation.meta?.inlineError) toast.error(error.message);
+        if (!signedOut(error) && !mutation.meta?.inlineError) {
+          toast.error(error.message);
+        }
       },
     }),
   });
+  return client;
 }
 
 export default function App() {

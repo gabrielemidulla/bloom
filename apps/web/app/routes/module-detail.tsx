@@ -1,5 +1,5 @@
 import {ArrowUpRightIcon, RotateCwIcon, Trash2Icon} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Link, useNavigate, useParams} from 'react-router';
 import {toast} from 'sonner';
 
@@ -9,6 +9,8 @@ import {ModelPlanView} from '~/components/model-plan';
 import {
   describePermission,
   isEnabled,
+  isUsable,
+  ModuleDownloadProgress,
   ModuleStateBadge,
   ModuleTile,
 } from '~/components/module-bits';
@@ -22,6 +24,7 @@ import {Tabs, TabsContent, TabsList, TabsTrigger} from '~/components/ui/tabs';
 import {Tooltip} from '~/components/ui/tooltip';
 import {
   useDisableModule,
+  useIsAdmin,
   useModule,
   useModuleLogs,
   useModulePlan,
@@ -29,18 +32,32 @@ import {
   useUninstallModule,
   useUpdateModuleSettings,
 } from '~/data/queries';
-import type {LogLine, Module} from '~/data/types';
+import type {JsonSchema, Module} from '~/data/types';
 import {cn} from '~/lib/utils';
 
 const block = <Skeleton className="h-64 rounded-xl" />;
 
-function SettingsTab({id}: {id: string}) {
+function SettingsTab({module}: {module: Module}) {
+  // Core asks a running module for its settings form; it starts an idle one.
+  if (!isUsable(module)) {
+    return (
+      <EmptyState
+        title="Settings need the module running"
+        description="Enable it, and its settings appear here."
+      />
+    );
+  }
+  return <SettingsForm id={module.id} />;
+}
+
+function SettingsForm({id}: {id: string}) {
   const settings = useModuleSettings(id);
   const update = useUpdateModuleSettings(id);
   return (
     <QueryView query={settings} skeleton={block}>
-      {({schema, values}) =>
-        Object.keys(schema.properties ?? {}).length === 0 ? (
+      {({schema: raw, values}) => {
+        const schema = raw as JsonSchema;
+        return Object.keys(schema.properties ?? {}).length === 0 ? (
           <EmptyState
             title="Nothing to configure"
             description="This module does not define any settings."
@@ -51,6 +68,7 @@ function SettingsTab({id}: {id: string}) {
               schema={schema}
               values={values}
               pending={update.isPending}
+              error={update.error}
               onSubmit={next =>
                 update.mutate(next, {
                   onSuccess: () => toast.success('Settings saved'),
@@ -58,8 +76,8 @@ function SettingsTab({id}: {id: string}) {
               }
             />
           </Card>
-        )
-      }
+        );
+      }}
     </QueryView>
   );
 }
@@ -106,18 +124,28 @@ function PermissionsTab({module}: {module: Module}) {
   );
 }
 
-const LEVEL_CLASS: Record<LogLine['level'], string> = {
-  debug: 'text-muted-foreground',
-  info: '',
-  warning: 'text-warning',
-  error: 'text-destructive',
-};
+/** Follows the newest line, unless the reader scrolled up to read. */
+function useFollow(lines: string[] | undefined) {
+  const box = useRef<HTMLPreElement>(null);
+  const pinned = useRef(true);
+  useEffect(() => {
+    if (box.current && pinned.current) {
+      box.current.scrollTop = box.current.scrollHeight;
+    }
+  }, [lines]);
+  const onScroll = () => {
+    const el = box.current!;
+    pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  };
+  return {box, onScroll};
+}
 
 function LogsTab({id}: {id: string}) {
   const logs = useModuleLogs(id);
+  const {box, onScroll} = useFollow(logs.data?.lines);
   return (
     <QueryView query={logs} skeleton={block}>
-      {lines =>
+      {({lines}) =>
         lines.length === 0 ? (
           <EmptyState
             title="No logs yet"
@@ -141,20 +169,12 @@ function LogsTab({id}: {id: string}) {
                 Refresh
               </Button>
             </div>
-            <pre className="overflow-x-auto p-(--space-card) font-mono text-[0.8125rem] leading-6">
-              {lines.map((line, index) => (
-                <div key={index} className={LEVEL_CLASS[line.level]}>
-                  <span className="text-muted-foreground">
-                    {new Date(line.time).toLocaleTimeString('en', {
-                      hour12: false,
-                    })}
-                  </span>{' '}
-                  <span className="inline-block w-16 uppercase">
-                    {line.level}
-                  </span>
-                  {line.message}
-                </div>
-              ))}
+            <pre
+              ref={box}
+              onScroll={onScroll}
+              className="max-h-[32rem] overflow-auto p-(--space-card) font-mono text-[0.8125rem] leading-6"
+            >
+              {lines.join('\n')}
             </pre>
           </Card>
         )
@@ -163,14 +183,24 @@ function LogsTab({id}: {id: string}) {
   );
 }
 
+const NOTICES: Partial<
+  Record<Module['status'], {title: string; tone: 'warning' | 'destructive'}>
+> = {
+  failed: {title: 'This module keeps stopping', tone: 'destructive'},
+  crashed: {title: 'This module stopped and is restarting', tone: 'warning'},
+  blocked: {title: 'This module can’t run yet', tone: 'warning'},
+};
+
 function Detail({module}: {module: Module}) {
+  const admin = useIsAdmin();
   const disable = useDisableModule();
   const uninstall = useUninstallModule();
   const confirm = useConfirm();
   const navigate = useNavigate();
   const [enabling, setEnabling] = useState(false);
   const enabled = isEnabled(module);
-  const stuck = module.state === 'blocked' || module.state === 'failed';
+  const stuck = module.status === 'blocked' || module.status === 'failed';
+  const notice = NOTICES[module.status];
 
   async function remove() {
     const confirmed = await confirm({
@@ -195,17 +225,29 @@ function Detail({module}: {module: Module}) {
             <h1 className="text-[1.75rem] leading-tight font-semibold tracking-tight">
               {module.name}
             </h1>
-            <ModuleStateBadge state={module.state} />
+            <ModuleStateBadge state={module.status} />
           </div>
           <p className="text-[0.9375rem] text-muted-foreground">
             {module.description}
           </p>
           <p className="truncate font-mono text-xs text-muted-foreground">
-            {module.version} · {module.source}
+            {[module.version, module.source ?? 'Ships with Bloom']
+              .filter(Boolean)
+              .join(' · ')}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {enabled ? (
+          {!admin ? (
+            isUsable(module) &&
+            module.has_ui && (
+              <Button asChild>
+                <Link to={`/m/${module.id}`} viewTransition>
+                  Open
+                  <ArrowUpRightIcon />
+                </Link>
+              </Button>
+            )
+          ) : enabled ? (
             <>
               <Button
                 variant="secondary"
@@ -217,7 +259,8 @@ function Detail({module}: {module: Module}) {
               {stuck ? (
                 <Button onClick={() => setEnabling(true)}>Try again</Button>
               ) : (
-                module.hasUi && (
+                isUsable(module) &&
+                module.has_ui && (
                   <Button asChild>
                     <Link to={`/m/${module.id}`} viewTransition>
                       Open
@@ -229,75 +272,95 @@ function Detail({module}: {module: Module}) {
             </>
           ) : (
             <>
-              <Tooltip label="Uninstall">
-                <Button
-                  variant="destructive-ghost"
-                  size="icon"
-                  aria-label="Uninstall"
-                  disabled={uninstall.isPending}
-                  onClick={remove}
-                >
-                  <Trash2Icon />
-                </Button>
-              </Tooltip>
+              {!module.builtin && (
+                <Tooltip label="Uninstall">
+                  <Button
+                    variant="destructive-ghost"
+                    size="icon"
+                    aria-label="Uninstall"
+                    disabled={uninstall.isPending}
+                    onClick={remove}
+                  >
+                    <Trash2Icon />
+                  </Button>
+                </Tooltip>
+              )}
               <Button
-                disabled={module.state === 'installing'}
+                disabled={
+                  module.status === 'installing' ||
+                  module.manifest_errors.length > 0
+                }
                 onClick={() => setEnabling(true)}
               >
-                Enable
+                {module.status === 'blocked' ? 'Try again' : 'Enable'}
               </Button>
             </>
           )}
         </div>
       </header>
 
-      {module.reason && (
+      {module.status === 'downloading' && (
+        <Card className="mb-8 max-w-2xl space-y-1">
+          <p className="font-medium">Downloading its models</p>
+          <ModuleDownloadProgress module={module} />
+        </Card>
+      )}
+      {(module.manifest_errors.length > 0 || notice) && (
         <div
           role="status"
           className={cn(
             'mb-8 flex gap-3.5 rounded-xl border p-(--space-card)',
-            module.state === 'failed'
-              ? 'border-destructive/25 bg-destructive/5'
-              : 'border-warning/30 bg-warning/5',
+            notice?.tone === 'warning'
+              ? 'border-warning/30 bg-warning/5'
+              : 'border-destructive/25 bg-destructive/5',
           )}
         >
           <span
             className={cn(
               'mt-1.5 size-2 shrink-0 rounded-full',
-              module.state === 'failed' ? 'bg-destructive' : 'bg-warning',
+              notice?.tone === 'warning' ? 'bg-warning' : 'bg-destructive',
             )}
           />
-          <div className="space-y-1">
+          <div className="min-w-0 space-y-1">
             <p className="font-medium">
-              {module.state === 'failed'
-                ? 'This module keeps stopping'
-                : 'This module is waiting on a model'}
+              {notice?.title ?? 'Its manifest has problems'}
             </p>
-            <p className="max-w-prose text-muted-foreground">{module.reason}</p>
+            <p className="max-w-prose break-words text-muted-foreground">
+              {module.manifest_errors.join(' ') || module.status_reason}
+            </p>
           </div>
         </div>
       )}
 
-      <Tabs defaultValue="settings">
-        <TabsList>
-          <TabsTrigger value="settings">Settings</TabsTrigger>
-          <TabsTrigger value="models">Models</TabsTrigger>
-          <TabsTrigger value="permissions">Permissions</TabsTrigger>
-          <TabsTrigger value="logs">Logs</TabsTrigger>
-        </TabsList>
-        <TabsContent value="settings">
-          <SettingsTab id={module.id} />
-        </TabsContent>
-        <TabsContent value="models">
-          <ModelsTab id={module.id} />
-        </TabsContent>
-        <TabsContent value="permissions">
+      {admin ? (
+        <Tabs defaultValue={isUsable(module) ? 'settings' : 'models'}>
+          <TabsList>
+            <TabsTrigger value="settings">Settings</TabsTrigger>
+            <TabsTrigger value="models">Models</TabsTrigger>
+            <TabsTrigger value="permissions">Permissions</TabsTrigger>
+            <TabsTrigger value="logs">Logs</TabsTrigger>
+          </TabsList>
+          <TabsContent value="settings">
+            <SettingsTab module={module} />
+          </TabsContent>
+          <TabsContent value="models">
+            <ModelsTab id={module.id} />
+          </TabsContent>
+          <TabsContent value="permissions">
+            <PermissionsTab module={module} />
+          </TabsContent>
+          <TabsContent value="logs">
+            <LogsTab id={module.id} />
+          </TabsContent>
+        </Tabs>
+      ) : (
+        <section>
+          <h2 className="mb-5 text-base font-semibold tracking-tight">
+            Permissions
+          </h2>
           <PermissionsTab module={module} />
-        </TabsContent>
-        <TabsContent value="logs">
-          <LogsTab id={module.id} />
-        </TabsContent>
-      </Tabs>
+        </section>
+      )}
 
       <InstallDialog
         open={enabling}
