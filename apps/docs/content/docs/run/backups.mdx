@@ -1,6 +1,87 @@
 ---
 title: Backups and updates
-description: Back up what Bloom stores and update it safely.
+description: What Bloom stores, how to back it up and restore it, and how to update it.
 ---
 
-{/* TODO(phase 2) */}
+Bloom keeps everything in three Docker volumes and one file, `.env`. Back those up and you can rebuild the instance anywhere.
+
+## What to back up
+
+| Where | What is in it | Size |
+| --- | --- | --- |
+| Volume `postgres` | Users, sessions, invitations, paired devices, installed modules, module settings. | Small. |
+| Volume `core` at `/data` | `modules/` (module source), `venvs/`, `module-data/<id>/module.sqlite3` (each module's own data), `logs/`, and caches. | Modest. |
+| Volume `models` at `/data` | `blobs/` (downloaded model files), `models/` (links to them), `state.sqlite3`, `logs/`. | Gigabytes. |
+| `.env` | The database password, `BLOOM_SECRET_KEY` and `BLOOM_MODELS_TOKEN`. | Tiny. |
+
+The volumes are named with the Compose project name as a prefix, `bloom_postgres`, `bloom_core` and `bloom_models` when you run from the `bloom` checkout. Check with `docker volume ls`.
+
+You can skip the `models` volume. Model files are downloaded again from their source, so a restore without it only costs time and bandwidth. Everything else holds data that exists nowhere else.
+
+Keep `.env` with the backup. Without the password the restored database cannot be opened by core, and `BLOOM_SECRET_KEY` signs the short-lived tokens module UIs use.
+
+## Back up
+
+Back up the database with `pg_dump`, which is safe while Bloom runs:
+
+```sh
+docker compose exec -T postgres pg_dump -U bloom -d bloom > bloom-db.sql
+```
+
+Back up the `core` volume with a throwaway container that mounts it read-only:
+
+```sh
+docker run --rm -v bloom_core:/data:ro -v "$PWD":/backup \
+  postgres:18-alpine tar czf /backup/bloom-core.tgz -C /data .
+```
+
+Any small image that has `tar` works. A module's SQLite file is written in WAL mode, so for a perfectly consistent copy run `./bloom down` first, then the `tar`, then `./bloom up`. Without stopping, the copy is crash-consistent: SQLite recovers it on the next open.
+
+Add the `models` volume the same way with `-v bloom_models:/data:ro` if you want it.
+
+## Restore
+
+On a fresh machine with the same repository checked out:
+
+1. Put the saved `.env` in the project directory.
+2. Create the stack without starting the apps, so the volumes exist and the database is empty:
+
+   ```sh
+   docker compose up --no-start
+   docker compose up --detach postgres
+   ```
+
+3. Load the database, then the core volume:
+
+   ```sh
+   docker compose exec -T postgres psql -U bloom -d bloom < bloom-db.sql
+   docker run --rm -v bloom_core:/data -v "$PWD":/backup \
+     postgres:18-alpine tar xzf /backup/bloom-core.tgz -C /data
+   ```
+
+4. Start everything: `./bloom up`.
+
+Core applies any pending database migrations when it starts, so restoring a backup from an older version into a newer one works. The other direction does not: restore into the same version or newer.
+
+Restore onto the same CPU architecture. Module environments in `venvs/` were built for the machine they came from, and this page does not cover moving them to a different one.
+
+## Update
+
+```sh
+./bloom update
+```
+
+It runs `git pull --ff-only` and then the same steps as `./bloom up`: rebuild the images, apply database migrations, and restart what changed. It stops if your checkout has local changes that cannot be fast-forwarded, rather than merging.
+
+- **Data is kept.** `./bloom down` stops Bloom and keeps the volumes. Only `docker compose down --volumes` deletes them, and that is permanent.
+- **Back up first** if the update crosses many versions.
+- **Modules** are not updated by this. Bloom has no module update command today. A module stays at the version you installed.
+- **Models** stay downloaded.
+
+On Dokploy, redeploy instead. See [Deploy with Dokploy](/run/dokploy).
+
+## Next
+
+- [Install](/start/install)
+- [GPU setup](/run/gpu)
+- [Security and trust](/concepts/security)

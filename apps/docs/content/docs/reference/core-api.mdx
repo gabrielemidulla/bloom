@@ -1,6 +1,219 @@
 ---
 title: Core API
-description: Every route of the core API under /api/v1.
+description: Every route of the core API under /api/v1, who may call it, and the rules they share.
 ---
 
-{/* TODO(phase 2) */}
+Core's API is the one thing the dashboard, the mobile app and your scripts all call. It is plain JSON over HTTP at `/api/v1`. The OpenAPI document is the contract: it is committed as `apps/core/openapi.json`, and a running core serves it at `/openapi.json`.
+
+## Sign in
+
+A request is made as one of four callers:
+
+| Caller | How it proves it | Used by |
+| --- | --- | --- |
+| Browser session | The `bloom_session` cookie, set by `POST /api/v1/auth/login`. `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, valid 30 days. | The dashboard. |
+| Device | `Authorization: Bearer <device token>` from [pairing](/run/pair-phone). Never expires; revoked by deleting the device. | The phone, your scripts. |
+| Module | `Authorization: Bearer <BLOOM_MODULE_TOKEN>`, which core gave the running module process. | A module's backend, through [the SDK](/build/python-sdk). |
+| Module UI | `Authorization: Bearer ui.…` from `POST /api/v1/modules/{id}/ui-token`. Ten minutes, one user, one module. | A module's UI, through [the bridge](/build/module-ui). |
+
+The **Who** column of the tables says which callers a route takes:
+
+- **Public**: no sign-in.
+- **Signed in**: a browser session or a device token.
+- **Admin**: the same, and the user's role is `admin`.
+- **Module token**: only a running module's own token.
+
+To script against Bloom, sign in and keep the cookie:
+
+```sh
+curl -c cookies.txt -H 'content-type: application/json' \
+  -d '{"email": "ada@example.com", "password": "…"}' \
+  http://localhost:4100/api/v1/auth/login
+curl -b cookies.txt http://localhost:4100/api/v1/auth/me
+```
+
+## Errors [#errors]
+
+Every error is a [problem document](https://www.rfc-editor.org/rfc/rfc9457) with the content type `application/problem+json`:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unauthorized",
+  "status": 401,
+  "detail": "You are not signed in, or your session has ended. Sign in again.",
+  "code": "not_authenticated"
+}
+```
+
+- `detail` is a sentence for people. It says what happened and what to do.
+- `code` is stable. Branch on it, never on `detail`. Every code is listed in [Errors](/reference/errors).
+- A rejected body adds `errors`, one `{loc, message}` per field, and the code `validation_failed` with status `422`:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Unprocessable Content",
+  "status": 422,
+  "detail": "Some fields are invalid. Correct them and try again.",
+  "code": "validation_failed",
+  "errors": [
+    {"loc": ["body", "email"], "message": "Field required"},
+    {"loc": ["body", "password"], "message": "Field required"}
+  ]
+}
+```
+
+An address that does not exist answers `404` with the code `not_found`. A server bug answers `500` with `internal_error`.
+
+## Routes
+
+Descriptions are from the OpenAPI document. For a route's fields, read the schema there; it is the source of truth.
+
+{/* reference:start */}
+
+### First run
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/setup/status` | Public | Says whether this instance still needs its first admin. |
+| `POST` | `/api/v1/setup` | Public, once | Creates the first admin and signs them in. |
+
+### Your account
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/auth/login` | Public | Signs in with an email and password; sets the session cookie. |
+| `POST` | `/api/v1/auth/logout` | Signed in | Ends the current session. |
+| `GET` | `/api/v1/auth/me` | Signed in | Returns the signed-in user. |
+| `PATCH` | `/api/v1/auth/me` | Signed in | Changes your name or email. |
+| `POST` | `/api/v1/auth/password` | Signed in | Changes your password and signs out your other browsers. |
+
+### Users
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/users` | Admin | Lists every user, oldest first. |
+| `PATCH` | `/api/v1/users/{user_id}` | Admin | Renames a user or changes their role. |
+| `DELETE` | `/api/v1/users/{user_id}` | Admin | Deletes a user, their sessions and their devices. |
+
+### Invitations
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/invitations` | Admin | Lists the invitations that can still be accepted, newest first. |
+| `POST` | `/api/v1/invitations` | Admin | Creates a single-use invitation link, valid for seven days. |
+| `DELETE` | `/api/v1/invitations/{invitation_id}` | Admin | Withdraws an invitation. |
+| `GET` | `/api/v1/invitations/lookup/{token}` | Public | Says what an invitation link invites to, without using it. |
+| `POST` | `/api/v1/invitations/accept` | Public | Creates an account with an invitation and signs it in. |
+
+### Devices
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/devices` | Signed in | Lists your paired devices, newest first. |
+| `DELETE` | `/api/v1/devices/{device_id}` | Signed in | Unpairs one of your devices; its token stops working at once. |
+| `POST` | `/api/v1/devices/pairings` | Signed in | Creates a single-use code, valid for ten minutes, to pair a device. |
+| `POST` | `/api/v1/devices/pair` | Public | Redeems a pairing code for a device token. |
+
+### Modules
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/modules` | Signed in | Lists the installed modules. |
+| `POST` | `/api/v1/modules` | Admin | Installs a module from a git URL or a path on the server. |
+| `GET` | `/api/v1/modules/{module_id}` | Signed in | Returns one installed module. |
+| `DELETE` | `/api/v1/modules/{module_id}` | Admin | Uninstalls a module: stops it, deletes its code and virtualenv. |
+| `POST` | `/api/v1/modules/{module_id}/enable` | Admin | Enables a module. |
+| `POST` | `/api/v1/modules/{module_id}/disable` | Admin | Disables a module and stops its process. |
+| `GET` | `/api/v1/modules/{module_id}/plan` | Admin | Says which models would serve a module's slots, as a dry run. |
+| `GET` | `/api/v1/modules/{module_id}/settings` | Admin | Returns a module's settings and the schema of their form. |
+| `PUT` | `/api/v1/modules/{module_id}/settings` | Admin | Replaces a module's settings, after checking them against its schema. |
+| `GET` | `/api/v1/modules/{module_id}/logs` | Admin | Returns the last lines a module printed, and what core did to it. |
+| `POST` | `/api/v1/modules/{module_id}/ui-token` | Signed in | Mints a token for a module's UI to call that module's API. |
+
+### Calls a module makes
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/module/settings` | Module token | Returns the calling module's stored settings. |
+| `PUT` | `/api/v1/module/settings` | Module token | Replaces the calling module's settings; the module validates them. |
+| `POST` | `/api/v1/module/events` | Module token | Pushes an event from the calling module to dashboards. |
+
+### Models
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/models/catalog` | Signed in | Returns the model catalog and which variants are downloaded. |
+| `GET` | `/api/v1/models/hardware` | Signed in | Returns what this machine offers to models. |
+| `POST` | `/api/v1/models/plan` | Signed in | Says how slots would resolve on this machine, as a dry run. |
+| `GET` | `/api/v1/models/downloads` | Signed in | Lists downloads, running and finished. |
+| `POST` | `/api/v1/models/downloads` | Admin | Starts downloading a variant; progress arrives as events. |
+| `DELETE` | `/api/v1/models/downloads/{download_id}` | Admin | Cancels a download. |
+| `GET` | `/api/v1/models/roles` | Signed in | Lists bound roles and every system role, bound or not. |
+| `PUT` | `/api/v1/models/roles/{role}` | Admin | Binds a role to a model, a variant or an external server. |
+| `DELETE` | `/api/v1/models/roles/{role}` | Admin | Unbinds a role. |
+| `GET` | `/api/v1/models/loaded` | Signed in | Lists loaded and loading instances. |
+| `POST` | `/api/v1/models/loaded/{instance_id}/unload` | Admin | Unloads an instance now. |
+| `POST` | `/api/v1/models/loaded/{instance_id}/pin` | Admin | Pins an instance, which is then never unloaded on its own. |
+| `GET` | `/api/v1/models/storage` | Signed in | Returns the disk usage of the model store. |
+| `POST` | `/api/v1/models/storage/reclaim` | Admin | Deletes variants no role uses, and partial downloads. |
+
+### System
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/system/info` | Signed in | Describes this Bloom instance. |
+| `GET` | `/api/v1/events` | Signed in | Streams events as Server-Sent Events, named by their `type`. |
+
+{/* reference:end */}
+
+## Events
+
+`GET /api/v1/events` is a [Server-Sent Events](https://developer.mozilla.org/docs/Web/API/Server-sent_events) stream for any signed-in user. Each event is named by its `type`, and its data is `{"type": …, "data": {…}}`:
+
+```text
+event: module.state
+data: {"type":"module.state","data":{"id":"hello","status":"running","status_reason":null}}
+```
+
+| Event | `data` holds |
+| --- | --- |
+| `module.state` | `id`, `status` and `status_reason` of a module whose status changed. |
+| `module.event` | `module`, `name` and `data`, from a module that called `POST /api/v1/module/events`. Sent to the user the module named, or to everyone. |
+| `download.progress`, `download.completed`, `download.failed`, `download.cancelled` | The [download](/reference/model-manager-api#downloads), as `GET /api/v1/models/downloads` returns it. |
+| `instance.loading`, `instance.loaded`, `instance.failed`, `instance.unloaded`, `instance.pinned` | The loaded instance. |
+| `role.updated`, `role.deleted` | The role. |
+
+A listener that falls 256 events behind is cut off. Reconnect, and read again what you show. Events are not replayed.
+
+## The routes core does not list
+
+Three groups of routes are real but not in the OpenAPI document, because their shape belongs to someone else.
+
+### A module's API
+
+`/api/modules/{id}/{path}` forwards any of `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`, and WebSockets, to the module with that id. Core starts the module if it is idle.
+
+- The caller is a signed-in user or a module UI token. A WebSocket cannot set headers, so a UI passes its token as `?access_token=`; core removes it before forwarding.
+- The module sees who is calling in `X-Bloom-User-Id`, `X-Bloom-User-Name`, `X-Bloom-User-Email` and `X-Bloom-User-Role`. Name and email are percent-encoded. See [Build a module](/build/first-module).
+- A module that is not installed or has an invalid manifest answers `module_not_found`. One that cannot start answers `module_unavailable` with the reason.
+
+### A module's UI
+
+`GET /modules/{id}/ui/{path}` serves the files of the module's UI. They are public, and carry `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads`. A module without a UI answers `no_ui`. See [Module UI and the bridge](/build/module-ui).
+
+### Inference
+
+`/api/v1/inference/v1/{path}` forwards OpenAI-compatible requests to the model manager, streaming included. Point an OpenAI client's base URL at `http://localhost:4100/api/v1/inference/v1`.
+
+- A signed-in user names a **role** as `model`, such as `chat.default`. `GET /api/v1/inference/v1/models` lists the bound roles.
+- A module calls it with its token and names one of its own **slots**. Core rewrites that to the module's role. A name that is not one of its slots answers `unknown_slot`, and a module without the `models` permission answers `permission_missing`.
+
+The paths and bodies are those of the [model manager's inference routes](/reference/model-manager-api#inference).
+
+## Next
+
+- [Errors](/reference/errors)
+- [Model manager API](/reference/model-manager-api)
+- [Users and invitations](/run/users)

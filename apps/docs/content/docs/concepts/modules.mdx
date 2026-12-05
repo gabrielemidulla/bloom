@@ -10,22 +10,35 @@ A module has a Python backend (an ASGI app) and may have a static web UI. First-
 ## Lifecycle
 
 ```text
-install(git URL @ ref | local path) → installing (uv sync) → disabled
-disabled → enable (resolve model slots, run migrations) → idle | blocked(reason)
-idle ⇄ starting → running → idle (after idle_timeout)
-running → crashed → restart with backoff ×3 → failed
+install (git URL @ ref | local path) → installing (uv sync) → disabled
+disabled → enable (resolve model slots, bind them, download) → downloading → idle
+                                                             ↘ blocked (reason)
+idle → starting → running → idle (after idle_timeout)
+running → crashed → restart after 1, 2, 4 s → failed
 disabled → uninstall (code + venv removed; data kept unless purge)
 ```
 
-- **Install** takes a git URL at a ref, or a local path, and builds the module's virtualenv with `uv sync`. The module starts out disabled.
-- **Enable** resolves the module's model slots and runs its migrations. A module that cannot run yet is `blocked`, with a reason.
-- **Idle timeout.** A running module stops after `idle_timeout` seconds without use. `0` keeps it always on.
-- **Crashes** restart with backoff three times, then the module is `failed`.
-- **Uninstall** removes the code and the virtualenv. Data is kept unless you purge it.
+| Status | Meaning |
+| --- | --- |
+| `installing` | Its dependencies are being installed with `uv sync`. |
+| `disabled` | Installed, not enabled. Nothing runs. |
+| `downloading` | Enabled, waiting for the models its required slots need. |
+| `blocked` | Enabled but cannot run, with a reason, such as a required model that fits nowhere. |
+| `idle` | Enabled and ready, with no process running. |
+| `starting` | The process is starting. |
+| `running` | The process answers. |
+| `crashed` | The process died and will be restarted. |
+| `failed` | Installing its dependencies failed, or it crashed more than three times in a row. |
+
+- **Install** takes a git URL at a ref, or a path on the server. The code is fetched before the call returns; dependencies install in the background. The result is `disabled`, or `failed` with the reason in its logs. The response includes the model plan, to show before enabling.
+- **Enable** resolves the module's model slots, binds them and starts the downloads they lack, installs dependencies, then starts the module once, which runs its migrations. If the module cannot start, it is left disabled.
+- **Idle timeout.** A running module stops after `idle_timeout` seconds without a request. `0` keeps it always on. The next request starts it again.
+- **Crashes** restart after 1, 2 and 4 seconds. A process that ran for a minute before crashing starts the count again. The fourth crash in a row makes the module `failed`: fix it, then disable and enable it.
+- **Uninstall** removes the code and the virtualenv. Data, settings and model roles are kept for a later reinstall, unless you purge. First-party modules cannot be uninstalled; disable them.
 
 ## How core runs a module
 
-Core starts a module with `uv run --project <dir> python -m bloom_sdk.run` and this environment:
+Core starts a module with `uv run --project <dir> python -m bloom_sdk.run`, in the module's directory, with this environment:
 
 | Variable | Meaning |
 | --- | --- |
@@ -35,10 +48,13 @@ Core starts a module with `uv run --project <dir> python -m bloom_sdk.run` and t
 | `BLOOM_MODULE_TOKEN` | Bearer token for those calls; valid for this run only. |
 | `BLOOM_DATA_DIR` | The module's private, persistent directory. |
 
-- The module is ready when `GET /_bloom/health` answers on the socket. It also serves `/openapi.json` and `GET /_bloom/settings-schema`.
-- Core proxies `/api/modules/{id}/{path}` to the socket, streaming both ways, SSE and WebSocket included. It adds the headers `X-Bloom-User-Id`, `X-Bloom-User-Name`, `X-Bloom-User-Email` and `X-Bloom-User-Role`. Only core can reach the socket, so the module can trust them.
-- With its token, a module may call `/api/v1/inference/v1/*` (its slots as the `model` field), `GET/PUT /api/v1/module/settings` and `POST /api/v1/module/events`. Nothing else.
+The module also gets a small set of ordinary variables, such as `PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR` and the proxy and certificate settings. Core's own environment, including its secrets, is not passed on.
+
+- The module is ready when `GET /_bloom/health` answers on the socket. Core waits up to 120 seconds. The SDK also serves `/openapi.json` and `GET /_bloom/settings-schema`.
+- Core proxies `/api/modules/{id}/{path}` to the socket, streaming both ways, SSE and WebSocket included. It adds the headers `X-Bloom-User-Id`, `X-Bloom-User-Name`, `X-Bloom-User-Email` and `X-Bloom-User-Role`. Only core can reach the socket, so the module can trust them. See [Core API](/reference/core-api#a-modules-api).
+- With its token, a module may call `/api/v1/inference/v1/*` (its slots as the `model` field, needs the `models` permission), `GET/PUT /api/v1/module/settings`, and `POST /api/v1/module/events` (needs the `events` permission).
 - A module's data lives in `BLOOM_DATA_DIR`. It has no access to core's database.
+- Its output is kept as a log, started over when it passes 5 MiB, which admins can read.
 
 ## Next
 

@@ -1,6 +1,110 @@
 ---
 title: Errors
-description: Every stable error code and what to do about it.
+description: Every stable error code Bloom returns, what it means and what to do about it.
 ---
 
-{/* TODO(phase 2) */}
+Every error from core and the model manager is a [problem document](/reference/core-api#errors) with a stable `code`. Branch on `code`; the `detail` is a sentence for people and can change. Codes are `snake_case` and do not change meaning.
+
+```json
+{"type": "about:blank", "title": "Not Found", "status": 404, "detail": "There is nothing at this address.", "code": "not_found"}
+```
+
+In the Python SDK a failed call raises `BloomError` with `status` and `code`. In a module UI, `bloom.api` throws `BloomApiError` with `status` and the `problem`. See [The Python SDK](/build/python-sdk#errors) and [Module UI and the bridge](/build/module-ui#errors).
+
+## Signing in and accounts
+
+Core.
+
+| Code | Status | What it means, and what to do |
+| --- | --- | --- |
+| <span id="not_authenticated" />`not_authenticated` | 401 | You are not signed in, or the session ended. Sign in again. Also answers a request with a wrong or revoked device token. |
+| <span id="admin_required" />`admin_required` | 403 | The route is for admins. Ask an admin, or sign in as one. |
+| <span id="invalid_credentials" />`invalid_credentials` | 401 / 403 | `401` on sign-in: the email or password is wrong. `403` when changing a password: the current password is wrong. |
+| <span id="too_many_attempts" />`too_many_attempts` | 429 | Ten failed sign-ins for an email, or from an address, within 15 minutes. `detail` says how many seconds to wait. |
+| <span id="invalid_setup_token" />`invalid_setup_token` | 403 | `BLOOM_SETUP_TOKEN` is set and the one sent is wrong. See [First run](/start/first-run). |
+| <span id="already_set_up" />`already_set_up` | 409 | The first admin exists. Sign in instead. |
+| <span id="email_taken" />`email_taken` | 409 | Another account has this email. |
+| <span id="last_admin" />`last_admin` | 409 | The change would leave Bloom without an admin. Make someone else an admin first. |
+| <span id="user_not_found" />`user_not_found` | 404 | No such user. It may have been deleted. |
+| <span id="invitation_not_found" />`invitation_not_found` | 404 | No such invitation. It may be used, expired or withdrawn. |
+| <span id="device_not_found" />`device_not_found` | 404 | No such device among yours. |
+| <span id="invitation_invalid" />`invitation_invalid` | 404 | An invitation link is invalid, used or expired. Ask an admin for a new one. |
+| <span id="pairing_invalid" />`pairing_invalid` | 404 | A pairing code is invalid, used or expired. Show a new QR code and scan it again. See [Pair a phone](/run/pair-phone). |
+
+## Modules
+
+Core.
+
+| Code | Status | What it means, and what to do |
+| --- | --- | --- |
+| <span id="module_not_found" />`module_not_found` | 404 | No usable module has this id: it is not installed, or its manifest is invalid. |
+| <span id="invalid_manifest" />`invalid_manifest` | 409 | The module is installed but its manifest is invalid. `detail` says which field. Fix it and install again. See [The manifest](/build/manifest). |
+| <span id="install_failed" />`install_failed` | 422 | Core could not fetch the module, or the source has no valid manifest. `detail` says why. See [Build your first module](/build/first-module#4-install-it-in-bloom). |
+| <span id="builtin_module" />`builtin_module` | 409 | The module ships with Bloom and cannot be uninstalled. Disable it instead. |
+| <span id="module_start_failed" />`module_start_failed` | 409 | The module did not start when enabled. It is left disabled. Read its logs, fix it and enable it again. |
+| <span id="module_not_enabled" />`module_not_enabled` | 409 | The module is disabled, blocked or still installing. Ask an admin to enable it. |
+| <span id="module_unavailable" />`module_unavailable` | 503 / 409 | The module could not be started to answer. `503` on `/api/modules/{id}/…`, `409` when editing settings, which needs the module running. `detail` has the reason. |
+| <span id="module_error" />`module_error` | 502 | The module did not answer core's request for its settings schema. See its logs. |
+| <span id="no_ui" />`no_ui` | 404 | The module has no UI. |
+| <span id="validation_failed" />`validation_failed` | 422 | The body is invalid. `errors` lists each field as `{loc, message}`. Settings are checked against the module's schema and answer this too. |
+| <span id="permission_missing" />`permission_missing` | 403 | A module called something its manifest does not permit. Add the permission to `permissions` in `[tool.bloom]`. See [The manifest](/build/manifest). |
+| <span id="module_token_required" />`module_token_required` | 401 | Only a running module can call this, with its `BLOOM_MODULE_TOKEN`. |
+| <span id="unknown_slot" />`unknown_slot` | 400 | A module named a `model` that is not one of its slots. `detail` lists them. |
+| <span id="invalid_json" />`invalid_json` | 400 | The body of an inference call was neither JSON nor a multipart form. |
+
+## Core's link to the model manager
+
+Core.
+
+| Code | Status | What it means, and what to do |
+| --- | --- | --- |
+| <span id="models_unauthorized" />`models_unauthorized` | 502 | The model manager refused core's token. Set the same `BLOOM_MODELS_TOKEN` for `core` and `models`, then `./bloom up`. |
+| <span id="models_unreachable" />`models_unreachable` | 502 | Core could not reach the model manager. Check `./bloom status` and `./bloom logs models`. |
+| <span id="models_error" />`models_error` | 502 | The model manager failed in a way that gave no problem document. See `./bloom logs models`. |
+| <span id="upstream_unreachable" />`upstream_unreachable` | 502 | Core lost a server it was forwarding to, such as a module that stopped while answering, or the model manager during inference. |
+
+## Models
+
+Model manager, passed through by core unchanged.
+
+| Code | Status | What it means, and what to do |
+| --- | --- | --- |
+| <span id="role_not_bound" />`role_not_bound` | 404 | No model is bound to the role. Bind one with `PUT /roles/{role}`; `POST /plan` suggests one. |
+| <span id="role_not_found" />`role_not_found` | 404 | Unbinding a role that is not bound. |
+| <span id="model_not_found" />`model_not_found` | 404 | The catalog has no such model. |
+| <span id="variant_not_found" />`variant_not_found` | 404 | The catalog has no such variant. |
+| <span id="download_not_found" />`download_not_found` | 404 | No such download. |
+| <span id="instance_not_found" />`instance_not_found` | 404 | No loaded instance has this id. |
+| <span id="instance_busy" />`instance_busy` | 409 | The instance is serving requests, so it cannot be unloaded now. Try again when it is idle. |
+| <span id="does_not_fit" />`does_not_fit` | 409 | The model fits no device of this machine. Choose a smaller model, or bind a variant explicitly to force it. |
+| <span id="capability_mismatch" />`capability_mismatch` | 400 | The model's kind does not suit the role or the endpoint, such as a chat model bound to an embedding role, or an embedding call to a chat role. |
+| <span id="dimensions_required" />`dimensions_required` | 400 | An external embedding server needs `external.dimensions`. |
+| <span id="reindex_required" />`reindex_required` | 409 | Rebinding an embedding role to a model with different vectors. Vectors of different models do not mix. Send `acknowledge_reindex` once you will re-embed. |
+| <span id="variant_not_in_catalog" />`variant_not_in_catalog` | 409 | The role is bound to a variant that is no longer in the catalog. Bind the role again. |
+| <span id="model_not_downloaded" />`model_not_downloaded` | 409 | The model is not downloaded yet. Start it with `POST /downloads`. `detail` says how much remains. |
+| <span id="insufficient_memory" />`insufficient_memory` | 503 | The model does not fit in the memory Bloom may use, or not next to what is pinned. Unpin a model, or bind a smaller one. See [GPU setup](/run/gpu). |
+| <span id="queue_full" />`queue_full` | 429 | Too many requests are waiting for a model to load. Retry after the seconds in the `Retry-After` header. |
+| <span id="engine_failed" />`engine_failed` | 503 | The model's engine failed to start. See the engine log in the models volume's `logs/`. |
+| <span id="engine_error" />`engine_error` | 502 | The engine failed to answer a request. It may have crashed; the next request loads it again. |
+| <span id="validation_error" />`validation_error` | 422 | The model manager rejected the body. Core's own routes answer `validation_failed` instead; on the model routes this one passes through. |
+| <span id="unauthorized" />`unauthorized` | 401 | The model manager's own token is missing or wrong. Only seen by a direct caller; core reports it as `models_unauthorized`. |
+
+## Generic
+
+Either service.
+
+| Code | Status | What it means, and what to do |
+| --- | --- | --- |
+| <span id="not_found" />`not_found` | 404 | Nothing exists at this address. |
+| <span id="method_not_allowed" />`method_not_allowed` | 405 | The path exists, but not for this method. |
+| <span id="bad_request" />`bad_request` | 400 | The model manager rejected the request without a more specific code. |
+| <span id="conflict" />`conflict` | 409 | The model manager refused with a conflict and no more specific code. |
+| <span id="unavailable" />`unavailable` | 503 | The model manager is not ready, with no more specific code. |
+| <span id="internal_error" />`internal_error` | 500 | A bug in core. The traceback is in `./bloom logs core`. |
+| <span id="error" />`error` | any | The model manager failed with a status that has no code of its own. |
+
+## Next
+
+- [Core API](/reference/core-api)
+- [Model manager API](/reference/model-manager-api)
+- [Using models](/build/using-models)

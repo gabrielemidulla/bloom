@@ -1,6 +1,171 @@
 ---
 title: Model manager API
-description: Every route of the model manager.
+description: Every route of the model manager, the service that downloads, plans, loads and serves models.
 ---
 
-{/* TODO(phase 2) */}
+The model manager is the `models` container, on port 4101. It is not published to the host: only core reaches it, and modules and dashboards call it through core. Its API is documented here for people working on Bloom, and for anyone replacing it. Most readers want the [Core API](/reference/core-api), which mirrors these routes under `/api/v1/models` for signed-in users.
+
+The OpenAPI document is committed as `apps/models/openapi.json`.
+
+## Authentication
+
+Every route takes one credential, the shared secret `BLOOM_MODELS_TOKEN`:
+
+```sh
+curl -H "Authorization: Bearer $BLOOM_MODELS_TOKEN" http://models:4101/roles
+```
+
+A missing or wrong token answers `401` with the code `unauthorized`. Core is the one caller, so who may do what is decided there: reads are open to any signed-in user, changes are admin only.
+
+## Errors
+
+Errors are problem documents like core's, with `application/problem+json`, `title`, `status`, `detail` and a stable `code`:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Role not bound",
+  "status": 404,
+  "detail": "No model is bound to 'chat.default'. Bind one with PUT /roles/chat.default (POST /plan suggests one).",
+  "code": "role_not_bound"
+}
+```
+
+A rejected body answers `422` with `validation_error`, and `errors` as a list of `{loc, msg, type}`. Core passes the manager's problems on with the status and code unchanged, and turns the `errors` entries into its own `{loc, message}`. See [Errors](/reference/errors) for every code.
+
+## Routes
+
+{/* reference:start */}
+
+### Catalog and hardware
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/catalog` | Bearer token | Lists every model Bloom can download, and which variants it has. |
+| `GET` | `/hardware` | Bearer token | Describes this machine and the memory Bloom may use on each device. |
+| `POST` | `/plan` | Bearer token | Resolves slots without changing anything (a dry run). |
+
+### Downloads
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/downloads` | Bearer token | Lists the downloads since the service started, newest first. |
+| `POST` | `/downloads` | Bearer token | Starts downloading a variant (or returns its running download). |
+| `DELETE` | `/downloads/{download_id}` | Bearer token | Cancels a running download or forgets a finished one. |
+
+### Roles
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/roles` | Bearer token | Lists bound roles and every system role, bound or not. |
+| `PUT` | `/roles/{role}` | Bearer token | Binds a role to a catalog model or variant, or to an external server. |
+| `DELETE` | `/roles/{role}` | Bearer token | Unbinds a role. Its model stays downloaded until reclaimed. |
+
+### Loaded models
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/loaded` | Bearer token | Lists loaded and loading instances with their memory. |
+| `POST` | `/loaded/{instance_id}/unload` | Bearer token | Unloads an idle instance now; it loads again on the next request. |
+| `POST` | `/loaded/{instance_id}/pin` | Bearer token | Pins (or, with `{"pinned": false}`, unpins) an instance. |
+
+### Storage
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/storage` | Bearer token | Reports disk usage per variant and what reclaiming would free. |
+| `POST` | `/storage/reclaim` | Bearer token | Deletes what no role references (mark and sweep). |
+
+### Events
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/events` | Bearer token | Streams download progress, loads and unloads, and role changes. |
+
+### Inference
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/v1/models` | Bearer token | Lists the bound roles, which are the usable `model` values. |
+| `POST` | `/v1/chat/completions` | Bearer token | Creates a chat completion with the role's model. |
+| `POST` | `/v1/embeddings` | Bearer token | Embeds text with the role's model. |
+| `POST` | `/v1/audio/transcriptions` | Bearer token | Transcribes audio with the role's model. |
+| `POST` | `/v1/audio/speech` | Bearer token | Speaks text with the role's model. |
+
+{/* reference:end */}
+
+### Request bodies that need a note [#bodies]
+
+**`POST /plan`** takes the slots to resolve, and answers what would run for each. This is what core does for a module before it is enabled.
+
+```json
+{"slots": [{"role": "notes.chat", "capability": "chat", "tiers": [{"min_vram_gb": 12, "model": "gemma-4-12b"}]}]}
+```
+
+A slot has `role` and `capability`, and optionally `features`, `required` and `tiers`. See [Using models](/build/using-models) for what each means and how a plan is chosen.
+
+**`PUT /roles/{role}`** takes one of three things:
+
+```json
+{"model": "gemma-4-12b"}
+```
+
+```json
+{"variant": "gemma-4-12b-qat-q4_0"}
+```
+
+```json
+{
+  "capability": "chat",
+  "external": {"base_url": "http://192.168.1.30:8000/v1", "model": "my-model", "api_key": "…"}
+}
+```
+
+`model` picks the best variant that fits this machine, and fails with `does_not_fit` if none does. `variant` binds it anyway. `external` points the role at any OpenAI-compatible server, and needs `capability`; its `api_key` is never returned. Optional: `keep_alive` (seconds idle before unloading), `origin` (`admin`, the default, or `auto`), and `acknowledge_reindex`, which an embedding role needs when its model changes to one with a different vector space.
+
+**`POST /downloads`** takes `{"variant": "<id>"}` and answers `202` with the download. It is idempotent: a download already running for that variant is returned.
+
+**`POST /loaded/{instance_id}/pin`** takes `{"pinned": true}` or `{"pinned": false}`.
+
+## Events
+
+`GET /events` streams [Server-Sent Events](https://developer.mozilla.org/docs/Web/API/Server-sent_events). Each is named by its `type` and carries `{"type": …, "at": <time>, "data": {…}}`, where `data` is the download, instance or role as its route returns it.
+
+| Type | When |
+| --- | --- |
+| `download.progress`, `download.completed`, `download.failed`, `download.cancelled` | A download changed. |
+| `instance.loading`, `instance.loaded`, `instance.failed`, `instance.unloaded`, `instance.pinned` | A model instance changed. |
+| `role.updated`, `role.deleted` | A role was bound or unbound. |
+
+A subscriber that falls behind loses events instead of slowing the manager. Read the state again when you reconnect. Core relays these events to dashboards, unchanged.
+
+## Inference [#inference]
+
+The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `chat.default`, not a model id. The role must be bound, or the call fails with `role_not_bound`; it must also be of the right capability, or with `capability_mismatch`.
+
+| Route | Role capability | Body |
+| --- | --- | --- |
+| `POST /v1/chat/completions` | chat | `model`, `messages`, optional `stream`. Other fields are passed to the engine unchanged. |
+| `POST /v1/embeddings` | embed | `model`, `input` (a string or a list). |
+| `POST /v1/audio/transcriptions` | stt | A multipart form: `file`, `model`, optional `language`, `prompt`, `response_format` (default `json`), `temperature`. |
+| `POST /v1/audio/speech` | tts | `model`, `input`, optional `voice` (default `af_heart`), `response_format` (`wav` or `pcm`), `speed`. |
+| `GET /v1/models` | any | The bound roles, in the OpenAI list shape. |
+
+```json
+{"object": "list", "data": []}
+```
+
+### What happens to a request
+
+1. The manager finds the role's binding. A model that is not downloaded fails with `model_not_downloaded`, and one that fits no device with `insufficient_memory`.
+2. If the model is not loaded, the scheduler loads it, evicting the least recently used idle model to make room. A pinned or busy instance is never evicted.
+3. A request that must wait for memory joins a queue of 8, and waits up to 300 seconds. A full queue answers `429` with `queue_full` and a `Retry-After` header.
+4. An engine that fails to start answers `503` with `engine_failed`; one that fails to answer answers `502` with `engine_error`.
+
+Streaming chat answers pass through as the engine sends them.
+
+## Next
+
+- [Core API](/reference/core-api)
+- [Models and roles](/concepts/models-and-roles)
+- [Model catalog format](/reference/model-catalog)

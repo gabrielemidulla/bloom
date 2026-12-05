@@ -1,6 +1,82 @@
 ---
 title: Deploy with Dokploy
-description: Run the Bloom stack on a server managed by Dokploy.
+description: Run the Bloom stack on a server managed by Dokploy, behind your own domain.
 ---
 
-{/* TODO(phase 2) */}
+[Dokploy](https://dokploy.com) deploys Docker Compose projects and puts a reverse proxy with HTTPS in front of them. Bloom's `compose.yaml` is a normal Compose file, so it deploys as a Compose service. The same steps work with any reverse proxy: point a domain at the `core` service, port 4100.
+
+<Callout type="warn" title="Not tested on a live Dokploy">
+This page follows `compose.yaml` and Dokploy's Compose services as documented. The stack itself was tested with `./bloom up`; the Dokploy screens and their exact labels were not, and they change between versions. If something differs, the principle is the same: set three secrets, deploy the repository, route a domain to `core:4100`.
+</Callout>
+
+## What you need
+
+- A server with Docker, managed by Dokploy, and a domain name pointing at it.
+- Enough disk for models. They are downloaded into a Docker volume and measured in gigabytes.
+- Optionally an NVIDIA GPU. See [GPU setup](/run/gpu).
+
+## 1. Create a Compose service
+
+In your Dokploy project, create a service of type **Compose** and use your **Git** provider: the repository `https://github.com/gabrielemidulla/bloom.git`, branch `main`, compose file `./compose.yaml`.
+
+Use the repository, not a pasted copy of `compose.yaml`. The file builds the `core` and `models` images from the repository (`build: context: .`), so the source must be there.
+
+## 2. Set the environment
+
+Compose refuses to start without these three. Generate each yourself:
+
+```sh
+openssl rand -hex 32   # run it three times
+```
+
+| Variable | Required | Value |
+| --- | --- | --- |
+| `BLOOM_POSTGRES_PASSWORD` | yes | A long random string. It becomes the database password when the database volume is first created. |
+| `BLOOM_SECRET_KEY` | yes | A long random string. Core signs module UI tokens with it. |
+| `BLOOM_MODELS_TOKEN` | yes | A long random string. The shared secret between `core` and `models`. |
+| `BLOOM_PUBLIC_URL` | recommended | Your address, such as `https://bloom.example.com`, with no trailing path. Used in invitation links and pairing codes. |
+| `BLOOM_SETUP_TOKEN` | recommended | A random string. The first admin can only be created with it. See below. |
+| `BLOOM_PORT` | no | The host port that publishes `core`. Default `4100`. |
+
+Put them in the service's Environment tab. `./bloom up` does this for you locally by writing `.env`; on Dokploy you do it by hand, and the values stay yours.
+
+## 3. Attach the domain
+
+In the service's **Domains**, add your domain with:
+
+| Setting | Value |
+| --- | --- |
+| Service name | `core` |
+| Port | `4100` |
+| Path | `/` |
+| HTTPS | on, with a certificate |
+
+Only `core` is for the outside world. `postgres` and `models` stay on the internal network and are reachable from `core` alone. Do not give them a domain.
+
+## 4. Deploy, then claim the instance
+
+Deploy. The first build compiles the dashboard and the model manager, and takes several minutes.
+
+Until the first admin exists, anyone who reaches your domain can create it. That is why you set `BLOOM_SETUP_TOKEN`: open `https://your-domain`, create the admin, and enter the token when the form asks. See [First run](/start/first-run).
+
+## What the proxy must do
+
+Core runs behind a proxy by design: it starts with `--proxy-headers --forwarded-allow-ips='*'`, so it trusts `X-Forwarded-*` headers.
+
+- **Forward `X-Forwarded-Proto`.** Dokploy's proxy does. Core uses it to mark the session cookie `Secure` on HTTPS.
+- **Do not buffer or time out streams too early.** `GET /api/v1/events`, model answers and module endpoints are streamed (server-sent events, WebSockets). A proxy that buffers responses makes streaming answers arrive all at once.
+- **Terminate TLS at the proxy.** Core speaks plain HTTP on 4100.
+
+## Things to know
+
+- **`compose.yaml` publishes a port.** `core` is published on the host at `BLOOM_PORT` (default 4100), in addition to the domain, so `http://server-ip:4100` reaches Bloom unencrypted. Block that port in your firewall, or set `BLOOM_PORT` to an unused port you do not expose. Bloom has no setting to turn the published port off.
+- **Data is in three Docker volumes**: `postgres`, `models` and `core`, with the project name as a prefix. See [Backups and updates](/run/backups).
+- **Updating is a redeploy.** `./bloom update` does a `git pull` and a rebuild; on Dokploy, deploy again to pull the new revision and rebuild.
+- **GPU hosts.** The base `compose.yaml` runs the model manager on the CPU. `compose.gpu.yaml` adds the NVIDIA reservation and a CUDA base image. How to include a second compose file in a Dokploy service depends on its version, and was not tested; see [GPU setup](/run/gpu) for what the file contains.
+- **Settings the file does not pass through.** The `models` service only receives `BLOOM_MODELS_TOKEN` and its data directory. Other `BLOOM_MODELS_*` variables, such as the memory overrides, are only read if you add them to the `models` service's `environment` in `compose.yaml`.
+
+## Next
+
+- [Backups and updates](/run/backups)
+- [Users and invitations](/run/users)
+- [Security and trust](/concepts/security)

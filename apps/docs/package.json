@@ -6,7 +6,9 @@
     "dev": "react-router dev",
     "build": "react-router build",
     "typecheck": "react-router typegen && tsc --noEmit",
-    "check:links": "node scripts/links.ts"
+    "check:links": "node scripts/links.ts",
+    "reference": "node scripts/reference.ts",
+    "check:reference": "node scripts/reference.ts --check"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5",

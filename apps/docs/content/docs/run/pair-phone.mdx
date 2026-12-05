@@ -1,6 +1,85 @@
 ---
 title: Pair a phone
-description: Link the mobile app to your Bloom by scanning a QR code.
+description: How a phone pairs with your Bloom by scanning a QR code, and what the code contains.
 ---
 
-{/* TODO(phase 2) */}
+<Callout type="warn" title="The mobile app is planned">
+The server side of pairing is built and tested. The mobile app that scans the code is not released yet: it will be a native app that pairs by QR, keeps a device token, and shows module UIs in a WebView through the same [bridge](/build/module-ui) as the dashboard. This page describes the flow that app will use, and what you can do with it today.
+</Callout>
+
+## The flow
+
+1. **A signed-in user asks for a pairing.** The dashboard shows a QR code.
+2. **The phone scans it.** The code holds Bloom's addresses and a one-time secret.
+3. **The phone redeems the secret** and receives a device token.
+4. **From then on** the phone calls Bloom with that token, as that user.
+
+### 1. Create a pairing
+
+`POST /api/v1/devices/pairings`, as a signed-in user:
+
+```json
+{
+  "code": "6PFgGPO0xhgaTEgOxQBf-A8_usTIyw8ru3Mce4b9fJk",
+  "expires_at": "2026-12-05T12:04:55.412929Z",
+  "qr": "{\"v\":1,\"urls\":[\"http://localhost:4110\"],\"code\":\"6PFgGPO0xhgaTEgOxQBf-A8_usTIyw8ru3Mce4b9fJk\",\"name\":\"Bloom\"}"
+}
+```
+
+`qr` is the exact text to encode in the QR code.
+
+### The QR payload
+
+| Field | Meaning |
+| --- | --- |
+| `v` | The payload version. Currently `1`. |
+| `urls` | The addresses the phone may try, in order. `BLOOM_PUBLIC_URL` comes first if set, then the address the dashboard was opened at. |
+| `code` | The single-use secret. 256 bits of randomness, valid for 10 minutes. Only its hash is stored. |
+| `name` | The instance name, `Bloom` unless core's `BLOOM_INSTANCE_NAME` says otherwise. |
+
+### 2. Redeem it
+
+The phone posts the code and a name for itself to `POST /api/v1/devices/pair`. This call needs no sign-in: the code is the credential.
+
+```json
+{"code": "6PFg…", "name": "Ada's phone"}
+```
+
+It answers `201` with the device token, shown once, plus the device and the user:
+
+```json
+{
+  "token": "…",
+  "device": {"id": "…", "name": "Ada's phone", "created_at": "…", "last_used_at": "…"},
+  "user": {"id": "…", "email": "ada@example.com", "name": "Ada", "role": "admin", "created_at": "…"}
+}
+```
+
+The code is used up by this call. A used, expired or unknown code fails with [`pairing_invalid`](/reference/errors#pairing_invalid): show a new QR code and scan again.
+
+### 3. Use the token
+
+The device token is a bearer token, accepted wherever a browser session is:
+
+```sh
+curl -H "Authorization: Bearer <token>" https://bloom.example.com/api/v1/auth/me
+```
+
+- It **does not expire.** It works until the device is revoked.
+- Only its hash is stored, so it cannot be recovered. Lose it and you pair again.
+- Revoke it with `DELETE /api/v1/devices/{id}`. It stops working at once. A user lists and revokes their own devices; changing your password does not unpair them.
+
+## Make Bloom reachable from the phone
+
+The `urls` in the code come from what core knows about itself. If you opened the dashboard at `http://localhost:4100`, the code says `localhost`, which a phone cannot reach.
+
+- Set `BLOOM_PUBLIC_URL` to an address the phone can reach, such as `https://bloom.example.com` or `http://192.168.1.20:4100`, then `./bloom up`. See [Install](/start/install).
+- Or open the dashboard at that address before you create the pairing.
+
+Remote access and VPN are not part of Bloom today. Put it behind your own reverse proxy, as in [Deploy with Dokploy](/run/dokploy).
+
+## Next
+
+- [Users and invitations](/run/users)
+- [Module UI and the bridge](/build/module-ui)
+- [Security and trust](/concepts/security)

@@ -7,50 +7,52 @@ Modules never name a loaded model. They ask for a **role**, and the model manage
 
 ## Roles
 
-- **System roles:** `chat.default`, `embed.default`, `stt.default` and `tts.default`.
-- **Module slots:** a slot a module declares is the role `<module>.<slot>`. The module's code calls `models.chat("summarizer", ...)`, and the `model` field of the OpenAI-compatible request carries the role.
-- **Binding:** a role is bound to a catalog variant. Admins can rebind it.
+- **System roles:** `chat.default`, `embed.default`, `stt.default` and `tts.default`. Each has tiers in `catalog/roles.yaml` that pick a model for the machine.
+- **Module slots:** a slot a module declares is the role `<module>.<slot>`. The module's code calls `app.models.chat("summarizer", ...)`; core turns the slot name in the `model` field of the OpenAI-compatible request into the role.
+- **Binding:** a role is bound to a catalog variant, or to an external OpenAI-compatible server. Admins can rebind it.
 
-Sharing a role is what shares the loaded instance.
+Two roles bound to the same variant share one download and one loaded instance. That sharing is the point of roles.
 
 ## How a slot resolves
 
 The model manager takes the first rule that applies:
 
-1. An admin override.
-2. An existing binding that satisfies the slot's capability and features.
-3. The first tier that fits this machine, using the best-quality variant that fits the largest single device.
-4. Otherwise the slot is unsatisfied, with a reason.
+1. **An admin's binding** of the role, used as is.
+2. **The role's existing binding**, if it still satisfies the slot's capability and features.
+3. **The first tier that fits this machine**, with the best-quality variant of its model that fits the largest suitable device. A slot without tiers uses the tiers of `<capability>.default`, or shares that role if an admin bound it.
+4. **Otherwise the slot is unsatisfied**, with the reason of the closest miss.
 
-`POST /plan` returns this as a dry run: what will run, where, the download size and the license. That is what the install dialog shows.
+Tier minimums such as `min_vram_gb` compare with the machine's totals. Whether a variant then fits is decided by each device's budget: its free memory when the model manager started, minus 10% headroom.
+
+`POST /plan` returns this as a dry run: what will run, where, the download size and the license. Enabling a module binds the roles it resolved, so a choice stays stable. See [Using models](/build/using-models).
 
 ## Engines
 
-Bloom wraps only **leaf engines**, never another model manager, or two things would own the VRAM. An engine implements `estimate`, `spawn`, `health` and `stop`.
+Bloom wraps only **leaf engines**, never another model manager, or two things would own the VRAM.
 
 | Engine | What it runs |
 | --- | --- |
 | `llamacpp` | One `llama-server` per loaded model: chat and embeddings. |
 | `speech` | A Bloom worker: faster-whisper for STT, Kokoro for TTS. |
-| `external` | Any OpenAI-compatible URL. |
+| `external` | Any OpenAI-compatible URL. Only a role binding can use it, not a catalog variant. |
 
 ## The scheduler
 
 - A per-device memory ledger, single-flight loads and 10% headroom.
-- Models load on demand and unload after the keep-alive (default 5 minutes).
+- Models load on demand and unload after the keep-alive, 300 seconds unless the role sets its own.
 - Idle instances are evicted least-recently-used first. Pinned instances stay.
-- If only busy instances block a load, the request queues. The queue is bounded; beyond it the answer is 429 with `Retry-After`.
-- Falls back to CPU if the variant allows it.
+- If only busy instances block a load, the request waits in a queue of 8, for up to 300 seconds. Beyond that the answer is `429` with `queue_full` and `Retry-After`.
+- A variant that also runs on the CPU falls back to it when its GPU is full, or its engine fails to start there.
 - Memory estimates are priors. Actual usage is measured after load and remembered.
 
 ## The store
 
-Files live in a content-addressed store at `blobs/sha256/<hash>`. Downloads resume and are hash-verified, with progress events. Role bindings are the references, so unbound variants can be reclaimed ("free 12 GB").
+Files live in a content-addressed store at `blobs/sha256/<hash>`. Downloads resume and are hash-verified, with progress events; a cancelled download keeps its partial files. Role bindings are the references: `POST /storage/reclaim` deletes variants no role uses, and partial downloads.
 
-Hardware comes from NVML for GPUs and psutil plus cgroup limits for RAM. Admins can override it.
+Hardware comes from NVML for GPUs and psutil plus cgroup limits for RAM. An admin can override what is available. See [GPU setup](/run/gpu).
 
 ## Next
 
+- [Using models](/build/using-models)
 - [Model catalog format](/reference/model-catalog)
-- [The manifest](/build/manifest)
 - [Modules](/concepts/modules)

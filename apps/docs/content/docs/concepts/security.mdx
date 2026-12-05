@@ -1,36 +1,70 @@
 ---
 title: Security and trust
-description: What Bloom protects, and what installing a module means for your trust.
+description: What Bloom protects, what installing a module means for your trust, and what to do when you expose it.
 ---
 
-Bloom isolates by process and is honest about what that does and does not cover.
+Bloom isolates by process, not by sandbox, and is honest about what that covers. This page says what each part can reach, then how to expose Bloom safely.
 
 ## Installing a module is an admin decision
 
-A module is its own process with its own virtualenv and a scoped token. That is isolation, not a sandbox. Only install modules you would run on your own machine. The manifest's `permissions` list is shown to the admin at install.
+A module is code that runs on your server. Core starts it as its own process, in its own virtualenv, with a token that is scoped to it. That is isolation, not a sandbox. Treat installing a module like installing a program: only install modules you would run on your own machine, from sources you trust.
+
+Concretely, a module process:
+
+- **Runs as the same operating-system user as core**, inside the `core` container. It is not confined by the OS: it can read and write the files that user can, which include other modules' data and the module code, and it can make network connections.
+- **Does not get core's environment.** Core passes a module only its own variables and a short list of ordinary ones (`PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR` and the proxy and certificate settings), so core's secrets are not handed over.
+- **Cannot reach core's database** through Bloom: it has no credentials for it.
+
+The manifest's `permissions` list is not an operating-system boundary. It decides which parts of core's API the module's token may call, and it is part of the manifest an admin can read before enabling the module.
 
 OS-level sandboxing of modules, a module registry and signing are deferred.
 
-## What a module can reach
+## What a module can reach through Bloom
 
-- Its own data directory, `BLOOM_DATA_DIR`. It has no access to core's database.
-- Core, only with its per-run token, and only `/api/v1/inference/v1/*`, `GET/PUT /api/v1/module/settings` and `POST /api/v1/module/events`.
-- Models, only through the model manager, never directly.
+With its per-run token, `BLOOM_MODULE_TOKEN`, a module can call:
 
-Only core can reach a module's socket, so the `X-Bloom-User-*` headers core adds can be trusted.
+| Route | Needs |
+| --- | --- |
+| `GET`/`PUT /api/v1/module/settings` | Nothing. Its own settings only. |
+| `POST /api/v1/module/events` | The `events` permission. |
+| `/api/v1/inference/v1/*` | The `models` permission, and it can only name its own slots. |
+
+Nothing else accepts a module token. It is valid for one run of the process, and a new one is made the next time the module starts. Models are reached only through the model manager, never directly.
+
+Only core can reach a module's Unix socket, so the `X-Bloom-User-*` headers core adds can be trusted by the module.
 
 ## Module UIs are sandboxed
 
-A module's UI runs in a sandboxed iframe served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads`. It always has an opaque origin and can never read the dashboard's session. It reaches its backend through the bridge, with a 10-minute module-scoped token.
+A module's UI is a guest in the dashboard. It runs in an iframe served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads`, so it always has an opaque origin. It can never read the dashboard's cookies or storage, and never sends them.
+
+It reaches its backend through the bridge, with a UI token: signed with `BLOOM_SECRET_KEY`, good for ten minutes, for one user and one module, and accepted only on `/api/modules/{id}/`. A UI cannot use it on any other module or on core.
+
+Because an opaque origin is `null`, three kinds of path answer with `Access-Control-Allow-Origin: *`, without credentials: `/sdk/v1/`, `/modules/{id}/ui/` and `/api/modules/{id}/`. A page on another site can read those, but it carries no cookie, so on the module API it is simply not signed in.
+
+The sandbox does not restrict where a UI may fetch from. See [Module UI and the bridge](/build/module-ui).
 
 ## Accounts and sessions
 
 - Passwords use argon2id.
-- Sessions are opaque random tokens, stored hashed. The web app gets them as an `httpOnly; SameSite=Lax` cookie named `bloom_session`; devices send `Authorization: Bearer`. There is no JWT for users.
-- Roles are `admin` and `member`.
-- The first-admin claim is atomic: one transaction that fails if any user exists. If `BLOOM_SETUP_TOKEN` is set, it must be supplied. After that, registration is closed and admins create single-use invitations.
-- Device tokens are stored hashed, and listed and revocable per device.
-- The model manager trusts core through a shared secret, `BLOOM_MODELS_TOKEN`.
+- Sessions are opaque random tokens, stored hashed. The browser gets one as an `HttpOnly; SameSite=Lax` cookie named `bloom_session`, marked `Secure` on HTTPS. Devices send `Authorization: Bearer`. There is no JWT for users.
+- Roles are `admin` and `member`. Only admins install and configure modules, manage users, and change models.
+- Device tokens, invitation links and pairing codes are stored hashed, and each is shown once. A device can be revoked at any time.
+- After ten failed sign-ins for an email, or from an address, within 15 minutes, further attempts are refused. A sign-in for an unknown email costs the same as for a known one.
+- The model manager trusts core through a shared secret, `BLOOM_MODELS_TOKEN`. It is not published to the host.
+
+### The first run
+
+Until the first admin exists, anyone who can reach Bloom can create it. The claim is atomic: one transaction that fails if any user exists, so two people cannot both win. After that, registration is closed, and admins create single-use invitations that expire in seven days.
+
+On a server other people can reach, set `BLOOM_SETUP_TOKEN` in `.env` before the first start. Creating the first admin then needs it. See [First run](/start/first-run).
+
+## When you expose Bloom
+
+- **Put it behind HTTPS.** Without it, passwords and cookies cross the network in the clear, and the cookie is not marked `Secure`. See [Deploy with Dokploy](/run/dokploy).
+- **Keep port 4100 closed to the outside** if a proxy is in front. Core trusts `X-Forwarded-*` headers from anyone (`--forwarded-allow-ips='*'`), because it expects to sit behind a proxy. A client that reaches the port directly can forge them.
+- **Set `BLOOM_PUBLIC_URL`**, so invitation links and pairing codes carry the right address.
+- **Keep `.env` private.** It holds the database password, `BLOOM_SECRET_KEY` and `BLOOM_MODELS_TOKEN`. `./bloom up` writes it readable by you alone.
+- **There is no password reset yet.** See [Users and invitations](/run/users).
 
 ## Next
 

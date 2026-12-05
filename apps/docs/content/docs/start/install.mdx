@@ -1,6 +1,88 @@
 ---
 title: Install
-description: Install Bloom on your own machine.
+description: Install Bloom on your own machine with one command.
 ---
 
-{/* TODO(phase 2) */}
+Bloom runs in Docker. You clone the repository and run `./bloom up`.
+
+## Requirements
+
+- **Docker with Compose v2.** `docker compose version` must work. `./bloom` checks both and says what is missing.
+- **git**, to clone the repository and to update it later.
+- **Disk space.** The first build compiles the dashboard inside Docker. Models are downloaded later, when you enable a module, and are measured in gigabytes.
+- **Optional: an NVIDIA GPU** and the NVIDIA Container Toolkit. Without them Bloom runs on the CPU. See [GPU setup](/run/gpu).
+
+## Start Bloom
+
+```sh
+git clone https://github.com/gabrielemidulla/bloom.git
+cd bloom
+./bloom up
+```
+
+When it finishes it prints where to open Bloom:
+
+```text
+Bloom is running: http://localhost:4100
+```
+
+Open it and [create the admin account](/start/first-run).
+
+## What `./bloom up` does
+
+1. **Writes `.env` on the first run**, with a fresh random value for each secret. Nothing to fill in by hand. The file is private to you (mode `0600`) and is gitignored.
+2. **Looks for a GPU.** It prints one of three messages and chooses the compose files:
+   - `NVIDIA GPU found: models will use it.` Both `compose.yaml` and `compose.gpu.yaml` are used.
+   - `NVIDIA GPU found, but Docker cannot use it yet. Running on CPU.` The driver is there, Docker's NVIDIA runtime is not.
+   - `No NVIDIA GPU found: models will run on CPU.`
+3. **Builds and starts the stack** with `docker compose up --build --detach --wait`, and returns once the containers are healthy.
+
+The stack is three containers, `postgres`, `core` and `models`. Only `core` is published.
+
+### The `.env` file
+
+```text
+BLOOM_PORT=4100
+BLOOM_POSTGRES_PASSWORD=…
+BLOOM_SECRET_KEY=…
+BLOOM_MODELS_TOKEN=…
+BLOOM_PUBLIC_URL=
+```
+
+| Variable | What it is |
+| --- | --- |
+| `BLOOM_PORT` | The port Bloom is published on. Default `4100`. |
+| `BLOOM_POSTGRES_PASSWORD` | Password of core's database. It is set when the database volume is first created. |
+| `BLOOM_SECRET_KEY` | Core's signing key for module UI tokens. |
+| `BLOOM_MODELS_TOKEN` | The shared secret between core and the model manager. |
+| `BLOOM_PUBLIC_URL` | The address people use to reach Bloom, such as `https://bloom.example.com`. Used in invitation links and pairing codes. Leave it empty on your own machine. |
+| `BLOOM_SETUP_TOKEN` | Not written by default. If you add it, creating the first admin requires it. See [First run](/start/first-run). |
+
+Keep `.env` together with your data. If you delete it and `./bloom up` writes a new one, the new database password no longer matches the existing database volume.
+
+## The other commands
+
+| Command | What it does |
+| --- | --- |
+| `./bloom up` | Build and start Bloom. Safe to run again. |
+| `./bloom down` | Stop Bloom. Your data is kept. |
+| `./bloom logs` | Follow the logs. `./bloom logs core` follows one service. |
+| `./bloom status` | Show what is running (`docker compose ps`). |
+| `./bloom update` | `git pull --ff-only`, then `./bloom up`. |
+| `./bloom help` | List the commands. |
+
+See [CLI](/reference/cli) for exact behaviour.
+
+## Ports
+
+| Port | Service | Published |
+| --- | --- | --- |
+| `4100` (or `BLOOM_PORT`) | `core`: the dashboard, the API and module proxy | Yes |
+| `4101` | `models`: the model manager | No, reachable from `core` only |
+| `5432` | `postgres` | No, reachable from `core` only |
+
+## Next
+
+- [First run](/start/first-run)
+- [GPU setup](/run/gpu)
+- [Deploy with Dokploy](/run/dokploy)

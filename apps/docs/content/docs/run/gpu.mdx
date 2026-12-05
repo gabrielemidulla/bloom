@@ -1,6 +1,131 @@
 ---
 title: GPU setup
-description: Give Bloom an NVIDIA GPU.
+description: Give Bloom an NVIDIA GPU, check that it is used, and limit how much of it Bloom may take.
 ---
 
-{/* TODO(phase 2) */}
+Bloom runs on a CPU. A GPU is an upgrade: with one, Bloom picks larger models and answers faster. Only NVIDIA GPUs are supported today. AMD and Intel GPUs are deferred.
+
+## What you need
+
+1. **An NVIDIA GPU with its driver.** `nvidia-smi` must work on the host.
+2. **Docker.**
+3. **The NVIDIA Container Toolkit**, registered as a Docker runtime. Follow [NVIDIA's install guide](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html). It ends with these two steps:
+
+```sh
+sudo nvidia-ctk runtime configure --runtime=docker
+sudo systemctl restart docker
+```
+
+## How `./bloom up` decides
+
+`./bloom up` uses the GPU only if **both** are true:
+
+- `nvidia-smi` exists and succeeds, and
+- Docker lists an `nvidia` runtime (`docker info --format '{{json .Runtimes}}'`).
+
+It tells you which case you are in:
+
+| Message | Meaning |
+| --- | --- |
+| `NVIDIA GPU found: models will use it.` | Both conditions hold. `compose.gpu.yaml` is added to the stack. |
+| `NVIDIA GPU found, but Docker cannot use it yet. Running on CPU.` | The driver works, the Container Toolkit is missing or not registered. It prints the install link. |
+| `No NVIDIA GPU found: models will run on CPU.` | No `nvidia-smi`, or it failed. |
+
+After you fix the second case, run `./bloom up` again. It rebuilds the model manager on a CUDA base image.
+
+## What `compose.gpu.yaml` adds
+
+It changes only the `models` service:
+
+```yaml
+services:
+  models:
+    build:
+      args:
+        BASE: ghcr.io/ggml-org/llama.cpp:server-cuda-b13004
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+```
+
+The build argument swaps the llama.cpp base image for its CUDA build. The reservation hands every GPU on the host to the model manager. To use the files without `./bloom`:
+
+```sh
+docker compose -f compose.yaml -f compose.gpu.yaml up --build --detach --wait
+```
+
+## Check that it is used
+
+The model manager reports what it found. Ask core, signed in as any user:
+
+```sh
+curl -b cookies.txt http://localhost:4100/api/v1/models/hardware
+```
+
+```json
+{
+  "platform": "linux-x86_64",
+  "cpu_count": 16,
+  "ram_total_mb": 31988,
+  "ram_available_mb": 22408,
+  "gpus": [{"index": 0, "name": "NVIDIA GeForce RTX 3060", "total_mb": 12288, "free_mb": 9844}],
+  "metal": false,
+  "overridden": false,
+  "devices": [
+    {"id": "cuda:0", "kind": "cuda", "total_mb": 12288, "budget_mb": 8859},
+    {"id": "cpu", "kind": "cpu", "total_mb": 31988, "budget_mb": 20167}
+  ]
+}
+```
+
+(`cpu_name` is also returned.) The dashboard's models page shows the same. `gpus` is empty when no GPU is visible to the container.
+
+## How much Bloom may use
+
+Each **device** has a `budget_mb`: the memory that was free when the model manager started, minus 10% kept as headroom. If another program holds 3 GB of your GPU when Bloom starts, Bloom plans around the rest. A model only loads on a device whose budget can hold it, and one model never spans two GPUs: it must fit on the largest single device.
+
+To take less than that, or to ignore a GPU, set an override on the model manager:
+
+| Variable | Meaning |
+| --- | --- |
+| `BLOOM_MODELS_GPU_MB` | Memory in MiB to treat as free on each GPU, as a JSON list in NVML order, for example `[10240]`. A GPU past the end of the list is hidden. `[]` hides every GPU. |
+| `BLOOM_MODELS_RAM_MB` | RAM in MiB to treat as available. |
+
+The 10% headroom is still subtracted, and `overridden` becomes `true` in the hardware report. Tier minimums such as `min_vram_gb` still compare with the real totals; the overrides change the budgets.
+
+The `models` service of `compose.yaml` only receives its token and data directory, so these variables are not read from `.env`. Add them to that service in `compose.yaml`:
+
+```yaml
+  models:
+    environment:
+      BLOOM_MODELS_TOKEN: ${BLOOM_MODELS_TOKEN:?run ./bloom up}
+      BLOOM_MODELS_DATA_DIR: /data
+      BLOOM_MODELS_GPU_MB: "[10240]"
+      BLOOM_MODELS_RAM_MB: "16384"
+```
+
+Then `./bloom up` to apply it. The value must be a JSON list: `"[10240]"`, not `"10240"`.
+
+## Without a GPU
+
+With no GPU, the CPU device is the only one. The budget is the RAM that was available at start, minus 10%, and every model runs there. Bloom does not need a different setup:
+
+- The default chat model on a CPU is a 4B model if the machine has about 16 GB of RAM or more, and a 0.8B model below that. Speech and embedding models have small defaults too. The exact tiers are in `catalog/roles.yaml`; see [Model catalog format](/reference/model-catalog).
+- Answers are slower. Prefer small models and short prompts.
+- A module that asks for something that does not fit is blocked with a reason, not left to fail at runtime. See [Using models](/build/using-models).
+
+## macOS
+
+Docker on a Mac runs Linux containers, which cannot use Apple's GPU. The architecture's answer is to run the model manager natively, where it can use Metal, and point core at it with `BLOOM_MODELS_URL`.
+
+What the code does today: on an Apple-silicon Mac the model manager reports a `metal` device that shares unified memory, giving it three quarters of the available RAM. What it does not do yet: `compose.yaml` fixes core's `BLOOM_MODELS_URL` to the `models` container, so there is no setting to point core elsewhere without editing the file. This path has not been tested on a Mac, so it is not documented step by step. Until then, a Mac runs Bloom on the CPU.
+
+## Next
+
+- [Using models](/build/using-models)
+- [Models and roles](/concepts/models-and-roles)
+- [Install](/start/install)

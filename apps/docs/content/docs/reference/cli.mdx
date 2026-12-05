@@ -1,6 +1,57 @@
 ---
 title: CLI
-description: The commands of the bloom command.
+description: The two commands you type, ./bloom to run Bloom and bloom-module to build a module.
 ---
 
-{/* TODO(phase 2) */}
+Bloom has two command-line tools. `./bloom` runs the stack. `bloom-module` helps you write a module.
+
+## `./bloom`
+
+A script in the root of the repository, for running Bloom with Docker. Run it from anywhere; it changes into its own directory first. It needs Docker with Compose v2, and stops with a message if either is missing.
+
+```text
+Usage: ./bloom <command>
+
+  up        Build and start Bloom, then print where to open it
+  down      Stop Bloom (your data is kept)
+  logs      Follow the logs (optionally: ./bloom logs core)
+  status    Show what is running
+  update    Pull the latest version and restart
+  help      Show this message
+```
+
+| Command | What it does |
+| --- | --- |
+| `./bloom up` | Writes `.env` with fresh secrets if there is none, picks the GPU or CPU setup, builds the images, starts the stack and waits until it is healthy. Prints `Bloom is running: http://localhost:4100`. Safe to run again: it applies changes. |
+| `./bloom down` | Stops and removes the containers. The volumes, and your data, stay. |
+| `./bloom logs [service]` | Follows the logs of all services, or of one: `postgres`, `core` or `models`. Press Ctrl-C to stop. |
+| `./bloom status` | Shows the containers, as `docker compose ps` does. |
+| `./bloom update` | Runs `git pull --ff-only`, then `./bloom up`. |
+| `./bloom help` | Prints the usage. `-h` and `--help` do the same. |
+
+An unknown command prints the usage to the standard error and exits with status `2`. `up`, `down`, `logs`, `status` and `update` need Docker; `help` does not.
+
+The script takes no options. What it does is set by files:
+
+- **`.env`** holds `BLOOM_PORT`, the generated secrets and `BLOOM_PUBLIC_URL`. See [Install](/start/install) for every key.
+- **`compose.yaml`** defines the stack. `compose.gpu.yaml` is added by `up` when an NVIDIA GPU is usable. See [GPU setup](/run/gpu).
+
+For anything else, use `docker compose` directly in the project directory. It reads the same `.env`. If you have a GPU, pass both files as `./bloom` does: `docker compose -f compose.yaml -f compose.gpu.yaml …`.
+
+## `bloom-module`
+
+Comes with the Python SDK. It creates, checks and runs a module on your machine, without a Bloom.
+
+| Command | What it does |
+| --- | --- |
+| `bloom-module new <id>` | Creates a module directory with a manifest, a backend and a UI. |
+| `bloom-module check [directory]` | Validates the manifest and the layout. Exits non-zero on problems. |
+| `bloom-module dev [directory]` | Serves the backend on `127.0.0.1:4199` as a made-up user, reloading on changes. Options: `--port`, `--user`, `--role`, `--no-reload`. |
+
+How to run it, what each command checks and prints, and the options are in [The Python SDK](/build/python-sdk#the-bloom-module-command). For a walkthrough, see [Build your first module](/build/first-module).
+
+## Next
+
+- [Install](/start/install)
+- [Backups and updates](/run/backups)
+- [The Python SDK](/build/python-sdk)

@@ -66,7 +66,7 @@ function text(name: unknown): string {
   return typeof name === 'string' ? name : '';
 }
 
-/** Markdown for agents: site components as plain markdown, TODO comments dropped. */
+/** Markdown for agents: site components as plain markdown, TODO comments and anchor spans dropped. */
 function clean(markdown: string): string {
   let fenced = false;
   const out: string[] = [];
@@ -85,5 +85,7 @@ function prose(line: string): string | null {
   const callout = line.match(/^<Callout(?: type="[^"]*")?(?: title="([^"]*)")?>$/);
   if (callout) return callout[1] ? `**${callout[1]}.**` : '';
   if (/^<\/Callout>$/.test(line.trim())) return '';
-  return line.replace(/^(#{1,6} .*?)\s*\[#[^\]]+\]\s*$/, '$1');
+  return line
+    .replace(/<span id="[^"]*" \/>/g, '')
+    .replace(/^(#{1,6} .*?)\s*\[#[^\]]+\]\s*$/, '$1');
 }

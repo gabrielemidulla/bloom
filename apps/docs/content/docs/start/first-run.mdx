@@ -1,6 +1,52 @@
 ---
 title: First run
-description: Create the first admin account and open the dashboard.
+description: Create the first admin account, then give Bloom some models and modules.
 ---
 
-{/* TODO(phase 2) */}
+A new Bloom has no users. The first person to open it creates the admin account. After that, registration is closed and the admin adds people with [invitations](/run/users).
+
+## Create the admin
+
+1. Open `http://localhost:4100` (or your own address).
+2. Fill in your name, email and a password. The password needs at least 8 characters.
+3. You are signed in as the admin.
+
+Sessions last 30 days. Sign in again from the sign-in page with your email and password.
+
+## Protect the first-run window
+
+Until the first admin exists, anyone who can reach the port can claim the instance. On your own machine that is only you. On a server, set a setup token first:
+
+```sh
+echo 'BLOOM_SETUP_TOKEN=choose-a-long-random-string' >> .env
+./bloom up
+```
+
+With the token set, the setup form asks for it and the claim fails with the error code [`invalid_setup_token`](/reference/errors#invalid_setup_token) without it. The token only matters until the first admin exists.
+
+The claim is atomic: if two people submit at once, one gets [`already_set_up`](/reference/errors#already_set_up).
+
+You can ask whether setup is still needed. This is the call the dashboard makes:
+
+```sh
+curl http://localhost:4100/api/v1/setup/status
+```
+
+```json
+{"needs_setup":true,"requires_token":true}
+```
+
+## What to do next
+
+Bloom starts empty: no models are downloaded and no modules are enabled.
+
+1. **Look at your hardware.** The models page shows what Bloom found (GPU, RAM) and how much of it Bloom may use. See [Models and roles](/concepts/models-and-roles).
+2. **Install a module.** Open Modules, then Install module, and give a git URL or, on the machine that runs core, a path. Bloom shows what the module needs before you enable it: which models, where they would run, the download size and the licence. See [Modules](/concepts/modules).
+3. **Enable it.** Enabling downloads the missing models, so the module first shows as `downloading`. When the downloads finish it is ready.
+4. **Invite people.** See [Users and invitations](/run/users).
+
+## Next
+
+- [Modules](/concepts/modules)
+- [Users and invitations](/run/users)
+- [Security and trust](/concepts/security)

@@ -3,7 +3,7 @@ title: Architecture
 description: Three containers, one published port, and narrow HTTP seams between the parts.
 ---
 
-Bloom is three containers: `postgres`, `core` and `models`. Only core is published, on one origin, by default port 4100.
+Bloom is three containers: `postgres`, `core` and `models`. Only core is published, on one origin, by default port 4100. Core starts last: Compose waits until `postgres` and `models` are healthy.
 
 ```text
 browser / mobile app
@@ -32,7 +32,25 @@ browser / mobile app
 | Dashboard (`apps/web`) | A React Router single-page app. In production core serves the built files. |
 | Modules (`modules/`) | Separate processes that core starts and proxies. |
 
-Module processes are children of core. Engines are children of the model manager. On macOS the model manager can run natively, for Metal, with core pointed at it by URL.
+Module processes are children of core, inside the `core` container. Engines are children of the model manager. Each part keeps its data in its own place:
+
+| Part | Stores | Where |
+| --- | --- | --- |
+| Core | Users, sessions, invitations, devices, installed modules, settings | PostgreSQL |
+| Core | Module code, virtualenvs, logs | The `core` volume |
+| A module | Its own data | A SQLite file in its private directory, in the `core` volume |
+| Model manager | Model files, role bindings | The `models` volume |
+
+See [Backups and updates](/run/backups).
+
+## How the parts talk
+
+- **Browser to core.** One origin: the dashboard, the API, module UIs and the SDK files. A signed-in call carries a cookie or a device token. See [Core API](/reference/core-api).
+- **Core to a module.** HTTP over a Unix socket, with the caller's identity in `X-Bloom-User-*` headers. See [Modules](/concepts/modules).
+- **A module to core.** HTTP with a per-run token, for settings, events and model calls.
+- **Core to the model manager.** HTTP with the shared secret `BLOOM_MODELS_TOKEN`. Core mirrors its management routes under `/api/v1/models`, forwards inference, and relays its events to dashboards on `GET /api/v1/events`. See [Model manager API](/reference/model-manager-api).
+
+On macOS the model manager could run natively, to use Metal, with core pointed at it by `BLOOM_MODELS_URL`. `compose.yaml` does not offer that today; see [GPU setup](/run/gpu).
 
 ## Principles
 

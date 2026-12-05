@@ -1,6 +1,61 @@
 ---
 title: Users and invitations
-description: Add people to your Bloom with single-use invitation links.
+description: Add people to your Bloom with single-use invitation links, and manage who can do what.
 ---
 
-{/* TODO(phase 2) */}
+Registration is closed after the first admin. To add someone, an admin creates an **invitation**: a single-use link that lets one person create an account.
+
+## Roles
+
+| Role | Can |
+| --- | --- |
+| `admin` | Everything below, plus: manage users and invitations, install, enable, disable, configure and uninstall modules, read module logs, and change models (downloads, role bindings, unloading, storage). |
+| `member` | Sign in, use enabled modules, see the installed modules, the model catalog and hardware, manage their own profile, password and paired devices. |
+
+An admin is trusted with the machine: installing a module runs its code. See [Security and trust](/concepts/security).
+
+## Invite someone
+
+An admin opens the users and invitations settings and creates an invitation, choosing the role it grants and, optionally, a note to remember who it is for (up to 100 characters). Bloom shows the link once:
+
+```text
+https://bloom.example.com/invite/9bY…
+```
+
+Send it to the person yourself. Bloom does not send email.
+
+- **Single use.** The link works once, and is then gone.
+- **Seven days.** An unused invitation expires after a week. Expired ones disappear from the list.
+- **Shown once.** Only a hash of the secret is stored, so the link cannot be shown again. Lost it? Withdraw the invitation and make a new one.
+- **Withdraw any time.** Deleting a pending invitation kills its link.
+
+The person opens the link, sees what they are invited as, and chooses a name, email and password (at least 8 characters). They are signed in straight away.
+
+### Set `BLOOM_PUBLIC_URL`
+
+The link starts with `BLOOM_PUBLIC_URL` if you set it, and otherwise with the address the admin used to open Bloom. If you open Bloom as `http://localhost:4100` and make an invitation, the link says `localhost`, which no one else can reach. Set `BLOOM_PUBLIC_URL` in `.env` to the address people use, then `./bloom up`.
+
+## Manage users
+
+Admins can:
+
+- **Rename** a user or **change their role**.
+- **Delete** a user. Their sessions and paired devices go with them.
+
+Bloom never leaves itself without an admin. Demoting or deleting the only admin fails with [`last_admin`](/reference/errors#last_admin): make someone else an admin first.
+
+## Your own account
+
+Anyone can change their name and email, and their password. Changing the password needs the current one and signs out your other browsers. Paired phones stay paired; revoke them from your devices. See [Pair a phone](/run/pair-phone).
+
+Sessions in a browser last 30 days. After ten failed sign-ins for an email or from an address within 15 minutes, further attempts are refused for a while with [`too_many_attempts`](/reference/errors#too_many_attempts).
+
+## No password reset yet
+
+There is no "forgot password" flow today, and no way for an admin to set someone's password. If someone is locked out, an admin deletes the account and invites them again. Their data in modules is keyed by the old account, so it is not carried over. If the admin is locked out and there is no other admin, there is no in-product recovery.
+
+## Next
+
+- [Pair a phone](/run/pair-phone)
+- [Security and trust](/concepts/security)
+- [Core API](/reference/core-api)

@@ -1,6 +1,111 @@
 ---
 title: Contributing
-description: How to work on Bloom itself.
+description: Set up a working copy of Bloom, run each part, and what a change must include.
 ---
 
-{/* TODO(phase 2) */}
+Bloom is a monorepo. Each part runs on its own, so you can work on one without the rest.
+
+| Path | What | Stack |
+| --- | --- | --- |
+| `apps/core` | API, auth, module supervisor, gateway | FastAPI, SQLAlchemy, Alembic, uv |
+| `apps/models` | Model manager | FastAPI, uv |
+| `apps/web` | Dashboard | React Router, Tailwind v4, shadcn/ui, pnpm |
+| `apps/docs` | These docs | Fumadocs, pnpm |
+| `packages/sdk-py` | `bloom-sdk` for module backends | Python |
+| `packages/sdk-js` | `@bloom/sdk` for module UIs | TypeScript |
+| `modules/` | First-party modules | `bloom-sdk` |
+| `catalog/` | Model catalog | YAML |
+
+Read `ARCHITECTURE.md` in the repository first: it is the contract between the parts, and `AGENTS.md` holds the rules below in full. They apply to people and to agents alike.
+
+## Set up
+
+You need [uv](https://docs.astral.sh/uv/), [pnpm](https://pnpm.io), Node 22 or newer, and Docker.
+
+```sh
+git clone https://github.com/gabrielemidulla/bloom.git
+cd bloom
+make install   # uv sync / pnpm install in every project
+make db        # a PostgreSQL on port 54329, for core's tests
+```
+
+Python is `uv`, never `pip`. Node is `pnpm`, never `npm`.
+
+## Run the parts
+
+Each part has an `.env.example` to copy to `.env`; they are for running outside Docker.
+
+```sh
+# Core, on 4100. The database must be up (make db).
+cd apps/core && cp .env.example .env
+uv run alembic upgrade head
+uv run uvicorn app.main:app --port 4100
+
+# The model manager, on 4101. It needs llama-server on PATH to load chat models.
+cd apps/models && cp .env.example .env
+uv run uvicorn app.main:app --port 4101
+
+# The dashboard. It proxies /api to core on 4100, or to BACKEND_URL.
+cd apps/web && pnpm dev
+
+# These docs, on 4103.
+cd apps/docs && pnpm dev
+```
+
+The dashboard imports the module UI SDK, so build it first with `cd packages/sdk-js && pnpm build`. For a complete stack in containers, use `./bloom up`.
+
+## Check your change
+
+```sh
+make ci
+```
+
+It runs what CI runs: lint and tests for the Python projects, lint, typecheck and build for the dashboard and the SDK, the API client check, the Compose files and the workflows. Run it before you say you are done. A narrower target is faster while you work: `make lint`, `make test`, `make web`, `make docs`.
+
+## The rules
+
+- **Minimal.** No speculative options, layers or helpers. If a feature is not in `ARCHITECTURE.md`, change the architecture first, in the same change.
+- **Python** follows the [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html): 80 columns, Google docstrings, `import module` rather than `from module import name`. Run `uv run ruff check . && uv run ruff format .` in the project you changed. Annotate every public function.
+- **TypeScript** follows the [Google TypeScript Style Guide](https://google.github.io/styleguide/tsguide.html), enforced by `gts`: `pnpm lint`, and `pnpm fix` to repair. Named exports only, no `any`.
+- **Modules** never load models, never import from `apps/`, and only use `bloom-sdk`. First-party modules get no private doors.
+- **Errors are for people.** Say what happened and what to do next. API errors are problem documents with a stable `code`; a new one goes in [Errors](/reference/errors).
+- **Tests.** Every endpoint, and every scheduler and resolution rule, has a test.
+- **Comments** explain why, not what.
+- **Secrets** live in `.env`, which is gitignored. Never commit one.
+
+### Changing the API
+
+OpenAPI is the only contract. The function name of an endpoint is its operation id.
+
+1. Change the endpoint or schema.
+2. Run `make api`. It exports `apps/core/openapi.json` and `apps/models/openapi.json` and regenerates the dashboard's client.
+3. Commit the exported schemas and the generated client. Never edit either by hand. CI fails, with the diff, if they are out of date.
+
+The dashboard never calls core with a hand-written `fetch`.
+
+### Changing the database
+
+After you change a model, create the migration in `apps/core`, then read it before you commit it:
+
+```sh
+uv run alembic revision --autogenerate -m "what changed"
+```
+
+### Changing the UI
+
+Look at it. Take a screenshot in light and dark, at desktop and phone width, and fix what is off. Use the design tokens and never hard-code a colour, radius or duration. See [Design language](/project/design-language).
+
+### Changing the docs
+
+A change to a manifest field, an SDK function, an endpoint or a command updates `apps/docs` in the same change.
+
+- Pages are MDX in `apps/docs/content/docs`. Each starts with a title and a one-sentence description, and ends with a **Next** list.
+- Each page also exists as plain markdown at its URL plus `.md`, and the site publishes `llms.txt`, so write for people and agents.
+- The route tables of [Core API](/reference/core-api) and [Model manager API](/reference/model-manager-api) are generated from the exported OpenAPI. After `make api`, run `pnpm reference` in `apps/docs`; `pnpm check:reference` fails if they are out of date.
+- `make docs` runs `pnpm typecheck`, `pnpm build` and `pnpm check:links`, which fails on a dead link or anchor.
+
+## Next
+
+- [Architecture](/concepts/architecture)
+- [Design language](/project/design-language)
+- [Build your first module](/build/first-module)
