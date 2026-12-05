@@ -56,13 +56,13 @@ On macOS the model manager could run natively, to use Metal, with core pointed a
 
 1. **Modules never touch models.** One download, one loaded instance, however many modules use it.
 2. **Everything is OpenAPI.** Clients are generated.
-3. **Isolation by process, honesty about trust.** A module is its own process with its own virtualenv and a scoped token. That is isolation, not a sandbox.
+3. **Modules are sandboxed, and say what they need.** A module is its own process, as its own user, confined by the kernel to its code, its data and core's socket. Network and larger limits are declared in the manifest and approved by an admin. Where the kernel cannot enforce part of it, Bloom says so. See [Security and trust](/concepts/security#modules-run-in-a-sandbox).
 4. **Small core, narrow seams.** Each seam is HTTP with a schema, so any side can be replaced without touching the other.
 5. **Works on a laptop, scales to a workstation.** CPU-only is the default path.
 
 ## Deferred on purpose
 
-Image generation (the `image` capability is reserved), splitting a model over several GPUs, AMD and Intel GPU support, a module registry and signing, module-to-module calls, home-screen widgets, OS-level sandboxing of modules, and remote access or VPN.
+Image generation (the `image` capability is reserved), splitting a model over several GPUs, AMD and Intel GPU support, a module registry and signing, module-to-module calls, home-screen widgets, a container per module, and remote access or VPN.
 
 ## Next
 

@@ -56,6 +56,9 @@ than you found it, and prefer deleting code to adding it.
 ## Design language
 
 Monochrome: black, white and greys; colour only for state (destructive,
-success). Inter for text, Geist Mono for code. Large radii, generous padding,
-one clear action per view. Transitions are short (150–250 ms), ease-out, and
-only on opacity, transform and colour. Light and dark are equals.
+success), inside art and in other products' logos. Art is `Art` from
+`@bloom/ui`: soft blurred colour with film grain, one scene per first-party
+surface, a cover seeded by id for the rest. Inter for text, Geist Mono for
+code. Large radii, pill buttons, generous padding, one clear action per view.
+Transitions are short (150–250 ms), ease-out, and only on opacity, transform
+and colour. Light and dark are equals.

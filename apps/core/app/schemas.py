@@ -232,9 +232,9 @@ class Device(_Orm):
     """A paired device, such as a phone with the Bloom app."""
 
     id: uuid.UUID
-    name: str = pydantic.Field(validation_alias="device_name")
+    name: str
     created_at: datetime.datetime
-    last_used_at: datetime.datetime
+    last_used_at: datetime.datetime | None
 
 
 class Pairing(pydantic.BaseModel):
@@ -283,6 +283,72 @@ class PairedDevice(pydantic.BaseModel):
     token: str
     device: Device
     user: User
+
+
+class AccessToken(_Orm):
+    """A personal access token, for scripts and MCP clients.
+
+    It acts as its owner with their permissions at the time of each
+    request, never more; without `allow_write` it only reads.
+
+    Attributes:
+        id: Its id.
+        name: What its owner called it.
+        allow_write: Whether it may change things. Through MCP, its changes
+            still wait for its owner's approval, as the assistant's do.
+        client_name: The MCP client that last used it, as it names itself.
+        created_at: When it was created.
+        last_used_at: When it was last used, to the minute; None if never.
+        expires_at: When it stops working; None if never.
+    """
+
+    id: uuid.UUID
+    name: str
+    allow_write: bool
+    client_name: str | None
+    created_at: datetime.datetime
+    last_used_at: datetime.datetime | None
+    expires_at: datetime.datetime | None
+
+
+class AccessTokenCreate(pydantic.BaseModel):
+    """A new personal access token.
+
+    Attributes:
+        name: What it is for, e.g. the client using it.
+        allow_write: Whether it may change things; it only reads otherwise.
+        expires_at: When it stops working, in the future; None for never.
+    """
+
+    name: Name
+    allow_write: bool = False
+    expires_at: datetime.datetime | None = None
+
+    @pydantic.field_validator("expires_at")
+    @classmethod
+    def _in_the_future(
+        cls, value: datetime.datetime | None
+    ) -> datetime.datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("Give the time zone, e.g. 2027-01-01T00:00:00Z.")
+        if value <= datetime.datetime.now(datetime.UTC):
+            raise ValueError("Choose a time in the future.")
+        return value
+
+
+class CreatedAccessToken(pydantic.BaseModel):
+    """A new personal access token and its secret.
+
+    Attributes:
+        access_token: The token.
+        token: The secret to send as `Authorization: Bearer`. It cannot be
+            shown again.
+    """
+
+    access_token: AccessToken
+    token: str
 
 
 class Permission(pydantic.BaseModel):
@@ -382,6 +448,66 @@ class ModuleDownload(pydantic.BaseModel):
     bytes_total: int
 
 
+class SandboxTier(enum.StrEnum):
+    """How much of the module sandbox this machine enforces.
+
+    `full`: own user, files (Landlock), network through the egress proxy
+    only, system calls (seccomp) and limits. `filesystem`: the same without
+    network confinement (Landlock before Linux 6.7). `uid`: own user,
+    seccomp and limits only (no Landlock). `unsandboxed`: modules run as
+    core (development, or a container without root).
+    """
+
+    FULL = "full"
+    FILESYSTEM = "filesystem"
+    UID = "uid"
+    UNSANDBOXED = "unsandboxed"
+
+
+class SandboxInfo(pydantic.BaseModel):
+    """What this machine enforces on modules, probed when core starts.
+
+    Attributes:
+        tier: How much of the sandbox applies.
+        landlock_abi: The kernel's Landlock version; 0 without Landlock.
+        unconfined_network: Whether modules that ask for the network run
+            although it cannot be confined (BLOOM_ALLOW_UNCONFINED_NETWORK).
+        third_party_allowed: Whether modules other than first-party ones
+            may be installed.
+        warnings: What this means, for people; show them to admins.
+    """
+
+    tier: SandboxTier
+    landlock_abi: int
+    unconfined_network: bool
+    third_party_allowed: bool
+    warnings: list[str]
+
+
+class ModuleSandbox(pydantic.BaseModel):
+    """What a module's process may reach and use, from its manifest.
+
+    It always has its own data directory, its socket and core's API, and
+    nothing else unless listed here.
+
+    Attributes:
+        tier: How much of it this machine enforces.
+        network: Hosts it may reach over HTTPS (`*.<domain>` for
+            subdomains, `*` for any); empty for no network.
+        memory_mb: Memory each of its processes may allocate.
+        pids: Processes and threads it may run at once.
+        disk_mb: Space its data may take.
+        warnings: What to know before allowing it, for people.
+    """
+
+    tier: SandboxTier
+    network: list[str]
+    memory_mb: int
+    pids: int
+    disk_mb: int
+    warnings: list[str]
+
+
 class Module(pydantic.BaseModel):
     """An installed module.
 
@@ -403,6 +529,11 @@ class Module(pydantic.BaseModel):
         permissions: What it may do, shown to the admin.
         has_ui: Whether it has a UI at `/modules/{id}/ui/`.
         models: The model slots it declares.
+        sandbox: What its process may reach and use; None if its manifest
+            is invalid. Show it, with `permissions`, before enabling it.
+        access_changes: What it asks for beyond what an admin approved,
+            one sentence each; enabling it again approves them. Until then
+            it is `blocked`.
         manifest_errors: Why its manifest is invalid, if it is.
     """
 
@@ -421,6 +552,8 @@ class Module(pydantic.BaseModel):
     permissions: list[manifest.Permission]
     has_ui: bool
     models: list[manifest.ModelSlot]
+    sandbox: ModuleSandbox | None
+    access_changes: list[str]
     manifest_errors: list[str]
 
 
@@ -834,12 +967,14 @@ class SystemInfo(pydantic.BaseModel):
         version: Core's version.
         public_url: The address people use to reach it, if configured.
         models_reachable: Whether core can reach the model manager.
+        sandbox: What this machine enforces on modules.
     """
 
     name: str
     version: str
     public_url: str | None
     models_reachable: bool
+    sandbox: SandboxInfo
 
 
 class Event(pydantic.BaseModel):

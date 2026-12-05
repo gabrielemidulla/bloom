@@ -1,8 +1,9 @@
-"""Tests of the Chat module's API."""
+"""Tests of the Assistant module's API (module id `chat`)."""
 
 import asyncio
 from collections.abc import AsyncIterator
 from concurrent import futures
+import datetime
 import http
 import json
 import time
@@ -42,12 +43,22 @@ def _start(client: testclient.TestClient) -> str:
     return response.json()["id"]
 
 
+def _ask(client: testclient.TestClient, conversation: str) -> None:
+    response = client.post(
+        f"/conversations/{conversation}/messages", json={"content": "Hi"}
+    )
+    assert response.status_code == http.HTTPStatus.OK, response.text
+
+
 def test_conversations_can_be_created_renamed_and_deleted(
     core: testing.FakeCore,
 ) -> None:
+    core.on("POST", _CHAT, _model)
     with core.client() as client:
         first = _start(client)
         second = _start(client)
+        _ask(client, first)
+        _ask(client, second)
         renamed = client.patch(
             f"/conversations/{first}", json={"title": "  Plans  "}
         )
@@ -67,6 +78,8 @@ def test_users_only_see_their_own_conversations(
     core.on("POST", _CHAT, _model)
     with core.client() as client:
         mine = _start(client)
+        _ask(client, mine)
+        core.requests.clear()
         calls = [
             client.get(f"/conversations/{mine}/messages", headers=_OTHER),
             client.patch(
@@ -177,6 +190,7 @@ def test_model_error_before_a_word_saves_nothing(
             f"/conversations/{conversation}/messages", json={"content": "Hi"}
         )
         messages = client.get(f"/conversations/{conversation}/messages")
+        listed = client.get("/conversations")
 
     assert _events(response) == [
         {
@@ -186,6 +200,33 @@ def test_model_error_before_a_word_saves_nothing(
         }
     ]
     assert messages.json() == []
+    assert listed.json() == []
+
+
+def test_conversations_left_empty_are_deleted_after_a_day(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _CHAT, _model)
+    with core.client() as client:
+        empty = _start(client)
+        asked = _start(client)
+        _ask(client, asked)
+        old = (
+            datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=2)
+        ).isoformat()
+        asyncio.run(
+            main.app.db.execute(
+                "UPDATE conversations SET created_at = ?", (old,)
+            )
+        )
+        fresh = _start(client)
+        gone = client.get(f"/conversations/{empty}/messages")
+        kept = client.get(f"/conversations/{asked}/messages")
+        new = client.get(f"/conversations/{fresh}/messages")
+
+    assert gone.status_code == http.HTTPStatus.NOT_FOUND
+    assert kept.status_code == http.HTTPStatus.OK
+    assert new.status_code == http.HTTPStatus.OK
 
 
 def test_one_reply_at_a_time_and_empty_messages_are_refused(

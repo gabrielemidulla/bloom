@@ -28,7 +28,8 @@ each bringing its own copy.
 - **Multi-user.** The first person to open it becomes the admin and invites
   the rest. Phones pair by QR code.
 - **Built to be extended.** A module is a small Python project with a manifest
-  and an optional web UI. Each runs in its own process and virtualenv, and
+  and an optional web UI. Each runs in its own process and virtualenv,
+  sandboxed as its own user with no network unless it declares hosts, and
   describes its API with OpenAPI. Humans and coding agents can write one in
   minutes.
 

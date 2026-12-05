@@ -1,0 +1,20 @@
+[project]
+name = "victim"
+version = "0.1.0"
+description = "A well-behaved module the hostile one attacks."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk"]
+
+[tool.uv.sources]
+bloom-sdk = { path = "/srv/bloom/packages/sdk-py", editable = true }
+
+[tool.bloom]
+manifest = 1
+name = "Victim"
+entrypoint = "main:app"
+permissions = ["models"]
+idle_timeout = 0
+
+[[tool.bloom.models]]
+slot = "writer"
+capability = "chat"

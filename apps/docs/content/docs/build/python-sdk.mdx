@@ -302,6 +302,9 @@ Core sets these for a module process. You rarely read them directly; the SDK doe
 | `BLOOM_MODULE_ID` | The module id. |
 | `BLOOM_SOCKET` | The Unix socket to serve on. |
 | `BLOOM_CORE_URL` | Base URL of core. |
+| `BLOOM_CORE_SOCKET` | Core's Unix socket, when sandboxed: the SDK calls core through it. |
+| `BLOOM_SANDBOX` | The sandbox tier the module runs in, when sandboxed. |
+| `HTTPS_PROXY` | Bloom's egress proxy, with the module's token, when it declares `network`. |
 | `BLOOM_MODULE_TOKEN` | Bearer token for calls to core, valid for this run only. |
 | `BLOOM_DATA_DIR` | The module's data directory. |
 

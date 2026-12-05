@@ -110,6 +110,21 @@ def test_authority_is_role_and_grant_and_risk(case: tuple) -> None:
     assert found == decision
 
 
+@pytest.mark.parametrize(
+    ("risk", "decision"),
+    [("read", "allow"), ("write", "deny"), ("destructive", "deny")],
+)
+def test_a_read_only_token_only_reads(risk: str, decision: str) -> None:
+    granted = frozenset({"agent:use", "x"})
+
+    found, code = tools.decide(
+        granted, _tool("t", "x", risk), True, "allow", False, read_only=True
+    )
+
+    assert found == decision
+    assert code == (None if decision == "allow" else "token_read_only")
+
+
 def test_tools_are_listed_by_what_the_user_may_do(
     admin: httpx.Client, member: httpx.Client
 ) -> None:

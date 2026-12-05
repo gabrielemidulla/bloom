@@ -8,6 +8,7 @@
     "typecheck": "react-router typegen && tsc",
     "lint": "gts lint",
     "fix": "gts fix",
+    "test": "node --test 'app/**/*.test.ts'",
     "gen:api": "openapi-ts",
     "test:e2e": "playwright test"
   },

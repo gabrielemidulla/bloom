@@ -1,15 +1,20 @@
-import {EyeIcon, PencilIcon, TriangleAlertIcon} from 'lucide-react';
+import {
+  ChevronRightIcon,
+  ShieldQuestionIcon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {type ToolCallDecision} from '@bloom/ui/protocol';
 import {
-  Badge,
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  RiskMark,
   Spinner,
 } from '@bloom/ui';
 
@@ -18,12 +23,6 @@ import {approveToolCall, denyToolCall, getToolCall} from '~/data/queries';
 import type {ApiError} from '~/data/types';
 
 type ToolCall = Awaited<ReturnType<typeof getToolCall>>;
-
-const RISK = {
-  read: {icon: EyeIcon, label: 'Reads'},
-  write: {icon: PencilIcon, label: 'Changes'},
-  destructive: {icon: TriangleAlertIcon, label: 'Deletes'},
-};
 
 /** What a call that no longer waits came to, as the module learns it. */
 function decided(call: ToolCall): ToolCallDecision {
@@ -96,48 +95,65 @@ export function useToolCallReview(moduleName: string) {
   }
 
   const call = review?.call;
-  const risk = RISK[call?.risk ?? 'read'];
+  const destructive = call?.risk === 'destructive';
   const args = Object.entries(call?.args ?? {});
+  // Core's titles are imperatives ("Delete a model"): the verb leads.
+  const title = call
+    ? `Bloom wants to ${call.title.charAt(0).toLowerCase()}${call.title.slice(1)}`
+    : '';
+  const verb = call?.title.split(' ')[0] ?? 'Allow';
   const dialog = (
     <Dialog
       open={review !== undefined}
       onOpenChange={open => !open && !deciding && cancel()}
     >
       <DialogContent
-        className="max-w-md gap-6 outline-none"
+        className={cn(
+          'max-w-md gap-5 outline-none',
+          destructive && 'border-destructive/40',
+        )}
         // Focus the dialog itself: a ring on a button reads as a choice made.
         onOpenAutoFocus={event => {
           event.preventDefault();
           (event.currentTarget as HTMLElement).focus();
         }}
       >
+        <span
+          className={cn(
+            'flex size-10 items-center justify-center rounded-md bg-muted [&_svg]:size-5',
+            destructive && 'bg-destructive/10 text-destructive',
+          )}
+        >
+          {destructive ? <TriangleAlertIcon /> : <ShieldQuestionIcon />}
+        </span>
         <DialogHeader>
-          <DialogTitle>{call?.title}</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {moduleName} asks to do this as you. {call?.description}
+            {call?.description} {moduleName} asks to do it as you.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-3">
-          <Badge
-            variant={call?.risk === 'destructive' ? 'destructive' : 'secondary'}
-            className="self-start"
-          >
-            <risk.icon />
-            {risk.label}
-          </Badge>
+          {call && <RiskMark risk={call.risk} showLabel />}
           {args.length > 0 && (
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-lg bg-muted px-4 py-3 font-mono text-xs">
-              {args.map(([name, value]) => (
-                <div key={name} className="contents">
-                  <dt className="text-muted-foreground">{name}</dt>
-                  <dd className="break-words whitespace-pre-wrap">
-                    {typeof value === 'string'
-                      ? value
-                      : JSON.stringify(value, null, 2)}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            <details className="group rounded-xl bg-muted">
+              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-[0.8125rem] text-muted-foreground [&::-webkit-details-marker]:hidden">
+                <ChevronRightIcon className="size-3.5 transition-transform group-open:rotate-90" />
+                Details
+                <code className="ml-auto font-mono text-xs">{call?.tool}</code>
+              </summary>
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-4 pb-3 font-mono text-xs">
+                {args.map(([name, value]) => (
+                  <div key={name} className="contents">
+                    <dt className="text-muted-foreground">{name}</dt>
+                    <dd className="break-words whitespace-pre-wrap">
+                      {typeof value === 'string'
+                        ? value
+                        : JSON.stringify(value, null, 2)}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
           )}
         </div>
         <DialogFooter>
@@ -150,12 +166,12 @@ export function useToolCallReview(moduleName: string) {
             Deny
           </Button>
           <Button
-            variant={call?.risk === 'destructive' ? 'destructive' : 'default'}
+            variant={destructive ? 'destructive' : 'default'}
             disabled={deciding !== undefined}
             onClick={() => decide('approve')}
           >
             {deciding === 'approve' && <Spinner />}
-            Approve
+            {destructive ? verb : 'Allow once'}
           </Button>
         </DialogFooter>
       </DialogContent>

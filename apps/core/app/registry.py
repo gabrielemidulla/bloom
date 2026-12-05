@@ -3,17 +3,20 @@
 The file system is the registry: a module is installed if its directory is
 in the first-party modules directory or in `<data dir>/modules/`. A module
 installed from a local path is a symlink there.
+
+Code is fetched with git in a sandbox of its own, which reaches the git
+host only; core reads the manifest it fetched, never runs it.
 """
 
-import asyncio
 import dataclasses
-import os
 import pathlib
 import re
-import shutil
 import tempfile
 
+from app import egress
+from app import launcher
 from app import manifest
+from app import sandbox
 
 
 @dataclasses.dataclass(frozen=True)
@@ -82,16 +85,21 @@ class Registry:
     """The installed modules."""
 
     def __init__(
-        self, builtin_dir: pathlib.Path, installed_dir: pathlib.Path
+        self,
+        builtin_dir: pathlib.Path,
+        installed_dir: pathlib.Path,
+        module_sandbox: sandbox.Sandbox,
     ) -> None:
         """Creates the registry.
 
         Args:
             builtin_dir: Directory of the first-party modules.
             installed_dir: Directory of the modules installed by admins.
+            module_sandbox: Where git runs, and what deletes code.
         """
         self._builtin_dir = builtin_dir
         self._installed_dir = installed_dir
+        self._sandbox = module_sandbox
 
     def scan(self) -> dict[str, Installed]:
         """Reads every module's manifest.
@@ -154,13 +162,10 @@ class Registry:
             tempfile.mkdtemp(prefix=".clone-", dir=self._installed_dir)
         )
         try:
-            await _clone(source, ref, staging)
-            (staging / _SOURCE_FILE).write_text(
-                f"{source}@{ref}" if ref else source
-            )
+            await self._clone(source, ref, staging)
             return self._adopt(staging, link=False)
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            await self._sandbox.remove(staging)
 
     def _adopt(self, path: pathlib.Path, link: bool) -> Installed:
         """Moves or links a checked-out module into the installed modules."""
@@ -180,7 +185,7 @@ class Registry:
             path.rename(target)
         return _read(target, builtin=False)
 
-    def remove(self, module: Installed) -> None:
+    async def remove(self, module: Installed) -> None:
         """Deletes an installed module's code, or its link to a local path.
 
         Args:
@@ -191,35 +196,63 @@ class Registry:
         if path.is_symlink():
             path.unlink()
         else:
-            shutil.rmtree(path)
+            await self._sandbox.remove(path)
 
+    async def _clone(self, url: str, ref: str, target: pathlib.Path) -> None:
+        """Checks out one ref of a git repository, without its history.
 
-async def _clone(url: str, ref: str, target: pathlib.Path) -> None:
-    """Checks out one ref of a git repository, without its history.
+        Fetching the ref, rather than cloning a branch, works for branches,
+        tags and commits alike. Sandboxed, git runs as a user of its own and
+        reaches the repository's host only, over HTTPS; the checkout then
+        becomes root's.
 
-    Fetching the ref, rather than cloning a branch, works for branches, tags
-    and commits alike.
-
-    Raises:
-        InstallError: git failed; the message includes its output.
-    """
-    for command in (
-        ["git", "init", "--quiet"],
-        ["git", "fetch", "--quiet", "--depth=1", "--", url, ref or "HEAD"],
-        ["git", "checkout", "--quiet", "FETCH_HEAD"],
-    ):
-        process = await asyncio.create_subprocess_exec(
-            *command,
-            cwd=target,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        Raises:
+            InstallError: git failed; the message includes its output.
+        """
+        if self._sandbox.confined and not url.startswith("https://"):
+            raise InstallError(
+                f"Cannot fetch {url}: modules are fetched over HTTPS only. "
+                "Use the repository's https:// URL."
+            )
+        host = egress.host_of(url)
+        script = (
+            'git init --quiet && git fetch --quiet --depth=1 -- "$0" "$1" '
+            "&& git checkout --quiet FETCH_HEAD && rm -rf .git "
+            f'&& printf %s "$2" > {_SOURCE_FILE}'
         )
-        output, _ = await process.communicate()
-        if process.returncode:
+        policy = sandbox.Policy(
+            uid=launcher.FETCH_UID,
+            read=(),
+            write=(target,),
+            hosts=(host,) if host else (),
+            limits={"pids": 256},
+            dirs=(sandbox.Directory(target, 0o755),),
+        )
+        env = {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "HOME": "/nonexistent",
+            "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_NOSYSTEM": "1",
+        }
+        output: list[str] = []
+        process = await self._sandbox.launch(
+            [
+                "/bin/sh",
+                "-c",
+                script,
+                url,
+                ref or "HEAD",
+                f"{url}@{ref}" if ref else url,
+            ],
+            env,
+            target,
+            policy,
+            output.append,
+        )
+        output.append((await process.stdout.read()).decode(errors="replace"))
+        if await process.wait():
             raise InstallError(
                 f"Cannot fetch {url} at {ref or 'its default branch'}: "
-                f"{output.decode(errors='replace').strip()}"
+                f"{' '.join(output).strip()}"
             )
-    shutil.rmtree(target / ".git")
+        await self._sandbox.seal(target)

@@ -14,13 +14,21 @@ Every person has one role, which decides what they may do. Two ship with Bloom a
 | `admin` | Every permission: manage people, roles and invitations, install, enable, configure and uninstall modules, read module logs, change models, manage shared connectors, read everyone's audit log. |
 | `member` | Use the modules, see the installed modules, the model catalog and hardware, add personal connectors, let the assistant act for them, and manage their own profile, password and paired devices. |
 
-Someone with `users:manage` can create more, such as a role that may use only some modules, or one that may manage models but not people. See [Roles and permissions](/concepts/roles-and-permissions).
+Someone with `users:manage` can create more under **People**, **Roles**, such as a role that may use only some modules, or one that may manage models but not people. See [Roles and permissions](/concepts/roles-and-permissions).
 
 An admin is trusted with the machine: installing a module runs its code. See [Security and trust](/concepts/security).
 
+### The roles editor
+
+**Roles** lists the built-in roles, marked with a lock, then your own with how many people have each. Pick one to see its permissions grouped by area (Modules, Models, Assistant and connectors, People, System), each a switch, and which modules it may use: every module, or the ones you turn on.
+
+- **Built-in roles are read-only.** **Duplicate** makes an editable copy.
+- **New role** starts an empty one. Changes collect in the bar at the bottom, which counts them; **Save** (or **Create role**) applies them and **Discard** drops them.
+- **Delete** works only for a role no one has. Otherwise the editor says how many people to move first ([`role_in_use`](/reference/errors#role_in_use)). Two roles cannot share a name ([`role_name_taken`](/reference/errors#role_name_taken)).
+
 ## Invite someone
 
-An admin opens the users and invitations settings and creates an invitation, choosing the role it grants and, optionally, a note to remember who it is for (up to 100 characters). Bloom shows the link once:
+An admin opens **People** and **Invite** (top right), or the **Invitations** tab, and creates an invitation, choosing the role it grants and, optionally, a note to remember who it is for (up to 100 characters). Bloom shows the link once:
 
 ```text
 https://bloom.example.com/invite/9bY…
@@ -41,10 +49,11 @@ The link starts with `BLOOM_PUBLIC_URL` if you set it, and otherwise with the ad
 
 ## Manage users
 
-People with `users:manage` (admins, by default) can:
+**People** lists everyone, with three tabs: **People**, **Roles** and **Invitations**. People with `users:manage` (admins, by default) can:
 
-- **Rename** a user or **change their role**. It applies at once.
-- **Delete** a user. Their sessions and paired devices go with them.
+- **Change someone's role** from the list. It applies at once.
+- **Rename** a user, through the API.
+- **Remove** a user from Bloom, from the row's menu. Their sessions and paired devices go with them.
 
 Bloom never leaves itself without someone in the `admin` role. Giving the only admin another role, or deleting them, fails with [`last_admin`](/reference/errors#last_admin): make someone else an admin first.
 

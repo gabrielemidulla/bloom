@@ -1,4 +1,4 @@
-"""Users, invitations and paired devices."""
+"""Users, invitations, paired devices and personal access tokens."""
 
 import datetime
 import http
@@ -115,7 +115,9 @@ def get_role(session: orm.Session, role_id: uuid.UUID) -> models.Role:
     return role
 
 
-@router.patch("/users/{user_id}", tags=["users"])
+@router.patch(
+    "/users/{user_id}", tags=["users"], dependencies=[deps.NOT_A_TOKEN]
+)
 def update_user(
     user_id: uuid.UUID,
     body: schemas.UserUpdate,
@@ -163,7 +165,10 @@ def list_invitations(
 
 
 @router.post(
-    "/invitations", status_code=http.HTTPStatus.CREATED, tags=["invitations"]
+    "/invitations",
+    status_code=http.HTTPStatus.CREATED,
+    tags=["invitations"],
+    dependencies=[deps.NOT_A_TOKEN],
 )
 def create_invitation(
     body: schemas.InvitationCreate,
@@ -283,7 +288,7 @@ def list_devices(
         sqlalchemy.select(models.Session)
         .where(
             models.Session.user_id == user.id,
-            models.Session.device_name.is_not(None),
+            models.Session.kind == "device",
         )
         .order_by(models.Session.created_at.desc())
     )
@@ -300,7 +305,7 @@ def revoke_device(
 ) -> None:
     """Unpairs one of your devices; its token stops working at once."""
     device = session.get(models.Session, device_id)
-    if device is None or device.user_id != user.id or not device.device_name:
+    if device is None or device.user_id != user.id or device.kind != "device":
         raise _not_found("device")
     session.delete(device)
     session.commit()
@@ -310,6 +315,7 @@ def revoke_device(
     "/devices/pairings",
     status_code=http.HTTPStatus.CREATED,
     tags=["devices"],
+    dependencies=[deps.NOT_A_TOKEN],
 )
 def create_pairing(
     request: fastapi.Request,
@@ -405,3 +411,73 @@ def pair_device(
         device=schemas.Device.model_validate(device),
         user=schemas.User.of(user),
     )
+
+
+# Personal access tokens.
+
+
+@router.get("/tokens", tags=["tokens"], dependencies=[deps.NOT_A_TOKEN])
+def list_tokens(
+    user: deps.CurrentUser, session: deps.DbSession
+) -> list[schemas.AccessToken]:
+    """Lists your personal access tokens, newest first, expired ones too."""
+    tokens = session.scalars(
+        sqlalchemy.select(models.Session)
+        .where(
+            models.Session.user_id == user.id,
+            models.Session.kind == "token",
+        )
+        .order_by(models.Session.created_at.desc())
+    )
+    return [schemas.AccessToken.model_validate(token) for token in tokens]
+
+
+@router.post(
+    "/tokens",
+    status_code=http.HTTPStatus.CREATED,
+    tags=["tokens"],
+    dependencies=[deps.NOT_A_TOKEN],
+)
+def create_token(
+    body: schemas.AccessTokenCreate,
+    user: deps.CurrentUser,
+    session: deps.DbSession,
+) -> schemas.CreatedAccessToken:
+    """Creates a personal access token, for scripts and MCP clients.
+
+    Its secret is in the answer only: it cannot be shown again. The token
+    acts as you, with your role's permissions at the time of each request.
+    It reads only, unless `allow_write`; it never changes passwords, tokens,
+    roles, invitations, pairings or agent grants, nor approves calls.
+    """
+    secret = security.new_token()
+    token = models.Session(
+        user=user,
+        token_hash=security.hash_token(secret),
+        kind="token",
+        name=body.name,
+        allow_write=body.allow_write,
+        expires_at=body.expires_at,
+    )
+    session.add(token)
+    session.commit()
+    return schemas.CreatedAccessToken(
+        access_token=schemas.AccessToken.model_validate(token), token=secret
+    )
+
+
+@router.delete(
+    "/tokens/{token_id}",
+    status_code=http.HTTPStatus.NO_CONTENT,
+    tags=["tokens"],
+    dependencies=[deps.NOT_A_TOKEN],
+)
+def revoke_token(
+    token_id: uuid.UUID, user: deps.CurrentUser, session: deps.DbSession
+) -> None:
+    """Revokes one of your access tokens; it stops working at once."""
+    token = session.get(models.Session, token_id)
+    if token is None or token.user_id != user.id or token.kind != "token":
+        raise _not_found("token")
+    session.delete(token)
+    session.commit()

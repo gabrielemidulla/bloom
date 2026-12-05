@@ -12,6 +12,7 @@ import httpx
 import pytest
 from websockets.sync import client as ws_client
 
+from app import main
 from tests import conftest
 from tests import fake_models
 
@@ -394,6 +395,57 @@ def test_disabled_module_is_stopped_and_unreachable(
     assert disabled["status"] == "disabled"
     assert proxied.json()["code"] == "module_unavailable"
     assert enabled["status"] == "running"
+
+
+def test_modules_show_their_sandbox(member: httpx.Client) -> None:
+    probe = member.get(_PROBE).json()
+
+    # Tests run core outside a container, so without a sandbox.
+    assert probe["sandbox"]["tier"] == "unsandboxed"
+    assert probe["sandbox"]["network"] == []
+    assert probe["sandbox"]["memory_mb"] == 1024  # noqa: PLR2004  Default.
+    assert "without a sandbox" in probe["sandbox"]["warnings"][0]
+    assert probe["access_changes"] == []
+
+
+def test_module_asking_for_more_access_waits_for_approval(
+    admin: httpx.Client,
+) -> None:
+    pyproject = conftest.FIXTURES / "probe" / "pyproject.toml"
+    original = pyproject.read_text()
+    pyproject.write_text(
+        f'{original}\n[tool.bloom.sandbox]\nnetwork = ["api.example.com"]\n'
+    )
+    try:
+        proxied = admin.get("/api/modules/probe/whoami")
+        blocked = admin.get(_PROBE).json()
+        enabled = admin.post(f"{_PROBE}/enable").json()
+    finally:
+        pyproject.write_text(original)
+    narrowed = admin.get(_PROBE).json()
+
+    assert proxied.json()["code"] == "module_unavailable"
+    assert blocked["status"] == "blocked"
+    assert "more access than an admin approved" in blocked["status_reason"]
+    assert blocked["access_changes"] == [
+        "It now asks to reach api.example.com over the internet."
+    ]
+    assert enabled["status"] == "running"
+    assert enabled["access_changes"] == []
+    # Asking for less again needs no approval.
+    assert narrowed["access_changes"] == []
+
+
+def test_install_needs_a_sandbox_for_third_party_modules(
+    admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = main.app.state.supervisor.sandbox.info
+    monkeypatch.setattr(info, "third_party_allowed", False)
+
+    response = admin.post("/api/v1/modules", json={"source": "/nowhere"})
+
+    assert response.status_code == httpx.codes.CONFLICT
+    assert response.json()["code"] == "sandbox_unavailable"
 
 
 def test_builtin_modules_cannot_be_uninstalled(admin: httpx.Client) -> None:

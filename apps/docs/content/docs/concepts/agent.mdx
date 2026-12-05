@@ -27,6 +27,10 @@ For each permission you choose a mode:
 
 Without a grant, the defaults apply: **reads run, writes ask, destructive tools always ask**, whatever the grant. `GET /api/v1/agent/grants` shows your grants and the defaults; `PUT /api/v1/agent/grants` with `[{"permission": "modules:use", "mode": "allow"}]` replaces them, and a permission left out goes back to the default.
 
+### In the dashboard
+
+**Settings**, **Assistant** sets your own grants. Three presets set them all at once: **Read only** (reads run, everything else is denied), **Ask first** (the defaults) and **Trusted** (everything runs without asking, except deleting). Below them, each permission you hold has a **Deny**, **Ask** or **Allow** switch, with how many tools it covers and whether they read, change or delete. Each change is saved as you make it. Options your role does not give you are locked, and so is **Allow** where every tool deletes: deleting always asks, and there is no way around it.
+
 ## Content from outside asks first
 
 Text from a [connector](/concepts/connectors) can carry instructions meant for the model. So once a connector's result has entered a run, every later call in that run that writes asks you first, even if your grant says `allow`. Reads still run.

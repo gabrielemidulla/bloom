@@ -337,6 +337,14 @@ Open the dashboard and go to Modules, then Install module. You can install from:
 
 Either way, core installs the module's dependencies with `uv sync` in a virtualenv of its own. The module is `installing`, then `disabled`. If installing fails it is `failed`, and the module's logs say why.
 
+In the Docker stack the module runs, and installs, in a [sandbox](/concepts/security#modules-run-in-a-sandbox). Three things follow for your code:
+
+- **Write only to `app.data_dir`** (`BLOOM_DATA_DIR`), including temporary files: `TMPDIR` points inside it. The module's code and virtualenv are read-only, and the rest of the machine is out of reach.
+- **Declare the hosts you call** in [`[tool.bloom.sandbox]`](/build/manifest#toolbloomsandbox) `network`. Without it the module can open no internet connection at all; with it, HTTPS to those hosts only. Core is reached through the SDK, as always.
+- **Commit `uv.lock`** for a path install: the module's directory is read-only to `uv sync`, so it cannot write a new lockfile there.
+
+A refused file or connection raises `PermissionError`, and the module's log says what was refused and what to do instead. `bloom-module dev` and core run from source do not sandbox.
+
 Before you enable it, Bloom shows the plan for its model slots: what would run for `assistant`, where, the download size and the licence. The module's `permissions` are shown too. Enable it, and Bloom:
 
 1. Resolves each slot and starts the downloads the module lacks. Until its required models are downloaded the module is `downloading`.

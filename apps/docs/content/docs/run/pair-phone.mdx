@@ -7,6 +7,12 @@ description: How a phone pairs with your Bloom by opening a link, from a QR code
 The server side of pairing is built and tested. The mobile app that scans the code is not released yet: it will be a native app that pairs by QR, keeps a device token, and shows module UIs in a WebView through the same [bridge](/build/module-ui) as the dashboard. This page describes the flow that app will use, and what you can do with it today.
 </Callout>
 
+## In the dashboard
+
+Open **Settings**, then **Devices**, and **Pair a device**. The dialog shows a QR code of the pairing link, the code as `XXXX-XXXX` and the link, each with a copy button, and counts down the ten minutes; once the code expires, **New code** makes another. Your paired devices are listed there with when each was last used, and **Unpair** signs one out at once.
+
+The pairing link opens a page in the browser if the app does not catch it: **Open in the Bloom app** hands it to the app as `bloom://pair?url=<address>&code=<code>`, and the page also shows the code and the address to type in. It needs no sign-in.
+
 ## The flow
 
 1. **A signed-in user asks for a pairing.** The dashboard shows a QR code of a pairing link, such as `https://bloom.example.com/pair?code=K7PQM3XW`, the link itself to share, and the code as text, such as `K7PQ-M3XW`.

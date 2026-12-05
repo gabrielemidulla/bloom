@@ -15,20 +15,24 @@ import httpx
 import pydantic
 import sqlalchemy
 from sqlalchemy import orm
+from starlette import routing
 
 from app import config
 from app import cors
 from app import db
 from app import events
 from app import manager_schemas
+from app import manifest
 from app import model_manager
 from app import models
 from app import problems
 from app import registry
+from app import sandbox
 from app import schemas
 from app import supervisor
 from app import tools
 from app import web
+from app.api import mcp_server
 from app.api import module_proxy
 from app.api.v1 import connectors
 from app.api.v1 import gateway
@@ -50,9 +54,31 @@ _DOWNLOAD_ENDED = frozenset(
 )
 
 
-def _load_module_states() -> list[models.ModuleState]:
+def _load_module_states(
+    found: dict[str, registry.Installed],
+) -> list[models.ModuleState]:
+    """Reads what core remembers about modules, completing it if needed.
+
+    An enabled module without a user of its own gets one, and one enabled
+    before its access was recorded is taken to be approved for its
+    permissions and the default sandbox: anything more it asks for awaits
+    an admin.
+    """
     with orm.Session(db.get_engine(), expire_on_commit=False) as session:
-        return list(session.scalars(sqlalchemy.select(models.ModuleState)))
+        states = list(session.scalars(sqlalchemy.select(models.ModuleState)))
+        for state in states:
+            module = found.get(state.id)
+            if not state.enabled or module is None or not module.manifest:
+                continue
+            if state.uid is None:
+                state.uid = modules.ensure_uid(session, state.id)
+            if state.approved_access is None:
+                state.approved_access = sandbox.access(module.manifest) | {
+                    "network": [],
+                    **manifest.Sandbox().model_dump(exclude={"network"}),
+                }
+        session.commit()
+        return states
 
 
 async def _stop_idle_modules(module_supervisor: supervisor.Supervisor) -> None:
@@ -147,11 +173,22 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
             )
         )
 
+    module_sandbox = await sandbox.start(
+        settings.egress_port, settings.allow_unconfined_network
+    )
+    for warning in module_sandbox.info.warnings:
+        _logger.warning("Sandbox (%s): %s", module_sandbox.info.tier, warning)
+    modules_dir = settings.modules_dir.resolve()
     module_supervisor = supervisor.Supervisor(
-        data_dir, settings.core_url, on_change
+        data_dir,
+        settings.core_url,
+        on_change,
+        module_sandbox,
+        # First-party modules install the Python SDK from its source.
+        readable=(modules_dir.parent / "packages" / "sdk-py",),
     )
     module_registry = registry.Registry(
-        settings.modules_dir.resolve(), data_dir / "modules"
+        modules_dir, data_dir / "modules", module_sandbox
     )
     models_client = httpx.AsyncClient(
         base_url=settings.models_url,
@@ -163,11 +200,18 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
     app.state.registry = module_registry
     app.state.models_client = models_client
 
-    for state in await concurrency.run_in_threadpool(_load_module_states):
+    found = module_registry.scan()
+    for state in await concurrency.run_in_threadpool(
+        _load_module_states, found
+    ):
+        if state.uid is not None:
+            module_supervisor.set_account(
+                state.id, state.uid, state.approved_access
+            )
         module_supervisor.set_enabled(
             state.id, state.enabled, state.blocked_reason
         )
-    for module in module_registry.scan().values():
+    for module in found.values():
         if module.manifest and module_supervisor.status(module.id)[0] not in (
             schemas.ModuleStatus.DISABLED,
             schemas.ModuleStatus.BLOCKED,
@@ -182,7 +226,8 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
         ),
     ]
     try:
-        yield
+        async with app.state.mcp.run():
+            yield
     finally:
         for task in tasks:
             task.cancel()
@@ -248,6 +293,8 @@ def create_app() -> fastapi.FastAPI:
         tools.annotate(router)
         app.include_router(router, prefix="/api/v1")
     app.include_router(module_proxy.router)
+    app.state.mcp = mcp_server.McpServer(app)
+    app.router.routes.append(routing.Route("/mcp", app.state.mcp))
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict[str, str]:

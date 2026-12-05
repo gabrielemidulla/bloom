@@ -9,13 +9,17 @@ import fastapi
 from fastapi import concurrency
 import httpx
 import jsonschema
+import sqlalchemy
+from sqlalchemy import exc
 from sqlalchemy import orm
 
 from app import deps
+from app import launcher
 from app import model_manager
 from app import models
 from app import problems
 from app import registry
+from app import sandbox
 from app import schemas
 from app import security
 from app import supervisor
@@ -54,6 +58,8 @@ def view(
             permissions=[],
             has_ui=False,
             models=[],
+            sandbox=None,
+            access_changes=[],
             manifest_errors=module.manifest_errors,
         )
     return schemas.Module(
@@ -72,6 +78,8 @@ def view(
         permissions=manifest.bloom.permissions,
         has_ui=manifest.bloom.ui is not None,
         models=manifest.bloom.models,
+        sandbox=sandbox.describe(manifest, module_supervisor.sandbox.info),
+        access_changes=module_supervisor.access_changes(module),
         manifest_errors=[],
     )
 
@@ -113,14 +121,57 @@ def _save_state(
     module_id: str,
     enabled: bool,
     blocked_reason: str | None,
+    approved: dict[str, Any] | None = None,
 ) -> None:
     state = session.get(models.ModuleState, module_id) or models.ModuleState(
         id=module_id, settings={}
     )
     state.enabled = enabled
     state.blocked_reason = blocked_reason
+    if approved is not None:
+        state.approved_access = approved
     session.add(state)
     session.commit()
+
+
+def ensure_uid(session: orm.Session, module_id: str) -> int:
+    """Returns a module's own user, allocating one the first time.
+
+    Args:
+        session: The database session; committed if a user is allocated.
+        module_id: The module.
+
+    Returns:
+        Its user id, which is also its group id.
+    """
+    for _ in range(3):
+        state = session.get(
+            models.ModuleState, module_id
+        ) or models.ModuleState(id=module_id, enabled=False, settings={})
+        if state.uid is not None:
+            return state.uid
+        highest = session.scalar(sqlalchemy.func.max(models.ModuleState.uid))
+        state.uid = max(highest or 0, launcher.FETCH_UID) + 1
+        session.add(state)
+        try:
+            session.commit()
+        except exc.IntegrityError:
+            # Another install took the same user at the same time.
+            session.rollback()
+            continue
+        return state.uid
+    raise RuntimeError(f"No user could be allocated for {module_id}")
+
+
+async def _account(
+    session: orm.Session,
+    module_supervisor: supervisor.Supervisor,
+    module_id: str,
+    approved: dict[str, Any] | None,
+) -> None:
+    """Gives the supervisor a module's user and its approved access."""
+    uid = await concurrency.run_in_threadpool(ensure_uid, session, module_id)
+    module_supervisor.set_account(module_id, uid, approved)
 
 
 @router.get("", openapi_extra=deps.tool("read"))
@@ -156,6 +207,7 @@ def get_module(
 async def install_module(
     body: schemas.ModuleInstall,
     _: Manager,
+    session: deps.DbSession,
     module_registry: deps.Registry,
     module_supervisor: deps.Supervisor,
     models_client: deps.ModelsClient,
@@ -163,17 +215,30 @@ async def install_module(
     """Installs a module from a git URL or a path on the server.
 
     The code is fetched before this returns; its dependencies are then
-    installed in the background, while the module's status is `installing`.
-    Watch `GET /events` or poll the module. It ends up `disabled`, or
-    `failed` with the reason in its logs. The response includes the plan
-    for its model slots, to show before enabling it.
+    installed in the background, in the module's sandbox, while the
+    module's status is `installing`. Watch `GET /events` or poll the
+    module. It ends up `disabled`, or `failed` with the reason in its logs.
+    The response includes the module's permissions and sandbox, and the
+    plan for its model slots, to show before enabling it.
     """
+    if not module_supervisor.sandbox.info.third_party_allowed:
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT,
+            "sandbox_unavailable",
+            "This Bloom cannot sandbox modules, so only first-party ones may "
+            "run. Its container runs without root: remove `user:` from the "
+            "core service and restart Bloom.",
+        )
     try:
         module = await module_registry.install(body.source, body.ref)
     except registry.InstallError as e:
         raise problems.ApiError(
             http.HTTPStatus.UNPROCESSABLE_CONTENT, "install_failed", str(e)
         ) from e
+    approved = await concurrency.run_in_threadpool(
+        _approved, session, module.id
+    )
+    await _account(session, module_supervisor, module.id, approved)
     module_supervisor.install(module)
     plan = None
     if module.manifest is not None:
@@ -184,6 +249,11 @@ async def install_module(
     return schemas.InstalledModule(
         module=view(module, module_supervisor), plan=plan
     )
+
+
+def _approved(session: orm.Session, module_id: str) -> dict[str, Any] | None:
+    state = session.get(models.ModuleState, module_id)
+    return state.approved_access if state else None
 
 
 @router.post("/{module_id}/enable", openapi_extra=deps.tool("write"))
@@ -203,9 +273,15 @@ async def enable_module(
     `downloading`, and becomes `idle` when they are done (or `blocked` if one
     fails). A module whose required slots cannot be served ends up
     `blocked`, with the reason.
+
+    Enabling approves what the module asks for: its `permissions` and
+    `sandbox`. A module that later asks for more (`access_changes`) is
+    `blocked` until enabled again.
     """
     module = _get_valid(module_registry, module_id)
     assert module.manifest is not None
+    access = sandbox.access(module.manifest)
+    await _account(session, module_supervisor, module_id, access)
     plan = await model_manager.plan(models_client, module.manifest)
     if not plan.can_enable:
         reason = "; ".join(
@@ -247,7 +323,7 @@ async def enable_module(
             http.HTTPStatus.CONFLICT, "module_start_failed", str(e)
         ) from e
     await concurrency.run_in_threadpool(
-        _save_state, session, module_id, True, None
+        _save_state, session, module_id, True, None, access
     )
     return view(module, module_supervisor)
 
@@ -321,7 +397,7 @@ async def uninstall_module(
                 _logger.info("Role %s not deleted: %s", role, e.detail)
     module_supervisor.set_enabled(module_id, False)
     await module_supervisor.remove(module_id, purge)
-    module_registry.remove(module)
+    await module_registry.remove(module)
 
 
 @router.get("/{module_id}/plan", openapi_extra=deps.tool("read"))

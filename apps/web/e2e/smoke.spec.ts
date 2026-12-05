@@ -21,7 +21,11 @@ test('sets up or signs in, then lists the modules', async ({page}) => {
       await token.fill(process.env.BLOOM_SETUP_TOKEN ?? '');
     }
     await page.getByRole('button', {name: 'Create account'}).click();
-    await page.getByRole('button', {name: 'Open Bloom'}).click();
+    await page.getByRole('button', {name: 'Continue'}).click();
+    // Opens Bloom with no download: a smoke test fetches no model.
+    await page
+      .getByRole('button', {name: /^(Open Bloom|Skip for now)$/})
+      .click();
     // Setup signs the admin in; sign out to cover signing in too.
     await page.getByLabel('Account').click();
     await page.getByRole('menuitem', {name: 'Sign out'}).click();
@@ -31,10 +35,12 @@ test('sets up or signs in, then lists the modules', async ({page}) => {
   await page.getByLabel('Email').fill(ADMIN.email);
   await page.getByLabel('Password', {exact: true}).fill(ADMIN.password);
   await page.getByRole('button', {name: 'Sign in'}).click();
-  await expect(page.getByRole('heading', {name: 'Your modules'})).toBeVisible();
+  await expect(page.getByRole('textbox', {name: 'Ask Bloom'})).toBeVisible();
 
   await page.getByRole('link', {name: 'Modules'}).first().click();
-  await expect(page.getByRole('heading', {name: 'Modules'})).toBeVisible();
+  await expect(
+    page.getByRole('heading', {level: 1, name: 'Modules'}),
+  ).toBeVisible();
   // First-party modules are always installed.
   await expect(page.getByRole('main').getByRole('listitem')).not.toHaveCount(0);
 });

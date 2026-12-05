@@ -1,0 +1,130 @@
+---
+title: Connect your tools
+description: Use Bloom's tools from Claude Code, Cursor, Codex and other MCP clients, with a personal access token.
+---
+
+Bloom is an [MCP](https://modelcontextprotocol.io) server. Point an MCP client at `/mcp` with a personal access token, and its model can use the same [tools](/concepts/tools) the assistant uses: list and manage modules, look at models and storage, your modules' own tools and your connectors' tools. It acts as you, never with more than your role allows, and changes wait for your approval in Bloom.
+
+## In the dashboard
+
+Open **Settings**, then **Connect your tools** (the Connectors page links there too). It has a card each for **Cursor**, **Claude** and **Codex**. **Connect** opens a panel with three steps:
+
+1. **Create a token.** It is named after the client and reads only, unless you turn on **Let it change things** (below). It is shown once, and already filled in to the next step.
+2. **Add Bloom.** The config for that client, with your Bloom's address and the token, ready to copy: Cursor's `mcp.json`, the `claude mcp add` command, or Codex's `config.toml` and the variable it reads the token from.
+3. **Check it works.** **Test connection** waits for the client's first call and then says **Connected**. Ask the client to list Bloom's tools to make one.
+
+A card whose client has called in shows when it last did. Below the cards are the **MCP endpoint** and the **OpenAI-compatible API** addresses to copy, and the **Tokens** list: each token's name, when it was made and last used, the client that used it, and **Revoke**, which cuts it off at once.
+
+Logos are trademarks of their owners, shown only to name the products Bloom works with, and never altered. Cursor, Claude, OpenAI, Codex and GitHub come from [svgl](https://svgl.app); the Model Context Protocol, Docker and NVIDIA marks from [Simple Icons](https://simpleicons.org); Hugging Face's from its [brand assets](https://huggingface.co/datasets/huggingface/brand-assets). The files are in `packages/ui/src/logos`.
+
+## 1. Create an access token
+
+Without the dashboard's panel, create one under **Settings**, **Connect your tools**, or through the API. Name it after the client, such as `Claude Code`. Choose:
+
+- **Read only** (the default): the client sees and calls only tools that read. It cannot ask for changes.
+- **Write access** (**Let it change things** in the dashboard): the client may also ask for changes. Each one waits for you to approve it in Bloom, as the assistant's do (below).
+
+and, if you like, when it expires (through the API). The token is shown once: copy it now.
+
+From a script, signed in:
+
+```sh
+curl -b cookies.txt -H 'content-type: application/json' \
+  -d '{"name": "Claude Code", "allow_write": true}' \
+  http://localhost:4100/api/v1/tokens
+```
+
+The answer's `token` is the secret. Keep it out of files you share: the examples below read it from the environment variable `BLOOM_TOKEN`. The dashboard's panel puts the token in the Cursor and Claude configs directly, for your own machine.
+
+```sh
+export BLOOM_TOKEN='…'
+```
+
+## 2. Add Bloom to your client
+
+The address is your Bloom's, followed by `/mcp`, such as `https://bloom.example.com/mcp` or `http://localhost:4100/mcp`. The transport is Streamable HTTP; the token goes in `Authorization: Bearer`.
+
+### Claude Code
+
+```sh
+claude mcp add --transport http --scope user bloom \
+  https://bloom.example.com/mcp \
+  --header "Authorization: Bearer $BLOOM_TOKEN"
+```
+
+This keeps the token in your own `~/.claude.json`, for every project (`--scope local`, the default, for this project only). To share the server with a project instead, put it in the project's `.mcp.json`, where Claude Code reads `${BLOOM_TOKEN}` from each person's environment, so no secret is committed:
+
+```json
+{
+  "mcpServers": {
+    "bloom": {
+      "type": "http",
+      "url": "https://bloom.example.com/mcp",
+      "headers": {"Authorization": "Bearer ${BLOOM_TOKEN}"}
+    }
+  }
+}
+```
+
+See [Claude Code's MCP documentation](https://code.claude.com/docs/en/mcp).
+
+### Cursor
+
+In `~/.cursor/mcp.json`, or `.cursor/mcp.json` in a project:
+
+```json
+{
+  "mcpServers": {
+    "bloom": {
+      "url": "https://bloom.example.com/mcp",
+      "headers": {"Authorization": "Bearer ${env:BLOOM_TOKEN}"}
+    }
+  }
+}
+```
+
+Cursor asks you to approve a new server once. The same file serves the Cursor CLI (`cursor-agent mcp list`). See [Cursor's MCP documentation](https://cursor.com/docs/context/mcp).
+
+### Codex
+
+In `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.bloom]
+url = "https://bloom.example.com/mcp"
+bearer_token_env_var = "BLOOM_TOKEN"
+```
+
+See [Codex's MCP documentation](https://developers.openai.com/codex/mcp).
+
+### Other clients
+
+Any client that speaks MCP over Streamable HTTP and can send a header works: the 2026-07-28 protocol and the earlier `initialize` handshake (2025-11-25 and before) are both served. Bloom answers only `POST`; it keeps no sessions and sends no messages outside a request.
+
+## What the client can do
+
+The client sees the tools a read-only token or your [agent grants](/concepts/agent) let it call, named as in Bloom, such as `core.list_modules` (some clients show them as `core_list_modules`). Each tool is marked read-only or destructive for the client.
+
+| The call | What happens |
+| --- | --- |
+| A tool that reads, allowed by your grants | Runs, as you. |
+| A tool that writes, with a read-only token | Refused: [`token_read_only`](/reference/errors#token_read_only). The client cannot ask you to approve it; create a token with write access for that. |
+| A tool that writes, with write access | Waits for your approval, unless your grant for its permission is **allow**. |
+| A destructive tool | Always waits for your approval. |
+| Beyond your role, or denied by your grants | Refused, and not listed. |
+
+A call that waits shows up in Bloom at the top of **Activity**, where you **Allow once** or **Deny** it, signed in, within ten minutes. The client's call holds its answer for up to 45 seconds: approve within that time and it gets the result. Otherwise it is told the call awaits approval in Bloom and that nothing has run yet; if you approve later, the call runs then and its result is shown in Activity, not sent to the client. Bloom does not ask through the client itself (MCP's elicitation).
+
+Every call is in the [audit log](/concepts/tools#the-audit-log), as `token:<token name> (<client>)`, such as `token:Claude Code (claude-code)`.
+
+## Limits
+
+- A token is not you signed in: it cannot change your password, create or list tokens, edit roles, invitations, pairing or agent grants, or approve calls ([`token_not_allowed`](/reference/errors#token_not_allowed)).
+- Without write access, a token is read-only on the whole API, not only at `/mcp`: it may make `GET` requests only.
+- An expired or revoked token answers `401` [`token_required`](/reference/errors#token_required) at `/mcp`. Bloom offers no OAuth sign-in for MCP clients yet.
+
+## Next
+
+- [Tools](/concepts/tools)
+- [The assistant and agent grants](/concepts/agent)
+- [Security and trust](/concepts/security#access-tokens-and-mcp-clients)

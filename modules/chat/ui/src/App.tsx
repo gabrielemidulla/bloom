@@ -87,10 +87,17 @@ function conversationOf(route: string): string | undefined {
   return /^\/c\/([\w-]+)/.exec(route)?.[1];
 }
 
+/** A question handed over in the route, as Bloom's home sends one. */
+function promptOf(route: string): string | null {
+  if (!route.startsWith('/new')) return null;
+  return new URLSearchParams(route.split('?')[1] ?? '').get('prompt');
+}
+
 export function App() {
   const bloom = useBloom();
   useApi(client);
-  const current = conversationOf(useRoute());
+  const route = useRoute();
+  const current = conversationOf(route);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [loading, setLoading] = useState(false);
@@ -139,7 +146,19 @@ export function App() {
   const setReply = (change: (reply: Turn) => Turn) =>
     setTurns(all => [...all.slice(0, -1), change(all.at(-1)!)]);
 
-  async function send(question: string) {
+  // Asked once: the conversation then replaces `/new?prompt=` in history,
+  // so going back never asks it again.
+  const handed = useRef(false);
+  const sendRef = useRef<typeof send>(undefined);
+  useEffect(() => {
+    const prompt = promptOf(route);
+    if (prompt && !handed.current) {
+      handed.current = true;
+      void sendRef.current?.(prompt, {replace: true});
+    }
+  }, [route]);
+
+  async function send(question: string, options?: {replace?: boolean}) {
     const asked: Turn = {
       key: `asked-${Date.now()}`,
       role: 'user',
@@ -165,7 +184,7 @@ export function App() {
         const conversation = await createConversation();
         setConversations(all => [conversation, ...all]);
         id = conversation.id;
-        bloom.navigate(`/c/${id}`);
+        bloom.navigate(`/c/${id}`, options);
       }
       streaming.current = id;
       const response = await bloom.fetch(`/conversations/${id}/messages`, {
@@ -210,6 +229,8 @@ export function App() {
       if (!saved) setTurns(all => all.filter(turn => turn.key !== 'reply'));
     }
   }
+
+  sendRef.current = send;
 
   async function stop() {
     if (!current) return;

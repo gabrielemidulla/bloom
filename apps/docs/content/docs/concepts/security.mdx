@@ -1,23 +1,52 @@
 ---
 title: Security and trust
-description: What Bloom protects, what installing a module means for your trust, and what to do when you expose it.
+description: What Bloom protects, how modules are sandboxed, and what to do when you expose it.
 ---
 
-Bloom isolates by process, not by sandbox, and is honest about what that covers. This page says what each part can reach, then how to expose Bloom safely.
+Bloom runs every module in a sandbox, says what each one may reach before you enable it, and says plainly when this machine cannot enforce part of it. This page says what each part can reach, then how to expose Bloom safely.
 
-## Installing a module is an admin decision
+## Modules run in a sandbox
 
-A module is code that runs on your server. Core starts it as its own process, in its own virtualenv, with a token that is scoped to it. That is isolation, not a sandbox. Treat installing a module like installing a program: only install modules you would run on your own machine, from sources you trust.
+A module is code that runs on your server. In the Docker stack, core's container starts a small launcher as root, which runs core as an ordinary user and starts each module as **a user of its own**, confined by the kernel. A module process:
 
-Concretely, a module process:
+- **Reads** only the system's files, its own code and virtualenv (read-only), and Python itself.
+- **Writes** only its own data directory, `BLOOM_DATA_DIR`, and the socket core reaches it on. Other modules' data, code and sockets, core's code, logs and secrets are out of reach.
+- **Has no network**, unless its manifest declares hosts in [`[tool.bloom.sandbox]`](/build/manifest#toolbloomsandbox) `network`. It reaches core over a Unix socket. With declared hosts it may connect to them over HTTPS, through Bloom's egress proxy, and nothing else: never this machine, core's database or the model manager, the local network or a cloud's metadata address, whatever a name resolves to. It cannot listen for connections, send UDP or open raw sockets.
+- **Is limited** in memory per process, processes and threads, and disk space, by the manifest's `memory_mb`, `pids` and `disk_mb` (1 GB, 256 and 2 GB by default). It cannot make new user namespaces, signal other processes or gain privileges.
+- **Does not get core's environment**: only its own variables and a few ordinary ones (`LANG`, `TZ`, certificate settings).
 
-- **Runs as the same operating-system user as core**, inside the `core` container. It is not confined by the OS: it can read and write the files that user can, which include other modules' data and the module code, and it can make network connections.
-- **Does not get core's environment.** Core passes a module only its own variables and a short list of ordinary ones (`PATH`, `HOME`, `LANG`, `TZ`, `TMPDIR` and the proxy and certificate settings), so core's secrets are not handed over.
-- **Cannot reach core's database** through Bloom: it has no credentials for it.
+Installing runs in the same sandbox: `git` fetches over HTTPS only, and `uv sync`, with whatever build scripts the module's dependencies run, reaches only the package indexes and the module's git host. Afterwards its code and virtualenv belong to root and are read-only.
 
-The manifest's `permissions` list is not an operating-system boundary. It decides which parts of core's API the module's token may call, and it is part of the manifest an admin can read before enabling the module.
+### Approving what a module asks for
 
-OS-level sandboxing of modules, a module registry and signing are deferred.
+Before you enable a module, the dashboard shows its `permissions` and its sandbox: the hosts it may reach and its limits, with warnings for anything this machine cannot enforce. Enabling approves them. If an update asks for more (a new permission, a new host, a higher limit), the module is `blocked` and its `access_changes` say what is new, until an admin enables it again.
+
+Still, install modules from sources you trust: a module sees the data people give it and may send it to the hosts it declares. `network = ["*"]` lets it send that anywhere on the internet, and Bloom warns about it.
+
+### Tiers
+
+How much of this applies depends on the kernel. `GET /api/v1/system/info` reports it as `sandbox.tier`, and the launcher writes each module's policy at the top of its log (`[bloom] Sandbox: user …`).
+
+| Tier | Kernel | What is enforced |
+| --- | --- | --- |
+| `full` | Landlock ABI 4 or later (Linux 6.7+) | Everything above. |
+| `filesystem` | Landlock ABI 1–3 (Linux 5.13–6.6) | Files, users, limits and system-call filtering; not which TCP addresses a module connects to. A module that declares `network` is refused, unless you set `BLOOM_ALLOW_UNCONFINED_NETWORK=1`: it may then connect anywhere, this machine's network included. Modules without `network` still cannot open internet sockets. |
+| `uid` | No Landlock | Users, limits and system-call filtering only: a module can read every world-readable file, though not other modules' data. Network as in `filesystem`. |
+| `unsandboxed` | Core run from source, or its container without root | No sandbox: a module can do what core's user can. Run from source, that is development, and Bloom says so. If the container runs without root (`user:` set on the `core` service), Bloom installs no modules but its own, which run with a warning, and installing answers `sandbox_unavailable`. |
+
+Docker Desktop runs its own Linux kernel; check `sandbox.tier` there rather than assuming.
+
+### When the sandbox says no
+
+A refused file or connection raises `PermissionError` in the module, and its log explains, for instance `[bloom] /srv/bloom/outside is outside this module's sandbox …` or `[bloom] Refused a connection: example.com is not among the hosts it may reach`. An endpoint that lets it escape answers [`sandbox_refused`](/reference/errors#sandbox_refused). Fix the module, or declare the host it needs.
+
+### A module's data
+
+Each module keeps its data in its own directory, `BLOOM_DATA_DIR`, usually in its own SQLite database, owned by its own user. No module gets credentials for core's database. How a module queries its database changes nothing here: a query layer is a convenience inside one database, not a wall between them; the sandbox is the wall.
+
+The manifest's `permissions` decide which parts of core's API the module's token may call. The sandbox decides what its process can touch.
+
+A container per module, CPU limits, a module registry and signing are deferred.
 
 ## What a module can reach through Bloom
 
@@ -32,11 +61,15 @@ With its per-run token, `BLOOM_MODULE_TOKEN`, a module can call:
 
 Nothing else accepts a module token. It is valid for one run of the process, and a new one is made the next time the module starts. Models are reached only through the model manager, never directly.
 
-Only core can reach a module's Unix socket, so the `X-Bloom-User-*` headers core adds can be trusted by the module. Core never forwards a request to a module's `/_bloom` paths, which are for core alone.
+Only core can reach a module's Unix socket, which belongs to the module's own user and core's group, so the `X-Bloom-User-*` headers core adds can be trusted by the module. Core never forwards a request to a module's `/_bloom` paths, which are for core alone.
 
 ## The assistant acts within your authority
 
 A module with the `tools` permission gets, with each request core forwards from you, a delegation: bound to that module and your session, valid 15 minutes from its last use, ended when you sign out. With it the module can call [tools](/concepts/tools) for you, never beyond your role, and only as your [agent grants](/concepts/agent) allow. Writes ask you by default and destructive tools always do; only you, signed in, can approve, with the arguments frozen when it asked. After a connector's output enters a run, every write in that run asks. Every call, refused ones included, is in the audit log with secret-looking arguments redacted.
+
+## Access tokens and MCP clients
+
+A personal [access token](/run/connect-tools) lets a script or an MCP client act as you. It is shown once and stored hashed, like a session, and is listed with when and by which client it was last used; revoke it at any time. It never holds more than your role at the time of each request. Without write access it only reads: the API refuses it anything but `GET`, and at `/mcp` it sees and calls only `read` tools. With write access it may change things through the API, but at `/mcp` and the tool gateway it is an agent of yours, like the assistant: your agent grants apply, writes ask by default, destructive tools always ask, and you approve in Bloom, signed in. No token can change passwords, create tokens, edit roles, invitations, pairing or agent grants, or approve a call. Its calls are audited as `token:<name> (<client>)`. Treat a token like a password: anyone holding it is you, within those limits.
 
 [Connector](/concepts/connectors) secrets are encrypted with `BLOOM_SECRET_KEY` and never returned. Only people with `connectors:manage` may point a connector at this machine or the local network. The check resolves the host when the connector is added and before each call; a host whose DNS answer changes between the check and the connection is not caught.
 
@@ -57,7 +90,7 @@ The sandbox does not restrict where a UI may fetch from. See [Module UI and the 
 - Passwords use argon2id.
 - Sessions are opaque random tokens, stored hashed. The browser gets one as an `HttpOnly; SameSite=Lax` cookie named `bloom_session`, marked `Secure` on HTTPS. Devices send `Authorization: Bearer`. There is no JWT for users.
 - Each person has a [role](/concepts/roles-and-permissions): `admin`, `member` or one of your own. Core checks its permissions on every route, and its module list on every module request.
-- Device tokens, invitation links and pairing codes are stored hashed, and each is shown once. A device can be revoked at any time.
+- Device tokens, access tokens, invitation links and pairing codes are stored hashed, and each is shown once. A device or access token can be revoked at any time. Changing your password signs out your other browsers, not devices or access tokens.
 - After ten failed sign-ins for an email, or from an address, within 15 minutes, further attempts are refused. A sign-in for an unknown email costs the same as for a known one.
 - A pairing code is eight characters, so it can be typed, and lasts ten minutes. After five wrong codes from one address, or thirty from everyone, within ten minutes, `POST /api/v1/devices/pair` refuses further attempts with `429 too_many_attempts`.
 - The model manager trusts core through a shared secret, `BLOOM_MODELS_TOKEN`. It is not published to the host.

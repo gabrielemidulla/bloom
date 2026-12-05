@@ -1,4 +1,4 @@
-import {ShieldCheckIcon} from 'lucide-react';
+import {BoxesIcon, ShieldAlertIcon, ShieldCheckIcon} from 'lucide-react';
 import {useState} from 'react';
 import {toast} from 'sonner';
 
@@ -13,13 +13,16 @@ import {
   Field,
   FormError,
   Input,
-  Skeleton,
   Spinner,
   SubmitButton,
 } from '@bloom/ui';
-import {ErrorState} from '@bloom/ui/page';
+import {ErrorState, SectionLabel} from '@bloom/ui/page';
 import {ModelPlanView} from '~/components/model-plan';
-import {describePermission, ModuleTile} from '~/components/module-bits';
+import {
+  describePermission,
+  ModuleArt,
+  ModuleTile,
+} from '~/components/module-bits';
 import {
   useEnableModule,
   useInstallModule,
@@ -51,22 +54,12 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
   return (
     <form onSubmit={submit} className="flex flex-col gap-6">
       <DialogHeader>
-        <DialogTitle>Install a module</DialogTitle>
+        <DialogTitle>Install from Git</DialogTitle>
         <DialogDescription>
-          From a git repository or a folder on this machine. Nothing is enabled
-          until you have seen what it needs.
+          You’ll see what it needs before it’s turned on.
         </DialogDescription>
       </DialogHeader>
-      <Field
-        label="Source"
-        hint={
-          <>
-            A git URL, optionally with <code className="font-mono">@ref</code>,
-            or an absolute path on the server such as{' '}
-            <code className="font-mono">/srv/modules/notes</code>.
-          </>
-        }
-      >
+      <Field label="Source" hint="Git URL or a path on the server">
         {id => (
           <Input
             id={id}
@@ -80,22 +73,16 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
           />
         )}
       </Field>
-      <p className="flex gap-3 rounded-lg bg-muted p-3.5 text-[0.8125rem] text-muted-foreground">
-        <ShieldCheckIcon className="mt-0.5 size-4 shrink-0 text-foreground" />A
-        module is code that runs on this machine as its own process. That
-        isolates it; it does not sandbox it. Install only what you trust.
+      <p className="flex items-center gap-3 rounded-xl bg-muted px-3.5 py-3 text-[0.8125rem] text-muted-foreground">
+        <ShieldAlertIcon className="size-4 shrink-0 text-foreground" />
+        Modules run code on this machine. Install only what you trust.
       </p>
       <FormError error={install.error} />
       <DialogFooter>
         <SubmitButton pending={install.isPending}>
-          {install.isPending ? 'Installing' : 'Continue'}
+          {install.isPending ? 'Fetching the code' : 'Continue'}
         </SubmitButton>
       </DialogFooter>
-      {install.isPending && (
-        <p className="-mt-2 text-right text-[0.8125rem] text-muted-foreground motion-enter">
-          Fetching the code. This can take a minute.
-        </p>
-      )}
     </form>
   );
 }
@@ -121,10 +108,10 @@ function PlanStep({
           toast.error(enabled.status_reason ?? `${module.name} is blocked`);
         } else if (enabled.status === 'downloading') {
           toast.success(
-            `${module.name} is enabled. It starts once its models are downloaded.`,
+            `${module.name} is on. It starts once its models are downloaded.`,
           );
         } else {
-          toast.success(`${module.name} is enabled`);
+          toast.success(`${module.name} is on`);
         }
         onClose();
       },
@@ -133,11 +120,18 @@ function PlanStep({
 
   return (
     <div className="flex flex-col gap-7">
-      <DialogHeader className="flex-row items-center gap-4">
-        <ModuleTile icon={module.icon} className="size-12" />
+      <ModuleArt
+        module={module}
+        className="-mx-6 -mt-6 h-28 shrink-0 [mask-image:linear-gradient(#000_50%,transparent)] sm:-mx-8 sm:-mt-8"
+      />
+      <DialogHeader className="-mt-14 gap-3">
+        <ModuleTile
+          module={module}
+          className="box-content size-12 rounded-xl border-4 border-popover [&>svg]:size-5"
+        />
         <div className="space-y-1">
           <DialogTitle>
-            {module.name}{' '}
+            Turn on {module.name}{' '}
             <span className="text-sm font-normal text-muted-foreground">
               {module.version}
             </span>
@@ -146,36 +140,38 @@ function PlanStep({
         </div>
       </DialogHeader>
 
-      <section className="space-y-3">
-        <h3 className="font-medium">It asks to</h3>
-        <ul className="space-y-2.5">
-          {module.permissions.map(permission => {
-            const {label, detail} = describePermission(permission);
-            return (
-              <li key={permission} className="flex gap-3">
-                <span className="mt-2 size-1.5 shrink-0 rounded-full bg-foreground" />
-                <p>
-                  <span className="font-medium">{label}.</span>{' '}
-                  <span className="text-muted-foreground">{detail}</span>
-                </p>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
+      {module.permissions.length > 0 && (
+        <section>
+          <SectionLabel icon={<ShieldCheckIcon />}>It asks to</SectionLabel>
+          <ul className="space-y-3">
+            {module.permissions.map(permission => {
+              const {
+                label,
+                detail,
+                icon: Icon,
+              } = describePermission(permission);
+              return (
+                <li key={permission} className="flex items-center gap-3">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted [&_svg]:size-4">
+                    <Icon />
+                  </span>
+                  <p>
+                    <span className="font-medium">{label}.</span>{' '}
+                    <span className="text-muted-foreground">{detail}</span>
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
 
-      <section className="space-y-3">
-        <div className="space-y-1">
-          <h3 className="font-medium">Model plan</h3>
-          <p className="text-muted-foreground">
-            What will run on this machine when you enable it.
-          </p>
-        </div>
+      <section>
+        <SectionLabel icon={<BoxesIcon />}>Models it will use</SectionLabel>
         {plan.isPending ? (
-          <div className="flex items-center gap-3 rounded-xl border p-5 text-muted-foreground">
+          <div className="flex items-center gap-3 py-4 text-muted-foreground">
             <Spinner />
             Checking what fits this machine
-            <Skeleton className="sr-only" />
           </div>
         ) : plan.isError ? (
           <ErrorState error={plan.error} onRetry={() => plan.refetch()} />
@@ -183,15 +179,14 @@ function PlanStep({
           <ModelPlanView plan={plan.data} />
         )}
         {module.status === 'failed' && (
-          <p role="alert" className="text-destructive break-words">
+          <p role="alert" className="mt-3 break-words text-destructive">
             {module.status_reason ??
               'Installing its dependencies failed. Its logs say why.'}
           </p>
         )}
         {plan.data && !plan.data.can_enable && (
-          <p role="alert" className="text-destructive">
-            A model this module requires can’t run here, so it can’t be enabled
-            yet. It stays installed and disabled.
+          <p role="alert" className="mt-3 text-destructive">
+            A model it needs can’t run here, so it stays installed and off.
           </p>
         )}
       </section>
@@ -209,8 +204,8 @@ function PlanStep({
           {installing
             ? 'Installing dependencies'
             : download > 0
-              ? `Download ${formatBytes(download)} and enable`
-              : 'Enable'}
+              ? `Download ${formatBytes(download)} and turn on`
+              : 'Turn on'}
         </Button>
       </DialogFooter>
     </div>

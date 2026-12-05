@@ -13,9 +13,11 @@ fix one of them in the same change.
    model manager. One download, one loaded instance, however many modules use it.
 2. **Everything is OpenAPI.** Core, the model manager and every module describe
    their HTTP surface; clients are generated, never hand-written.
-3. **Isolation by process, honesty about trust.** A module is its own process
-   with its own virtualenv and a scoped token. That is isolation, not a
-   sandbox: installing a module is an admin decision.
+3. **Modules are sandboxed, and say what they need.** A module is its own
+   process, as its own user, confined by the kernel to its code, its data and
+   core's socket, with a scoped token. Network and larger limits are declared
+   in the manifest, shown at install and approved by an admin. Where the
+   kernel cannot enforce part of this, Bloom says so instead of pretending.
 4. **Small core, narrow seams.** Each seam below is HTTP with a schema, so any
    side can be replaced without touching the other.
 5. **Works on a laptop, scales to a workstation.** CPU-only is the default
@@ -51,14 +53,16 @@ browser / mobile app
 │ /api/modules/{id}/*  ──┐             │      │  llama-server  │
 │ /modules/{id}/ui/*     │ unix socket │      │  speech worker │
 │ /sdk/v1/*              ▼             │      │  external URL  │
-│   module processes (uv venv each)    │      └────────────────┘
+│   module processes (uv venv each,    │      └────────────────┘
+│   sandboxed; see Sandbox)            │
+│ 127.0.0.1:4180   egress proxy        │──▶ internet (declared hosts)
 └──────────────────────────────────────┘
         │
      postgres (core only)
 ```
 
 Three containers: `postgres`, `core`, `models`. Only core is published. Module
-processes are children of core. Engines are children of `models`. On macOS,
+processes are started by core's launcher, inside the core container. Engines are children of `models`. On macOS,
 `models` can run natively (for Metal) with core pointed at it by URL.
 `./bloom up` and `./bloom status` end with the address to open (the public
 URL, else the host's LAN address; the setup page until an admin exists) and a
@@ -75,6 +79,14 @@ operation id = endpoint function name.
 - **Passwords**: argon2id. **Sessions**: opaque random tokens, stored hashed,
   sent as an `httpOnly; SameSite=Lax` cookie `bloom_session` (web) or as
   `Authorization: Bearer` (devices). No JWT for users.
+- **Personal access tokens**: sessions of kind `token`, for scripts and MCP
+  clients: named, shown once, stored hashed, optional expiry, listed with
+  `last_used_at` and the MCP client that last used them, revoked by their
+  owner. A token acts with its owner's permissions at each request, never
+  more; without `allow_write` the API refuses it anything but `GET`. Routes
+  that manage access (password, tokens, roles, a user's role, invitations,
+  pairing, agent grants, approvals) refuse every token (`deps.NOT_A_TOKEN`,
+  published as `x-bloom-session-only`).
 - **Roles and permissions**: a role is a set of permissions and the modules it
   may open (`"*"` or a list of module ids). Permissions are a fixed catalog
   (`app/permissions.py`): `settings:read|manage`, `modules:read|use|manage`,
@@ -94,7 +106,8 @@ operation id = endpoint function name.
 - **Devices** (mobile pairing): a signed-in user creates a pairing
   (`POST /devices/pairings`), which returns a link,
   `<public URL>/pair?code=<single-use, 10 min>`, shown as a QR code and
-  shareable; the app opens it as a deep link. The same code also comes as
+  shareable; the app opens it as a deep link. Opened in a browser, `/pair`
+  hands it to the app as `bloom://pair?url=<address>&code=<code>`. The same code also comes as
   JSON (`{"v":1,"urls":[...],"code":...,"name":"<instance>"}`) and as text.
   The code is 8 characters without look-alikes (no 0/O/1/I/L), also shown as
   `XXXX-XXXX` to type in. The app posts the code to `POST /devices/pair`
@@ -112,6 +125,7 @@ operation id = endpoint function name.
 | roles | `GET /permissions` (signed in); `GET /roles`, `POST /roles`, `PATCH /roles/{id}`, `DELETE /roles/{id}` (`users:manage`) |
 | invitations | `GET /invitations`, `POST /invitations`, `DELETE /invitations/{id}` (`users:manage`); `GET /invitations/lookup/{token}`, `POST /invitations/accept` (public) |
 | devices | `GET /devices`, `DELETE /devices/{id}`, `POST /devices/pairings`, `POST /devices/pair` (public) |
+| tokens | `GET /tokens`, `POST /tokens` (`name`, `allow_write`, `expires_at`; the secret once), `DELETE /tokens/{id}` (own, signed in) |
 | modules | `GET /modules`, `GET /modules/{id}`, `POST /modules` (install), `POST /modules/{id}/enable`, `POST /modules/{id}/disable`, `DELETE /modules/{id}`, `GET /modules/{id}/plan`, `GET/PUT /modules/{id}/settings`, `GET /modules/{id}/logs`, `POST /modules/{id}/ui-token` |
 | models | `/models/*` — the model manager's API re-declared as typed endpoints (`models_*`), so the dashboard's client stays generated (`models:read`, `models:manage`) |
 | inference | `/inference/v1/*` — OpenAI-compatible, gateway to the model manager |
@@ -125,6 +139,8 @@ downloads it waits for), so every user sees its progress; plan, settings and
 logs stay admin-only. `module.state` is sent again as that progress moves.
 
 Errors are RFC 9457 problem documents with a stable `code`.
+
+Outside `/api/v1`, `/mcp` is Bloom as an MCP server (below).
 
 ### Tools
 
@@ -156,6 +172,19 @@ then `expired`; only the user's own session approves or denies it. Arguments
 are checked against the schema (422 `invalid_arguments`). Every call,
 refused and invalid ones included, goes to an append-only audit log with
 secret-looking arguments redacted; `audit:read` sees everyone's.
+
+A personal access token is an agent too, on the gateway and at `/mcp`: the
+same intersection, audited as `token:<name> (<client>)`; a token without
+`allow_write` sees and calls `read` tools only.
+
+**Bloom as an MCP server**: `/mcp`, Streamable HTTP, stateless, `POST` only,
+`Authorization: Bearer <access token>` (401 `token_required` otherwise),
+served by the official `mcp` SDK in both eras (2026-07-28 and the
+`initialize` handshake). `tools/list` is the gateway's list for the token;
+`tools/call` goes through the gateway. Without elicitation, a call that
+asks holds its answer up to 45 seconds for the user's approval in the
+dashboard, then answers that it awaits approval (nothing ran) with its id
+and expiry.
 
 ### Agent
 
@@ -201,6 +230,12 @@ entrypoint = "main:app"         # ASGI app built with bloom_sdk.Module
 permissions = ["models", "events", "tools"]   # shown at install
 idle_timeout = 600              # seconds; 0 = always on
 
+[tool.bloom.sandbox]            # optional; these are the defaults but network
+network = ["api.example.com", "*.example.org"]  # HTTPS hosts; "*" = any
+memory_mb = 1024                # per process
+pids = 256                      # processes and threads
+disk_mb = 2048                  # its data directory
+
 [tool.bloom.ui]
 entry = "ui/dist/index.html"    # the build of ui/, made with @bloom/ui
 sdk = 1                         # the @bloom/ui major version it targets
@@ -226,12 +261,13 @@ Settings are not declared in the manifest: the module defines a Pydantic model
 renders the form from its JSON Schema. Core reads the schema at every start of
 the module and keeps it, so reading settings does not start an idle module.
 The module's API object carries `authors` from `[project]` and `first_party`
-(shipped with Bloom).
+(shipped with Bloom), its `sandbox` as this machine enforces it (tier,
+network, limits, `warnings` for what it cannot enforce) and `access_changes`.
 
 ### Lifecycle
 
 ```
-install(git URL @ ref | local path) → installing (uv sync) → disabled
+install(git URL @ ref | local path) → installing (uv sync, sandboxed) → disabled
 disabled → enable (bind model slots, start missing downloads)
         → downloading → idle | blocked(reason)
 idle ⇄ starting → running → idle (after idle_timeout)
@@ -239,7 +275,10 @@ running → crashed → restart with backoff ×3 → failed
 disabled → uninstall (code + venv removed; data and roles kept unless purge)
 ```
 
-Enabling always binds the module's roles and downloads what is missing; the
+Enabling approves the module's access (`permissions` and `sandbox`, stored
+with the module). If its manifest later asks for more (a new permission or
+host, a higher limit), it is `blocked`, with `access_changes` saying what is
+new, until an admin enables it again. Enabling always binds the module's roles and downloads what is missing; the
 module is `downloading` until its required models are on disk. A failed or
 cancelled download leaves it `blocked` with the reason; enabling again retries.
 An always-on module (`idle_timeout = 0`) starts as soon as it may run: when
@@ -248,14 +287,18 @@ starts.
 
 ### Process contract
 
-Core starts a module with `uv run --project <dir> python -m bloom_sdk.run`
-and this environment:
+Core installs a module's dependencies with `uv sync` into its own virtualenv
+and starts it with that virtualenv's `python -m bloom_sdk.run`, in its
+sandbox, with this environment:
 
 | Variable | Meaning |
 | --- | --- |
 | `BLOOM_MODULE_ID` | The module id |
 | `BLOOM_SOCKET` | Unix socket path to serve ASGI on |
 | `BLOOM_CORE_URL` | Base URL of core, for calls back |
+| `BLOOM_CORE_SOCKET` | Core's Unix socket, if set: calls back go through it (sandboxed modules have no TCP to core) |
+| `BLOOM_SANDBOX` | The tier it runs in, if sandboxed (see Sandbox) |
+| `HTTPS_PROXY` | The egress proxy, with its token, if it declares `network` |
 | `BLOOM_MODULE_TOKEN` | Bearer token for those calls; valid for this run only |
 | `BLOOM_DATA_DIR` | The module's private, persistent directory |
 
@@ -266,14 +309,65 @@ and this environment:
 - Core proxies `/api/modules/{id}/{path}` to the socket (streaming both ways,
   SSE and WebSocket included) and adds `X-Bloom-User-Id`, `-Name`, `-Email`,
   `-Role` (the role's name), and `X-Bloom-Delegation` for a module with the
-  `tools` permission. Only core can reach the socket, so the module trusts
-  these.
+  `tools` permission. Only core can reach the socket (its directory belongs to
+  the module's user and core's group), so the module trusts these.
 - With its token, a module may call: `/api/v1/inference/v1/*` (its slots as the
   `model` field), `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`,
   and with a delegation `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`,
   `GET /api/v1/tools/calls/{id}`. Nothing else.
 - Module data: `BLOOM_DATA_DIR` (the SDK offers a SQLite database with numbered,
   forward-only SQL migrations in `migrations/`). No access to core's database.
+
+### Sandbox
+
+Core's container starts `python -m app.launcher` as PID 1, as root and with
+the standard library only. It starts core as the `bloom` user and keeps one
+socket to it; through it core asks for processes, ownership changes and
+deletions, never for anything else. Core never runs as root, and the
+container needs no extra capabilities, no Docker socket and no Compose
+security options.
+
+- **Users.** Each module gets its own uid (from 1 900 000 001, stored with the
+  module); fetching code uses 1 900 000 000. Its data directory and socket
+  directory are its own (0700); code and virtualenv are root's and read-only,
+  with bytecode compiled at install. Under core's data directory, each area
+  holds one entry per module: `modules/` (fetched code), `venvs/`, `pythons/`
+  (uv's Python), `uv-cache/` and `module-data/` (`BLOOM_DATA_DIR`); the
+  launcher touches nothing else.
+- **Policy.** One function, `launch(module, policy)`, takes a mechanism-neutral
+  policy: user, paths to read, paths to write, hosts, limits, disk quota.
+  The launcher applies it in a forked child: directories and their owners,
+  the quota check, `setrlimit` (`NPROC` = `pids`, `DATA` = `memory_mb`,
+  `FSIZE` = `disk_mb`, `NOFILE`, no core dumps), `oom_score_adj` 800,
+  `setuid`, `no_new_privs`, Landlock, seccomp, then `exec`. It logs the
+  policy into the module's log (`[bloom] Sandbox: …`).
+- **Files.** Landlock, default deny. Read and execute: system paths, the
+  module's code and virtualenv, uv's Pythons. Write: its data directory (with
+  a private `TMPDIR`) and its socket directory.
+- **Network.** None by default: seccomp lets it open Unix sockets only, so it
+  reaches core over `BLOOM_CORE_SOCKET`. A module that declares `network`
+  may open TCP sockets, and Landlock lets them connect to the egress proxy's
+  port only. The proxy (`app/egress.py`) takes HTTPS `CONNECT` with the
+  process's token, for its declared hosts only; it resolves the name itself,
+  refuses loopback, private, link-local, shared and reserved addresses (cloud
+  metadata included, also inside IPv6) and dotless names (Compose services),
+  and connects to the address it checked. Never UDP, raw sockets, other
+  families, user namespaces or listening on TCP.
+- **Install.** `git` and `uv sync` run in the same sandbox, as the module's
+  user (code is fetched as the fetch user, HTTPS only), with a per-module uv
+  cache; their network is the proxy, to the package indexes and the git
+  host. An install may run 1 024 processes.
+- **Tiers** (`GET /system/info` → `sandbox`): `full` (Landlock ABI 4 or later:
+  all of the above); `filesystem` (ABI 1–3: no network rules, so a module that
+  declares `network` is refused unless `BLOOM_ALLOW_UNCONFINED_NETWORK=1`,
+  and then reaches anything over TCP); `uid` (no Landlock: users, limits and
+  seccomp only; world-readable files are readable; same network rule).
+  Without root (`user:` set on the service), modules cannot get users:
+  first-party modules run unsandboxed with a warning and installs are refused
+  (`sandbox_unavailable`). Core run outside its container (development) is
+  `unsandboxed`, and says so.
+- **Later.** A container per module, behind the same `launch` seam, for
+  hosts that want it; cgroup memory and CPU limits.
 
 ### Module UI
 
@@ -381,13 +475,23 @@ keeps its own state in SQLite so it needs nothing but a data directory.
 ## Dashboard (`apps/web`)
 
 React Router SPA, Tailwind v4, shadcn/ui, generated client from core's
-OpenAPI. Monochrome, light and dark, Inter, large radii, generous padding,
-quiet transitions. In production core serves the built files.
+OpenAPI. Monochrome with grainy colour art (`Art` in `@bloom/ui`), light and
+dark, Inter, large radii, generous padding, quiet transitions. In production
+core serves the built files.
 
-Screens: setup (first admin), sign in, accept invitation, home, modules
-(installed, install dialog with the model plan), a module (`/m/{id}`), models
-(hardware, library, roles, loaded, storage), settings (profile, users and
-invitations, devices and pairing QR, system).
+Screens: setup (first admin, the modules to start with, a chat model), sign
+in, accept invitation, home, modules (catalog, a module's page, install dialog
+with the model plan), a module (`/m/{id}`), models (overview of hardware and
+what is loaded, library, assignments of models to roles, storage), people (people, the roles
+editor, invitations), connectors (list, add dialog, a connector), activity
+(calls waiting for approval, the audit log), settings (profile, the
+assistant's grants, devices and pairing QR, connect your tools: MCP and
+OpenAI addresses and access tokens, system), and the public `/pair` page.
+
+The Assistant is the `chat` module in the frame like any other; the dashboard
+keeps no conversations. Home is a composer that opens
+`/m/chat/new?prompt=…`, and the chat UI sends the prompt it finds there. A
+command palette (⌘K) reaches every page, module and common action.
 
 ## Mobile
 
@@ -399,8 +503,9 @@ web-only; that is the part that must be right now.
 
 Image generation (the `image` capability is reserved), splitting a model over
 several GPUs, AMD/Intel GPU support, a module registry and signing,
-module-to-module calls other than through tools, home-screen widgets, OS-level
-sandboxing of modules, remote access/VPN. For the agent: stdio and OAuth
-connectors, Bloom as an MCP server (`/mcp` with personal access tokens),
-background runs, sub-agents, memory, embedding-based tool retrieval,
-per-tool "always allow".
+module-to-module calls other than through tools, home-screen widgets,
+container-per-module sandboxing, remote access/VPN. For the agent: stdio and OAuth
+connectors, OAuth and elicitation for Bloom's own MCP server, background
+runs, sub-agents, memory, embedding-based tool retrieval, per-tool "always
+allow". A typed query layer (ORM) for module databases: isolation comes from
+each module's own database, and SQL with Pydantic models is enough for now.

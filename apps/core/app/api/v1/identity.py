@@ -179,12 +179,12 @@ def update_me(
 )
 def change_password(
     body: schemas.PasswordChange,
-    user_session: deps.CurrentSession,
+    user_session: deps.SignedInSession,
     session: deps.DbSession,
 ) -> None:
     """Changes your password and signs out your other browsers.
 
-    Paired devices stay paired; revoke them separately.
+    Paired devices and access tokens keep working; revoke them separately.
     """
     user = user_session.user
     if not security.verify_password(user.password_hash, body.current_password):
@@ -198,7 +198,7 @@ def change_password(
         sqlalchemy.delete(models.Session).where(
             models.Session.user_id == user.id,
             models.Session.id != user_session.id,
-            models.Session.device_name.is_(None),
+            models.Session.kind == "browser",
         )
     )
     session.commit()

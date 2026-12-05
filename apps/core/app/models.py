@@ -75,10 +75,12 @@ class User(db.Base):
 
 
 class Session(db.Base):
-    """A signed-in browser or paired device, found by its hashed token.
+    """A way in for a user, found by its hashed token.
 
-    A paired device is a session with a `device_name`; it never expires and
-    lasts until it is revoked.
+    `kind` says which: a signed-in `browser`; a paired `device`, which never
+    expires and lasts until it is revoked; or a personal access `token` for
+    scripts and MCP clients, which may expire and is read-only unless it
+    `allow_write`s. Devices and tokens carry a `name`.
     """
 
     __tablename__ = "sessions"
@@ -92,11 +94,24 @@ class Session(db.Base):
     token_hash: orm.Mapped[str] = orm.mapped_column(
         sqlalchemy.String(64), unique=True
     )
-    device_name: orm.Mapped[str | None] = orm.mapped_column(
+    kind: orm.Mapped[str] = orm.mapped_column(
+        sqlalchemy.String(8), server_default="browser"
+    )
+    name: orm.Mapped[str | None] = orm.mapped_column(
+        sqlalchemy.String(NAME_MAX_LENGTH)
+    )
+    allow_write: orm.Mapped[bool] = orm.mapped_column(
+        server_default=sqlalchemy.true()
+    )
+    # Of a token: the MCP client that last used it, as it names itself.
+    client_name: orm.Mapped[str | None] = orm.mapped_column(
         sqlalchemy.String(NAME_MAX_LENGTH)
     )
     created_at: orm.Mapped[datetime.datetime] = _timestamp()
-    last_used_at: orm.Mapped[datetime.datetime] = _timestamp()
+    # None until a token is first used.
+    last_used_at: orm.Mapped[datetime.datetime | None] = orm.mapped_column(
+        sqlalchemy.DateTime(timezone=True)
+    )
     expires_at: orm.Mapped[datetime.datetime | None] = orm.mapped_column(
         sqlalchemy.DateTime(timezone=True)
     )
@@ -161,6 +176,16 @@ class ModuleState(db.Base):
     settings: orm.Mapped[dict[str, Any]] = orm.mapped_column(
         postgresql.JSONB, default=dict
     )
+    # The module's own user (and group) in the sandbox, kept for good: its
+    # data directory belongs to it.
+    uid: orm.Mapped[int | None] = orm.mapped_column(
+        sqlalchemy.BigInteger, unique=True
+    )
+    # What an admin allowed when enabling it (`sandbox.access`); a module
+    # that asks for more is blocked until enabled again.
+    approved_access: orm.Mapped[dict[str, Any] | None] = orm.mapped_column(
+        postgresql.JSONB
+    )
 
 
 class Delegation(db.Base):
@@ -224,8 +249,9 @@ class ToolCall(db.Base):
     user_id: orm.Mapped[uuid.UUID | None] = orm.mapped_column(
         sqlalchemy.ForeignKey("users.id", ondelete="SET NULL"), index=True
     )
-    # `user`, or the id of the module that called for the user.
-    actor: orm.Mapped[str] = orm.mapped_column(sqlalchemy.String(64))
+    # `user`, the id of the module that called for the user, or
+    # `token:<name>` for a personal access token (with its MCP client).
+    actor: orm.Mapped[str] = orm.mapped_column(sqlalchemy.String(255))
     run_id: orm.Mapped[str | None] = orm.mapped_column(
         sqlalchemy.String(64), index=True
     )

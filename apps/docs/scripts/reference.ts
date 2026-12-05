@@ -23,6 +23,7 @@ type Operation = {
   description?: string;
   'x-bloom-permission'?: string;
   'x-bloom-tool'?: {risk: string};
+  'x-bloom-session-only'?: boolean;
 };
 type Schema = {paths: Record<string, Record<string, Operation>>};
 
@@ -47,6 +48,7 @@ function coreAccess(operation: Operation): string {
   else if (MODULE.includes(id)) who = 'Module token';
   else if (TOOL_GATEWAY.includes(id)) who = 'Signed in, or a module for its user';
   else if (permission) who = `\`${permission}\``;
+  if (operation['x-bloom-session-only']) who += ', no access token';
   return tool ? `${who}; tool, ${tool.risk}` : who;
 }
 
@@ -147,6 +149,7 @@ const changed = [
       users: 'Users',
       invitations: 'Invitations',
       devices: 'Devices',
+      tokens: 'Access tokens',
       roles: 'Roles and permissions',
       modules: 'Modules',
       module: 'Calls a module makes',

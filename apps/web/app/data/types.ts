@@ -60,3 +60,23 @@ export interface ServerEvent {
   type: string;
   data: Record<string, unknown>;
 }
+
+export type {
+  AccessToken,
+  AccessTokenCreate,
+  AgentGrant,
+  AgentGrants,
+  AuditEntry,
+  AuditPage,
+  Connector,
+  ConnectorCreate,
+  ConnectorTool,
+  ConnectorUpdate,
+  Me,
+  Permission,
+  Role as UserRole,
+  RoleCreate as UserRoleCreate,
+  RoleUpdate as UserRoleUpdate,
+  Tool,
+  ToolCall,
+} from '~/api/generated';

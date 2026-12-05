@@ -8,7 +8,7 @@
     "/conversations": {
       "get": {
         "summary": "List Conversations",
-        "description": "Lists the user's conversations, the most recently active first.",
+        "description": "Lists the user's conversations, the most recently active first.\n\nA conversation is listed once its first message is saved: one whose\nfirst question failed is not.",
         "operationId": "list_conversations",
         "responses": {
           "200": {
@@ -29,7 +29,7 @@
       },
       "post": {
         "summary": "Create Conversation",
-        "description": "Starts an empty conversation.",
+        "description": "Starts an empty conversation.\n\nIt is listed once its first message is saved. The user's conversations\nleft empty for a day are deleted.",
         "operationId": "create_conversation",
         "responses": {
           "201": {

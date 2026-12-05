@@ -8,6 +8,8 @@ import pytest
 from app import manager_schemas
 from app import manifest
 from app import registry
+from app import sandbox
+from app import schemas
 from app import supervisor
 
 _MANIFEST = """
@@ -54,7 +56,16 @@ def _supervisor(
     started: list[str],
 ) -> supervisor.Supervisor:
     """Returns a supervisor that records starts instead of making them."""
-    modules = supervisor.Supervisor(tmp_path, "http://core", lambda *_: None)
+    info = schemas.SandboxInfo(
+        tier=schemas.SandboxTier.UNSANDBOXED,
+        landlock_abi=0,
+        unconfined_network=False,
+        third_party_allowed=True,
+        warnings=[],
+    )
+    modules = supervisor.Supervisor(
+        tmp_path, "http://core", lambda *_: None, sandbox.Sandbox(info)
+    )
 
     async def acquire(module: registry.Installed) -> None:
         started.append(module.id)

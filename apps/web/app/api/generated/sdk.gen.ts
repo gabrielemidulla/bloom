@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AcceptInvitationErrors, AcceptInvitationResponses, AgentGrant, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModuleEvent, ModuleInstall, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RevokeDeviceErrors, RevokeDeviceResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate } from './types.gen';
+import type { AcceptInvitationErrors, AcceptInvitationResponses, AccessTokenCreate, AgentGrant, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateTokenErrors, CreateTokenResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListTokensErrors, ListTokensResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModuleEvent, ModuleInstall, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RevokeDeviceErrors, RevokeDeviceResponses, RevokeTokenErrors, RevokeTokenResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -125,7 +125,7 @@ export const updateMe = <ThrowOnError extends boolean = true>(parameters: {
  *
  * Changes your password and signs out your other browsers.
  *
- * Paired devices stay paired; revoke them separately.
+ * Paired devices and access tokens keep working; revoke them separately.
  */
 export const changePassword = <ThrowOnError extends boolean = true>(parameters: {
     passwordChange: PasswordChange;
@@ -354,6 +354,61 @@ export const pairDevice = <ThrowOnError extends boolean = true>(parameters: {
 };
 
 /**
+ * List Tokens
+ *
+ * Lists your personal access tokens, newest first, expired ones too.
+ */
+export const listTokens = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ListTokensResponses, ListTokensErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ListTokensResponses, ListTokensErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/tokens',
+    ...options
+});
+
+/**
+ * Create Token
+ *
+ * Creates a personal access token, for scripts and MCP clients.
+ *
+ * Its secret is in the answer only: it cannot be shown again. The token
+ * acts as you, with your role's permissions at the time of each request.
+ * It reads only, unless `allow_write`; it never changes passwords, tokens,
+ * roles, invitations, pairings or agent grants, nor approves calls.
+ */
+export const createToken = <ThrowOnError extends boolean = true>(parameters: {
+    accessTokenCreate: AccessTokenCreate;
+}, options?: Options<never, ThrowOnError>): RequestResult<CreateTokenResponses, CreateTokenErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ key: 'accessTokenCreate', map: 'body' }] }]);
+    return (options?.client ?? client).post<CreateTokenResponses, CreateTokenErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/tokens',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Revoke Token
+ *
+ * Revokes one of your access tokens; it stops working at once.
+ */
+export const revokeToken = <ThrowOnError extends boolean = true>(parameters: {
+    token_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<RevokeTokenResponses, RevokeTokenErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'token_id' }] }]);
+    return (options?.client ?? client).delete<RevokeTokenResponses, RevokeTokenErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/tokens/{token_id}',
+        ...options,
+        ...params
+    });
+};
+
+/**
  * List Permissions
  *
  * Lists every permission a role can have, to show in a role editor.
@@ -454,10 +509,11 @@ export const listModules = <ThrowOnError extends boolean = true>(options?: Optio
  * Installs a module from a git URL or a path on the server.
  *
  * The code is fetched before this returns; its dependencies are then
- * installed in the background, while the module's status is `installing`.
- * Watch `GET /events` or poll the module. It ends up `disabled`, or
- * `failed` with the reason in its logs. The response includes the plan
- * for its model slots, to show before enabling it.
+ * installed in the background, in the module's sandbox, while the
+ * module's status is `installing`. Watch `GET /events` or poll the
+ * module. It ends up `disabled`, or `failed` with the reason in its logs.
+ * The response includes the module's permissions and sandbox, and the
+ * plan for its model slots, to show before enabling it.
  */
 export const installModule = <ThrowOnError extends boolean = true>(parameters: {
     moduleInstall: ModuleInstall;
@@ -526,6 +582,10 @@ export const getModule = <ThrowOnError extends boolean = true>(parameters: {
  * `downloading`, and becomes `idle` when they are done (or `blocked` if one
  * fails). A module whose required slots cannot be served ends up
  * `blocked`, with the reason.
+ *
+ * Enabling approves what the module asks for: its `permissions` and
+ * `sandbox`. A module that later asks for more (`access_changes`) is
+ * `blocked` until enabled again.
  */
 export const enableModule = <ThrowOnError extends boolean = true>(parameters: {
     module_id: string;
@@ -960,7 +1020,8 @@ export const listTools = <ThrowOnError extends boolean = true>(parameters?: {
  * `status` `awaiting_approval` when the user must approve it: wait for
  * it with `GET /tools/calls/{id}?wait=`. 403 if it is refused, 422 if
  * the arguments do not fit the tool's schema. A user calling with their
- * own session acts as themself and is never asked.
+ * own session acts as themself and is never asked; an access token acts
+ * as an agent, and one without write access only reads.
  */
 export const callTool = <ThrowOnError extends boolean = true>(parameters: {
     name: string;
@@ -1205,7 +1266,7 @@ export const refreshConnector = <ThrowOnError extends boolean = true>(parameters
 /**
  * Get System Info
  *
- * Describes this Bloom instance.
+ * Describes this Bloom instance, and how it sandboxes modules.
  */
 export const getSystemInfo = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<GetSystemInfoResponses, GetSystemInfoErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<GetSystemInfoResponses, GetSystemInfoErrors, ThrowOnError, 'data'>({
     responseStyle: 'data',

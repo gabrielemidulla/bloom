@@ -1,16 +1,18 @@
+import {SlidersHorizontalIcon} from 'lucide-react';
 import {useState} from 'react';
 import {Link, useParams} from 'react-router';
 
-import {Button, Spinner} from '@bloom/ui';
+import {Button, Spinner, Tooltip} from '@bloom/ui';
 import {ErrorState} from '@bloom/ui/page';
 import {ModuleFrame} from '~/bridge/module-frame';
 import {
   isUsable,
+  ModuleArt,
   ModuleDownloadProgress,
   ModuleTile,
 } from '~/components/module-bits';
-import {useCrumbs} from '~/components/shell/crumbs';
-import {useIsAdmin, useModule} from '~/data/queries';
+import {TopBarActions, useCrumbs} from '~/components/shell/crumbs';
+import {useCan, useModule} from '~/data/queries';
 import type {Module} from '~/data/types';
 
 const TITLES: Partial<Record<Module['status'], string>> = {
@@ -21,28 +23,57 @@ const TITLES: Partial<Record<Module['status'], string>> = {
 };
 
 function Unavailable({module}: {module: Module}) {
-  const admin = useIsAdmin();
-  const title = `${module.name} ${TITLES[module.status] ?? 'is disabled'}`;
+  const admin = useCan('modules:manage');
+  const title = `${module.name} ${TITLES[module.status] ?? 'is off'}`;
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 p-(--space-page) text-center">
-      <ModuleTile icon={module.icon} className="size-14 [&>svg]:size-6" />
+      <ModuleArt
+        module={module}
+        className="flex h-28 w-48 items-center justify-center rounded-2xl"
+      >
+        <ModuleTile
+          module={module}
+          className="size-12 rounded-xl bg-background/80 backdrop-blur-sm [&>svg]:size-5"
+        />
+      </ModuleArt>
       <div className="space-y-2">
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <h2 className="text-xl font-semibold tracking-tight">{title}</h2>
         {module.status === 'downloading' ? (
           <ModuleDownloadProgress module={module} className="w-80 max-w-full" />
         ) : (
           <p className="max-w-md text-balance break-words text-muted-foreground">
             {module.status_reason ??
-              (admin ? 'Enable it to use it.' : 'An admin can enable it.')}
+              (admin ? 'Turn it on to use it.' : 'Ask an admin to turn it on.')}
           </p>
         )}
       </div>
       <Button asChild variant="secondary">
         <Link to={`/modules/${module.id}`} viewTransition>
-          Manage module
+          {admin ? 'Manage' : 'Details'}
         </Link>
       </Button>
     </div>
+  );
+}
+
+/** For whoever manages modules: the way from the page to its settings. */
+function ManageLink({id}: {id: string}) {
+  if (!useCan('modules:manage')) return null;
+  return (
+    <TopBarActions>
+      <Tooltip label="Manage">
+        <Button
+          asChild
+          variant="ghost"
+          size="icon-sm"
+          className="text-muted-foreground"
+        >
+          <Link to={`/modules/${id}`} aria-label="Manage" viewTransition>
+            <SlidersHorizontalIcon />
+          </Link>
+        </Button>
+      </Tooltip>
+    </TopBarActions>
   );
 }
 
@@ -71,7 +102,7 @@ export default function ModuleHost() {
     return (
       <div className="flex flex-1 items-center justify-center p-(--space-page)">
         <ErrorState
-          className="w-full max-w-md border-0"
+          className="w-full max-w-md"
           error={module.error}
           onRetry={() => module.refetch()}
         />
@@ -82,11 +113,14 @@ export default function ModuleHost() {
     return <Unavailable module={module.data} />;
   }
   return (
-    <ModuleFrame
-      key={id}
-      moduleId={id}
-      moduleName={name}
-      onTitle={text => setTitle({id, text})}
-    />
+    <>
+      <ManageLink id={id} />
+      <ModuleFrame
+        key={id}
+        moduleId={id}
+        moduleName={name}
+        onTitle={text => setTitle({id, text})}
+      />
+    </>
   );
 }

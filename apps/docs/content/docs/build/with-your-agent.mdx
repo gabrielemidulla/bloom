@@ -79,7 +79,7 @@ An agent's work is not done until each of these holds. They are also what to loo
 
 ## Review what it built
 
-Read three files: `pyproject.toml` for permissions and slots, `main.py` for the endpoints, and `migrations/` for what is stored. A module is isolation, not a sandbox, so read it as you would read any code you run on your machine. See [Security and trust](/concepts/security).
+Read three files: `pyproject.toml` for permissions and slots, `main.py` for the endpoints, and `migrations/` for what is stored. The sandbox limits what a module can reach, not what it does with the data people give it, so read it as you would read any code you run on your machine; check its `[tool.bloom.sandbox]` hosts too. See [Security and trust](/concepts/security).
 
 ## Next
 

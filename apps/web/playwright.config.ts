@@ -8,4 +8,9 @@ export default defineConfig({
   timeout: 60_000,
   retries: 0,
   use: {baseURL: process.env.BLOOM_URL ?? 'http://localhost:4100'},
+  projects: [
+    // Sets up the admin that the other tests sign in as.
+    {name: 'smoke', testMatch: 'smoke.spec.ts'},
+    {name: 'manage', testMatch: 'manage.spec.ts', dependencies: ['smoke']},
+  ],
 });

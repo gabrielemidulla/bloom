@@ -240,7 +240,7 @@ function ModuleFrame({
       {failed && (
         <div className="absolute inset-0 flex items-center justify-center p-(--space-page) motion-enter">
           <ErrorState
-            className="w-full max-w-md border-0"
+            className="w-full max-w-md"
             error={
               new Error(
                 status === 'left'

@@ -1,0 +1,155 @@
+"""Tests of sandbox policy: what a module may do, by tier, and approvals."""
+
+import asyncio
+
+import pytest
+
+from app import launcher
+from app import manifest
+from app import sandbox
+from app import schemas
+
+Tier = schemas.SandboxTier
+
+_MANIFEST = """
+[project]
+name = "weather"
+version = "0.1.0"
+
+[tool.bloom]
+manifest = 1
+name = "Weather"
+entrypoint = "main:app"
+permissions = ["models"]
+"""
+
+
+def _module(
+    table: str = "", permissions: str = '["models"]'
+) -> manifest.Manifest:
+    text = _MANIFEST.replace('["models"]', permissions)
+    return manifest.parse(f"{text}\n[tool.bloom.sandbox]\n{table}")
+
+
+def _info(tier: Tier, unconfined: bool = False) -> schemas.SandboxInfo:
+    return schemas.SandboxInfo(
+        tier=tier,
+        landlock_abi=0,
+        unconfined_network=unconfined,
+        third_party_allowed=True,
+        warnings=[],
+    )
+
+
+def test_access_is_what_the_manifest_asks_for() -> None:
+    access = sandbox.access(_module('network = ["b.example.com", "a.org"]'))
+
+    assert access == {
+        "permissions": ["models"],
+        "network": ["a.org", "b.example.com"],
+        "memory_mb": 1024,
+        "pids": 256,
+        "disk_mb": 2048,
+    }
+
+
+def test_asking_for_the_same_or_less_is_no_widening() -> None:
+    approved = sandbox.access(
+        _module('network = ["*.example.com"]\nmemory_mb = 2048')
+    )
+    current = sandbox.access(
+        _module('network = ["api.example.com"]', permissions="[]")
+    )
+
+    assert sandbox.widening(approved, current) == []
+
+
+def test_widening_says_what_is_new() -> None:
+    approved = sandbox.access(_module('network = ["api.example.com"]'))
+    current = sandbox.access(
+        _module(
+            'network = ["api.example.com", "*.example.com", "*"]\npids = 512',
+            permissions='["models", "tools"]',
+        )
+    )
+
+    assert sandbox.widening(approved, current) == [
+        "It now asks to use Bloom's tools for the people who use it.",
+        "It now asks to reach any host on the internet.",
+        "It now asks to reach *.example.com over the internet.",
+        "It now asks for 512 processes (approved: 256).",
+    ]
+
+
+def test_install_reaches_indexes_and_its_git_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("UV_INDEX", "corp=https://pypi.corp.example.com/simple")
+
+    hosts = sandbox.install_hosts("https://git.example.com/a/b.git@main")
+
+    assert "pypi.org" in hosts
+    assert "pypi.corp.example.com" in hosts
+    assert "git.example.com" in hosts
+    assert "git.example.com" not in sandbox.install_hosts("/srv/modules/a")
+
+
+def test_full_tier_runs_network_modules_without_warnings() -> None:
+    module = _module('network = ["api.example.com"]')
+
+    described = sandbox.describe(module, _info(Tier.FULL))
+
+    assert described.network == ["api.example.com"]
+    assert described.warnings == []
+    assert sandbox.refusal(module, _info(Tier.FULL)) is None
+
+
+def test_any_host_is_a_warning() -> None:
+    described = sandbox.describe(_module('network = ["*"]'), _info(Tier.FULL))
+
+    assert "any host on the internet" in described.warnings[0]
+
+
+@pytest.mark.parametrize("tier", [Tier.FILESYSTEM, Tier.UID])
+def test_lower_tiers_refuse_network_modules_unless_allowed(tier: Tier) -> None:
+    networked = _module('network = ["api.example.com"]')
+
+    refused = sandbox.refusal(networked, _info(tier))
+    allowed = sandbox.refusal(networked, _info(tier, unconfined=True))
+    described = sandbox.describe(networked, _info(tier, unconfined=True))
+
+    assert refused is not None
+    assert "BLOOM_ALLOW_UNCONFINED_NETWORK=1" in refused
+    assert allowed is None
+    assert "may connect anywhere" in described.warnings[0]
+    assert sandbox.refusal(_module(), _info(tier)) is None
+
+
+def test_unsandboxed_modules_are_warned_about() -> None:
+    described = sandbox.describe(_module(), _info(Tier.UNSANDBOXED))
+
+    assert "without a sandbox" in described.warnings[0]
+
+
+def test_development_runs_unsandboxed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(launcher.LAUNCHER_FD_VARIABLE, raising=False)
+    monkeypatch.delenv(launcher.UNPRIVILEGED_VARIABLE, raising=False)
+
+    box = asyncio.run(sandbox.start(0, allow_unconfined_network=False))
+
+    assert box.info.tier == Tier.UNSANDBOXED
+    assert box.info.third_party_allowed
+    assert box.info.warnings[0].startswith("Unsandboxed: development.")
+
+
+def test_container_without_root_allows_first_party_modules_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(launcher.LAUNCHER_FD_VARIABLE, raising=False)
+    monkeypatch.setenv(launcher.UNPRIVILEGED_VARIABLE, "1")
+
+    box = asyncio.run(sandbox.start(0, allow_unconfined_network=False))
+
+    assert box.info.tier == Tier.UNSANDBOXED
+    assert not box.info.third_party_allowed
+    assert "without root" in box.info.warnings[0]

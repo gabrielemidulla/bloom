@@ -24,6 +24,12 @@ entrypoint = "main:app"         # ASGI app built with bloom_sdk.Module
 permissions = ["models", "events", "tools"]   # shown at install
 idle_timeout = 600              # seconds; 0 = always on
 
+[tool.bloom.sandbox]
+network = ["api.example.com"]   # HTTPS hosts it may reach; none by default
+memory_mb = 1024                # these three are the defaults
+pids = 256
+disk_mb = 2048
+
 [tool.bloom.ui]
 entry = "ui/dist/index.html"    # the build of ui/, made with @bloom/ui
 sdk = 1                         # the @bloom/ui major version it was built with
@@ -66,6 +72,19 @@ capability = "stt"              # no tiers: use the system default for stt
 | `permissions` | no | `[]` | What the module may do, shown to the admin at install. `models` lets it call model slots; `events` lets it publish events; `tools` lets it [call tools](/build/agent) for the user whose request it serves, within that user's permissions and [agent grants](/concepts/agent). Any other value is an error. Offering tools with [`@app.tool`](/build/tools) needs no permission. |
 | `idle_timeout` | no | `600` | Seconds without a request before the process stops. `0` keeps it always on: it starts as soon as it is enabled and its models are downloaded, and when core starts. Must not be negative. |
 
+## `[tool.bloom.sandbox]`
+
+What the module's process may reach and use beyond its own code, data and core. Leave the table out to get the defaults: no network, conservative limits. Declare only what the module needs; it is shown to the admin at install, and a later version that asks for more waits for an admin to approve it again. See [Security and trust](/concepts/security#modules-run-in-a-sandbox).
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `network` | `[]` | Hosts the module may reach over HTTPS (port 443), through Bloom's egress proxy: a name such as `api.example.com`, `*.example.com` for its subdomains, or `*` for any host on the internet. Lowercase names only, without a scheme, port or path. Never this machine or its local network, whatever a name resolves to. |
+| `memory_mb` | `1024` | Memory each of its processes may allocate, in MB. At least `64`. |
+| `pids` | `256` | Processes and threads it may run at once. At least `16`. |
+| `disk_mb` | `2048` | Space its data directory may take, in MB, and the largest file it may write. At least `16`. Over it, the module is refused at start. |
+
+Python's HTTP clients (httpx, requests, urllib) use the proxy by themselves: Bloom sets `HTTPS_PROXY`. A client that ignores it cannot connect.
+
 ## `[tool.bloom.ui]`
 
 Present means the module has a UI. Leave the table out for a module with no UI.
@@ -106,6 +125,7 @@ Check a manifest any time with `bloom-module check`. Core runs the same validati
 
 ```text
 tool.bloom has an unknown field 'permisions'. Did you mean 'permissions'?
+tool.bloom.sandbox.network[0]: Invalid value (got 'https://api.example.com'). Write host names only, lowercase, without a scheme, port or path: e.g. 'api.example.com', '*.example.com' for its subdomains, or '*' for any host.
 tool.bloom.permissions[0]: Input should be 'models', 'events' or 'tools' (got 'files').
 pyproject.toml has no [tool.bloom] table, so this is not a Bloom module. Add one with at least manifest = 1, name and entrypoint.
 ```

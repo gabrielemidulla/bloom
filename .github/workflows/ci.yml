@@ -54,6 +54,38 @@ jobs:
           BLOOM_SECRET_KEY: ci
           BLOOM_MODELS_TOKEN: ci
 
+  sandbox:
+    name: Module sandbox
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: bloom
+          POSTGRES_PASSWORD: bloom
+          POSTGRES_DB: bloom
+        ports: ["5432"]  # Published on a random host port.
+        options: >-
+          --health-cmd "pg_isready -U bloom -d bloom"
+          --health-interval 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "**/uv.lock"
+      - name: Install dependencies
+        run: cd apps/core && uv sync --locked
+      # The tests check the tier this kernel's Landlock allows, whichever it is.
+      - name: Attack a sandboxed core
+        run: make sandbox-test
+        env:
+          SANDBOX_DATABASE_URL: postgresql+psycopg://bloom:bloom@localhost:${{ job.services.postgres.ports['5432'] }}/bloom
+
   web:
     name: Dashboard, design system and module UIs
     runs-on: ubuntu-24.04

@@ -1,6 +1,6 @@
 import {CheckIcon, DownloadIcon, MinusIcon, XIcon} from 'lucide-react';
 
-import {Badge, cn} from '@bloom/ui';
+import {Badge, cn, Tooltip} from '@bloom/ui';
 import {capability} from '~/components/capability';
 import type {ModelPlan, PlanSlot} from '~/data/types';
 import {formatBytes, formatMemory} from '~/lib/format';
@@ -8,7 +8,7 @@ import {formatBytes, formatMemory} from '~/lib/format';
 function SlotStatus({slot}: {slot: PlanSlot}) {
   if (slot.status === 'ready') {
     return (
-      <Badge variant="success">
+      <Badge variant="outline">
         <CheckIcon />
         Ready
       </Badge>
@@ -16,7 +16,7 @@ function SlotStatus({slot}: {slot: PlanSlot}) {
   }
   if (slot.status === 'download') {
     return (
-      <Badge variant="default">
+      <Badge variant="secondary">
         <DownloadIcon />
         {formatBytes(slot.download_bytes)}
       </Badge>
@@ -35,77 +35,65 @@ function SlotStatus({slot}: {slot: PlanSlot}) {
   );
 }
 
-function Fact({label, children}: {label: string; children: React.ReactNode}) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 break-words">{children}</dd>
-    </div>
-  );
+/** `cuda:0` → `GPU`, `cpu` → `CPU`: where it runs, as people say it. */
+export function deviceName(device: string | null): string {
+  if (!device) return 'Elsewhere';
+  if (device.startsWith('cuda') || device.startsWith('metal')) return 'GPU';
+  if (device === 'cpu') return 'CPU';
+  return device;
 }
+
+/** `transcriber` → `Transcriber`: a slot named for a person. */
+const slotName = (slot: string) =>
+  slot.charAt(0).toUpperCase() + slot.slice(1).replaceAll('_', ' ');
 
 function SlotRow({slot}: {slot: PlanSlot}) {
   const {label, icon: Icon} = capability(slot.capability);
   const satisfied = slot.status !== 'unsatisfied';
+  const facts = satisfied
+    ? [
+        deviceName(slot.device),
+        slot.memory_mb !== null && formatMemory(slot.memory_mb),
+        slot.license?.spdx,
+        slot.shared_with.length > 0 &&
+          `Shared with ${slot.shared_with.length} other${
+            slot.shared_with.length > 1 ? 's' : ''
+          }`,
+      ].filter(Boolean)
+    : [slot.reason];
   return (
-    <li className="flex gap-4 p-4 sm:p-5">
-      <span
-        className={cn(
-          'flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary',
-          !satisfied && 'text-muted-foreground',
-        )}
-      >
-        <Icon className="size-[1.125rem]" />
-      </span>
-      <div className="min-w-0 flex-1 space-y-3">
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-          <div className="min-w-0">
-            <p className="text-xs text-muted-foreground">
-              <span className="font-mono">{slot.slot}</span> · {label}
-              {!slot.required && ' · optional'}
-            </p>
-            <p className="mt-1 font-medium">
-              {satisfied ? (
-                <>
-                  {slot.model_name ?? slot.model ?? slot.external}{' '}
-                  {slot.variant && (
-                    <span className="font-mono text-[0.8125rem] font-normal break-all text-muted-foreground">
-                      {slot.variant}
-                    </span>
-                  )}
-                </>
-              ) : (
-                'No model fits this machine'
-              )}
-            </p>
-          </div>
-          <SlotStatus slot={slot} />
-        </div>
-        {satisfied ? (
-          <>
-            <dl className="grid grid-cols-3 gap-4">
-              <Fact label="Runs on">{slot.device ?? 'Elsewhere'}</Fact>
-              <Fact label="Memory">
-                {slot.memory_mb === null ? '–' : formatMemory(slot.memory_mb)}
-              </Fact>
-              <Fact label="License">{slot.license?.spdx ?? '–'}</Fact>
-            </dl>
-            {slot.shared_with.length > 0 && (
-              <p className="text-[0.8125rem] text-muted-foreground">
-                Shared with{' '}
-                <span className="font-mono">{slot.shared_with[0]}</span>
-                {slot.shared_with.length > 1 &&
-                  ` and ${slot.shared_with.length - 1} more`}
-                , so it is loaded once for all of them.
-              </p>
-            )}
-          </>
-        ) : (
-          <p className="text-[0.8125rem] text-muted-foreground">
-            {slot.reason}
-          </p>
-        )}
+    <li className="flex items-center gap-4 py-3.5">
+      <Tooltip label={label}>
+        <span
+          tabIndex={0}
+          className={cn(
+            'flex size-9 shrink-0 items-center justify-center rounded-md bg-muted',
+            !satisfied && 'text-muted-foreground',
+          )}
+        >
+          <Icon className="size-4" />
+        </span>
+      </Tooltip>
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium">
+          {satisfied
+            ? (slot.model_name ?? slot.model ?? slot.external)
+            : 'No model fits this machine'}
+          <span className="ml-2 font-normal text-muted-foreground">
+            {slotName(slot.slot)}
+            {!slot.required && ' · optional'}
+          </span>
+        </p>
+        <p
+          className={cn(
+            'text-[0.8125rem] break-words text-muted-foreground',
+            !satisfied && 'text-destructive',
+          )}
+        >
+          {facts.join(' · ')}
+        </p>
       </div>
+      <SlotStatus slot={slot} />
     </li>
   );
 }
@@ -116,20 +104,16 @@ function SlotRow({slot}: {slot: PlanSlot}) {
  */
 function ModelPlanView({plan}: {plan: ModelPlan}) {
   if (plan.slots.length === 0) {
-    return (
-      <p className="rounded-xl border p-5 text-muted-foreground">
-        This module does not use any models.
-      </p>
-    );
+    return <p className="text-muted-foreground">It doesn’t use any models.</p>;
   }
   return (
-    <div className="overflow-hidden rounded-xl border">
+    <div>
       <ul className="divide-y">
         {plan.slots.map(slot => (
           <SlotRow key={slot.slot} slot={slot} />
         ))}
       </ul>
-      <p className="flex flex-wrap justify-between gap-x-6 gap-y-1 border-t bg-muted/50 px-5 py-3.5 text-[0.8125rem]">
+      <p className="flex flex-wrap justify-between gap-x-6 gap-y-1 border-t pt-3.5 text-[0.8125rem]">
         <span className="font-medium">
           {plan.download_bytes > 0
             ? `${formatBytes(plan.download_bytes)} to download`

@@ -1,0 +1,163 @@
+import {MonitorIcon, MoonIcon, SunIcon} from 'lucide-react';
+import {toast} from 'sonner';
+
+import {
+  Avatar,
+  cn,
+  Field,
+  FormError,
+  Input,
+  PasswordInput,
+  SubmitButton,
+} from '@bloom/ui';
+import {useTheme, type ThemeChoice} from '~/components/theme';
+import {useChangePassword, useCurrentUser, useUpdateMe} from '~/data/queries';
+
+const THEMES: Array<{value: ThemeChoice; label: string; icon: typeof SunIcon}> =
+  [
+    {value: 'light', label: 'Light', icon: SunIcon},
+    {value: 'dark', label: 'Dark', icon: MoonIcon},
+    {value: 'system', label: 'System', icon: MonitorIcon},
+  ];
+
+function ThemePicker() {
+  const {theme, setTheme} = useTheme();
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Theme"
+      className="grid grid-cols-3 gap-2"
+    >
+      {THEMES.map(option => (
+        <button
+          key={option.value}
+          type="button"
+          role="radio"
+          aria-checked={theme === option.value}
+          onClick={() => setTheme(option.value)}
+          className={cn(
+            'flex h-10 items-center justify-center gap-2 rounded-lg border text-muted-foreground transition-[color,border-color,background-color] duration-(--duration-fast) ease-out hover:text-foreground [&_svg]:size-4',
+            theme === option.value &&
+              'border-foreground bg-card font-medium text-foreground',
+          )}
+        >
+          <option.icon aria-hidden />
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Name, email and password in one form with one Save. The password changes
+ * only when a new one is typed.
+ */
+export function ProfileForm() {
+  const user = useCurrentUser();
+  const update = useUpdateMe();
+  const password = useChangePassword();
+  const pending = update.isPending || password.isPending;
+
+  async function save(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const element = event.currentTarget;
+    const data = new FormData(element);
+    const name = String(data.get('name')).trim();
+    const email = String(data.get('email')).trim();
+    const current = String(data.get('current'));
+    const next = String(data.get('new'));
+    try {
+      if (name !== user.name || email !== user.email) {
+        await update.mutateAsync({name, email});
+      }
+      if (next) {
+        await password.mutateAsync({
+          current_password: current,
+          new_password: next,
+        });
+        element.querySelectorAll('input[type=password]').forEach(input => {
+          (input as HTMLInputElement).value = '';
+        });
+      }
+      toast.success(next ? 'Profile and password saved' : 'Profile saved');
+    } catch {
+      // Shown under the form.
+    }
+  }
+
+  return (
+    <div className="space-y-10">
+      <div className="flex items-center gap-4">
+        <Avatar name={user.name} className="size-14 text-lg" />
+        <div className="min-w-0">
+          <p className="truncate text-base font-semibold">{user.name}</p>
+          <p className="truncate text-muted-foreground">
+            <span className="capitalize">{user.role}</span> · {user.email}
+          </p>
+        </div>
+      </div>
+      <form onSubmit={save} className="flex flex-col gap-6">
+        <div className="grid gap-6 sm:grid-cols-2">
+          <Field label="Name">
+            {id => (
+              <Input
+                id={id}
+                name="name"
+                autoComplete="name"
+                defaultValue={user.name}
+                required
+              />
+            )}
+          </Field>
+          <Field label="Email">
+            {id => (
+              <Input
+                id={id}
+                name="email"
+                type="email"
+                autoComplete="username"
+                defaultValue={user.email}
+                required
+              />
+            )}
+          </Field>
+        </div>
+        <hr />
+        <div className="grid gap-6 sm:grid-cols-2">
+          <Field label="Current password">
+            {id => (
+              <PasswordInput
+                id={id}
+                name="current"
+                autoComplete="current-password"
+              />
+            )}
+          </Field>
+          <Field
+            label="New password"
+            hint="At least 8 characters. Signs out your other browsers."
+          >
+            {id => (
+              <PasswordInput
+                id={id}
+                name="new"
+                autoComplete="new-password"
+                minLength={8}
+              />
+            )}
+          </Field>
+        </div>
+        <FormError error={password.error} />
+        <SubmitButton pending={pending} className="self-start">
+          Save
+        </SubmitButton>
+      </form>
+      <hr />
+      <div className="space-y-3">
+        <h3 className="text-xs font-medium text-muted-foreground">Theme</h3>
+        <ThemePicker />
+      </div>
+    </div>
+  );
+}

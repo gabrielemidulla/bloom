@@ -15,6 +15,10 @@ import pydantic_core
 ID_PATTERN = r"^[a-z][a-z0-9-]*$"
 _SLOT_PATTERN = r"^[a-z][a-z0-9_-]*$"
 _ENTRYPOINT_PATTERN = r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$"
+# A host name with at least one dot, optionally `*.` for its subdomains; or
+# `*` alone for any host.
+_LABEL = r"[a-z0-9]([a-z0-9-]*[a-z0-9])?"
+_HOST_PATTERN = rf"^(\*|(\*\.)?{_LABEL}(\.{_LABEL})+)$"
 
 Capability = Literal["chat", "embed", "stt", "tts", "image"]
 Permission = Literal["models", "events", "tools"]
@@ -71,6 +75,30 @@ class Ui(_Strict):
     sdk: Literal[1] = 1
 
 
+class Sandbox(_Strict):
+    """What the module's process may reach and use: `[tool.bloom.sandbox]`.
+
+    A module reads and writes its own data directory, serves on its socket
+    and calls core; nothing else unless declared here. Limits have
+    conservative defaults; declare more only if the module needs it.
+
+    Attributes:
+        network: Hosts it may reach over HTTPS, e.g. `api.example.com` or
+            `*.huggingface.co` (any subdomain); `*` for any host on the
+            internet. Never this machine or its local network.
+        memory_mb: Memory each of its processes may allocate.
+        pids: Processes and threads it may run at once.
+        disk_mb: Space its data directory may take.
+    """
+
+    network: list[
+        Annotated[str, pydantic.StringConstraints(pattern=_HOST_PATTERN)]
+    ] = []
+    memory_mb: Annotated[int, pydantic.Field(ge=64)] = 1024
+    pids: Annotated[int, pydantic.Field(ge=16)] = 256
+    disk_mb: Annotated[int, pydantic.Field(ge=16)] = 2048
+
+
 class Bloom(_Strict):
     """The `[tool.bloom]` table."""
 
@@ -84,6 +112,7 @@ class Bloom(_Strict):
     idle_timeout: Annotated[int, pydantic.Field(ge=0)] = 600
     ui: Ui | None = None
     models: list[ModelSlot] = []
+    sandbox: Sandbox = Sandbox()
 
 
 class Author(pydantic.BaseModel):
@@ -157,6 +186,7 @@ _FIELDS_BY_TABLE = {
     "ui": Ui.model_fields,
     "models": ModelSlot.model_fields,
     "tiers": Tier.model_fields,
+    "sandbox": Sandbox.model_fields,
 }
 
 
@@ -167,6 +197,11 @@ _HINTS = {
     ),
     ("tool", "bloom", "entrypoint"): (
         " Use 'module:attribute', e.g. 'main:app'."
+    ),
+    ("tool", "bloom", "sandbox", "network"): (
+        " Write host names only, lowercase, without a scheme, port or path:"
+        " e.g. 'api.example.com', '*.example.com' for its subdomains, or"
+        " '*' for any host."
     ),
     ("tool", "bloom", "ui", "sdk"): (
         " This Bloom serves module UIs built against @bloom/ui 1: rebuild the"
@@ -187,8 +222,16 @@ def _describe(error: pydantic_core.ErrorDetails) -> str:
     if error["type"] != "extra_forbidden":
         got = error.get("input")
         suffix = "" if isinstance(got, dict) else f" (got {got!r})"
-        hint = _HINTS.get(loc, "")
-        return f"{_location(loc)}: {error['msg']}{suffix}.{hint}"
+        hint = _HINTS.get(
+            tuple(part for part in loc if isinstance(part, str)), ""
+        )
+        # A regular expression says nothing to people; the hint says more.
+        what = (
+            "Invalid value"
+            if error["type"] == "string_pattern_mismatch" and hint
+            else error["msg"]
+        )
+        return f"{_location(loc)}: {what}{suffix}.{hint}"
     field = str(loc[-1])
     table = next(part for part in reversed(loc[:-1]) if isinstance(part, str))
     message = f"{_location(loc[:-1])} has an unknown field {field!r}."

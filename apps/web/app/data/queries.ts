@@ -5,6 +5,7 @@
  */
 
 import {
+  useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
@@ -15,18 +16,24 @@ import {useEffect} from 'react';
 
 import * as api from './api';
 import type {
+  AccessTokenCreate,
+  AgentGrant,
+  AuditEntry,
+  ConnectorCreate,
+  ConnectorUpdate,
   Download,
   InvitationAccept,
   InvitationCreate,
   LoginRequest,
+  Me,
   Module,
   ModuleInstall,
   PasswordChange,
   ProfileUpdate,
-  Role,
   ServerEvent,
   SetupRequest,
-  User,
+  UserRoleCreate,
+  UserRoleUpdate,
 } from './types';
 
 function useAction<TInput, TResult>(
@@ -83,12 +90,12 @@ export const useChangePassword = () =>
 
 // Users, invitations, devices
 
-export const useUsers = () =>
-  useQuery({queryKey: ['users'], queryFn: () => api.listUsers()});
+export const useUsers = (enabled = true) =>
+  useQuery({queryKey: ['users'], queryFn: () => api.listUsers(), enabled});
 export const useUpdateUser = () =>
   useAction(
-    ({id, role}: {id: string; role: Role}) =>
-      api.updateUser({user_id: id, userUpdate: {role}}),
+    ({id, roleId}: {id: string; roleId: string}) =>
+      api.updateUser({user_id: id, userUpdate: {role_id: roleId}}),
     [['users']],
   );
 export const useDeleteUser = () =>
@@ -328,6 +335,8 @@ function apply(client: QueryClient, {type, data}: ServerEvent) {
     stale(['models', 'loaded'], ['models', 'hardware']);
   } else if (type.startsWith('role.')) {
     stale(['models', 'roles'], ['models', 'storage'], ['modules']);
+  } else if (type.startsWith('tool.approval_')) {
+    stale(['audit']);
   }
 }
 
@@ -376,10 +385,140 @@ export function useServerEvents() {
 }
 
 /** The signed-in user, inside the shell where one is guaranteed. */
-export function useCurrentUser(): User {
+export function useCurrentUser(): Me {
   const {data} = useMe();
   if (!data) throw new Error('useCurrentUser needs a signed-in user.');
   return data;
 }
 
 export const useIsAdmin = () => useCurrentUser().role === 'admin';
+
+// Permissions and roles of people (not the model manager's roles)
+
+/** Whether the signed-in user's role has a permission. */
+export const useCan = (permission: string) =>
+  useCurrentUser().permissions.includes(permission);
+
+export const usePermissions = () =>
+  useQuery({
+    queryKey: ['permissions'],
+    queryFn: () => api.listPermissions(),
+    staleTime: Infinity,
+  });
+export const useUserRoles = () =>
+  useQuery({queryKey: ['user-roles'], queryFn: () => api.listRoles()});
+export const useCreateUserRole = () =>
+  useAction(
+    (roleCreate: UserRoleCreate) => api.createRole({roleCreate}),
+    [['user-roles']],
+    {inlineError: true},
+  );
+export const useUpdateUserRole = () =>
+  useAction(
+    ({id, update}: {id: string; update: UserRoleUpdate}) =>
+      api.updateRole({role_id: id, roleUpdate: update}),
+    [['user-roles'], ['users'], ['me']],
+    {inlineError: true},
+  );
+export const useDeleteUserRole = () =>
+  useAction((id: string) => api.deleteRole({role_id: id}), [['user-roles']], {
+    inlineError: true,
+  });
+
+// The assistant: what it may do for you, with which tools
+
+export const useTools = () =>
+  useQuery({queryKey: ['tools'], queryFn: () => api.listTools({limit: 500})});
+export const useAgentGrants = () =>
+  useQuery({queryKey: ['agent-grants'], queryFn: () => api.getAgentGrants()});
+export function useUpdateAgentGrants() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: AgentGrant[]) => api.updateAgentGrants({body}),
+    onSuccess: grants => client.setQueryData(['agent-grants'], grants),
+  });
+}
+
+// Connectors
+
+export const useConnectors = () =>
+  useQuery({queryKey: ['connectors'], queryFn: () => api.listConnectors()});
+export const useCreateConnector = () =>
+  useAction(
+    (connectorCreate: ConnectorCreate) =>
+      api.createConnector({connectorCreate}),
+    [['connectors'], ['tools']],
+    {inlineError: true},
+  );
+export const useUpdateConnector = (options?: {inlineError?: boolean}) =>
+  useAction(
+    ({id, update}: {id: string; update: ConnectorUpdate}) =>
+      api.updateConnector({connector_id: id, connectorUpdate: update}),
+    [['connectors'], ['tools']],
+    options,
+  );
+export const useRefreshConnector = () =>
+  useAction(
+    (id: string) => api.refreshConnector({connector_id: id}),
+    [['connectors'], ['tools']],
+  );
+export const useDeleteConnector = () =>
+  useAction(
+    (id: string) => api.deleteConnector({connector_id: id}),
+    [['connectors'], ['tools']],
+  );
+
+// Activity: the audit log of tool calls
+
+export interface AuditFilters {
+  user_id?: string;
+  tool?: string;
+  outcome?: AuditEntry['outcome'];
+}
+
+export const useAudit = (filters: AuditFilters) =>
+  useInfiniteQuery({
+    queryKey: ['audit', filters],
+    queryFn: ({pageParam}) =>
+      api.listAudit({...filters, before: pageParam, limit: 50}),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: page => page.next_before ?? undefined,
+  });
+/** Calls waiting for someone's approval: the newest 50. */
+export const usePendingCalls = () =>
+  useQuery({
+    queryKey: ['audit', 'pending'],
+    queryFn: () => api.listAudit({outcome: 'awaiting_approval', limit: 50}),
+    // A wait ends after ten minutes without an event saying so.
+    refetchInterval: 30_000,
+  });
+export const useApproveToolCall = () =>
+  useAction((id: string) => api.approveToolCall({call_id: id}), [['audit']]);
+export const useDenyToolCall = () =>
+  useAction((id: string) => api.denyToolCall({call_id: id}), [['audit']]);
+export const useToolCall = (id: string, enabled: boolean) =>
+  useQuery({
+    queryKey: ['audit', 'call', id],
+    queryFn: () => api.getToolCall({call_id: id}),
+    enabled,
+    retry: false,
+  });
+
+// Personal access tokens, for MCP clients and scripts
+
+export const useTokens = (poll = false) =>
+  useQuery({
+    queryKey: ['tokens'],
+    queryFn: () => api.listTokens(),
+    // While a client is being set up, notice the moment it first calls in.
+    refetchInterval: poll ? 3000 : false,
+  });
+export const useCreateToken = () =>
+  useAction(
+    (accessTokenCreate: AccessTokenCreate) =>
+      api.createToken({accessTokenCreate}),
+    [['tokens']],
+    {inlineError: true},
+  );
+export const useRevokeToken = () =>
+  useAction((id: string) => api.revokeToken({token_id: id}), [['tokens']]);

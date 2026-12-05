@@ -5,8 +5,8 @@ tools for the person it serves (`permissions = ["models", "tools"]`): within
 their role and their agent grants, with writes waiting for their approval.
 Each person has their own conversations, kept in the module's SQLite
 database, with the tools each reply called. Replies stream in as they are
-written, can be stopped half way, and are saved when they end. A new conversation is
-titled by the model after its first question (a few words, never the
+written, can be stopped half way, and are saved when they end. A new
+conversation is titled by the model after its first question (a few words, never the
 answer), or with the start of that question if the model offers nothing fit.
 
 ## Slots
@@ -28,8 +28,8 @@ All paths are under `/api/modules/chat` and act for the signed-in person only.
 
 | Method   | Path                                   | Operation             | What it does                                                        |
 | -------- | -------------------------------------- | --------------------- | ------------------------------------------------------------------- |
-| `GET`    | `/conversations`                       | `list_conversations`  | Their conversations, most recent first.                             |
-| `POST`   | `/conversations`                       | `create_conversation` | Starts an empty conversation. `201`.                                |
+| `GET`    | `/conversations`                       | `list_conversations`  | Their conversations with a saved message, most recent first.        |
+| `POST`   | `/conversations`                       | `create_conversation` | Starts an empty conversation. `201`. It is listed once its first message is saved; one still empty a day later is deleted. |
 | `PATCH`  | `/conversations/{id}`                  | `rename_conversation` | `{"title": "…"}`.                                                    |
 | `DELETE` | `/conversations/{id}`                  | `delete_conversation` | Deletes it and its messages, stopping a reply in progress. `204`.   |
 | `GET`    | `/conversations/{id}/messages`         | `list_messages`       | The messages, oldest first; a reply's `tools` are the calls it made. |

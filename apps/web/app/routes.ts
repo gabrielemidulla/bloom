@@ -18,7 +18,13 @@ export default [
     route('modules/:id', 'routes/module-detail.tsx'),
     route('m/:id/*', 'routes/module-host.tsx'),
     route('models', 'routes/models.tsx'),
+    route('connectors', 'routes/connectors.tsx'),
+    route('connectors/:id', 'routes/connector.tsx'),
+    route('people', 'routes/people.tsx'),
+    route('activity', 'routes/activity.tsx'),
     route('settings', 'routes/settings.tsx'),
   ]),
+  // Opened from a pairing link, signed in or not.
+  route('pair', 'routes/pair.tsx'),
   ...devRoutes,
 ] satisfies RouteConfig;

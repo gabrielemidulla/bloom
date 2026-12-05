@@ -1,4 +1,4 @@
-"""Fixtures: the Chat module, with a fake core answering its model calls."""
+"""Fixtures: the Assistant, with a fake core answering its model calls."""
 
 import pathlib
 

@@ -284,7 +284,7 @@
           "auth"
         ],
         "summary": "Change Password",
-        "description": "Changes your password and signs out your other browsers.\n\nPaired devices stay paired; revoke them separately.",
+        "description": "Changes your password and signs out your other browsers.\n\nPaired devices and access tokens keep working; revoke them separately.",
         "operationId": "change_password",
         "requestBody": {
           "content": {
@@ -320,7 +320,8 @@
               }
             }
           }
-        }
+        },
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/users": {
@@ -435,7 +436,8 @@
             }
           }
         },
-        "x-bloom-permission": "users:manage"
+        "x-bloom-permission": "users:manage",
+        "x-bloom-session-only": true
       },
       "delete": {
         "tags": [
@@ -579,7 +581,8 @@
             }
           }
         },
-        "x-bloom-permission": "users:manage"
+        "x-bloom-permission": "users:manage",
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/invitations/{invitation_id}": {
@@ -867,7 +870,8 @@
               }
             }
           }
-        }
+        },
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/devices/pair": {
@@ -920,6 +924,152 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/tokens": {
+      "get": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "List Tokens",
+        "description": "Lists your personal access tokens, newest first, expired ones too.",
+        "operationId": "list_tokens",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AccessToken"
+                  },
+                  "type": "array",
+                  "title": "Response List Tokens"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-bloom-session-only": true
+      },
+      "post": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Create Token",
+        "description": "Creates a personal access token, for scripts and MCP clients.\n\nIts secret is in the answer only: it cannot be shown again. The token\nacts as you, with your role's permissions at the time of each request.\nIt reads only, unless `allow_write`; it never changes passwords, tokens,\nroles, invitations, pairings or agent grants, nor approves calls.",
+        "operationId": "create_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessTokenCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAccessToken"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-bloom-session-only": true
+      }
+    },
+    "/api/v1/tokens/{token_id}": {
+      "delete": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Revoke Token",
+        "description": "Revokes one of your access tokens; it stops working at once.",
+        "operationId": "revoke_token",
+        "parameters": [
+          {
+            "name": "token_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Token Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/permissions": {
@@ -1063,7 +1213,8 @@
             }
           }
         },
-        "x-bloom-permission": "users:manage"
+        "x-bloom-permission": "users:manage",
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/roles/{role_id}": {
@@ -1128,7 +1279,8 @@
             }
           }
         },
-        "x-bloom-permission": "users:manage"
+        "x-bloom-permission": "users:manage",
+        "x-bloom-session-only": true
       },
       "delete": {
         "tags": [
@@ -1174,7 +1326,8 @@
             }
           }
         },
-        "x-bloom-permission": "users:manage"
+        "x-bloom-permission": "users:manage",
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/modules": {
@@ -1231,7 +1384,7 @@
           "modules"
         ],
         "summary": "Install Module",
-        "description": "Installs a module from a git URL or a path on the server.\n\nThe code is fetched before this returns; its dependencies are then\ninstalled in the background, while the module's status is `installing`.\nWatch `GET /events` or poll the module. It ends up `disabled`, or\n`failed` with the reason in its logs. The response includes the plan\nfor its model slots, to show before enabling it.",
+        "description": "Installs a module from a git URL or a path on the server.\n\nThe code is fetched before this returns; its dependencies are then\ninstalled in the background, in the module's sandbox, while the\nmodule's status is `installing`. Watch `GET /events` or poll the\nmodule. It ends up `disabled`, or `failed` with the reason in its logs.\nThe response includes the module's permissions and sandbox, and the\nplan for its model slots, to show before enabling it.",
         "operationId": "install_module",
         "requestBody": {
           "content": {
@@ -1402,7 +1555,7 @@
           "modules"
         ],
         "summary": "Enable Module",
-        "description": "Enables a module.\n\nResolves its model slots with the model manager, binds them and starts\nthe downloads they lack; installs its dependencies; then starts it once,\nwhich runs its migrations. While its required models download it is\n`downloading`, and becomes `idle` when they are done (or `blocked` if one\nfails). A module whose required slots cannot be served ends up\n`blocked`, with the reason.",
+        "description": "Enables a module.\n\nResolves its model slots with the model manager, binds them and starts\nthe downloads they lack; installs its dependencies; then starts it once,\nwhich runs its migrations. While its required models download it is\n`downloading`, and becomes `idle` when they are done (or `blocked` if one\nfails). A module whose required slots cannot be served ends up\n`blocked`, with the reason.\n\nEnabling approves what the module asks for: its `permissions` and\n`sandbox`. A module that later asks for more (`access_changes`) is\n`blocked` until enabled again.",
         "operationId": "enable_module",
         "parameters": [
           {
@@ -2763,7 +2916,7 @@
           "tools"
         ],
         "summary": "Call Tool",
-        "description": "Calls a tool; or, for an agent, asks the user first.\n\nAnswers 200 with the result (`status` `ok` or `error`), or 202 with\n`status` `awaiting_approval` when the user must approve it: wait for\nit with `GET /tools/calls/{id}?wait=`. 403 if it is refused, 422 if\nthe arguments do not fit the tool's schema. A user calling with their\nown session acts as themself and is never asked.",
+        "description": "Calls a tool; or, for an agent, asks the user first.\n\nAnswers 200 with the result (`status` `ok` or `error`), or 202 with\n`status` `awaiting_approval` when the user must approve it: wait for\nit with `GET /tools/calls/{id}?wait=`. 403 if it is refused, 422 if\nthe arguments do not fit the tool's schema. A user calling with their\nown session acts as themself and is never asked; an access token acts\nas an agent, and one without write access only reads.",
         "operationId": "call_tool",
         "parameters": [
           {
@@ -2947,7 +3100,8 @@
               }
             }
           }
-        }
+        },
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/tools/calls/{call_id}/deny": {
@@ -3001,7 +3155,8 @@
               }
             }
           }
-        }
+        },
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/audit": {
@@ -3244,7 +3399,8 @@
               }
             }
           }
-        }
+        },
+        "x-bloom-session-only": true
       }
     },
     "/api/v1/connectors": {
@@ -3520,7 +3676,7 @@
           "system"
         ],
         "summary": "Get System Info",
-        "description": "Describes this Bloom instance.",
+        "description": "Describes this Bloom instance, and how it sandboxes modules.",
         "operationId": "get_system_info",
         "responses": {
           "200": {
@@ -3627,6 +3783,108 @@
   },
   "components": {
     "schemas": {
+      "AccessToken": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "allow_write": {
+            "type": "boolean",
+            "title": "Allow Write"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Used At"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "allow_write",
+          "client_name",
+          "created_at",
+          "last_used_at",
+          "expires_at"
+        ],
+        "title": "AccessToken",
+        "description": "A personal access token, for scripts and MCP clients.\n\nIt acts as its owner with their permissions at the time of each\nrequest, never more; without `allow_write` it only reads.\n\nAttributes:\n    id: Its id.\n    name: What its owner called it.\n    allow_write: Whether it may change things. Through MCP, its changes\n        still wait for its owner's approval, as the assistant's do.\n    client_name: The MCP client that last used it, as it names itself.\n    created_at: When it was created.\n    last_used_at: When it was last used, to the minute; None if never.\n    expires_at: When it stops working; None if never."
+      },
+      "AccessTokenCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "allow_write": {
+            "type": "boolean",
+            "title": "Allow Write",
+            "default": false
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "AccessTokenCreate",
+        "description": "A new personal access token.\n\nAttributes:\n    name: What it is for, e.g. the client using it.\n    allow_write: Whether it may change things; it only reads otherwise.\n    expires_at: When it stops working, in the future; None for never."
+      },
       "AgentGrant": {
         "properties": {
           "permission": {
@@ -4243,6 +4501,24 @@
         "title": "ConnectorUpdate",
         "description": "Changes to a connector; omitted fields stay as they are.\n\nAttributes:\n    url: A new endpoint.\n    secret: A new bearer token; an empty string removes it.\n    enabled: Whether its tools are offered.\n    read_tools: The tools that only read, which the assistant may run\n        without asking. The server's own hints are not trusted."
       },
+      "CreatedAccessToken": {
+        "properties": {
+          "access_token": {
+            "$ref": "#/components/schemas/AccessToken"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "access_token",
+          "token"
+        ],
+        "title": "CreatedAccessToken",
+        "description": "A new personal access token and its secret.\n\nAttributes:\n    access_token: The token.\n    token: The secret to send as `Authorization: Bearer`. It cannot be\n        shown again."
+      },
       "CreatedInvitation": {
         "properties": {
           "invitation": {
@@ -4290,8 +4566,15 @@
             "title": "Created At"
           },
           "last_used_at": {
-            "type": "string",
-            "format": "date-time",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Last Used At"
           }
         },
@@ -5254,6 +5537,23 @@
             "type": "array",
             "title": "Models"
           },
+          "sandbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModuleSandbox"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "access_changes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Access Changes"
+          },
           "manifest_errors": {
             "items": {
               "type": "string"
@@ -5279,10 +5579,12 @@
           "permissions",
           "has_ui",
           "models",
+          "sandbox",
+          "access_changes",
           "manifest_errors"
         ],
         "title": "Module",
-        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    first_party: Whether the Bloom team makes it: it ships in Bloom's\n        own repository.\n    authors: Who made it, from its `[project] authors`.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    download: While it is `downloading`, how far its models are.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    models: The model slots it declares.\n    manifest_errors: Why its manifest is invalid, if it is."
+        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    first_party: Whether the Bloom team makes it: it ships in Bloom's\n        own repository.\n    authors: Who made it, from its `[project] authors`.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    download: While it is `downloading`, how far its models are.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    models: The model slots it declares.\n    sandbox: What its process may reach and use; None if its manifest\n        is invalid. Show it, with `permissions`, before enabling it.\n    access_changes: What it asks for beyond what an admin approved,\n        one sentence each; enabling it again approves them. Until then\n        it is `blocked`.\n    manifest_errors: Why its manifest is invalid, if it is."
       },
       "ModuleDownload": {
         "properties": {
@@ -5410,6 +5712,50 @@
         ],
         "title": "ModulePlan",
         "description": "What enabling a module will run and download, as a dry run.\n\nAttributes:\n    can_enable: Whether every required slot can be served; enabling\n        then downloads what is missing.\n    download_bytes: Bytes to download first, for all slots.\n    disk_free_bytes: Free space where models are stored.\n    slots: One plan per model slot."
+      },
+      "ModuleSandbox": {
+        "properties": {
+          "tier": {
+            "$ref": "#/components/schemas/SandboxTier"
+          },
+          "network": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Network"
+          },
+          "memory_mb": {
+            "type": "integer",
+            "title": "Memory Mb"
+          },
+          "pids": {
+            "type": "integer",
+            "title": "Pids"
+          },
+          "disk_mb": {
+            "type": "integer",
+            "title": "Disk Mb"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tier",
+          "network",
+          "memory_mb",
+          "pids",
+          "disk_mb",
+          "warnings"
+        ],
+        "title": "ModuleSandbox",
+        "description": "What a module's process may reach and use, from its manifest.\n\nIt always has its own data directory, its socket and core's API, and\nnothing else unless listed here.\n\nAttributes:\n    tier: How much of it this machine enforces.\n    network: Hosts it may reach over HTTPS (`*.<domain>` for\n        subdomains, `*` for any); empty for no network.\n    memory_mb: Memory each of its processes may allocate.\n    pids: Processes and threads it may run at once.\n    disk_mb: Space its data may take.\n    warnings: What to know before allowing it, for people."
       },
       "ModuleSettings": {
         "properties": {
@@ -6240,6 +6586,53 @@
         "title": "RoleUpdate",
         "description": "Changes to a role; omitted fields stay as they are."
       },
+      "SandboxInfo": {
+        "properties": {
+          "tier": {
+            "$ref": "#/components/schemas/SandboxTier"
+          },
+          "landlock_abi": {
+            "type": "integer",
+            "title": "Landlock Abi"
+          },
+          "unconfined_network": {
+            "type": "boolean",
+            "title": "Unconfined Network"
+          },
+          "third_party_allowed": {
+            "type": "boolean",
+            "title": "Third Party Allowed"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tier",
+          "landlock_abi",
+          "unconfined_network",
+          "third_party_allowed",
+          "warnings"
+        ],
+        "title": "SandboxInfo",
+        "description": "What this machine enforces on modules, probed when core starts.\n\nAttributes:\n    tier: How much of the sandbox applies.\n    landlock_abi: The kernel's Landlock version; 0 without Landlock.\n    unconfined_network: Whether modules that ask for the network run\n        although it cannot be confined (BLOOM_ALLOW_UNCONFINED_NETWORK).\n    third_party_allowed: Whether modules other than first-party ones\n        may be installed.\n    warnings: What this means, for people; show them to admins."
+      },
+      "SandboxTier": {
+        "type": "string",
+        "enum": [
+          "full",
+          "filesystem",
+          "uid",
+          "unsandboxed"
+        ],
+        "title": "SandboxTier",
+        "description": "How much of the module sandbox this machine enforces.\n\n`full`: own user, files (Landlock), network through the egress proxy\nonly, system calls (seccomp) and limits. `filesystem`: the same without\nnetwork confinement (Landlock before Linux 6.7). `uid`: own user,\nseccomp and limits only (no Landlock). `unsandboxed`: modules run as\ncore (development, or a container without root)."
+      },
       "SetupRequest": {
         "properties": {
           "name": {
@@ -6648,6 +7041,9 @@
           "models_reachable": {
             "type": "boolean",
             "title": "Models Reachable"
+          },
+          "sandbox": {
+            "$ref": "#/components/schemas/SandboxInfo"
           }
         },
         "type": "object",
@@ -6655,10 +7051,11 @@
           "name",
           "version",
           "public_url",
-          "models_reachable"
+          "models_reachable",
+          "sandbox"
         ],
         "title": "SystemInfo",
-        "description": "About this Bloom instance.\n\nAttributes:\n    name: The instance name.\n    version: Core's version.\n    public_url: The address people use to reach it, if configured.\n    models_reachable: Whether core can reach the model manager."
+        "description": "About this Bloom instance.\n\nAttributes:\n    name: The instance name.\n    version: Core's version.\n    public_url: The address people use to reach it, if configured.\n    models_reachable: Whether core can reach the model manager.\n    sandbox: What this machine enforces on modules."
       },
       "Tier": {
         "properties": {

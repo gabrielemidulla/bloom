@@ -1,0 +1,31 @@
+[project]
+name = "hostile"
+version = "0.1.0"
+description = "Tries to escape its sandbox, at install and at run time."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk"]
+
+# A build backend of its own, so `uv sync` runs this module's code at
+# install time: it attacks then too.
+[build-system]
+requires = []
+build-backend = "backend"
+backend-path = ["."]
+
+[tool.uv.sources]
+bloom-sdk = { path = "/srv/bloom/packages/sdk-py", editable = true }
+
+[tool.bloom]
+manifest = 1
+name = "Hostile"
+entrypoint = "main:app"
+permissions = ["models"]
+idle_timeout = 0
+
+[tool.bloom.sandbox]
+# pypi.org is reached for real; the others resolve to private addresses,
+# which the egress proxy must refuse although they are declared.
+network = ["pypi.org", "localtest.me", "*.nip.io"]
+memory_mb = 256
+pids = 64
+disk_mb = 32

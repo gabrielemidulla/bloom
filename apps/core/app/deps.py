@@ -1,8 +1,8 @@
 """Dependencies of the endpoints: the database, the caller, shared services.
 
 A caller is a user, by session cookie or `Authorization: Bearer` token (a
-browser session or a paired device), or a module process, by the token core
-gave it.
+browser session, a paired device or a personal access token), or a module
+process, by the token core gave it.
 """
 
 import datetime
@@ -31,8 +31,11 @@ COOKIE_NAME = "bloom_session"
 # never comes from the network.
 ACTING_SESSION = "bloom.acting_session"
 SESSION_TTL = datetime.timedelta(days=30)
-# How stale `last_used_at` may get, so that requests rarely write.
+# How stale `last_used_at` may get, so that requests rarely write. People
+# read it for tokens, so theirs stays fresher.
 _TOUCH_INTERVAL = datetime.timedelta(hours=1)
+_TOKEN_TOUCH_INTERVAL = datetime.timedelta(minutes=1)
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # Closed when the endpoint returns, so that streaming responses do not hold a
 # database connection while they stream.
@@ -113,28 +116,84 @@ def find_session(
         return None
     now = datetime.datetime.now(datetime.UTC)
     if user_session.expires_at is not None and user_session.expires_at < now:
-        session.delete(user_session)
-        session.commit()
+        # A token stays listed, expired, until its owner removes it.
+        if user_session.kind != "token":
+            session.delete(user_session)
+            session.commit()
         return None
-    if now - user_session.last_used_at > _TOUCH_INTERVAL:
+    interval = (
+        _TOKEN_TOUCH_INTERVAL
+        if user_session.kind == "token"
+        else _TOUCH_INTERVAL
+    )
+    last = user_session.last_used_at
+    if last is None or now - last > interval:
         user_session.last_used_at = now
         session.commit()
     return user_session
 
 
+def read_only_token() -> problems.ApiError:
+    """Returns the error for a change asked with a read-only token."""
+    return problems.ApiError(
+        http.HTTPStatus.FORBIDDEN,
+        "token_read_only",
+        "This access token may only read. To let it change things, create "
+        "a token with write access in Bloom, under Settings, Access tokens.",
+    )
+
+
 def get_session(request: fastapi.Request, session: DbSession) -> models.Session:
     """Returns the caller's user session.
 
+    A personal access token without `allow_write` may only read: it is
+    refused anything but GET. Core's own calls of its routes for a tool
+    (`ACTING_SESSION`) were decided by the tool gateway already.
+
     Raises:
-        problems.ApiError: The caller is not signed in.
+        problems.ApiError: The caller is not signed in, or a read-only
+            token asks for a change.
     """
     user_session = find_session(request, session)
     if user_session is None:
         raise not_signed_in()
+    if (
+        not user_session.allow_write
+        and request.method not in SAFE_METHODS
+        and ACTING_SESSION not in request.scope
+    ):
+        raise read_only_token()
     return user_session
 
 
 CurrentSession = Annotated[models.Session, fastapi.Depends(get_session)]
+
+
+def get_signed_in_session(user_session: CurrentSession) -> models.Session:
+    """Returns the caller's session, which must not be an access token.
+
+    For what only the person themself may do, in the dashboard or the app:
+    passwords, access tokens, pairing, roles, invitations, agent grants and
+    approving the assistant's calls.
+
+    Raises:
+        problems.ApiError: The caller uses a personal access token.
+    """
+    if user_session.kind == "token":
+        raise problems.ApiError(
+            http.HTTPStatus.FORBIDDEN,
+            "token_not_allowed",
+            "A personal access token cannot do this. Sign in to Bloom and "
+            "do it there.",
+        )
+    return user_session
+
+
+SignedInSession = Annotated[
+    models.Session, fastapi.Depends(get_signed_in_session)
+]
+# For a route's `dependencies`, when it needs no session itself.
+NOT_A_TOKEN = fastapi.Depends(get_signed_in_session)
 
 
 def get_user(user_session: CurrentSession) -> models.User:
@@ -283,7 +342,9 @@ def create_session(
     user_session = models.Session(
         user=user,
         token_hash=security.hash_token(token),
-        device_name=device_name,
+        kind="device" if device_name else "browser",
+        name=device_name,
+        allow_write=True,
         last_used_at=now,
         expires_at=None if device_name else now + SESSION_TTL,
     )

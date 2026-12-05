@@ -94,6 +94,10 @@ def _identity(
     user_session = _find_session(session, settings, token, request, module_id)
     if user_session is None:
         raise deps.not_signed_in()
+    # A WebSocket has no method: it may change things.
+    method = getattr(request, "method", "WEBSOCKET")
+    if not user_session.allow_write and method not in deps.SAFE_METHODS:
+        raise deps.read_only_token()
     user = user_session.user
     module = module_registry.get(module_id)
     if (

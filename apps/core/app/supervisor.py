@@ -10,6 +10,10 @@ schema and its tools and keeps them in `<data dir>/settings-schemas/` and
 `<data dir>/tools/`, so the settings form opens and the tools are listed
 without starting the module.
 
+Every process runs through `sandbox.Sandbox.launch`: `uv sync` at install
+and the module itself, each under its policy. A module starts only while
+it asks for no more access than an admin approved.
+
 The supervisor keeps its state in memory, so core runs as one process.
 """
 
@@ -30,8 +34,10 @@ from typing import Any
 
 import httpx
 
+from app import launcher
 from app import manager_schemas
 from app import registry
+from app import sandbox
 from app import schemas
 from app import security
 
@@ -48,7 +54,8 @@ _STABLE_AFTER = 60.0
 _LOG_MAX_BYTES = 5 * 1024 * 1024
 _LOG_TAIL_BYTES = 256 * 1024
 # Environment variables a module inherits from core; everything else,
-# including core's secrets, stays out.
+# including core's secrets, stays out. A sandboxed module gets its own HOME,
+# TMPDIR and proxy instead.
 _INHERITED = frozenset(
     {
         "PATH",
@@ -67,6 +74,18 @@ _INHERITED = frozenset(
         "no_proxy",
     }
 )
+_CONFINED_INHERITED = frozenset(
+    {"LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+)
+# uv settings a sandboxed install takes from core's environment: where
+# packages come from, not where they go.
+_UV_KEPT = (
+    "UV_INDEX",
+    "UV_DEFAULT_INDEX",
+    "UV_INDEX_URL",
+    "UV_EXTRA_INDEX_URL",
+)
+_PATH = "/usr/local/bin:/usr/bin:/bin"
 
 
 class StartError(Exception):
@@ -83,8 +102,10 @@ class _Record:
     runtime: Status = Status.IDLE
     reason: str | None = None
     module: registry.Installed | None = None
+    uid: int | None = None
+    approved: dict[str, Any] | None = None
     lock: asyncio.Lock = dataclasses.field(default_factory=asyncio.Lock)
-    process: asyncio.subprocess.Process | None = None
+    process: sandbox.Process | None = None
     client: httpx.AsyncClient | None = None
     token_hash: str | None = None
     started_at: float = 0.0
@@ -103,7 +124,11 @@ class _Record:
 
 
 class Supervisor:
-    """Starts, watches and stops module processes."""
+    """Starts, watches and stops module processes.
+
+    Attributes:
+        sandbox: What module processes run in.
+    """
 
     def __init__(
         self,
@@ -112,6 +137,8 @@ class Supervisor:
         on_change: Callable[
             [str, Status, str | None, schemas.ModuleDownload | None], None
         ],
+        module_sandbox: sandbox.Sandbox,
+        readable: tuple[pathlib.Path, ...] = (),
     ) -> None:
         """Creates a supervisor; it starts nothing until asked.
 
@@ -120,14 +147,25 @@ class Supervisor:
             core_url: Base URL at which module processes reach core.
             on_change: Called with a module's id, status, reason and download
                 progress whenever one of them changes.
+            module_sandbox: What module processes run in.
+            readable: Paths every module may read, such as the Python SDK
+                that first-party modules install from source.
         """
         self._data_dir = data_dir
         self._core_url = core_url
         self._on_change = on_change
+        self.sandbox = module_sandbox
+        self._readable = readable
         self._records: dict[str, _Record] = {}
         self._tokens: dict[str, str] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._socket_dir: pathlib.Path | None = None
+        if module_sandbox.confined:
+            # Module users must pass through these to reach their own
+            # entries, but may not list them.
+            for area in launcher.DATA_AREAS:
+                (data_dir / area).mkdir(exist_ok=True)
+                (data_dir / area).chmod(0o711)
 
     def spawn(self, coroutine: Coroutine[None, None, None]) -> None:
         """Runs a background task, keeping a reference until it is done."""
@@ -268,6 +306,34 @@ class Supervisor:
             return
         self.release(module.id)
 
+    def set_account(
+        self, module_id: str, uid: int, approved: dict[str, Any] | None
+    ) -> None:
+        """Records a module's own user and the access an admin approved.
+
+        Args:
+            module_id: The module.
+            uid: Its user (and group) in the sandbox.
+            approved: `sandbox.access()` as last approved; None if never.
+        """
+        record = self._record(module_id)
+        record.uid, record.approved = uid, approved
+
+    def access_changes(self, module: registry.Installed) -> list[str]:
+        """Says what a module asks for beyond what an admin approved.
+
+        Args:
+            module: The module.
+
+        Returns:
+            One sentence per change; empty if none, or if it was never
+            approved (it is then not enabled).
+        """
+        approved = self._record(module.id).approved
+        if module.manifest is None or approved is None:
+            return []
+        return sandbox.widening(approved, sandbox.access(module.manifest))
+
     def module_for_token(self, token: str) -> str | None:
         """Returns the module a module token belongs to, if it is valid."""
         return self._tokens.get(security.hash_token(token))
@@ -275,13 +341,31 @@ class Supervisor:
     def _venv(self, module_id: str) -> pathlib.Path:
         return self._data_dir / "venvs" / module_id
 
-    def socket_path(self, module_id: str) -> pathlib.Path:
-        """Returns the Unix socket a module process serves on."""
+    def _pythons(self, module_id: str) -> pathlib.Path:
+        return self._data_dir / "pythons" / module_id
+
+    def _cache(self, module_id: str) -> pathlib.Path:
+        return self._data_dir / "uv-cache" / module_id
+
+    def _owns_code(self, module: registry.Installed) -> bool:
+        """Whether Bloom keeps the module's code: fetched, not linked."""
+        return module.path.is_relative_to(self._data_dir / "modules")
+
+    def socket_dir(self, module_id: str) -> pathlib.Path:
+        """Returns the directory of a module's socket, and core's for it."""
+        if self.sandbox.confined:
+            return pathlib.Path(launcher.MODULE_RUN_DIR) / module_id
         if self._socket_dir is None:
             # Socket paths are limited to about 100 bytes, so they live in a
             # short private directory rather than the data directory.
             self._socket_dir = pathlib.Path(tempfile.mkdtemp(prefix="bloom-"))
-        return self._socket_dir / f"{module_id}.sock"
+        return self._socket_dir
+
+    def socket_path(self, module_id: str) -> pathlib.Path:
+        """Returns the Unix socket a module process serves on."""
+        if self.sandbox.confined:
+            return self.socket_dir(module_id) / "module.sock"
+        return self.socket_dir(module_id) / f"{module_id}.sock"
 
     def _schema_path(self, module_id: str) -> pathlib.Path:
         return self._data_dir / "settings-schemas" / f"{module_id}.json"
@@ -346,16 +430,47 @@ class Supervisor:
         """Returns the file a module's output is appended to."""
         return self._data_dir / "logs" / f"{module_id}.log"
 
-    def _env(self, module_id: str) -> dict[str, str]:
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key in _INHERITED or key.startswith("UV_")
-        }
-        env.setdefault("UV_CACHE_DIR", str(self._data_dir / "cache" / "uv"))
+    def _env(self, module_id: str, home: pathlib.Path) -> dict[str, str]:
+        """Returns the environment of a module's processes.
+
+        Args:
+            module_id: The module.
+            home: Its HOME and, below it, TMPDIR when sandboxed.
+        """
+        if not self.sandbox.confined:
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key in _INHERITED or key.startswith("UV_")
+            }
+            env.setdefault("UV_CACHE_DIR", str(self._data_dir / "cache" / "uv"))
+        else:
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key in _CONFINED_INHERITED or key in _UV_KEPT
+            }
+            env |= {
+                "PATH": _PATH,
+                "HOME": str(home),
+                "TMPDIR": str(home / ".tmp"),
+                "UV_CACHE_DIR": str(self._cache(module_id)),
+                "UV_PYTHON_INSTALL_DIR": str(self._pythons(module_id)),
+                "UV_COMPILE_BYTECODE": "1",
+                "UV_LINK_MODE": "copy",
+            }
         env["UV_PROJECT_ENVIRONMENT"] = str(self._venv(module_id))
         env["PYTHONUNBUFFERED"] = "1"
         return env
+
+    def _uid(self, record: _Record) -> int:
+        if record.uid is None:
+            # Core gives every module a user before installing or starting
+            # it; without one, it must not run as anyone else.
+            raise StartError(
+                "The module has no user of its own yet. Enable it again."
+            )
+        return record.uid
 
     def _open_log(self, module_id: str) -> pathlib.Path:
         path = self.log_path(module_id)
@@ -395,6 +510,11 @@ class Supervisor:
     async def sync(self, module: registry.Installed) -> None:
         """Creates or updates a module's virtualenv with `uv sync`.
 
+        Sandboxed, it runs as the module's own user, with its own uv cache,
+        and reaches only package indexes and the module's git host. Then
+        the module's code is compiled to bytecode, and its code and
+        virtualenv become root's, read-only to it.
+
         Args:
             module: The module.
 
@@ -409,26 +529,11 @@ class Supervisor:
             # The code may have changed: the next start reads it again.
             self._schema_path(module.id).unlink(missing_ok=True)
             self._tools_path(module.id).unlink(missing_ok=True)
-            process = await asyncio.create_subprocess_exec(
-                "uv",
-                "sync",
-                "--project",
-                str(module.path),
-                cwd=module.path,
-                env=self._env(module.id),
-                stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
-            assert process.stdout is not None
             try:
-                await asyncio.wait_for(
-                    self._pump(module.id, process.stdout), _SYNC_TIMEOUT
-                )
-                code = await process.wait()
-            except TimeoutError:
-                process.kill()
-                code = await process.wait()
+                code = await self._install(record, module)
+            except (StartError, sandbox.SandboxError) as e:
+                self._log(module.id, f"[bloom] {e}")
+                code = -1
             if code:
                 record.runtime = Status.FAILED
                 record.reason = (
@@ -440,6 +545,79 @@ class Supervisor:
             self._notify(record)
             if code:
                 raise StartError(record.reason)
+
+    async def _install(
+        self, record: _Record, module: registry.Installed
+    ) -> int:
+        """Runs uv sync and, sandboxed, seals the result; returns its status."""
+        cache = self._cache(module.id)
+        owned = self._owns_code(module)
+        dirs = [
+            sandbox.Directory(self._venv(module.id), 0o755),
+            sandbox.Directory(self._pythons(module.id), 0o755),
+            sandbox.Directory(cache, 0o700),
+            sandbox.Directory(cache / ".tmp", 0o700, fresh=True),
+        ]
+        if owned and self.sandbox.confined:
+            dirs.append(sandbox.Directory(module.path, 0o755))
+        policy = sandbox.Policy(
+            uid=self._uid(record) if self.sandbox.confined else 0,
+            read=(module.path, *self._readable),
+            write=tuple(directory.path for directory in dirs)
+            + ((module.path,) if owned else ()),
+            hosts=sandbox.install_hosts(module.source),
+            limits={"pids": sandbox.INSTALL_PIDS},
+            dirs=tuple(dirs),
+        )
+        env = self._env(module.id, cache)
+        uv = shutil.which("uv") or "uv"
+        code = await self._run(
+            module.id,
+            [uv, "sync", "--no-dev", "--project", str(module.path)],
+            env,
+            module.path,
+            policy,
+        )
+        if code or not self.sandbox.confined:
+            return code
+        if owned:
+            # The code becomes read-only: compile it now, so Python never
+            # needs to write bytecode next to it.
+            python = str(self._venv(module.id) / "bin" / "python")
+            code = await self._run(
+                module.id,
+                [python, "-m", "compileall", "-q", str(module.path)],
+                env,
+                module.path,
+                policy,
+            )
+            if code:
+                return code
+            await self.sandbox.seal(module.path)
+        await self.sandbox.seal(self._venv(module.id))
+        await self.sandbox.seal(self._pythons(module.id))
+        return 0
+
+    async def _run(
+        self,
+        module_id: str,
+        argv: list[str],
+        env: dict[str, str],
+        cwd: pathlib.Path,
+        policy: sandbox.Policy,
+    ) -> int:
+        """Runs an install step, logging its output; returns its status."""
+        process = await self.sandbox.launch(
+            argv, env, cwd, policy, lambda line: self._log(module_id, line)
+        )
+        try:
+            await asyncio.wait_for(
+                self._pump(module_id, process.stdout), _SYNC_TIMEOUT
+            )
+            return await process.wait()
+        except TimeoutError:
+            await process.signal(signal.SIGKILL)
+            return await process.wait()
 
     def install(self, module: registry.Installed) -> None:
         """Starts `sync` in the background; the status says how it went.
@@ -480,6 +658,18 @@ class Supervisor:
                 raise StartError(
                     "The module is waiting for its models to download."
                 )
+            if self.access_changes(module):
+                reason = (
+                    "It asks for more access than an admin approved. "
+                    "Enable it again to allow it."
+                )
+                if record.process is not None:
+                    record.stopping = True
+                    await self._kill(record.process)
+                    await self._discard(record)
+                    record.runtime, record.reason = Status.IDLE, None
+                self.set_enabled(module.id, False, reason)
+                raise StartError(reason)
             if record.client is None:
                 await self._start(record, module)
             assert record.client is not None
@@ -493,6 +683,91 @@ class Supervisor:
         record.active -= 1
         record.last_activity = time.monotonic()
 
+    def _policy(
+        self,
+        record: _Record,
+        module: registry.Installed,
+        data_dir: pathlib.Path,
+        socket: pathlib.Path,
+    ) -> sandbox.Policy:
+        """Returns the policy of a module's process, from its manifest."""
+        assert module.manifest is not None
+        box = module.manifest.bloom.sandbox
+        return sandbox.Policy(
+            uid=self._uid(record) if self.sandbox.confined else 0,
+            read=(
+                module.path,
+                self._venv(module.id),
+                self._pythons(module.id),
+                *self._readable,
+            ),
+            write=(data_dir, socket.parent),
+            hosts=tuple(box.network),
+            limits={
+                "memory_mb": box.memory_mb,
+                "pids": box.pids,
+                "disk_mb": box.disk_mb,
+            },
+            quota=data_dir,
+            dirs=(
+                sandbox.Directory(data_dir, 0o700),
+                sandbox.Directory(data_dir / ".tmp", 0o700, fresh=True),
+                sandbox.Directory(
+                    socket.parent, 0o2750, core_group=True, fresh=True
+                ),
+            ),
+            core_link=socket.parent / "core.sock",
+        )
+
+    def _module_env(
+        self,
+        module_id: str,
+        token: str,
+        data_dir: pathlib.Path,
+        socket: pathlib.Path,
+    ) -> dict[str, str]:
+        """Returns a module process's environment: the process contract."""
+        env = self._env(module_id, data_dir) | {
+            "BLOOM_MODULE_ID": module_id,
+            "BLOOM_SOCKET": str(socket),
+            "BLOOM_CORE_URL": self._core_url,
+            "BLOOM_MODULE_TOKEN": token,
+            "BLOOM_DATA_DIR": str(data_dir),
+            # Its own code is compiled at install and read-only after.
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        if self.sandbox.confined:
+            env["BLOOM_CORE_SOCKET"] = str(socket.parent / "core.sock")
+            env["BLOOM_CORE_URL"] = "http://core"
+            env["BLOOM_SANDBOX"] = self.sandbox.info.tier
+        else:
+            data_dir.mkdir(parents=True, exist_ok=True)
+            socket.unlink(missing_ok=True)
+        return env
+
+    async def _ready_to_start(self, module: registry.Installed) -> pathlib.Path:
+        """Checks a module may start here; returns its Python.
+
+        Raises:
+            StartError: It may not, or its dependencies are missing.
+        """
+        assert module.manifest is not None
+        refused = sandbox.refusal(module.manifest, self.sandbox.info)
+        if refused:
+            raise StartError(refused)
+        python = self._venv(module.id) / "bin" / "python"
+        if not python.exists():
+            raise StartError(
+                "Its dependencies are not installed. Enable it again."
+            )
+        for tree in (self._venv(module.id), self._pythons(module.id)) + (
+            (module.path,) if self._owns_code(module) else ()
+        ):
+            # Installed before modules were sandboxed: seal it now.
+            if not self.sandbox.sealed(tree):
+                await self.sandbox.seal(tree)
+        return python
+
     async def _start(self, record: _Record, module: registry.Installed) -> None:
         """Spawns a module process and waits until it is ready."""
         assert module.manifest is not None
@@ -501,39 +776,29 @@ class Supervisor:
                 record.reason
                 or "The module is not ready. Disable and enable it again."
             )
+        python = await self._ready_to_start(module)
         socket = self.socket_path(module.id)
-        socket.unlink(missing_ok=True)
         token = security.new_token()
         data_dir = self.data_dir(module.id)
-        data_dir.mkdir(parents=True, exist_ok=True)
-        env = self._env(module.id) | {
-            "BLOOM_MODULE_ID": module.id,
-            "BLOOM_SOCKET": str(socket),
-            "BLOOM_CORE_URL": self._core_url,
-            "BLOOM_MODULE_TOKEN": token,
-            "BLOOM_DATA_DIR": str(data_dir),
-        }
+        env = self._module_env(module.id, token, data_dir, socket)
+        policy = self._policy(record, module, data_dir, socket)
         record.module = module
         record.runtime, record.reason = Status.STARTING, None
         record.stopping = False
         self._notify(record)
         self._log(module.id, "[bloom] Starting")
-        process = await asyncio.create_subprocess_exec(
-            "uv",
-            "run",
-            "--project",
-            str(module.path),
-            "python",
-            "-m",
-            "bloom_sdk.run",
-            cwd=module.path,
-            env=env,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            start_new_session=True,
-        )
-        assert process.stdout is not None
+        try:
+            process = await self.sandbox.launch(
+                [str(python), "-m", "bloom_sdk.run"],
+                env,
+                module.path,
+                policy,
+                lambda line: self._log(module.id, line),
+            )
+        except sandbox.SandboxError as e:
+            record.runtime, record.reason = Status.FAILED, str(e)
+            self._notify(record)
+            raise StartError(f"The module could not be started: {e}") from e
         pump = asyncio.create_task(self._pump(module.id, process.stdout))
         client = httpx.AsyncClient(
             transport=httpx.AsyncHTTPTransport(uds=str(socket)),
@@ -550,6 +815,17 @@ class Supervisor:
             await self._kill(process)
             await pump
             await self._discard(record)
+            if process.returncode == launcher.EXIT_OVER_QUOTA:
+                record.runtime, record.reason = (
+                    Status.FAILED,
+                    (
+                        "Its data takes more than the "
+                        f"{module.manifest.bloom.sandbox.disk_mb} MB it may "
+                        "use, so it was not started. See its logs."
+                    ),
+                )
+                self._notify(record)
+                raise StartError(record.reason) from e
             self._crashed(record, str(e))
             raise
         await self._save_descriptions(module.id, client)
@@ -560,7 +836,7 @@ class Supervisor:
         self.spawn(self._watch(record, process, pump))
 
     async def _wait_ready(
-        self, process: asyncio.subprocess.Process, client: httpx.AsyncClient
+        self, process: sandbox.Process, client: httpx.AsyncClient
     ) -> None:
         deadline = time.monotonic() + READY_TIMEOUT
         while time.monotonic() < deadline:
@@ -582,7 +858,7 @@ class Supervisor:
     async def _watch(
         self,
         record: _Record,
-        process: asyncio.subprocess.Process,
+        process: sandbox.Process,
         pump: asyncio.Task[None],
     ) -> None:
         """Waits for a running process to exit and handles a crash."""
@@ -631,15 +907,13 @@ class Supervisor:
         record.process = record.client = record.token_hash = None
         record.active = 0
 
-    async def _kill(self, process: asyncio.subprocess.Process) -> None:
-        """Stops a process group: politely, then not."""
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGTERM)
+    async def _kill(self, process: sandbox.Process) -> None:
+        """Stops a process and its session: politely, then not."""
+        await process.signal(signal.SIGTERM)
         try:
             await asyncio.wait_for(process.wait(), _STOP_TIMEOUT)
         except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+            await process.signal(signal.SIGKILL)
             await process.wait()
 
     async def stop(self, module_id: str) -> None:
@@ -678,16 +952,20 @@ class Supervisor:
         """
         await self.stop(module_id)
         self._records.pop(module_id, None)
-        shutil.rmtree(self._venv(module_id), ignore_errors=True)
+        for tree in (
+            self._venv(module_id),
+            self._pythons(module_id),
+            self._cache(module_id),
+        ) + ((self.data_dir(module_id),) if purge else ()):
+            await self.sandbox.remove(tree)
         self._schema_path(module_id).unlink(missing_ok=True)
         self._tools_path(module_id).unlink(missing_ok=True)
         if purge:
-            shutil.rmtree(self.data_dir(module_id), ignore_errors=True)
             self.log_path(module_id).unlink(missing_ok=True)
 
     async def close(self) -> None:
         """Stops every module process."""
         for module_id in list(self._records):
             await self.stop(module_id)
-        if self._socket_dir is not None:
+        if self._socket_dir is not None and not self.sandbox.confined:
             shutil.rmtree(self._socket_dir, ignore_errors=True)

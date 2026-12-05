@@ -2,7 +2,8 @@
  * Bloom design tokens. The single source for the dashboard and module UIs
  * (both import theme.css, which imports this file); core also serves it at
  * /sdk/v1/tokens.css, which built module UIs load after their own copy so
- * they follow the host's values. Monochrome; colour only for state.
+ * they follow the host's values. Monochrome; colour only for state, in
+ * art (components/art.tsx) and in other products' logos.
  */
 :root {
   color-scheme: light;
@@ -57,6 +58,10 @@
   --duration-slow: 250ms;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 
+  /* Art: how strong the film grain over it is, and text laid on dark art */
+  --grain-opacity: 0.3;
+  --on-art: oklch(0.99 0 0);
+
   /* Type */
   --font-text: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --font-code: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', monospace;
@@ -88,6 +93,8 @@
   --destructive: oklch(0.68 0.2 25);
   --success: oklch(0.74 0.17 150);
   --warning: oklch(0.8 0.14 80);
+
+  --grain-opacity: 0.22;
 
   --shadow-soft: 0 1px 2px oklch(0 0 0 / 0.3);
   --shadow-raised: 0 1px 2px oklch(0 0 0 / 0.3), 0 4px 12px oklch(0 0 0 / 0.25);

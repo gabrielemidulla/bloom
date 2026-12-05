@@ -5,6 +5,80 @@ export type ClientOptions = {
 };
 
 /**
+ * AccessToken
+ *
+ * A personal access token, for scripts and MCP clients.
+ *
+ * It acts as its owner with their permissions at the time of each
+ * request, never more; without `allow_write` it only reads.
+ *
+ * Attributes:
+ * id: Its id.
+ * name: What its owner called it.
+ * allow_write: Whether it may change things. Through MCP, its changes
+ * still wait for its owner's approval, as the assistant's do.
+ * client_name: The MCP client that last used it, as it names itself.
+ * created_at: When it was created.
+ * last_used_at: When it was last used, to the minute; None if never.
+ * expires_at: When it stops working; None if never.
+ */
+export type AccessToken = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Allow Write
+     */
+    allow_write: boolean;
+    /**
+     * Client Name
+     */
+    client_name: string | null;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Last Used At
+     */
+    last_used_at: string | null;
+    /**
+     * Expires At
+     */
+    expires_at: string | null;
+};
+
+/**
+ * AccessTokenCreate
+ *
+ * A new personal access token.
+ *
+ * Attributes:
+ * name: What it is for, e.g. the client using it.
+ * allow_write: Whether it may change things; it only reads otherwise.
+ * expires_at: When it stops working, in the future; None for never.
+ */
+export type AccessTokenCreate = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Allow Write
+     */
+    allow_write?: boolean;
+    /**
+     * Expires At
+     */
+    expires_at?: string | null;
+};
+
+/**
  * AgentGrant
  *
  * How the assistant may use one of your permissions.
@@ -409,6 +483,24 @@ export type ConnectorUpdate = {
 };
 
 /**
+ * CreatedAccessToken
+ *
+ * A new personal access token and its secret.
+ *
+ * Attributes:
+ * access_token: The token.
+ * token: The secret to send as `Authorization: Bearer`. It cannot be
+ * shown again.
+ */
+export type CreatedAccessToken = {
+    access_token: AccessToken;
+    /**
+     * Token
+     */
+    token: string;
+};
+
+/**
  * CreatedInvitation
  *
  * A new invitation and its single-use link.
@@ -451,7 +543,7 @@ export type Device = {
     /**
      * Last Used At
      */
-    last_used_at: string;
+    last_used_at: string | null;
 };
 
 /**
@@ -1083,6 +1175,11 @@ export type ModelSlot = {
  * permissions: What it may do, shown to the admin.
  * has_ui: Whether it has a UI at `/modules/{id}/ui/`.
  * models: The model slots it declares.
+ * sandbox: What its process may reach and use; None if its manifest
+ * is invalid. Show it, with `permissions`, before enabling it.
+ * access_changes: What it asks for beyond what an admin approved,
+ * one sentence each; enabling it again approves them. Until then
+ * it is `blocked`.
  * manifest_errors: Why its manifest is invalid, if it is.
  */
 export type Module = {
@@ -1140,6 +1237,11 @@ export type Module = {
      * Models
      */
     models: Array<ModelSlot>;
+    sandbox: ModuleSandbox | null;
+    /**
+     * Access Changes
+     */
+    access_changes: Array<string>;
     /**
      * Manifest Errors
      */
@@ -1254,6 +1356,47 @@ export type ModulePlan = {
      * Slots
      */
     slots: Array<ModuleSlotPlan>;
+};
+
+/**
+ * ModuleSandbox
+ *
+ * What a module's process may reach and use, from its manifest.
+ *
+ * It always has its own data directory, its socket and core's API, and
+ * nothing else unless listed here.
+ *
+ * Attributes:
+ * tier: How much of it this machine enforces.
+ * network: Hosts it may reach over HTTPS (`*.<domain>` for
+ * subdomains, `*` for any); empty for no network.
+ * memory_mb: Memory each of its processes may allocate.
+ * pids: Processes and threads it may run at once.
+ * disk_mb: Space its data may take.
+ * warnings: What to know before allowing it, for people.
+ */
+export type ModuleSandbox = {
+    tier: SandboxTier;
+    /**
+     * Network
+     */
+    network: Array<string>;
+    /**
+     * Memory Mb
+     */
+    memory_mb: number;
+    /**
+     * Pids
+     */
+    pids: number;
+    /**
+     * Disk Mb
+     */
+    disk_mb: number;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
 };
 
 /**
@@ -1786,6 +1929,53 @@ export type RoleUpdate = {
 };
 
 /**
+ * SandboxInfo
+ *
+ * What this machine enforces on modules, probed when core starts.
+ *
+ * Attributes:
+ * tier: How much of the sandbox applies.
+ * landlock_abi: The kernel's Landlock version; 0 without Landlock.
+ * unconfined_network: Whether modules that ask for the network run
+ * although it cannot be confined (BLOOM_ALLOW_UNCONFINED_NETWORK).
+ * third_party_allowed: Whether modules other than first-party ones
+ * may be installed.
+ * warnings: What this means, for people; show them to admins.
+ */
+export type SandboxInfo = {
+    tier: SandboxTier;
+    /**
+     * Landlock Abi
+     */
+    landlock_abi: number;
+    /**
+     * Unconfined Network
+     */
+    unconfined_network: boolean;
+    /**
+     * Third Party Allowed
+     */
+    third_party_allowed: boolean;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+};
+
+/**
+ * SandboxTier
+ *
+ * How much of the module sandbox this machine enforces.
+ *
+ * `full`: own user, files (Landlock), network through the egress proxy
+ * only, system calls (seccomp) and limits. `filesystem`: the same without
+ * network confinement (Landlock before Linux 6.7). `uid`: own user,
+ * seccomp and limits only (no Landlock). `unsandboxed`: modules run as
+ * core (development, or a container without root).
+ */
+export type SandboxTier = 'full' | 'filesystem' | 'uid' | 'unsandboxed';
+
+/**
  * SetupRequest
  *
  * The first admin, created by `POST /setup`.
@@ -2054,6 +2244,7 @@ export type StoredVariant = {
  * version: Core's version.
  * public_url: The address people use to reach it, if configured.
  * models_reachable: Whether core can reach the model manager.
+ * sandbox: What this machine enforces on modules.
  */
 export type SystemInfo = {
     /**
@@ -2072,6 +2263,7 @@ export type SystemInfo = {
      * Models Reachable
      */
     models_reachable: boolean;
+    sandbox: SandboxInfo;
 };
 
 /**
@@ -2986,6 +3178,100 @@ export type PairDeviceResponses = {
 };
 
 export type PairDeviceResponse = PairDeviceResponses[keyof PairDeviceResponses];
+
+export type ListTokensData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/tokens';
+};
+
+export type ListTokensErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListTokensError = ListTokensErrors[keyof ListTokensErrors];
+
+export type ListTokensResponses = {
+    /**
+     * Response List Tokens
+     *
+     * Successful Response
+     */
+    200: Array<AccessToken>;
+};
+
+export type ListTokensResponse = ListTokensResponses[keyof ListTokensResponses];
+
+export type CreateTokenData = {
+    body: AccessTokenCreate;
+    path?: never;
+    query?: never;
+    url: '/api/v1/tokens';
+};
+
+export type CreateTokenErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type CreateTokenError = CreateTokenErrors[keyof CreateTokenErrors];
+
+export type CreateTokenResponses = {
+    /**
+     * Successful Response
+     */
+    201: CreatedAccessToken;
+};
+
+export type CreateTokenResponse = CreateTokenResponses[keyof CreateTokenResponses];
+
+export type RevokeTokenData = {
+    body?: never;
+    path: {
+        /**
+         * Token Id
+         */
+        token_id: string;
+    };
+    query?: never;
+    url: '/api/v1/tokens/{token_id}';
+};
+
+export type RevokeTokenErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type RevokeTokenError = RevokeTokenErrors[keyof RevokeTokenErrors];
+
+export type RevokeTokenResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RevokeTokenResponse = RevokeTokenResponses[keyof RevokeTokenResponses];
 
 export type ListPermissionsData = {
     body?: never;

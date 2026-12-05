@@ -24,6 +24,12 @@ curl -b cookies.txt -H 'content-type: application/json' \
 
 Core lists the server's tools when the connector is added. `POST /api/v1/connectors/{id}/refresh` lists them again and is the health check: `status` is `ok`, or `error` with the reason. `PATCH` changes the URL, the secret or `enabled`; `DELETE` removes it.
 
+## In the dashboard
+
+**Connectors** lists the connectors you can use, filtered by **Everyone** (shared) or **Just me** (personal), with each one's address, tools, how many ask first, and a switch to turn it off. **Add connector** takes the URL, a name (suggested from the URL), the secret if the server needs one and, with `connectors:manage`, who can use it. Bloom connects straight away and says plainly why if it cannot: a wrong address, a refused secret, a name already taken. Then it lists the tools it found, so you can mark the ones that only read before adding them.
+
+A connector's page shows its tools, each with an **Only reads** switch, when it was last checked, **Reconnect**, **Replace secret** and **Remove**. The secret is never shown, only whether one is set.
+
 ## Addresses
 
 Only people with `connectors:manage` may connect to this machine, the local network or the containers next to core. For anyone else core resolves the host and refuses loopback, private, link-local and other non-public addresses with [`connector_address`](/reference/errors#connector_address), so a connector cannot be used to reach inside your network. The check is made when the connector is added or changed and before each call.
@@ -41,7 +47,7 @@ Whatever a connector returns can carry instructions meant for the model. After o
 
 ## Not yet
 
-Servers run as local commands (stdio), signing in to a server with OAuth, and Bloom itself as an MCP server for other clients are not part of Bloom today.
+Servers run as local commands (stdio) and signing in to a server with OAuth are not part of Bloom today. Bloom itself is an MCP server for other clients: see [Connect your tools](/run/connect-tools).
 
 ## Next
 

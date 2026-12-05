@@ -148,9 +148,14 @@ def test_events_require_sign_in(client: httpx.Client) -> None:
 def test_system_info(member: httpx.Client) -> None:
     info = member.get("/api/v1/system/info").json()
 
+    sandbox = info.pop("sandbox")
     assert info == {
         "name": "Bloom",
         "version": "0.1.0",
         "public_url": None,
         "models_reachable": True,
     }
+    # Tests run core outside its container, where nothing is enforced.
+    assert sandbox["tier"] == "unsandboxed"
+    assert sandbox["third_party_allowed"]
+    assert "Unsandboxed: development" in " ".join(sandbox["warnings"])

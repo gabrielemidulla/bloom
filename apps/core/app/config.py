@@ -30,6 +30,12 @@ class Settings(pydantic_settings.BaseSettings):
         web_dir: Built dashboard to serve at `/`, if it exists.
         sdk_js_dir: Built `@bloom/sdk` to serve at `/sdk/v1/`, if it exists.
         log_level: Level of the root logger, e.g. `INFO` or `DEBUG`.
+        core_socket: Unix socket core also listens on, for sandboxed
+            modules; the launcher sets it.
+        egress_port: Port of the egress proxy on 127.0.0.1, through which
+            sandboxed modules reach the hosts they declare.
+        allow_unconfined_network: Run modules that ask for network access
+            even where the kernel cannot confine it to their hosts.
     """
 
     model_config = pydantic_settings.SettingsConfigDict(
@@ -49,6 +55,9 @@ class Settings(pydantic_settings.BaseSettings):
     web_dir: pathlib.Path = pathlib.Path("/app/web")
     sdk_js_dir: pathlib.Path = pathlib.Path("/app/sdk-js")
     log_level: str = "INFO"
+    core_socket: str = ""
+    egress_port: int = 4180
+    allow_unconfined_network: bool = False
 
 
 @functools.cache

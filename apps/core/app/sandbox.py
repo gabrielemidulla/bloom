@@ -1,0 +1,669 @@
+"""Module sandboxes: what a module's process may do, and how that is enforced.
+
+A module runs as its own user, sees the system's runtime, its code and
+virtualenv read-only, and its data and socket directories read-write;
+nothing else. It reaches core over a Unix socket and the internet only as
+its manifest declares, through core's egress proxy. Its policy is
+mechanism-neutral: `Sandbox.launch(command, policy)` is the one seam, so
+another backend (a container per module) could enforce the same policy.
+
+In the core container, `app.launcher` (root, PID 1) enforces it: a user per
+module, rlimits, Landlock and seccomp. How much of that the kernel supports
+is the **tier**, probed once at boot. Outside the container (tests, local
+development) nothing is enforced, and the tier says so.
+"""
+
+import array
+import asyncio
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+import contextlib
+import dataclasses
+import json
+import logging
+import os
+import pathlib
+import shutil
+import socket
+from typing import Any
+
+from app import egress
+from app import launcher
+from app import manifest
+from app import schemas
+from app import security
+
+_logger = logging.getLogger(__name__)
+
+Tier = schemas.SandboxTier
+
+# What every sandboxed process may read: the system's runtime and the
+# handful of files in /etc that Python, TLS and name lookups read.
+SYSTEM_READ = (
+    "/usr",
+    "/lib",
+    "/lib64",
+    "/bin",
+    "/sbin",
+    "/etc/alternatives",
+    "/etc/ca-certificates",
+    "/etc/ca-certificates.conf",
+    "/etc/gai.conf",
+    "/etc/group",
+    "/etc/host.conf",
+    "/etc/hosts",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/localtime",
+    "/etc/mime.types",
+    "/etc/nsswitch.conf",
+    "/etc/os-release",
+    "/etc/passwd",
+    "/etc/resolv.conf",
+    "/etc/ssl",
+    "/etc/timezone",
+    "/proc",
+    "/sys/devices/system/cpu",
+    "/sys/fs/cgroup",
+)
+# Devices every process may read and write.
+DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom")
+# Package indexes `uv sync` may reach at install, besides those configured
+# with UV_* variables, and where uv downloads a Python it lacks.
+INSTALL_HOSTS = (
+    "pypi.org",
+    "files.pythonhosted.org",
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+)
+# Processes and threads an install may run: uv and the build backends.
+INSTALL_PIDS = 1024
+_INDEX_VARIABLES = (
+    "UV_INDEX_URL",
+    "UV_DEFAULT_INDEX",
+    "UV_EXTRA_INDEX_URL",
+    "UV_INDEX",
+)
+_PERMISSIONS = {
+    "models": "use AI models through Bloom",
+    "events": "send live updates to people's dashboards",
+    "tools": "use Bloom's tools for the people who use it",
+}
+
+
+class SandboxError(Exception):
+    """The launcher refused or failed a request; the message says why."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Directory:
+    """A directory a process owns, prepared before it starts.
+
+    Attributes:
+        path: The directory.
+        mode: Its permission bits.
+        core_group: Owned by core's group, so core can reach a socket in it;
+            otherwise by the module's own group.
+        fresh: Emptied first.
+    """
+
+    path: pathlib.Path
+    mode: int
+    core_group: bool = False
+    fresh: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class Policy:
+    """What one process may do, whatever enforces it.
+
+    Attributes:
+        uid: The module's own user.
+        read: Paths it may read and execute.
+        write: Paths it may also write.
+        hosts: Hosts it may reach over HTTPS through the egress proxy; empty
+            for no network.
+        limits: `memory_mb`, `pids` and `disk_mb`, for those that apply.
+        quota: The directory whose size `disk_mb` limits.
+        dirs: Directories it owns, created and handed to it first.
+        core_link: Where core's socket appears for it, if it calls core.
+    """
+
+    uid: int
+    read: tuple[pathlib.Path, ...]
+    write: tuple[pathlib.Path, ...]
+    hosts: tuple[str, ...] = ()
+    limits: Mapping[str, int] = dataclasses.field(default_factory=dict)
+    quota: pathlib.Path | None = None
+    dirs: tuple[Directory, ...] = ()
+    core_link: pathlib.Path | None = None
+
+
+def system_paths() -> tuple[pathlib.Path, ...]:
+    """Returns the system paths every process may read."""
+    return tuple(pathlib.Path(path) for path in SYSTEM_READ)
+
+
+def install_hosts(source: str | None) -> tuple[str, ...]:
+    """Returns the hosts an install may reach: indexes and its git host.
+
+    Args:
+        source: Where the module came from, `<git URL>@<ref>` or a path.
+
+    Returns:
+        Host names for the egress proxy.
+    """
+    hosts = list(INSTALL_HOSTS)
+    urls = [os.environ.get(variable, "") for variable in _INDEX_VARIABLES]
+    if source and "://" in source:
+        urls.append(source)
+    for url in " ".join(urls).split():
+        host = egress.host_of(url.rpartition("=")[2])
+        if host and host not in hosts:
+            hosts.append(host)
+    return tuple(hosts)
+
+
+def access(module_manifest: manifest.Manifest) -> dict[str, Any]:
+    """Returns what a module asks for, as stored when an admin approves it.
+
+    Args:
+        module_manifest: Its manifest.
+
+    Returns:
+        Its permissions, network hosts and limits, as JSON.
+    """
+    box = module_manifest.bloom.sandbox
+    return {
+        "permissions": sorted(module_manifest.bloom.permissions),
+        "network": sorted(box.network),
+        "memory_mb": box.memory_mb,
+        "pids": box.pids,
+        "disk_mb": box.disk_mb,
+    }
+
+
+def widening(
+    approved: Mapping[str, Any], current: Mapping[str, Any]
+) -> list[str]:
+    """Says, for people, what a module asks for beyond what was approved.
+
+    Args:
+        approved: `access()` as an admin approved it.
+        current: `access()` of its manifest now.
+
+    Returns:
+        One sentence per new permission, host or higher limit; empty if it
+        asks for nothing more.
+    """
+    changes = [
+        f"It now asks to {_PERMISSIONS.get(permission, permission)}."
+        for permission in current["permissions"]
+        if permission not in approved.get("permissions", [])
+    ]
+    for host in current["network"]:
+        if egress.host_allowed(host, approved.get("network", [])):
+            continue
+        if host == "*":
+            changes.append("It now asks to reach any host on the internet.")
+        else:
+            changes.append(f"It now asks to reach {host} over the internet.")
+    for key, what in (
+        ("memory_mb", "MB of memory"),
+        ("pids", "processes"),
+        ("disk_mb", "MB of disk"),
+    ):
+        before = approved.get(key, current[key])
+        if current[key] > before:
+            changes.append(
+                f"It now asks for {current[key]} {what} (approved: {before})."
+            )
+    return changes
+
+
+def describe(
+    module_manifest: manifest.Manifest, info: schemas.SandboxInfo
+) -> schemas.ModuleSandbox:
+    """Describes a module's sandbox for the API, on this machine.
+
+    Args:
+        module_manifest: Its manifest.
+        info: What this machine enforces.
+
+    Returns:
+        Its policy, with warnings for what this machine cannot enforce.
+    """
+    box = module_manifest.bloom.sandbox
+    warnings = []
+    if "*" in box.network:
+        warnings.append(
+            "It may reach any host on the internet, and send anything it "
+            "can read there."
+        )
+    if box.network and info.tier in (Tier.FILESYSTEM, Tier.UID):
+        warnings.append(
+            "This machine cannot limit its connections to the hosts it "
+            "declares, so it runs only if BLOOM_ALLOW_UNCONFINED_NETWORK=1, "
+            "and then may connect anywhere, this machine's network included."
+            if not info.unconfined_network
+            else "This machine cannot limit its connections to the hosts "
+            "it declares: it may connect anywhere, this machine's network "
+            "included."
+        )
+    if info.tier == Tier.UNSANDBOXED:
+        warnings.append(
+            "It runs without a sandbox here: it can read and change "
+            "everything Bloom can."
+        )
+    return schemas.ModuleSandbox(
+        tier=info.tier,
+        network=box.network,
+        memory_mb=box.memory_mb,
+        pids=box.pids,
+        disk_mb=box.disk_mb,
+        warnings=warnings,
+    )
+
+
+def refusal(
+    module_manifest: manifest.Manifest, info: schemas.SandboxInfo
+) -> str | None:
+    """Says why a module may not run on this machine, if it may not.
+
+    Args:
+        module_manifest: Its manifest.
+        info: What this machine enforces.
+
+    Returns:
+        The reason, for people; None if it may run.
+    """
+    if (
+        module_manifest.bloom.sandbox.network
+        and info.tier in (Tier.FILESYSTEM, Tier.UID)
+        and not info.unconfined_network
+    ):
+        return (
+            "It asks for network access, and this machine's kernel cannot "
+            "limit it to the hosts it declares (it lacks Landlock network "
+            "rules, Linux 6.7 or later). Set BLOOM_ALLOW_UNCONFINED_NETWORK=1 "
+            "to run it anyway, with unconfined network access."
+        )
+    return None
+
+
+class Process:
+    """A process started by a sandbox.
+
+    Attributes:
+        pid: Its process id.
+        stdout: Its output, standard error included.
+    """
+
+    def __init__(
+        self,
+        pid: int,
+        stdout: asyncio.StreamReader,
+        exited: asyncio.Future[int],
+        send_signal: Callable[[int], Awaitable[None]],
+    ) -> None:
+        self.pid = pid
+        self.stdout = stdout
+        self._exited = exited
+        self._send_signal = send_signal
+
+    @property
+    def returncode(self) -> int | None:
+        """Its exit status once it has exited; negative for a signal."""
+        return self._exited.result() if self._exited.done() else None
+
+    async def wait(self) -> int:
+        """Waits for it to exit and returns its status."""
+        return await asyncio.shield(self._exited)
+
+    async def signal(self, signum: int) -> None:
+        """Signals it and every process of its session, if it runs."""
+        if not self._exited.done():
+            await self._send_signal(signum)
+
+
+class Sandbox:
+    """Runs processes as core's own user, enforcing nothing.
+
+    Used where the launcher is missing: in development and tests, and in a
+    container forced to run without root.
+
+    Attributes:
+        info: What this machine enforces.
+    """
+
+    def __init__(self, info: schemas.SandboxInfo) -> None:
+        self.info = info
+
+    @property
+    def confined(self) -> bool:
+        """Whether processes run in their own sandbox."""
+        return False
+
+    async def launch(
+        self,
+        argv: Sequence[str],
+        env: Mapping[str, str],
+        cwd: pathlib.Path,
+        policy: Policy,
+        log: Callable[[str], None],
+    ) -> Process:
+        """Starts a process under a policy.
+
+        Args:
+            argv: The command; `argv[0]` is a path.
+            env: Its whole environment.
+            cwd: Its working directory.
+            policy: What it may do.
+            log: Where refused connections are reported, for people.
+
+        Returns:
+            The process.
+        """
+        del policy, log
+        process = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=cwd,
+            env=dict(env),
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True,
+        )
+        assert process.stdout is not None
+
+        async def send_signal(signum: int) -> None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signum)
+
+        exited = asyncio.ensure_future(process.wait())
+        return Process(process.pid, process.stdout, exited, send_signal)
+
+    async def seal(self, path: pathlib.Path) -> None:
+        """Makes a tree root's and read-only for everyone else.
+
+        Args:
+            path: The tree, under the data directory.
+        """
+        del path
+
+    def sealed(self, path: pathlib.Path) -> bool:
+        """Says whether a tree is sealed, by its top directory."""
+        del path
+        return True
+
+    async def remove(self, path: pathlib.Path) -> None:
+        """Deletes a file or tree under the data directory, if it exists.
+
+        Args:
+            path: What to delete.
+        """
+        if path.is_symlink() or path.is_file():
+            path.unlink()
+        else:
+            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
+
+
+class _Client:
+    """Talks to the launcher over the socket core inherited from it."""
+
+    def __init__(self, channel: socket.socket) -> None:
+        self._channel = channel
+        self._channel.setblocking(False)
+        self._next = 0
+        self._replies: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._exits: dict[int, asyncio.Future[int]] = {}
+        asyncio.get_running_loop().add_reader(channel.fileno(), self._receive)
+
+    def exited(self, pid: int) -> asyncio.Future[int]:
+        """Returns the future of a process's exit status."""
+        if pid not in self._exits:
+            self._exits[pid] = asyncio.get_running_loop().create_future()
+        return self._exits[pid]
+
+    def _receive(self) -> None:
+        while True:
+            try:
+                data = self._channel.recv(1 << 20)
+            except BlockingIOError:
+                return
+            if not data:
+                _logger.error("The launcher has gone; modules cannot start.")
+                asyncio.get_running_loop().remove_reader(self._channel.fileno())
+                for future in self._replies.values():
+                    if not future.done():
+                        future.set_exception(
+                            SandboxError("The launcher has gone.")
+                        )
+                return
+            message = json.loads(data)
+            if message.get("event") == "exit":
+                future = self.exited(message["pid"])
+                if not future.done():
+                    future.set_result(message["code"])
+                continue
+            reply = self._replies.pop(message.get("id"), None)
+            if reply is not None and not reply.done():
+                reply.set_result(message)
+
+    async def call(self, op: str, fd: int | None = None, **fields: Any) -> Any:
+        """Sends a request and waits for its reply.
+
+        Args:
+            op: The operation.
+            fd: A file descriptor to pass along, if any.
+            **fields: The request's fields.
+
+        Returns:
+            The reply's `ok` value.
+
+        Raises:
+            SandboxError: The launcher refused or failed.
+        """
+        self._next += 1
+        reply = asyncio.get_running_loop().create_future()
+        self._replies[self._next] = reply
+        data = json.dumps({"op": op, "id": self._next, **fields}).encode()
+        if fd is None:
+            self._channel.send(data)
+        else:
+            rights = array.array("i", [fd])
+            self._channel.sendmsg(
+                [data], [(socket.SOL_SOCKET, socket.SCM_RIGHTS, rights)]
+            )
+        message = await reply
+        if "error" in message:
+            raise SandboxError(message["error"])
+        return message["ok"]
+
+
+class Confined(Sandbox):
+    """Runs processes in their own sandbox, through the root launcher."""
+
+    def __init__(
+        self,
+        info: schemas.SandboxInfo,
+        client: _Client,
+        proxy: egress.Proxy,
+    ) -> None:
+        super().__init__(info)
+        self._client = client
+        self._proxy = proxy
+
+    @property
+    def confined(self) -> bool:
+        """Whether processes run in their own sandbox."""
+        return True
+
+    async def launch(
+        self,
+        argv: Sequence[str],
+        env: Mapping[str, str],
+        cwd: pathlib.Path,
+        policy: Policy,
+        log: Callable[[str], None],
+    ) -> Process:
+        """Starts a process under a policy; see `Sandbox.launch`."""
+        env = dict(env)
+        token = None
+        connect_ports = None
+        if policy.hosts:
+            token = security.new_token()
+            self._proxy.grant(token, policy.hosts, log)
+            url = f"http://bloom:{token}@127.0.0.1:{self._proxy.port}"
+            for variable in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"):
+                env[variable] = env[variable.lower()] = url
+            if self.info.tier == Tier.FULL:
+                connect_ports = [self._proxy.port]
+        read, write = [*system_paths(), *policy.read], list(policy.write)
+        write += [pathlib.Path(device) for device in DEVICES]
+        request = {
+            "uid": policy.uid,
+            "argv": list(argv),
+            "env": env,
+            "cwd": str(cwd),
+            "read": [str(path) for path in read],
+            "write": [str(path) for path in write],
+            "inet": bool(policy.hosts),
+            "connect_ports": connect_ports,
+            "limits": dict(policy.limits),
+            "quota": str(policy.quota) if policy.quota else None,
+            "dirs": [
+                {
+                    "path": str(directory.path),
+                    "mode": directory.mode,
+                    "core_group": directory.core_group,
+                    "fresh": directory.fresh,
+                }
+                for directory in policy.dirs
+            ],
+            "link_core": str(policy.core_link) if policy.core_link else None,
+        }
+        loop = asyncio.get_running_loop()
+        read_end, write_end = os.pipe()
+        try:
+            started = await self._client.call("spawn", write_end, **request)
+        except BaseException:
+            os.close(read_end)
+            if token:
+                self._proxy.revoke(token)
+            raise
+        finally:
+            os.close(write_end)
+        stdout = asyncio.StreamReader()
+        transport, _ = await loop.connect_read_pipe(
+            lambda: asyncio.StreamReaderProtocol(stdout),
+            os.fdopen(read_end, "rb", buffering=0),
+        )
+        pid = started["pid"]
+        exited = self._client.exited(pid)
+
+        def done(_: asyncio.Future[int]) -> None:
+            if token:
+                self._proxy.revoke(token)
+
+        exited.add_done_callback(done)
+
+        async def send_signal(signum: int) -> None:
+            with contextlib.suppress(SandboxError):
+                await self._client.call("kill", pid=pid, signal=signum)
+
+        del transport
+        return Process(pid, stdout, exited, send_signal)
+
+    async def seal(self, path: pathlib.Path) -> None:
+        """Makes a tree root's and read-only; see `Sandbox.seal`."""
+        await self._client.call("chown", path=str(path), uid=0)
+
+    def sealed(self, path: pathlib.Path) -> bool:
+        """Says whether a tree is sealed, by its top directory."""
+        try:
+            return path.stat().st_uid == 0
+        except FileNotFoundError:
+            return True
+
+    async def remove(self, path: pathlib.Path) -> None:
+        """Deletes a file or tree; see `Sandbox.remove`."""
+        if path.exists() or path.is_symlink():
+            await self._client.call("remove", path=str(path))
+
+
+def _info(
+    tier: Tier, abi: int, reason: str | None, allow_unconfined: bool
+) -> schemas.SandboxInfo:
+    warnings = [reason] if reason else []
+    lower = tier in (Tier.FILESYSTEM, Tier.UID)
+    if lower and allow_unconfined:
+        warnings.append(
+            "BLOOM_ALLOW_UNCONFINED_NETWORK is set: modules that ask for the "
+            "network may connect anywhere, this machine's network included."
+        )
+    elif lower:
+        warnings.append(
+            "Modules that ask for network access are refused: this kernel "
+            "cannot limit their connections. Set "
+            "BLOOM_ALLOW_UNCONFINED_NETWORK=1 to run them anyway."
+        )
+    return schemas.SandboxInfo(
+        tier=tier,
+        landlock_abi=abi,
+        unconfined_network=lower and allow_unconfined,
+        third_party_allowed=tier != Tier.UNSANDBOXED or reason is None,
+        warnings=warnings,
+    )
+
+
+async def start(egress_port: int, allow_unconfined_network: bool) -> Sandbox:
+    """Connects to the launcher, if core runs under one, and probes it.
+
+    Args:
+        egress_port: Port of the egress proxy, on 127.0.0.1.
+        allow_unconfined_network: Whether modules that ask for the network
+            may run where it cannot be confined.
+
+    Returns:
+        The sandbox modules run in.
+    """
+    fd = os.environ.get(launcher.LAUNCHER_FD_VARIABLE)
+    if fd is None:
+        if os.environ.get(launcher.UNPRIVILEGED_VARIABLE):
+            reason = (
+                "Bloom's container runs without root, so modules cannot get "
+                "users of their own and run unsandboxed. Only first-party "
+                "modules may run. Remove `user:` from the core service to "
+                "fix it."
+            )
+        else:
+            reason = None
+        info = _info(Tier.UNSANDBOXED, 0, reason, allow_unconfined_network)
+        if reason is None:
+            info.warnings.append(
+                "Unsandboxed: development. Core runs outside its container, "
+                "so modules run as core's own user."
+            )
+        return Sandbox(info)
+    client = _Client(socket.socket(fileno=int(fd)))
+    probe = await client.call("probe")
+    tier = Tier(probe["tier"])
+    reason = None
+    if tier == Tier.FILESYSTEM:
+        reason = (
+            f"This kernel's Landlock (ABI {probe['landlock_abi']}) limits "
+            "files but not network connections."
+        )
+    elif tier == Tier.UID:
+        reason = (
+            "This kernel has no Landlock, so modules are kept apart by "
+            "their own users only: they can read every world-readable file."
+        )
+    if not probe["seccomp"]:
+        reason = f"{reason or ''} seccomp is unavailable too.".strip()
+    proxy = egress.Proxy()
+    await proxy.start(egress_port)
+    info = _info(tier, probe["landlock_abi"], reason, allow_unconfined_network)
+    return Confined(info, client, proxy)

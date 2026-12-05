@@ -4,11 +4,10 @@
  * states, and the list-and-detail layout.
  */
 
-import {RotateCwIcon} from 'lucide-react';
+import {CircleAlertIcon, RotateCwIcon} from 'lucide-react';
 
 import {cn} from './cn';
 import {Button} from './components/button';
-import {Petals} from './components/petals';
 
 /** A scrolling page with Bloom's width and padding. */
 function Page({className, ...props}: React.ComponentProps<'main'>) {
@@ -102,6 +101,39 @@ function Toolbar({className, ...props}: React.ComponentProps<'div'>) {
   );
 }
 
+/**
+ * A section's label: small, quiet, with its icon. No sentence under it;
+ * what follows says the rest.
+ */
+function SectionLabel({
+  icon,
+  action,
+  className,
+  children,
+}: {
+  /** A lucide icon. */
+  icon?: React.ReactNode;
+  action?: React.ReactNode;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        'mb-3 flex min-h-8 items-center justify-between gap-4',
+        className,
+      )}
+    >
+      <h2 className="flex items-center gap-2 text-xs font-medium text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0">
+        {icon}
+        {children}
+      </h2>
+      {action}
+    </div>
+  );
+}
+
+/** Nothing here yet: an icon, a title, one line and one button. */
 function EmptyState({
   icon,
   title,
@@ -119,27 +151,27 @@ function EmptyState({
   return (
     <div
       className={cn(
-        'relative flex flex-col items-center overflow-hidden rounded-xl border border-dashed px-6 py-16 text-center',
+        'flex flex-col items-center px-6 py-14 text-center motion-enter',
         className,
       )}
     >
-      <Petals className="absolute top-1/2 left-1/2 size-[34rem] -translate-1/2 opacity-[0.07]" />
       {icon && (
-        <span className="relative mb-4 flex size-11 items-center justify-center rounded-lg bg-muted text-muted-foreground [&>svg]:size-5">
+        <span className="mb-4 flex size-10 items-center justify-center rounded-md bg-muted text-muted-foreground [&>svg]:size-5">
           {icon}
         </span>
       )}
-      <h3 className="relative font-medium">{title}</h3>
+      <h3 className="font-medium">{title}</h3>
       {description && (
-        <p className="relative mt-1.5 max-w-sm text-balance text-muted-foreground">
+        <p className="mt-1 max-w-sm text-balance text-muted-foreground">
           {description}
         </p>
       )}
-      {action && <div className="relative mt-6">{action}</div>}
+      {action && <div className="mt-5">{action}</div>}
     </div>
   );
 }
 
+/** What failed to load, said inline, with a way to try again. */
 function ErrorState({
   error,
   onRetry,
@@ -153,19 +185,19 @@ function ErrorState({
     <div
       role="alert"
       className={cn(
-        'flex flex-col items-center rounded-xl border px-6 py-16 text-center',
+        'flex flex-wrap items-center gap-x-4 gap-y-3 rounded-xl bg-muted/60 px-4 py-3.5 motion-enter',
         className,
       )}
     >
-      <span className="mb-4 size-2 rounded-full bg-destructive" />
-      <h3 className="font-medium">
-        {error.name === 'ApiError' ? 'That didn’t load' : 'Something broke'}
-      </h3>
-      <p className="mt-1.5 max-w-sm text-balance text-muted-foreground">
-        {error.message}
-      </p>
+      <CircleAlertIcon className="size-4 shrink-0 text-destructive" />
+      <div className="min-w-0 flex-1 basis-56">
+        <p className="font-medium">
+          {error.name === 'ApiError' ? 'That didn’t load' : 'Something broke'}
+        </p>
+        <p className="break-words text-muted-foreground">{error.message}</p>
+      </div>
       {onRetry && (
-        <Button variant="secondary" className="mt-6" onClick={onRetry}>
+        <Button variant="secondary" size="sm" onClick={onRetry}>
           <RotateCwIcon />
           Try again
         </Button>
@@ -260,6 +292,7 @@ export {
   Page,
   PageHeader,
   PageSection,
+  SectionLabel,
   SectionTitle,
   SplitView,
   Toolbar,

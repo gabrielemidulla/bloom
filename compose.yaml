@@ -52,6 +52,10 @@ services:
       # (Dokploy, Traefik, Caddy) set BLOOM_TRUSTED_PROXIES=* and do not
       # publish the port to the internet.
       FORWARDED_ALLOW_IPS: ${BLOOM_TRUSTED_PROXIES:-127.0.0.1}
+      # Where the kernel cannot confine a module's network to the hosts it
+      # declares (Linux before 6.7), such modules are refused; 1 runs them
+      # anyway, with unconfined network access.
+      BLOOM_ALLOW_UNCONFINED_NETWORK: ${BLOOM_ALLOW_UNCONFINED_NETWORK:-0}
     ports: ["${BLOOM_PORT:-4100}:4100"]
     volumes: [core:/data]
     depends_on:

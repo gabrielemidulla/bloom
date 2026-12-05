@@ -1,9 +1,20 @@
-import {DownloadIcon, MoonIcon, PlusIcon, SunIcon} from 'lucide-react';
+import {
+  BoxesIcon,
+  DownloadIcon,
+  GaugeIcon,
+  LayoutGridIcon,
+  LibraryIcon,
+  MoonIcon,
+  PlusIcon,
+  SunIcon,
+} from 'lucide-react';
 import {useState} from 'react';
 import {Link} from 'react-router';
 import {toast} from 'sonner';
 
 import {
+  Art,
+  ART_SCENES,
   Avatar,
   Badge,
   Button,
@@ -27,7 +38,6 @@ import {
   FormError,
   Input,
   PasswordInput,
-  Petals,
   Progress,
   Select,
   SelectContent,
@@ -36,6 +46,7 @@ import {
   SelectValue,
   Skeleton,
   Spinner,
+  StatusDot,
   Switch,
   Tabs,
   TabsContent,
@@ -45,12 +56,12 @@ import {
   Tooltip,
   useConfirm,
 } from '@bloom/ui';
-import {EmptyState, ErrorState} from '@bloom/ui/page';
+import {EmptyState, ErrorState, SectionLabel} from '@bloom/ui/page';
 import {BloomIcon, BloomWordmark} from '~/components/brand';
 import {ModelPlanView} from '~/components/model-plan';
-import {ModuleStateBadge, ModuleTile} from '~/components/module-bits';
+import {ModuleTile} from '~/components/module-bits';
 import {useTheme} from '~/components/theme';
-import type {ModelPlan, ModuleState, PlanSlot} from '~/data/types';
+import type {ModelPlan, PlanSlot} from '~/data/types';
 
 const COLOURS = [
   'frame',
@@ -72,17 +83,6 @@ const COLOURS = [
 const RADII = ['chip', 'item', 'control', 'card', 'dialog'];
 const SHADOWS = ['soft', 'raised', 'overlay'];
 const DURATIONS = ['fast', 'base', 'slow'];
-const STATES: ModuleState[] = [
-  'running',
-  'idle',
-  'starting',
-  'installing',
-  'downloading',
-  'disabled',
-  'crashed',
-  'blocked',
-  'failed',
-];
 
 const SLOT: PlanSlot = {
   slot: 'writer',
@@ -132,6 +132,30 @@ const PLAN: ModelPlan = {
     },
   ],
 };
+
+/** Ids of made-up third-party modules: twenty covers on one page. */
+const SEEDS = [
+  'recipes',
+  'garden-log',
+  'invoice-reader',
+  'bird-sounds',
+  'family-photos',
+  'homework-helper',
+  'podcast-clipper',
+  'meal-planner',
+  'translate',
+  'transcribe-calls',
+  'budget',
+  'reading-list',
+  'smart-home',
+  'journal',
+  'code-review',
+  'sleep-sounds',
+  'weather',
+  'flashcards',
+  'scanner',
+  'tutor',
+];
 
 function Section({
   title,
@@ -267,7 +291,7 @@ export default function Design() {
             <p className="text-base font-semibold tracking-tight">
               Section title, 16 semibold
             </p>
-            <p>Body, 14 regular. Everything here runs on your own hardware.</p>
+            <p>Body, 14 regular. Inter for everything people read.</p>
             <p className="text-muted-foreground">
               Secondary, 14 muted. Models load when a module needs them.
             </p>
@@ -345,21 +369,59 @@ export default function Design() {
           </Card>
         </Section>
 
-        <Section title="Badges and states">
-          <div className="flex flex-wrap gap-2">
-            {STATES.map(state => (
-              <ModuleStateBadge key={state} state={state} />
+        <Section title="Art">
+          <p className="max-w-prose text-muted-foreground">
+            The only colour besides state and other products’ logos. Each
+            first-party surface has its own scene; anything else gets a cover
+            seeded by its id.
+          </p>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {ART_SCENES.map(scene => (
+              <figure key={scene.key} className="space-y-2">
+                <Art scene={scene.key} className="aspect-[16/10] rounded-2xl" />
+                <figcaption>
+                  <span className="font-medium">{scene.name}</span>{' '}
+                  <span className="font-mono text-xs text-muted-foreground">
+                    {scene.key}
+                  </span>
+                  <span className="block text-[0.8125rem] text-muted-foreground">
+                    {scene.story}
+                  </span>
+                </figcaption>
+              </figure>
             ))}
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-5">
+            {SEEDS.map(seed => (
+              <figure key={seed} className="space-y-1.5">
+                <Art seed={seed} className="aspect-[16/10] rounded-xl" />
+                <figcaption className="font-mono text-xs text-muted-foreground">
+                  {seed}
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </Section>
+
+        <Section title="Status and badges">
+          <div className="flex flex-wrap items-center gap-5">
+            <StatusDot state="progress" label="42%" />
+            <StatusDot state="pending" label="Starting" />
+            <StatusDot state="off" label="Off" />
+            <StatusDot state="warning" label="Restarting" />
+            <StatusDot state="failed" label="Failed" />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="default">Default</Badge>
             <Badge>Secondary</Badge>
             <Badge variant="outline">Outline</Badge>
-            <Badge variant="success">Fits the GPU</Badge>
-            <Badge variant="warning">CPU only</Badge>
+            <Badge variant="outline">Fits the GPU</Badge>
+            <Badge variant="warning">Partial</Badge>
             <Badge variant="destructive">Too large</Badge>
             <Avatar name="Ada Marchetti" />
-            <ModuleTile icon="mic" />
+            <ModuleTile
+              module={{id: 'voice', icon: 'mic', first_party: true}}
+            />
           </div>
         </Section>
 
@@ -378,11 +440,27 @@ export default function Design() {
               <Skeleton className="h-4 w-4/5" />
             </Card>
           </div>
+          <SectionLabel
+            icon={<BoxesIcon />}
+            action={
+              <Button size="sm" variant="ghost">
+                Edit
+              </Button>
+            }
+          >
+            Section label
+          </SectionLabel>
           <Tabs defaultValue="one">
             <TabsList>
-              <TabsTrigger value="one">Overview</TabsTrigger>
-              <TabsTrigger value="two">Library</TabsTrigger>
-              <TabsTrigger value="three">Roles</TabsTrigger>
+              <TabsTrigger value="one">
+                <GaugeIcon />
+                Overview
+              </TabsTrigger>
+              <TabsTrigger value="two">
+                <LibraryIcon />
+                Library
+              </TabsTrigger>
+              <TabsTrigger value="three">Assignments</TabsTrigger>
             </TabsList>
             <TabsContent value="one" className="mt-4 text-muted-foreground">
               Tab content fades in.
@@ -391,7 +469,7 @@ export default function Design() {
               The library.
             </TabsContent>
             <TabsContent value="three" className="mt-4 text-muted-foreground">
-              The roles.
+              The assignments.
             </TabsContent>
           </Tabs>
         </Section>
@@ -459,20 +537,18 @@ export default function Design() {
           </div>
         </Section>
 
-        <Section title="Empty, error, artwork">
-          <div className="grid gap-4 lg:grid-cols-2">
+        <Section title="Empty and error">
+          <div className="grid items-start gap-4 lg:grid-cols-2">
             <EmptyState
+              icon={<LayoutGridIcon />}
               title="No modules yet"
-              description="Modules add features to Bloom. Install your first one."
+              description="Modules add features to Bloom."
               action={<Button>Install a module</Button>}
             />
             <ErrorState
               error={new Error('It may still be starting. Try again.')}
               onRetry={() => {}}
             />
-          </div>
-          <div className="flex justify-center overflow-hidden rounded-xl border">
-            <Petals className="size-[30rem] opacity-20" />
           </div>
         </Section>
       </div>

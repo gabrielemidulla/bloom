@@ -35,11 +35,14 @@ class Core:
         url: Base URL of core, from `BLOOM_CORE_URL`; empty when running
             without core, e.g. under `bloom-module dev`.
         token: The module's token, from `BLOOM_MODULE_TOKEN`.
+        socket: The Unix socket core answers on, from `BLOOM_CORE_SOCKET`;
+            a sandboxed module may reach core only there.
     """
 
     def __init__(self) -> None:
         self.url = os.environ.get("BLOOM_CORE_URL", "").rstrip("/")
         self.token = os.environ.get("BLOOM_MODULE_TOKEN", "")
+        self.socket = os.environ.get("BLOOM_CORE_SOCKET", "")
         self._client: httpx.AsyncClient | None = None
 
     @property
@@ -64,6 +67,9 @@ class Core:
                 base_url=f"{self.url}/api/v1",
                 headers={"Authorization": f"Bearer {self.token}"},
                 timeout=httpx.Timeout(30.0, read=None),
+                transport=httpx.AsyncHTTPTransport(uds=self.socket)
+                if self.socket
+                else None,
             )
         return self._client
 

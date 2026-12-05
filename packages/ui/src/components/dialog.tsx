@@ -42,6 +42,21 @@ function DialogContent({
   );
 }
 
+/**
+ * A dialog that places and styles itself entirely through `className`, for
+ * dialogs shaped like nothing else, such as a command palette.
+ */
+function DialogPanel(
+  props: React.ComponentProps<typeof DialogPrimitive.Content>,
+) {
+  return (
+    <DialogPrimitive.Portal>
+      <DialogOverlay />
+      <DialogPrimitive.Content {...props} />
+    </DialogPrimitive.Portal>
+  );
+}
+
 /** A panel that slides in from the left: the sidebar on a phone. */
 function SheetContent({
   className,
@@ -110,6 +125,7 @@ export {
   DialogDescription,
   DialogFooter,
   DialogHeader,
+  DialogPanel,
   DialogTitle,
   DialogTrigger,
   SheetContent,

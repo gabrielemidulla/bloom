@@ -7,26 +7,28 @@ Core's API is the one thing the dashboard, the mobile app and your scripts all c
 
 ## Sign in
 
-A request is made as one of four callers:
+A request is made as one of five callers:
 
 | Caller | How it proves it | Used by |
 | --- | --- | --- |
 | Browser session | The `bloom_session` cookie, set by `POST /api/v1/auth/login`. `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, valid 30 days. | The dashboard. |
 | Device | `Authorization: Bearer <device token>` from [pairing](/run/pair-phone). Never expires; revoked by deleting the device. | The phone, your scripts. |
+| Access token | `Authorization: Bearer <token>` from `POST /api/v1/tokens`. Acts as its owner with their role at each request; read-only (`GET` only) unless created with `allow_write`; may expire. | Scripts, and MCP clients at [`/mcp`](/run/connect-tools). |
 | Module | `Authorization: Bearer <BLOOM_MODULE_TOKEN>`, which core gave the running module process. To [call tools](/build/agent) for a user it adds `X-Bloom-Delegation`, which core sent with that user's request. | A module's backend, through [the SDK](/build/python-sdk). |
 | Module UI | `Authorization: Bearer ui.…` from `POST /api/v1/modules/{id}/ui-token`. Ten minutes, one user, one module. | A module's UI, through [the bridge](/build/module-ui). |
 
 The **Who** column of the tables says which callers a route takes:
 
 - **Public**: no sign-in.
-- **Signed in**: a browser session or a device token.
+- **Signed in**: a browser session, a device token or an access token.
+- **…, no access token**: as above, but never with an access token, which answers `403` [`token_not_allowed`](/reference/errors#token_not_allowed). Passwords, tokens, roles, invitations, pairing, agent grants and approvals are the person's own.
 - **A permission**, such as `users:manage`: signed in, with a [role](/concepts/roles-and-permissions) that has it. Without it the route answers `403` [`permission_denied`](/reference/errors#permission_denied).
 - **Module token**: only a running module's own token.
-- **Signed in, or a module for its user**: the [tool gateway](/concepts/tools), which a module with the `tools` permission calls for the user it serves.
+- **Signed in, or a module for its user**: the [tool gateway](/concepts/tools), which a module with the `tools` permission calls for the user it serves. An access token calls it as an agent of its owner, as at `/mcp`.
 
 **tool, read** (or write, destructive) marks a route the assistant can also call as a [tool](/concepts/tools), named `core.<operation id>`, and the risk that decides whether it asks first.
 
-To script against Bloom, sign in and keep the cookie:
+To script against Bloom, create an [access token](/run/connect-tools) and send it as `Authorization: Bearer`, or sign in and keep the cookie:
 
 ```sh
 curl -c cookies.txt -H 'content-type: application/json' \
@@ -90,14 +92,14 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `POST` | `/api/v1/auth/logout` | Signed in | Ends the current session. |
 | `GET` | `/api/v1/auth/me` | Signed in | Returns the signed-in user, their role and what it allows. |
 | `PATCH` | `/api/v1/auth/me` | Signed in | Changes your name or email. |
-| `POST` | `/api/v1/auth/password` | Signed in | Changes your password and signs out your other browsers. |
+| `POST` | `/api/v1/auth/password` | Signed in, no access token | Changes your password and signs out your other browsers. |
 
 ### Users
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/users` | `users:manage`; tool, read | Lists every user, oldest first. |
-| `PATCH` | `/api/v1/users/{user_id}` | `users:manage` | Renames a user or gives them another role. |
+| `PATCH` | `/api/v1/users/{user_id}` | `users:manage`, no access token | Renames a user or gives them another role. |
 | `DELETE` | `/api/v1/users/{user_id}` | `users:manage` | Deletes a user, their sessions and their devices. |
 
 ### Invitations
@@ -105,7 +107,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/invitations` | `users:manage` | Lists the invitations that can still be accepted, newest first. |
-| `POST` | `/api/v1/invitations` | `users:manage` | Creates a single-use invitation link, valid for seven days. |
+| `POST` | `/api/v1/invitations` | `users:manage`, no access token | Creates a single-use invitation link, valid for seven days. |
 | `DELETE` | `/api/v1/invitations/{invitation_id}` | `users:manage` | Withdraws an invitation. |
 | `GET` | `/api/v1/invitations/lookup/{token}` | Public | Says what an invitation link invites to and who sent it, unused. |
 | `POST` | `/api/v1/invitations/accept` | Public | Creates an account with an invitation and signs it in. |
@@ -116,8 +118,16 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/devices` | Signed in | Lists your paired devices, newest first. |
 | `DELETE` | `/api/v1/devices/{device_id}` | Signed in | Unpairs one of your devices; its token stops working at once. |
-| `POST` | `/api/v1/devices/pairings` | Signed in | Creates a single-use code, valid for ten minutes, to pair a device. |
+| `POST` | `/api/v1/devices/pairings` | Signed in, no access token | Creates a single-use code, valid for ten minutes, to pair a device. |
 | `POST` | `/api/v1/devices/pair` | Public | Redeems a pairing code for a device token. |
+
+### Access tokens
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/tokens` | Signed in, no access token | Lists your personal access tokens, newest first, expired ones too. |
+| `POST` | `/api/v1/tokens` | Signed in, no access token | Creates a personal access token, for scripts and MCP clients. |
+| `DELETE` | `/api/v1/tokens/{token_id}` | Signed in, no access token | Revokes one of your access tokens; it stops working at once. |
 
 ### Roles and permissions
 
@@ -125,9 +135,9 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/permissions` | Signed in | Lists every permission a role can have, to show in a role editor. |
 | `GET` | `/api/v1/roles` | `users:manage` | Lists the roles, built-in ones first. |
-| `POST` | `/api/v1/roles` | `users:manage` | Creates a role. |
-| `PATCH` | `/api/v1/roles/{role_id}` | `users:manage` | Renames a role or changes what it allows; its users get it at once. |
-| `DELETE` | `/api/v1/roles/{role_id}` | `users:manage` | Deletes a role that no user or pending invitation has. |
+| `POST` | `/api/v1/roles` | `users:manage`, no access token | Creates a role. |
+| `PATCH` | `/api/v1/roles/{role_id}` | `users:manage`, no access token | Renames a role or changes what it allows; its users get it at once. |
+| `DELETE` | `/api/v1/roles/{role_id}` | `users:manage`, no access token | Deletes a role that no user or pending invitation has. |
 
 ### Modules
 
@@ -179,11 +189,11 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `GET` | `/api/v1/tools` | Signed in, or a module for its user | Lists the tools the caller could call now, best matches of `q` first. |
 | `POST` | `/api/v1/tools/{name}/calls` | Signed in, or a module for its user | Calls a tool; or, for an agent, asks the user first. |
 | `GET` | `/api/v1/tools/calls/{call_id}` | Signed in, or a module for its user | Returns a call of yours; with `wait`, once it is no longer waiting. |
-| `POST` | `/api/v1/tools/calls/{call_id}/approve` | Signed in | Approves a call the assistant asked you for, and runs it. |
-| `POST` | `/api/v1/tools/calls/{call_id}/deny` | Signed in | Denies a call the assistant asked you for; it never runs. |
+| `POST` | `/api/v1/tools/calls/{call_id}/approve` | Signed in, no access token | Approves a call the assistant asked you for, and runs it. |
+| `POST` | `/api/v1/tools/calls/{call_id}/deny` | Signed in, no access token | Denies a call the assistant asked you for; it never runs. |
 | `GET` | `/api/v1/audit` | Signed in | Lists tool calls, newest first, refused ones included. |
 | `GET` | `/api/v1/agent/grants` | Signed in | Returns how you let the assistant use your permissions. |
-| `PUT` | `/api/v1/agent/grants` | Signed in | Replaces how you let the assistant use your permissions. |
+| `PUT` | `/api/v1/agent/grants` | Signed in, no access token | Replaces how you let the assistant use your permissions. |
 
 ### Connectors
 
@@ -199,7 +209,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/system/info` | `settings:read`; tool, read | Describes this Bloom instance. |
+| `GET` | `/api/v1/system/info` | `settings:read`; tool, read | Describes this Bloom instance, and how it sandboxes modules. |
 | `GET` | `/api/v1/events` | Signed in | Streams events as Server-Sent Events, named by their `type`. |
 
 {/* reference:end */}
@@ -220,24 +230,29 @@ data: {"type":"module.state","data":{"id":"hello","status":"running","status_rea
 | `download.progress`, `download.completed`, `download.failed`, `download.cancelled` | The [download](/reference/model-manager-api#downloads), as `GET /api/v1/models/downloads` returns it. |
 | `instance.loading`, `instance.loaded`, `instance.failed`, `instance.unloaded`, `instance.pinned` | The loaded instance. |
 | `role.updated`, `role.deleted` | The role. |
+| `tool.approval_requested`, `tool.approval_resolved` | The [tool call](/concepts/tools) that waits for its user's approval, or that was approved, denied or expired. Sent only to that user. |
 
 A listener that falls 256 events behind is cut off. Reconnect, and read again what you show. Events are not replayed.
 
 ## The routes core does not list
 
-Three groups of routes are real but not in the OpenAPI document, because their shape belongs to someone else.
+Four groups of routes are real but not in the OpenAPI document, because their shape belongs to someone else.
 
 ### A module's API
 
 `/api/modules/{id}/{path}` forwards any of `GET`, `HEAD`, `POST`, `PUT`, `PATCH` and `DELETE`, and WebSockets, to the module with that id. Core starts the module if it is idle.
 
-- The caller is a signed-in user or a module UI token. A WebSocket cannot set headers, so a UI passes its token as `?access_token=`; core removes it before forwarding.
+- The caller is a signed-in user or a module UI token. A read-only access token may only `GET` and `HEAD`, and opens no WebSocket. A WebSocket cannot set headers, so a UI passes its token as `?access_token=`; core removes it before forwarding.
 - The module sees who is calling in `X-Bloom-User-Id`, `X-Bloom-User-Name`, `X-Bloom-User-Email` and `X-Bloom-User-Role`. Name and email are percent-encoded. See [Build a module](/build/first-module).
 - A module that is not installed or has an invalid manifest answers `module_not_found`. One that cannot start answers `module_unavailable` with the reason.
 
 ### A module's UI
 
 `GET /modules/{id}/ui/{path}` serves the files of the module's UI. They are public, and carry `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads`. A module without a UI answers `no_ui`. See [Module UI and the bridge](/build/module-ui).
+
+### MCP
+
+`/mcp` is Bloom's [MCP](https://modelcontextprotocol.io) server over Streamable HTTP, for clients such as Claude Code, Cursor and Codex: the same tools as `GET /api/v1/tools`, called as an agent of the access token's owner. It takes only `POST`, with `Authorization: Bearer <access token>`, and answers `401` [`token_required`](/reference/errors#token_required) otherwise. See [Connect your tools](/run/connect-tools).
 
 ### Inference
 

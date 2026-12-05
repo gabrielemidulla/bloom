@@ -3,7 +3,7 @@
 A recording becomes a note in the background: the transcriber writes it
 down, the summarizer gives it a title and a summary. The speaker reads text
 aloud. Each is a model slot, so Voice shares the machine's default models
-with every other module, Chat's included.
+with every other module, the Assistant's included.
 """
 
 import asyncio

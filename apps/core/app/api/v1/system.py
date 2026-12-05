@@ -21,8 +21,9 @@ async def get_system_info(
     _: Annotated[models.User, deps.require("settings:read")],
     settings: deps.Settings,
     models_client: deps.ModelsClient,
+    module_supervisor: deps.Supervisor,
 ) -> schemas.SystemInfo:
-    """Describes this Bloom instance."""
+    """Describes this Bloom instance, and how it sandboxes modules."""
     try:
         await models_client.get("/hardware", timeout=2.0)
         models_reachable = True
@@ -33,6 +34,7 @@ async def get_system_info(
         version=request.app.version,
         public_url=settings.public_url or None,
         models_reachable=models_reachable,
+        sandbox=module_supervisor.sandbox.info,
     )
 
 

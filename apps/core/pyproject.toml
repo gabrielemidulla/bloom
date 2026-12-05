@@ -51,6 +51,7 @@ ignore = [
 "app/api/*" = ["PLR0913", "PLR0917"]
 # Test names describe the behavior; Google style needs no docstrings there.
 "tests/*" = ["D103"]
+"sandbox_tests/*" = ["D103"]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"

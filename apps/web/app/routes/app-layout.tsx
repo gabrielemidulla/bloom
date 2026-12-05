@@ -1,4 +1,10 @@
-import {ChevronRightIcon, PanelLeftIcon} from 'lucide-react';
+import {
+  ChevronRightIcon,
+  LayoutGridIcon,
+  PanelLeftIcon,
+  SettingsIcon,
+  SquarePenIcon,
+} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {Link, Navigate, Outlet, useLocation} from 'react-router';
 
@@ -12,20 +18,62 @@ import {
   SheetContent,
 } from '@bloom/ui';
 import {BloomIcon} from '~/components/brand';
-import {CrumbsContext, type Crumb} from '~/components/shell/crumbs';
-import {Sidebar} from '~/components/shell/sidebar';
-import {useMe, useServerEvents, useSetupStatus} from '~/data/queries';
+import {ModuleIcon} from '~/components/module-icon';
+import {CommandPalette} from '~/components/shell/command-palette';
+import {
+  ActionsSlotContext,
+  CrumbsContext,
+  type Crumb,
+} from '~/components/shell/crumbs';
+import {MANAGE, Sidebar} from '~/components/shell/sidebar';
+import {
+  useMe,
+  useModules,
+  useServerEvents,
+  useSetupStatus,
+} from '~/data/queries';
 import {ApiError} from '~/data/types';
 
 const COLLAPSED_KEY = 'bloom.sidebar.collapsed';
 
-function Breadcrumbs({crumbs}: {crumbs: Crumb[]}) {
+/** The icon of the page at `pathname`, as the sidebar shows it. */
+function PageIcon({pathname}: {pathname: string}) {
+  const modules = useModules().data;
+  const moduleId = /^\/m\/([^/]+)/.exec(pathname)?.[1];
+  if (moduleId === 'chat') return <BloomIcon />;
+  if (moduleId) {
+    const icon = modules?.find(module => module.id === moduleId)?.icon;
+    return <ModuleIcon name={icon ?? 'box'} />;
+  }
+  if (pathname.startsWith('/settings')) return <SettingsIcon />;
+  const page = MANAGE.find(
+    page => pathname === page.to || pathname.startsWith(`${page.to}/`),
+  );
+  if (page) return <page.icon />;
+  if (pathname.startsWith('/connector')) {
+    const connectors = MANAGE.find(page => page.to === '/connectors')!;
+    return <connectors.icon />;
+  }
+  return pathname === '/' ? <SquarePenIcon /> : <LayoutGridIcon />;
+}
+
+/** The top bar's title: the page's name, after the way back to its parent. */
+function Title({crumbs}: {crumbs: Crumb[]}) {
   return (
-    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
+    <nav
+      aria-label="Breadcrumb"
+      className="flex min-w-0 items-center gap-1.5 text-[0.9375rem]"
+    >
       {crumbs.map((crumb, index) => {
         const last = index === crumbs.length - 1;
         return (
-          <span key={index} className="flex min-w-0 items-center gap-1.5">
+          <span
+            key={index}
+            className={cn(
+              'flex min-w-0 items-center gap-1.5',
+              !last && 'max-sm:hidden',
+            )}
+          >
             {index > 0 && (
               <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
             )}
@@ -38,9 +86,9 @@ function Breadcrumbs({crumbs}: {crumbs: Crumb[]}) {
                 {crumb.label}
               </Link>
             ) : (
-              <span className="truncate font-medium" aria-current="page">
+              <h1 className="truncate font-medium" aria-current="page">
                 {crumb.label}
-              </span>
+              </h1>
             )}
           </span>
         );
@@ -49,12 +97,20 @@ function Breadcrumbs({crumbs}: {crumbs: Crumb[]}) {
   );
 }
 
+/** Typing in a field must not open the palette with `/`. */
+const typing = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable ||
+    ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+
 function Shell() {
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem(COLLAPSED_KEY) === 'true',
   );
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
+  const [actions, setActions] = useState<HTMLElement | null>(null);
   const {pathname} = useLocation();
   const main = useRef<HTMLElement>(null);
   useServerEvents();
@@ -68,20 +124,36 @@ function Shell() {
     main.current?.scrollTo(0, 0);
   }, [pathname]);
 
-  function toggleSidebar() {
-    if (window.matchMedia('(min-width: 48rem)').matches) {
-      setCollapsed(value => !value);
-    } else {
-      setSheetOpen(true);
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const command =
+        (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+      if (command || (event.key === '/' && !typing(event.target))) {
+        event.preventDefault();
+        setSearching(open => (command ? !open : true));
+      }
     }
-  }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const search = () => setSearching(true);
+  // The module's page draws its own: the frame shows only its name.
+  const frame = pathname.startsWith('/m/');
 
   return (
     <div className="flex h-dvh">
       <aside
-        className={cn('hidden shrink-0 md:block', collapsed ? 'w-16' : 'w-64')}
+        className={cn(
+          'hidden shrink-0 transition-[width] md:block',
+          collapsed ? 'w-14' : 'w-64',
+        )}
       >
-        <Sidebar collapsed={collapsed} />
+        <Sidebar
+          collapsed={collapsed}
+          onSearch={search}
+          onToggle={() => setCollapsed(value => !value)}
+        />
       </aside>
       <Dialog open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetContent aria-describedby={undefined}>
@@ -89,31 +161,57 @@ function Shell() {
           <DialogDescription className="sr-only">
             Pages and your modules
           </DialogDescription>
-          <Sidebar onNavigate={() => setSheetOpen(false)} />
+          <Sidebar onNavigate={() => setSheetOpen(false)} onSearch={search} />
         </SheetContent>
       </Dialog>
+      <CommandPalette open={searching} onOpenChange={setSearching} />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:my-2 md:mr-2 md:rounded-2xl md:border md:shadow-xs">
-        <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
+        <header
+          className={cn(
+            'flex h-14 shrink-0 items-center gap-2.5 px-3 md:px-5',
+            frame && 'border-b',
+          )}
+        >
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Toggle sidebar"
-            onClick={toggleSidebar}
-            className="text-muted-foreground"
+            aria-label="Open navigation"
+            onClick={() => setSheetOpen(true)}
+            className="-ml-1 text-muted-foreground md:hidden"
           >
             <PanelLeftIcon />
           </Button>
-          <span className="mr-1.5 h-4 w-px bg-border" />
-          <Breadcrumbs crumbs={crumbs} />
+          <span className="flex shrink-0 text-muted-foreground [&_svg]:size-4">
+            <PageIcon pathname={pathname} />
+          </span>
+          <Title crumbs={crumbs} />
+          <div
+            ref={setActions}
+            className="ml-auto flex shrink-0 items-center gap-2"
+          />
+          {pathname !== '/' && (
+            <Button
+              asChild
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground md:hidden"
+            >
+              <Link to="/" aria-label="New chat" viewTransition>
+                <SquarePenIcon />
+              </Link>
+            </Button>
+          )}
         </header>
         <CrumbsContext value={setCrumbs}>
-          <main
-            ref={main}
-            className="content-transition flex min-h-0 flex-1 flex-col overflow-y-auto"
-          >
-            <Outlet />
-          </main>
+          <ActionsSlotContext value={actions}>
+            <main
+              ref={main}
+              className="content-transition flex min-h-0 flex-1 flex-col overflow-y-auto"
+            >
+              <Outlet />
+            </main>
+          </ActionsSlotContext>
         </CrumbsContext>
       </div>
     </div>
@@ -134,7 +232,7 @@ export default function AppLayout() {
       <div className="flex min-h-dvh items-center justify-center p-(--space-page)">
         <ErrorState
           error={error}
-          className="w-full max-w-md border-0"
+          className="w-full max-w-md"
           onRetry={() => {
             void setup.refetch();
             void me.refetch();

@@ -1,0 +1,19 @@
+# A module for the dashboard's e2e: it calls a tool for the signed-in user,
+# as an assistant would, so a write waits for their approval.
+[project]
+name = "asker"
+version = "0.1.0"
+description = "Calls a tool for you, so the e2e has an approval to give."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk>=0.1,<0.2"]
+
+[tool.uv.sources]
+bloom-sdk = { path = "../../../../packages/sdk-py", editable = true }
+
+[tool.bloom]
+manifest = 1
+name = "Asker"
+icon = "hand"
+entrypoint = "main:app"
+permissions = ["tools"]
+idle_timeout = 60

@@ -89,7 +89,11 @@ def list_roles(_: PeopleManager, session: deps.DbSession) -> list[schemas.Role]:
     return [_view(session, role) for role in roles]
 
 
-@router.post("/roles", status_code=http.HTTPStatus.CREATED)
+@router.post(
+    "/roles",
+    status_code=http.HTTPStatus.CREATED,
+    dependencies=[deps.NOT_A_TOKEN],
+)
 def create_role(
     body: schemas.RoleCreate, _: PeopleManager, session: deps.DbSession
 ) -> schemas.Role:
@@ -106,7 +110,7 @@ def create_role(
     return _view(session, role)
 
 
-@router.patch("/roles/{role_id}")
+@router.patch("/roles/{role_id}", dependencies=[deps.NOT_A_TOKEN])
 def update_role(
     role_id: uuid.UUID,
     body: schemas.RoleUpdate,
@@ -126,7 +130,11 @@ def update_role(
     return _view(session, role)
 
 
-@router.delete("/roles/{role_id}", status_code=http.HTTPStatus.NO_CONTENT)
+@router.delete(
+    "/roles/{role_id}",
+    status_code=http.HTTPStatus.NO_CONTENT,
+    dependencies=[deps.NOT_A_TOKEN],
+)
 def delete_role(
     role_id: uuid.UUID, _: PeopleManager, session: deps.DbSession
 ) -> None:

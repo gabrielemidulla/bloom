@@ -30,6 +30,7 @@
     "run/gpu",
     "run/users",
     "run/pair-phone",
+    "run/connect-tools",
     "run/backups",
     "---Reference---",
     "reference/core-api",

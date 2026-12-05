@@ -17,7 +17,7 @@ Core.
 
 | Code | Status | What it means, and what to do |
 | --- | --- | --- |
-| <span id="not_authenticated" />`not_authenticated` | 401 | You are not signed in, or the session ended. Sign in again. Also answers a request with a wrong or revoked device token. |
+| <span id="not_authenticated" />`not_authenticated` | 401 | You are not signed in, or the session ended. Sign in again. Also answers a request with a wrong or revoked device token, or an expired or revoked access token. |
 | <span id="permission_denied" />`permission_denied` | 403 | Your role lacks the permission the route needs; `detail` names it. Ask someone who manages people for a role that has it. See [Roles and permissions](/concepts/roles-and-permissions). |
 | <span id="invalid_credentials" />`invalid_credentials` | 401 / 403 | `401` on sign-in: the email or password is wrong. `403` when changing a password: the current password is wrong. |
 | <span id="too_many_attempts" />`too_many_attempts` | 429 | Ten failed sign-ins for an email, or from an address, within 15 minutes; or, on `POST /devices/pair`, five wrong pairing codes from an address, or thirty from everyone, within ten minutes. `detail` and `Retry-After` say how many seconds to wait. |
@@ -28,6 +28,10 @@ Core.
 | <span id="user_not_found" />`user_not_found` | 404 | No such user. It may have been deleted. |
 | <span id="invitation_not_found" />`invitation_not_found` | 404 | No such invitation. It may be used, expired or withdrawn. |
 | <span id="device_not_found" />`device_not_found` | 404 | No such device among yours. |
+| <span id="token_not_found" />`token_not_found` | 404 | No such access token among yours. |
+| <span id="token_read_only" />`token_read_only` | 403 | The [access token](/run/connect-tools) may only read: the API refuses it anything but `GET`, and the tool gateway and `/mcp` anything but reading tools. Create a token with write access. |
+| <span id="token_not_allowed" />`token_not_allowed` | 403 | An access token asked for something only the person may do, signed in: passwords, access tokens, roles, invitations, pairing, agent grants, approving calls. Do it in the dashboard. |
+| <span id="token_required" />`token_required` | 401 | `/mcp` was called without a live personal access token: missing, wrong, revoked or expired. Create one in Settings, Access tokens. See [Connect your tools](/run/connect-tools). |
 | <span id="invitation_invalid" />`invitation_invalid` | 404 | An invitation link is invalid, used or expired. Ask an admin for a new one. |
 | <span id="pairing_invalid" />`pairing_invalid` | 404 | A pairing code is invalid, used or expired. Show a new code and try again. See [Pair a phone](/run/pair-phone). |
 | <span id="user_role_not_found" />`user_role_not_found` | 404 | No such role. It may have been deleted. (`role_not_found` is the model manager's, for model roles.) |
@@ -43,7 +47,7 @@ Core, except where noted.
 | --- | --- | --- |
 | <span id="tool_not_found" />`tool_not_found` | 404 | There is no such tool that you may call; a tool your role does not reach is refused the same way. List yours with `GET /tools`. |
 | <span id="invalid_arguments" />`invalid_arguments` | 422 | The arguments do not fit the tool's input schema. `errors` lists each problem. Also answered by a module for a call it cannot read. |
-| <span id="agent_not_allowed" />`agent_not_allowed` | 403 | Your role lacks `agent:use`, so no assistant may act for you. |
+| <span id="agent_not_allowed" />`agent_not_allowed` | 403 | Your role lacks `agent:use`, so no assistant, and no MCP client with your access token, may act for you. |
 | <span id="agent_denied" />`agent_denied` | 403 | Your agent grants deny the assistant this tool's permission. Change them in your assistant settings. |
 | <span id="delegation_invalid" />`delegation_invalid` | 403 | A module called the tool gateway without a valid `X-Bloom-Delegation`: missing, of another module, unused for 15 minutes, or its user signed out. Call tools only while serving the user's request. |
 | <span id="tool_call_not_found" />`tool_call_not_found` | 404 | No such tool call of yours. Only the user a call acts for can see, approve or deny it. |
@@ -66,11 +70,13 @@ Core.
 | <span id="module_not_found" />`module_not_found` | 404 | No usable module has this id: it is not installed, or its manifest is invalid. |
 | <span id="invalid_manifest" />`invalid_manifest` | 409 | The module is installed but its manifest is invalid. `detail` says which field. Fix it and install again. See [The manifest](/build/manifest). |
 | <span id="install_failed" />`install_failed` | 422 | Core could not fetch the module, or the source has no valid manifest. `detail` says why. See [Build your first module](/build/first-module#4-install-it-in-bloom). |
+| <span id="sandbox_unavailable" />`sandbox_unavailable` | 409 | Bloom cannot sandbox modules here, so it installs none but its own. Its container runs without root: remove `user:` from the `core` service and restart. See [Security and trust](/concepts/security#tiers). |
 | <span id="builtin_module" />`builtin_module` | 409 | The module ships with Bloom and cannot be uninstalled. Disable it instead. |
 | <span id="module_start_failed" />`module_start_failed` | 409 | The module did not start when enabled. It is left disabled. Read its logs, fix it and enable it again. |
 | <span id="module_not_enabled" />`module_not_enabled` | 409 | The module is disabled, blocked or still installing. Ask an admin to enable it. |
 | <span id="module_unavailable" />`module_unavailable` | 503 / 409 | The module could not be started to answer. `503` on `/api/modules/{id}/…`, `409` when editing settings, which needs the module running. `detail` has the reason. |
 | <span id="module_error" />`module_error` | 502 | The module did not answer core's request for its settings schema. See its logs. |
+| <span id="sandbox_refused" />`sandbox_refused` | 500 | Answered by a module, not core: its sandbox refused a file or connection it tried. Its log says which and what to do. See [Security and trust](/concepts/security#when-the-sandbox-says-no). |
 | <span id="no_ui" />`no_ui` | 404 | The module has no UI. |
 | <span id="permission_missing" />`permission_missing` | 403 | A module called something its manifest does not permit. Add the permission to `permissions` in `[tool.bloom]`. See [The manifest](/build/manifest). |
 | <span id="module_token_required" />`module_token_required` | 401 | Only a running module can call this, with its `BLOOM_MODULE_TOKEN`. |

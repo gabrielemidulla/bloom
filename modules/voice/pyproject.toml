@@ -2,6 +2,7 @@
 name = "voice"
 version = "0.1.0"
 description = "Turn speech into notes, and notes back into speech."
+authors = [{ name = "Bloom team" }]
 requires-python = ">=3.12"
 dependencies = ["bloom-sdk>=0.1,<0.2"]
 

@@ -5,9 +5,9 @@
 PYTHON_PROJECTS := apps/core apps/models packages/sdk-py
 MODULES := modules/chat modules/hello modules/voice
 
-.PHONY: ci install lint lint-python lint-node test web docs api api-client compose workflows images db
+.PHONY: ci install lint lint-python lint-node test sandbox-test web docs api api-client compose workflows images db
 
-ci: lint test web api-client compose workflows
+ci: lint test sandbox-test web api-client compose workflows
 
 install:
 	for p in $(PYTHON_PROJECTS); do (cd $$p && uv sync --locked) || exit 1; done
@@ -26,6 +26,16 @@ lint-node:
 test:
 	cd apps/core && uv run alembic upgrade head && uv run alembic check
 	for p in $(PYTHON_PROJECTS) $(MODULES); do (cd $$p && uv run pytest) || exit 1; done
+
+# Proves the module sandbox: builds core's image, runs it with Docker's
+# default security options and attacks it from hostile modules. Needs Docker,
+# the internet and PostgreSQL; the database is emptied, the image removed.
+SANDBOX_DATABASE_URL ?= postgresql+psycopg://bloom:bloom@localhost:54329/bloom_sandbox_test
+SANDBOX_IMAGE := bloom-core:sandbox-test
+sandbox-test:
+	cd apps/core && BLOOM_SANDBOX_DATABASE_URL=$(SANDBOX_DATABASE_URL) \
+		BLOOM_SANDBOX_IMAGE=$(SANDBOX_IMAGE) uv run pytest sandbox_tests; \
+		status=$$?; docker image rm $(SANDBOX_IMAGE) >/dev/null 2>&1; exit $$status
 
 # @bloom/ui, the dashboard and the module UIs; packages/ui/dist is /sdk/v1.
 web:

@@ -4,6 +4,7 @@ import {cn} from '../cn';
 
 const Tabs = TabsPrimitive.Root;
 
+/** An underline row of tabs, sitting right under the top bar or a header. */
 function TabsList({
   className,
   ...props
@@ -11,7 +12,7 @@ function TabsList({
   return (
     <TabsPrimitive.List
       className={cn(
-        'inline-flex h-10 max-w-full items-center gap-1 overflow-x-auto rounded-lg bg-muted p-1',
+        'flex max-w-full items-center gap-6 overflow-x-auto border-b [scrollbar-width:none]',
         className,
       )}
       {...props}
@@ -26,7 +27,7 @@ function TabsTrigger({
   return (
     <TabsPrimitive.Trigger
       className={cn(
-        'inline-flex h-8 items-center gap-2 rounded-md px-3.5 font-medium whitespace-nowrap text-muted-foreground transition-[color,background-color,box-shadow] hover:text-foreground data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-xs dark:data-[state=active]:bg-accent',
+        "relative -mb-px inline-flex h-11 shrink-0 items-center gap-2 border-b-2 border-transparent font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground data-[state=active]:border-foreground data-[state=active]:text-foreground [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className,
       )}
       {...props}

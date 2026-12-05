@@ -15,9 +15,10 @@ Every tool has a descriptor: `name`, `title`, `description`, `input_schema`,
   as only reading.
 
 A call is decided at the time it is made: the user's permissions, then, if
-a module calls for the user (a delegation), the user's agent grant for the
-tool's permission, the tool's risk and whether the run has read anything
-from a connector.
+a module (with a delegation) or an access token (as an MCP client) calls for
+the user, the user's agent grant for the tool's permission, the tool's risk
+and whether the run has read anything from a connector. A read-only token
+never calls more than reading tools.
 """
 
 from collections.abc import Iterable
@@ -118,24 +119,38 @@ class _Operation:
     locations: dict[str, str]
 
 
+def _dependencies(
+    route: routing.APIRoute | routing.RouteContext,
+) -> Iterable[Any]:
+    """Yields what a route depends on, directly or not."""
+    stack = list(route.dependant.dependencies)
+    while stack:
+        dependency = stack.pop()
+        yield dependency.call
+        stack.extend(dependency.dependencies)
+
+
 def route_permission(
     route: routing.APIRoute | routing.RouteContext,
 ) -> str | None:
     """Returns the permission a route requires with `deps.require`."""
-    stack = list(route.dependant.dependencies)
-    while stack:
-        dependency = stack.pop()
-        if isinstance(dependency.call, deps.Require):
-            return dependency.call.permission
-        stack.extend(dependency.dependencies)
-    return None
+    return next(
+        (
+            call.permission
+            for call in _dependencies(route)
+            if isinstance(call, deps.Require)
+        ),
+        None,
+    )
 
 
 def annotate(router: fastapi.APIRouter) -> None:
-    """Writes each route's permission into its OpenAPI operation.
+    """Writes who may call each route into its OpenAPI operation.
 
-    As `x-bloom-permission`, so that documentation and clients can say who
-    may call it. Run it on a router before it is included anywhere.
+    `x-bloom-permission`, the permission it needs, and
+    `x-bloom-session-only`, if a personal access token may not call it, so
+    that documentation and clients can say who may. Run it on a router
+    before it is included anywhere.
     """
     for route in router.routes:
         if isinstance(route, routing.APIRoute):
@@ -144,6 +159,11 @@ def annotate(router: fastapi.APIRouter) -> None:
                 route.openapi_extra = {
                     **(route.openapi_extra or {}),
                     "x-bloom-permission": permission,
+                }
+            if deps.get_signed_in_session in _dependencies(route):
+                route.openapi_extra = {
+                    **(route.openapi_extra or {}),
+                    "x-bloom-session-only": True,
                 }
             if (route.openapi_extra or {}).get("x-bloom-tool"):
                 assert permission, f"{route.name} offers a tool without one"
@@ -377,27 +397,33 @@ def tainted(session: orm.Session, user_id: uuid.UUID, run_id: str) -> bool:
     )
 
 
-def decide(
+def decide(  # noqa: PLR0913 (each is one input of the decision)
     granted: frozenset[str],
     tool: Tool,
     agent: bool,
     grant: str | None,
     is_tainted: bool,
+    *,
+    read_only: bool = False,
 ) -> tuple[str, str | None]:
     """Decides whether a call runs, asks the user first, or is refused.
 
     Args:
         granted: The permissions of the user's role.
         tool: The tool.
-        agent: Whether a module calls for the user, rather than the user.
+        agent: Whether a module or an access token calls for the user,
+            rather than the user themself.
         grant: The user's agent grant for the tool's permission, if set.
         is_tainted: Whether the run has read anything from a connector.
+        read_only: Whether the caller is an access token that only reads.
 
     Returns:
         `allow`, `ask` or `deny`, and for `deny` the code of the refusal.
     """
     if tool.permission not in granted:
         return "deny", "permission_denied"
+    if read_only and tool.risk != "read":
+        return "deny", "token_read_only"
     if not agent:
         return "allow", None
     if "agent:use" not in granted:

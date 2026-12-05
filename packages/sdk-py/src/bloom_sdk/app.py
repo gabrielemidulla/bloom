@@ -5,6 +5,7 @@ import contextlib
 import http
 import os
 import pathlib
+import sys
 from typing import Any
 
 import fastapi
@@ -90,6 +91,7 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         self._offered: dict[str, tools_lib._Offered] = {}
         tools_lib.routes(self, self._offered)
         self.add_exception_handler(core_lib.BloomError, _bloom_error)
+        self.add_exception_handler(PermissionError, self._permission_error)
         self.add_exception_handler(ProblemError, _problem_error)
         self.add_api_route("/_bloom/health", _health, include_in_schema=False)
         self.add_api_route(
@@ -100,13 +102,16 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
 
     @contextlib.asynccontextmanager
     async def _lifespan(self, app: fastapi.FastAPI) -> AsyncIterator[None]:
-        self.db.migrate(pathlib.Path("migrations"))
         try:
+            self.db.migrate(pathlib.Path("migrations"))
             if self._user_lifespan is None:
                 yield
             else:
                 async with self._user_lifespan(app):
                     yield
+        except PermissionError as e:
+            _explain_denial(e, self.data_dir)
+            raise
         finally:
             await self.core.aclose()
             self.db.close()
@@ -179,6 +184,49 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         await self.core.request(
             "PUT", "/module/settings", json=settings.model_dump(mode="json")
         )
+
+    async def _permission_error(
+        self, request: fastapi.Request, exc: Exception
+    ) -> fastapi.Response:
+        """Answers a refused file or network access, and says why in the log."""
+        del request  # Unused.
+        assert isinstance(exc, PermissionError)
+        _explain_denial(exc, self.data_dir)
+        return _problem(
+            http.HTTPStatus.INTERNAL_SERVER_ERROR,
+            "sandbox_refused",
+            "The module was not allowed to do something it tried. Its log "
+            "says what.",
+        )
+
+
+def _explain_denial(error: PermissionError, data_dir: pathlib.Path) -> None:
+    """Logs why a sandboxed module was refused, and what to do instead.
+
+    Bloom's sandbox (`BLOOM_SANDBOX` is set) refuses files outside the
+    module's own code, virtualenv and data directory, and network
+    connections to hosts its manifest does not declare.
+    """
+    if not os.environ.get("BLOOM_SANDBOX"):
+        return
+    path = error.filename
+    if path is None:
+        message = (
+            f"{error}: network access is limited to the hosts the module "
+            "declares in [tool.bloom.sandbox] network, over HTTPS; core is "
+            "reached with app.core, app.models and the rest of the SDK."
+        )
+    elif pathlib.Path(os.path.abspath(path)).is_relative_to(data_dir):
+        return
+    else:
+        message = (
+            f"{error}: {path} is outside this module's sandbox. A module "
+            f"may write only in its data directory, {data_dir} "
+            "(app.data_dir, or BLOOM_DATA_DIR), and read its own code and "
+            "virtualenv. Files of the people who use it reach it only "
+            "through Bloom's API."
+        )
+    print(f"[bloom] {message}", file=sys.stderr, flush=True)  # noqa: T201
 
 
 def _health() -> dict[str, str]:

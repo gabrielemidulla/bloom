@@ -22,6 +22,9 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * List Conversations
  *
  * Lists the user's conversations, the most recently active first.
+ *
+ * A conversation is listed once its first message is saved: one whose
+ * first question failed is not.
  */
 export const listConversations = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ListConversationsResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<ListConversationsResponses, unknown, ThrowOnError, 'data'>({
     responseStyle: 'data',
@@ -33,6 +36,9 @@ export const listConversations = <ThrowOnError extends boolean = true>(options?:
  * Create Conversation
  *
  * Starts an empty conversation.
+ *
+ * It is listed once its first message is saved. The user's conversations
+ * left empty for a day are deleted.
  */
 export const createConversation = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<CreateConversationResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).post<CreateConversationResponses, unknown, ThrowOnError, 'data'>({
     responseStyle: 'data',

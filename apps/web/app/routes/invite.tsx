@@ -1,6 +1,8 @@
+import {StickyNoteIcon} from 'lucide-react';
 import {Link, useNavigate, useParams} from 'react-router';
 
 import {
+  Avatar,
   Button,
   Field,
   FormError,
@@ -76,22 +78,21 @@ export default function Invite() {
   return (
     <form onSubmit={submit} className="flex flex-col gap-6">
       <title>Join · Bloom</title>
-      <div className="space-y-2">
+      <div className="space-y-3">
+        {invitedBy && <Avatar name={invitedBy} className="size-10 text-sm" />}
         <h1 className="text-2xl font-semibold tracking-tight">
-          You’re invited
+          {invitedBy
+            ? `${invitedBy.split(' ')[0]} invited you to Bloom`
+            : 'You’re invited to Bloom'}
         </h1>
         <p className="text-muted-foreground">
-          {invitedBy ? `${invitedBy} invited you` : 'You’re invited'} to{' '}
-          <span className="font-medium text-foreground">{instance}</span> on{' '}
-          <span className="font-medium break-all text-foreground">
-            {window.location.host}
-          </span>{' '}
-          as {role === 'admin' ? 'an admin' : 'a member'}. Create your account
-          to join. The invitation works once and expires{' '}
-          {formatRelative(expiresAt)}.
+          Join <span className="font-medium text-foreground">{instance}</span>{' '}
+          as {/^[aeiou]/i.test(role) ? 'an' : 'a'} {role.toLowerCase()}. The
+          invitation works once and expires {formatRelative(expiresAt)}.
         </p>
         {note && (
-          <p className="rounded-lg bg-muted px-3.5 py-2.5 text-[0.8125rem] break-words">
+          <p className="flex items-center gap-2 text-[0.8125rem] break-words text-muted-foreground">
+            <StickyNoteIcon className="size-3.5 shrink-0" />
             {note}
           </p>
         )}

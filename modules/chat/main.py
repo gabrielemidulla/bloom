@@ -31,6 +31,8 @@ _PINNED = ("core.list_modules", "core.get_system_info")
 # follow it, little enough for the small models a laptop runs.
 _HISTORY_CHARS = 16_000
 _TITLE_CHARS = 60
+# How long a conversation without a message is kept: it may still get one.
+_EMPTY_KEPT = datetime.timedelta(days=1)
 _TITLE_WORDS = 6
 # The model sees only the question: shown an answer, small models tend to
 # continue it instead of naming the conversation. The prompt stays short and
@@ -217,10 +219,16 @@ async def _idle_conversation(conversation: OwnedConversation) -> Conversation:
 
 @app.get("/conversations")
 async def list_conversations(user: bloom_sdk.User) -> list[Conversation]:
-    """Lists the user's conversations, the most recently active first."""
+    """Lists the user's conversations, the most recently active first.
+
+    A conversation is listed once its first message is saved: one whose
+    first question failed is not.
+    """
     rows = await app.db.fetchall(
-        "SELECT id, title, created_at, updated_at FROM conversations "
-        "WHERE user_id = ? ORDER BY updated_at DESC",
+        "SELECT id, title, created_at, updated_at FROM conversations c "
+        "WHERE user_id = ? AND EXISTS "
+        "(SELECT 1 FROM messages m WHERE m.conversation_id = c.id) "
+        "ORDER BY updated_at DESC",
         (user.id,),
     )
     return [Conversation.model_validate(row) for row in rows]
@@ -228,16 +236,30 @@ async def list_conversations(user: bloom_sdk.User) -> list[Conversation]:
 
 @app.post("/conversations", status_code=http.HTTPStatus.CREATED)
 async def create_conversation(user: bloom_sdk.User) -> Conversation:
-    """Starts an empty conversation."""
+    """Starts an empty conversation.
+
+    It is listed once its first message is saved. The user's conversations
+    left empty for a day are deleted.
+    """
     now = _now()
     conversation = Conversation(
         id=uuid.uuid4().hex, title="", created_at=now, updated_at=now
     )
-    await app.db.execute(
-        "INSERT INTO conversations (id, user_id, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?)",
-        (conversation.id, user.id, now, now),
-    )
+    abandoned = datetime.datetime.now(datetime.UTC) - _EMPTY_KEPT
+
+    def create(db: sqlite3.Connection) -> None:
+        db.execute(
+            "DELETE FROM conversations WHERE user_id = ? AND created_at < ? "
+            "AND id NOT IN (SELECT conversation_id FROM messages)",
+            (user.id, abandoned.isoformat()),
+        )
+        db.execute(
+            "INSERT INTO conversations (id, user_id, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?)",
+            (conversation.id, user.id, now, now),
+        )
+
+    await app.db.transaction(create)
     return conversation
 
 
