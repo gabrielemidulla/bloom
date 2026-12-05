@@ -75,6 +75,9 @@ export const test = base.extend<
     });
     expect(login.ok()).toBe(true);
     await use(page);
+    // A request a route was still passing on when the test ended is no
+    // failure of the next test.
+    await page.unrouteAll({behavior: 'ignoreErrors'});
   },
 });
 

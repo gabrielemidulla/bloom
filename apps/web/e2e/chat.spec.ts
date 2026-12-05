@@ -16,9 +16,10 @@ test('a chat starts on Home, then is renamed, found and deleted', async ({
 
   // It lands in the chat, whose composer has the focus at once.
   await page.waitForURL(/\/m\/chat\/c\/[0-9a-f]+$/);
-  await page.keyboard.type('and bring water');
   const chat = page.frameLocator('iframe[title="Module"]');
   const composer = chat.getByRole('textbox', {name: 'Message'});
+  await expect(composer).toBeFocused();
+  await page.keyboard.type('and bring water');
   await expect(composer).toHaveValue('and bring water');
   await composer.fill('');
   await expect(chat.getByText(`Plan a ${word} for Saturday`)).toBeVisible();
