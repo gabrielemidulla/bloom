@@ -128,6 +128,29 @@ def test_failed_core_call_is_a_problem_response(
     assert response.json()["code"] == "nope"
 
 
+def test_problem_error_is_a_problem_response(
+    module: bloom_sdk.Module[conftest.Settings],
+    client: testclient.TestClient,
+) -> None:
+    @module.get("/notes/{note_id}")
+    async def get_note(note_id: str) -> str:
+        raise bloom_sdk.ProblemError(
+            http.HTTPStatus.NOT_FOUND, "note_not_found", f"No note {note_id}."
+        )
+
+    response = client.get("/notes/7")
+
+    assert response.status_code == http.HTTPStatus.NOT_FOUND
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.json() == {
+        "type": "about:blank",
+        "title": "Not Found",
+        "status": http.HTTPStatus.NOT_FOUND,
+        "detail": "No note 7.",
+        "code": "note_not_found",
+    }
+
+
 async def test_events_are_published_to_core(
     module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
 ) -> None:

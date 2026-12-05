@@ -10,8 +10,9 @@ async def hello(user: bloom_sdk.User) -> dict[str, str]:
 """
 
 from bloom_sdk.app import Module
+from bloom_sdk.app import ProblemError
 from bloom_sdk.core import BloomError
 from bloom_sdk.users import User
 from bloom_sdk.users import UserInfo
 
-__all__ = ["BloomError", "Module", "User", "UserInfo"]
+__all__ = ["BloomError", "Module", "ProblemError", "User", "UserInfo"]

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Voice</title>
+    <link rel="stylesheet" href="/sdk/v1/bloom.css" />
+    <link rel="stylesheet" href="voice.css" />
+  </head>
+  <body>
+    <div class="app">
+      <section class="list-pane" aria-label="Notes">
+        <div class="capture card" id="capture">
+          <div class="capture-idle" id="capture-idle">
+            <button type="button" class="record" id="record">Record</button>
+            <button type="button" class="secondary" id="upload">
+              Upload a file
+            </button>
+            <input id="file" type="file" accept="audio/*,video/*" hidden />
+            <p class="muted capture-hint" id="capture-hint">
+              Speak a thought, a meeting or a list. Voice writes it down and
+              sums it up, on this machine.
+            </p>
+          </div>
+          <div class="capture-recording" id="capture-recording" hidden>
+            <span class="level" id="level" aria-hidden="true"></span>
+            <span class="timer" id="timer">0:00</span>
+            <button type="button" class="ghost" id="cancel-recording">
+              Cancel
+            </button>
+            <button type="button" id="stop-recording">Done</button>
+          </div>
+          <div class="capture-busy" id="capture-busy" hidden>
+            <span class="spinner" aria-hidden="true"></span>
+            <span>Uploading…</span>
+          </div>
+        </div>
+
+        <h2 class="notes-heading">Notes</h2>
+        <ol class="notes" id="notes"></ol>
+      </section>
+
+      <section class="detail-pane" id="detail" aria-live="polite"></section>
+    </div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

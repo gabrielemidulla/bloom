@@ -15,10 +15,20 @@ from bloom_sdk import core as core_lib
 Messages = str | list[dict[str, Any]]
 
 
-def _messages(messages: Messages) -> list[dict[str, Any]]:
+def _chat_body(
+    slot: str, messages: Messages, thinking: bool | None, options: dict
+) -> dict[str, Any]:
     if isinstance(messages, str):
-        return [{"role": "user", "content": messages}]
-    return messages
+        messages = [{"role": "user", "content": messages}]
+    body = {"model": slot, "messages": messages, **options}
+    if thinking is not None:
+        # The switch chat templates of reasoning models (Qwen 3 and later,
+        # among others) read; other templates ignore it.
+        body["chat_template_kwargs"] = {
+            **body.get("chat_template_kwargs", {}),
+            "enable_thinking": thinking,
+        }
+    return body
 
 
 class Models:
@@ -40,12 +50,23 @@ class Models:
         """The key to use with `base_url`: the module's token."""
         return self._core.token
 
-    async def chat(self, slot: str, messages: Messages, **options: Any) -> str:
+    async def chat(
+        self,
+        slot: str,
+        messages: Messages,
+        *,
+        thinking: bool | None = None,
+        **options: Any,
+    ) -> str:
         """Asks a chat model and returns its answer.
 
         Args:
             slot: The slot name, e.g. `"writer"`.
             messages: OpenAI-style messages, or a single user message.
+            thinking: Whether a reasoning model may think before it
+                answers. Thinking can take longer than the answer: pass
+                False for quick tasks such as titles or summaries. None
+                leaves it to the model.
             **options: Other chat completion parameters, e.g.
                 `temperature` or `response_format`.
 
@@ -58,18 +79,27 @@ class Models:
         response = await self._core.request(
             "POST",
             "/inference/v1/chat/completions",
-            json={"model": slot, "messages": _messages(messages), **options},
+            json=_chat_body(slot, messages, thinking, options),
         )
         return response.json()["choices"][0]["message"].get("content") or ""
 
     async def chat_stream(
-        self, slot: str, messages: Messages, **options: Any
+        self,
+        slot: str,
+        messages: Messages,
+        *,
+        thinking: bool | None = None,
+        **options: Any,
     ) -> AsyncIterator[str]:
         """Asks a chat model and yields its answer as it is written.
+
+        A reasoning model's thinking is not yielded, only its answer.
 
         Args:
             slot: The slot name.
             messages: OpenAI-style messages, or a single user message.
+            thinking: Whether a reasoning model may think first; see
+                `chat`.
             **options: Other chat completion parameters.
 
         Yields:
@@ -78,12 +108,7 @@ class Models:
         Raises:
             bloom_sdk.BloomError: The call failed.
         """
-        body = {
-            "model": slot,
-            "messages": _messages(messages),
-            **options,
-            "stream": True,
-        }
+        body = {**_chat_body(slot, messages, thinking, options), "stream": True}
         try:
             async with self._core.client().stream(
                 "POST", "/inference/v1/chat/completions", json=body

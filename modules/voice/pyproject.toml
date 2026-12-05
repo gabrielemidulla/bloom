@@ -1,0 +1,62 @@
+[project]
+name = "voice"
+version = "0.1.0"
+description = "Turn speech into notes, and notes back into speech."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk>=0.1,<0.2"]
+
+[dependency-groups]
+dev = ["pytest>=9.0", "ruff>=0.15"]
+
+[tool.uv.sources]
+bloom-sdk = { path = "../../packages/sdk-py", editable = true }
+
+[tool.bloom]
+manifest = 1
+name = "Voice"
+icon = "audio-lines"
+entrypoint = "main:app"
+permissions = ["models"]
+idle_timeout = 600
+
+[tool.bloom.ui]
+entry = "ui/index.html"
+
+# No tiers: every slot uses this machine's default model for its capability.
+# The summarizer shares chat.default, and so the one loaded instance, with
+# Chat and every other module that talks to the default chat model.
+[[tool.bloom.models]]
+slot = "transcriber"
+capability = "stt"
+
+[[tool.bloom.models]]
+slot = "summarizer"
+capability = "chat"
+features = ["json_schema"]
+
+[[tool.bloom.models]]
+slot = "speaker"
+capability = "tts"
+
+[tool.ruff]
+# Google Python Style Guide: 80 character lines, 4 space indentation.
+line-length = 80
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "D", "UP", "B", "SIM", "PL"]
+ignore = ["D104", "D105", "D107"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D103"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+force-single-line = true
+force-sort-within-sections = true
+single-line-exclusions = ["typing", "collections.abc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

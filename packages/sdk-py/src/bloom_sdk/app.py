@@ -84,6 +84,7 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         self.models = inference.Models(self.core)
         self.events = events_lib.Events(self.core)
         self.add_exception_handler(core_lib.BloomError, _bloom_error)
+        self.add_exception_handler(ProblemError, _problem_error)
         self.add_api_route("/_bloom/health", _health, include_in_schema=False)
         self.add_api_route(
             "/_bloom/settings-schema",
@@ -146,21 +147,61 @@ def _health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-async def _bloom_error(
-    request: fastapi.Request, exc: Exception
-) -> fastapi.Response:
-    """Answers a failed call to core as a problem document, not a crash."""
-    del request  # Unused.
-    assert isinstance(exc, core_lib.BloomError)
-    status = http.HTTPStatus.BAD_GATEWAY
+class ProblemError(Exception):
+    """Answers a request with an error, as an RFC 9457 problem document.
+
+        raise bloom_sdk.ProblemError(
+            404, "note_not_found", "There is no such note. It may have been "
+            "deleted.")
+
+    Attributes:
+        status: The HTTP status.
+        code: A stable code clients can tell errors apart by.
+        detail: What happened and what to do next, for people.
+    """
+
+    def __init__(self, status: int, code: str, detail: str) -> None:
+        """Creates the error."""
+        super().__init__(detail)
+        self.status = status
+        self.code = code
+        self.detail = detail
+
+
+def _problem(status: int, code: str, detail: str) -> fastapi.Response:
     return fastapi.responses.JSONResponse(
         {
             "type": "about:blank",
-            "title": status.phrase,
+            "title": http.HTTPStatus(status).phrase,
             "status": status,
-            "detail": str(exc),
-            "code": exc.code or "bloom_unavailable",
+            "detail": detail,
+            "code": code,
         },
         status_code=status,
         media_type="application/problem+json",
+    )
+
+
+async def _problem_error(
+    request: fastapi.Request, exc: Exception
+) -> fastapi.Response:
+    del request  # Unused.
+    assert isinstance(exc, ProblemError)
+    return _problem(exc.status, exc.code, exc.detail)
+
+
+async def _bloom_error(
+    request: fastapi.Request, exc: Exception
+) -> fastapi.Response:
+    """Answers a failed call to core as a problem document, not a crash.
+
+    The code is core's (or the model manager's), e.g.
+    `model_not_downloaded`, so that the UI can say what to do.
+    """
+    del request  # Unused.
+    assert isinstance(exc, core_lib.BloomError)
+    return _problem(
+        http.HTTPStatus.BAD_GATEWAY,
+        exc.code or "bloom_unavailable",
+        str(exc),
     )

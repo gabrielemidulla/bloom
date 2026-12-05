@@ -140,3 +140,27 @@ def test_openai_client_settings(
 ) -> None:
     assert module.models.base_url == "http://core/api/v1/inference/v1"
     assert module.models.api_key == "module-token"
+
+
+async def test_thinking_switches_the_chat_template(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on("POST", "/inference/v1/chat/completions", _chat)
+
+    await module.models.chat(
+        "writer",
+        "Hi",
+        thinking=False,
+        chat_template_kwargs={"tone": "dry"},
+    )
+    pieces = module.models.chat_stream("writer", "Hi", thinking=True)
+    _ = [piece async for piece in pieces]
+    await module.models.chat("writer", "Hi")
+
+    bodies = [conftest.json_body(request) for request in core.requests]
+    assert bodies[0]["chat_template_kwargs"] == {
+        "tone": "dry",
+        "enable_thinking": False,
+    }
+    assert bodies[1]["chat_template_kwargs"] == {"enable_thinking": True}
+    assert "chat_template_kwargs" not in bodies[2]
