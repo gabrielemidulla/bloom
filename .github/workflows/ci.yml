@@ -1,10 +1,11 @@
-# Checks every pull request; CD also runs it before publishing images.
-# Each step calls the same Makefile target you can run locally (`make ci`).
+# Checks every pull request and every push to main. Each step calls the same
+# Makefile target you can run locally (`make ci`).
 name: CI
 
 on:
   pull_request:
-  workflow_call:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -15,22 +16,26 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  backend:
-    name: Backend
+  python:
+    name: Python
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:18-alpine
         env:
-          POSTGRES_USER: todo
-          POSTGRES_PASSWORD: todo
-          POSTGRES_DB: todo
+          POSTGRES_USER: bloom
+          POSTGRES_PASSWORD: bloom
+          POSTGRES_DB: bloom
         ports: ["5432"]  # Published on a random host port.
         options: >-
-          --health-cmd "pg_isready -U todo -d todo"
+          --health-cmd "pg_isready -U bloom -d bloom"
           --health-interval 5s
           --health-retries 10
+    env:
+      BLOOM_DATABASE_URL: postgresql+psycopg://bloom:bloom@localhost:${{ job.services.postgres.ports['5432'] }}/bloom
+      BLOOM_SECRET_KEY: ci
+      BLOOM_MODELS_TOKEN: ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,19 +43,19 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: apps/backend/uv.lock
+          cache-dependency-glob: "**/uv.lock"
       - name: Install dependencies
-        working-directory: apps/backend
-        run: uv sync --locked
+        run: |
+          for p in apps/core apps/models packages/sdk-py; do
+            (cd "$p" && uv sync --locked)
+          done
       - name: Lint
-        run: make lint
+        run: make lint-python
       - name: Migrations and tests
         run: make test
-        env:
-          DATABASE_URL: postgresql+psycopg://todo:todo@localhost:${{ job.services.postgres.ports['5432'] }}/todo
 
-  frontend:
-    name: Frontend
+  web:
+    name: Dashboard and SDK
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -59,17 +64,19 @@ jobs:
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: apps/frontend/package.json
+          package_json_file: apps/web/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: apps/frontend/.nvmrc
-          cache: pnpm
-          cache-dependency-path: apps/frontend/pnpm-lock.yaml
+          node-version-file: apps/web/.nvmrc
       - name: Install dependencies
-        working-directory: apps/frontend
-        run: pnpm install --frozen-lockfile
+        run: |
+          for p in packages/sdk-js apps/web; do
+            (cd "$p" && pnpm install --frozen-lockfile)
+          done
+      - name: Lint
+        run: make lint-node
       - name: Typecheck and build
-        run: make frontend
+        run: make web
 
   api-client:
     name: API client is up to date
@@ -82,21 +89,41 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          cache-dependency-glob: apps/backend/uv.lock
+          cache-dependency-glob: "**/uv.lock"
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          package_json_file: apps/frontend/package.json
+          package_json_file: apps/web/package.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: apps/frontend/.nvmrc
-          cache: pnpm
-          cache-dependency-path: apps/frontend/pnpm-lock.yaml
+          node-version-file: apps/web/.nvmrc
       - name: Install dependencies
         run: |
-          (cd apps/backend && uv sync --locked)
-          (cd apps/frontend && pnpm install --frozen-lockfile)
+          (cd apps/core && uv sync --locked)
+          (cd apps/models && uv sync --locked)
+          (cd packages/sdk-js && pnpm install --frozen-lockfile)
+          (cd apps/web && pnpm install --frozen-lockfile)
       - name: Regenerate and compare
         run: make api-client
+
+  docs:
+    name: Docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: apps/docs/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/web/.nvmrc
+      - name: Install dependencies
+        working-directory: apps/docs
+        run: pnpm install --frozen-lockfile
+      - name: Build and check links
+        run: make docs
 
   config:
     name: Compose and workflow files
@@ -114,10 +141,10 @@ jobs:
   images:
     name: Image (${{ matrix.app }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       matrix:
-        app: [backend, frontend]
+        app: [core, models]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,8 +153,8 @@ jobs:
       - name: Build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: apps/${{ matrix.app }}
-          file: apps/${{ matrix.app }}/Dockerfile.prod
+          context: .
+          file: apps/${{ matrix.app }}/Dockerfile
           push: false
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}

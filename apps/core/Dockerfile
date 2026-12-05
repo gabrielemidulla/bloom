@@ -16,8 +16,8 @@ COPY apps/web apps/web
 # Host builds and dependencies, if the context has them, are rebuilt here.
 RUN rm -rf packages/sdk-js/node_modules packages/sdk-js/dist \
         apps/web/node_modules apps/web/build \
-    && cd packages/sdk-js && pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build \
-    && cd ../../apps/web && pnpm install --frozen-lockfile --config.strict-dep-builds=false && pnpm build
+    && cd packages/sdk-js && pnpm install --frozen-lockfile && pnpm build \
+    && cd ../../apps/web && pnpm install --frozen-lockfile && pnpm build
 
 
 FROM python:3.15-slim AS source

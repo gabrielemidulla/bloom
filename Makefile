@@ -1,54 +1,60 @@
 # Runs the same checks as CI, so `make ci` before pushing means a green build.
-# `test` needs PostgreSQL at DATABASE_URL (apps/backend/.env); `make db` starts
-# the local stack's (needs `.env.local`).
+# `test` needs PostgreSQL at BLOOM_DATABASE_URL (apps/core/.env); `make db`
+# starts one on port 54329.
 
-BACKEND := apps/backend
-FRONTEND := apps/frontend
+PYTHON_PROJECTS := apps/core apps/models packages/sdk-py
+NODE_PROJECTS := packages/sdk-js apps/web
 
-.PHONY: ci lint test frontend api api-client compose workflows images db platform deploy
+.PHONY: ci install lint lint-python lint-node test web docs api api-client compose workflows images db
 
-ci: lint test frontend api-client compose workflows
+ci: lint test web api-client compose workflows
 
-lint:
-	cd $(BACKEND) && uv run ruff check . && uv run ruff format --check .
+install:
+	for p in $(PYTHON_PROJECTS); do (cd $$p && uv sync --locked) || exit 1; done
+	for p in $(NODE_PROJECTS) apps/docs; do (cd $$p && pnpm install --frozen-lockfile) || exit 1; done
+
+lint: lint-python lint-node
+
+lint-python:
+	for p in $(PYTHON_PROJECTS); do (cd $$p && uv run ruff check . && uv run ruff format --check .) || exit 1; done
+
+lint-node:
+	for p in $(NODE_PROJECTS); do (cd $$p && pnpm lint) || exit 1; done
 
 test:
-	cd $(BACKEND) && uv run alembic upgrade head && uv run alembic check
-	cd $(BACKEND) && uv run pytest
+	cd apps/core && uv run alembic upgrade head && uv run alembic check
+	for p in $(PYTHON_PROJECTS); do (cd $$p && uv run pytest) || exit 1; done
 
-frontend:
-	cd $(FRONTEND) && pnpm typecheck && pnpm build
+# The dashboard imports the module UI SDK, so the SDK is built first.
+web:
+	cd packages/sdk-js && pnpm typecheck && pnpm build
+	cd apps/web && pnpm typecheck && pnpm build
 
-# Exports the backend's OpenAPI schema and regenerates the frontend client.
+docs:
+	cd apps/docs && pnpm typecheck && pnpm build && pnpm check:links
+
+# Exports the OpenAPI schemas and regenerates the dashboard's client.
 api:
-	cd $(BACKEND) && uv run python -m app.export_openapi
-	cd $(FRONTEND) && pnpm gen:api
+	cd apps/models && uv run python -m app.export_openapi
+	cd apps/core && uv run python -m app.export_openapi
+	cd apps/web && pnpm gen:api
 
-# Fails, showing the diff, if the committed schema or client is out of date.
+# Fails, showing the diff, if a committed schema or the client is out of date.
 api-client: api
-	git diff --exit-code -- $(BACKEND)/openapi.json $(FRONTEND)/app/api/generated
+	git diff --exit-code -- apps/core/openapi.json apps/models/openapi.json apps/web/app/api/generated
 
 compose:
-	docker compose --env-file .env.local.example -f docker-compose.local.yml config -q
+	BLOOM_POSTGRES_PASSWORD=x BLOOM_SECRET_KEY=x BLOOM_MODELS_TOKEN=x \
+		docker compose -f compose.yaml -f compose.gpu.yaml config -q
 
 workflows:
 	docker run --rm -v "$(CURDIR)":/repo -w /repo rhysd/actionlint:1.7.12
 
 images:
-	docker build -f $(BACKEND)/Dockerfile.prod $(BACKEND)
-	docker build -f $(FRONTEND)/Dockerfile.prod $(FRONTEND)
+	docker build -f apps/core/Dockerfile .
+	docker build -f apps/models/Dockerfile .
 
 db:
-	docker compose --env-file .env.local -f docker-compose.local.yml up -d --wait postgres
-
-# Applies infra/platform: the SSH key and servers every service shares. Once
-# per Dokploy. Needs `infra/platform/terraform.tfvars`.
-platform:
-	terraform -chdir=infra/platform init -input=false
-	terraform -chdir=infra/platform apply
-
-# Applies infra/service: staging and production on Dokploy. Needs
-# `infra/service/secrets.auto.tfvars` and the servers from `make platform`.
-deploy:
-	terraform -chdir=infra/service init -input=false
-	terraform -chdir=infra/service apply
+	docker start bloom-dev-postgres 2>/dev/null || docker run -d --name bloom-dev-postgres \
+		-e POSTGRES_USER=bloom -e POSTGRES_PASSWORD=bloom -e POSTGRES_DB=bloom \
+		-p 54329:5432 postgres:18-alpine

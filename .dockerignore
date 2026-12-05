@@ -1,0 +1,15 @@
+# Images are built from the repository root; keep the context small.
+.git
+**/node_modules
+**/.venv
+**/build
+**/dist
+/data
+apps/core/data
+**/__pycache__
+**/.ruff_cache
+**/.pytest_cache
+**/.react-router
+**/.source
+.env
+apps/docs
