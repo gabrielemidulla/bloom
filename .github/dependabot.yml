@@ -1,0 +1,41 @@
+# Weekly dependency updates, one grouped pull request per ecosystem. Major
+# versions that need a migration are left to a person: Node stays on its LTS
+# line, TypeScript waits for the API client generator, and a new Postgres
+# major cannot open the previous one's data.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups: { actions: { patterns: ["*"] } }
+
+  - package-ecosystem: uv
+    directory: /apps/backend
+    schedule: { interval: weekly }
+    groups: { backend: { patterns: ["*"] } }
+
+  - package-ecosystem: npm
+    directory: /apps/frontend
+    schedule: { interval: weekly }
+    groups: { frontend: { patterns: ["*"] } }
+    ignore:
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: docker
+    directories: [/apps/backend, /apps/frontend]
+    schedule: { interval: weekly }
+    groups: { docker: { patterns: ["*"] } }
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+    groups: { compose: { patterns: ["*"] } }
+    ignore:
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]

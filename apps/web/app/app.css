@@ -1,0 +1,49 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color-scheme: light dark;
+}
+
+main {
+  max-width: 32rem;
+  margin: 4rem auto;
+  padding: 0 1rem;
+}
+
+form {
+  display: flex;
+  gap: 0.5rem;
+}
+
+form.new-todo {
+  flex-direction: column;
+  margin-bottom: 1.5rem;
+}
+
+form.edit-todo,
+input[name="text"],
+li span {
+  flex: 1;
+}
+
+input,
+button {
+  font: inherit;
+  padding: 0.4rem 0.6rem;
+}
+
+ul {
+  list-style: none;
+  padding: 0;
+}
+
+li {
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #8884;
+}
+
+li span {
+  align-self: center;
+  overflow-wrap: anywhere;
+}
