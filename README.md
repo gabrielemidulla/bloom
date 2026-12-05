@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/brand/bloom_icon.svg" width="72" alt="Bloom">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/icon-dark.svg">
+    <img src=".github/assets/icon-light.svg" width="72" alt="Bloom">
+  </picture>
 </p>
 
 <h1 align="center">Bloom</h1>

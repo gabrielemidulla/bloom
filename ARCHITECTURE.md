@@ -93,9 +93,9 @@ operation id = endpoint function name.
 | invitations | `GET /invitations`, `POST /invitations`, `DELETE /invitations/{id}` (admin); `GET /invitations/lookup/{token}`, `POST /invitations/accept` (public) |
 | devices | `GET /devices`, `DELETE /devices/{id}`, `POST /devices/pairings`, `POST /devices/pair` (public) |
 | modules | `GET /modules`, `GET /modules/{id}`, `POST /modules` (install), `POST /modules/{id}/enable`, `POST /modules/{id}/disable`, `DELETE /modules/{id}`, `GET /modules/{id}/plan`, `GET/PUT /modules/{id}/settings`, `GET /modules/{id}/logs`, `POST /modules/{id}/ui-token` |
-| models | `/models/*` — authenticated gateway to the model manager (reads: any user; changes: admin) |
+| models | `/models/*` — the model manager's API re-declared as typed endpoints (`models_*`), so the dashboard's client stays generated (reads: any user; changes: admin) |
 | inference | `/inference/v1/*` — OpenAI-compatible, gateway to the model manager |
-| system | `GET /system/info`, `GET /events` (SSE: module state, downloads) |
+| system | `GET /system/info`, `GET /events` (SSE: `module.state`, `module.event`, and the model manager's `download.*`, `instance.*`, `role.*`) |
 
 Errors are RFC 9457 problem documents with a stable `code`.
 
@@ -148,11 +148,16 @@ renders the form from its JSON Schema.
 
 ```
 install(git URL @ ref | local path) → installing (uv sync) → disabled
-disabled → enable (resolve model slots, run migrations) → idle | blocked(reason)
+disabled → enable (bind model slots, start missing downloads)
+        → downloading → idle | blocked(reason)
 idle ⇄ starting → running → idle (after idle_timeout)
 running → crashed → restart with backoff ×3 → failed
-disabled → uninstall (code + venv removed; data kept unless purge)
+disabled → uninstall (code + venv removed; data and roles kept unless purge)
 ```
+
+Enabling always binds the module's roles and downloads what is missing; the
+module is `downloading` until its required models are on disk. A failed or
+cancelled download leaves it `blocked` with the reason; enabling again retries.
 
 ### Process contract
 
