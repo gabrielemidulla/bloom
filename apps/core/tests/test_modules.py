@@ -1,0 +1,408 @@
+"""Tests of modules: install, enable, proxy, UI, settings and supervision.
+
+They run the `probe` fixture module as a real process, installed from its
+local path; it calls core back for settings, models and events.
+"""
+
+from collections.abc import Iterator
+import json
+import time
+
+import httpx
+import pytest
+import sqlalchemy
+from websockets.sync import client as ws_client
+
+from app import db
+from tests import conftest
+from tests import fake_models
+
+_PROBE = "/api/v1/modules/probe"
+
+
+def _status(client: httpx.Client, module_id: str = "probe") -> str:
+    return client.get(f"/api/v1/modules/{module_id}").json()["status"]
+
+
+def _wait_for(
+    client: httpx.Client,
+    status: str,
+    timeout: float = 20,
+    module_id: str = "probe",
+) -> None:
+    deadline = time.monotonic() + timeout
+    while (module := client.get(f"/api/v1/modules/{module_id}").json())[
+        "status"
+    ] != status:
+        assert time.monotonic() < deadline, f"never {status}: {module}"
+        if status != "failed":
+            assert module["status"] != "failed", module
+        time.sleep(0.1)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def probe() -> Iterator[None]:
+    """Installs and enables the probe module for the tests of this file."""
+    with db.get_engine().begin() as connection:
+        connection.execute(sqlalchemy.text("TRUNCATE users CASCADE"))
+    with httpx.Client(base_url=conftest.CORE_URL, timeout=120) as admin:
+        conftest.sign_up_admin(admin)
+        installed = admin.post(
+            "/api/v1/modules",
+            json={"source": str(conftest.FIXTURES / "probe")},
+        )
+        assert installed.status_code == httpx.codes.ACCEPTED, installed.text
+        assert installed.json()["module"]["status"] == "installing"
+        assert installed.json()["module"]["source"] == str(
+            conftest.FIXTURES / "probe"
+        )
+        assert installed.json()["plan"]["can_enable"] is True
+        _wait_for(admin, "disabled", timeout=120)
+        enabled = admin.post(f"{_PROBE}/enable")
+        assert enabled.json()["status"] == "running", enabled.text
+    yield
+
+
+def test_modules_lists_builtin_and_installed(member: httpx.Client) -> None:
+    modules = {m["id"]: m for m in member.get("/api/v1/modules").json()}
+
+    assert modules["hello"]["builtin"] is True
+    assert modules["hello"]["has_ui"] is True
+    assert modules["probe"]["builtin"] is False
+    assert modules["probe"]["permissions"] == ["models", "events"]
+    assert [s["slot"] for s in modules["probe"]["models"]] == [
+        "writer",
+        "ears",
+    ]
+
+
+def test_install_refuses_duplicate_and_missing_sources(
+    admin: httpx.Client,
+) -> None:
+    duplicate = admin.post(
+        "/api/v1/modules", json={"source": str(conftest.FIXTURES / "probe")}
+    )
+    missing = admin.post("/api/v1/modules", json={"source": "/nowhere"})
+
+    assert duplicate.json()["code"] == "install_failed"
+    assert "already installed" in duplicate.json()["detail"]
+    assert missing.json()["code"] == "install_failed"
+
+
+def test_members_cannot_manage_modules(member: httpx.Client) -> None:
+    for response in (
+        member.post(f"{_PROBE}/enable"),
+        member.post(f"{_PROBE}/disable"),
+        member.get(f"{_PROBE}/logs"),
+        member.get(f"{_PROBE}/settings"),
+    ):
+        assert response.status_code == httpx.codes.FORBIDDEN
+
+
+def test_enable_binds_planned_roles_and_downloads(admin: httpx.Client) -> None:
+    response = admin.post(f"{_PROBE}/enable")
+
+    assert response.json()["status"] == "running"
+    assert _changes() == [
+        ("POST", "/plan"),
+        ("PUT", "/roles/probe.writer"),
+        ("PUT", "/roles/probe.ears"),
+    ]
+    plan_body = fake_models.calls[0][2]
+    assert plan_body["slots"][1] == {
+        "role": "probe.ears",
+        "capability": "stt",
+        "features": [],
+        "required": False,
+        "tiers": [],
+    }
+    assert (
+        "PUT",
+        "/roles/probe.writer",
+        {"variant": "tiny-q4", "origin": "auto"},
+    ) in fake_models.calls
+
+
+def _changes() -> list[tuple[str, str]]:
+    """Returns the requests to the model manager other than reads."""
+    return [
+        (method, path)
+        for method, path, _ in fake_models.calls
+        if method != "GET"
+    ]
+
+
+def test_plan_is_a_dry_run(admin: httpx.Client) -> None:
+    fake_models.unsatisfiable.add("probe.ears")
+
+    plan = admin.get(f"{_PROBE}/plan").json()
+
+    assert plan["can_enable"] is True
+    assert plan["disk_free_bytes"] == fake_models.storage()["disk_free_bytes"]
+    writer, ears = plan["slots"]
+    assert writer["status"] == "ready"
+    assert writer["model_name"] == "Tiny"
+    assert writer["shared_with"] == ["chat.default"]
+    assert ears["status"] == "unsatisfied"
+    assert ears["reason"] == "Nothing fits."
+    assert _changes() == [("POST", "/plan")]
+
+
+def test_enable_waits_for_required_downloads(admin: httpx.Client) -> None:
+    fake_models.downloaded.clear()
+
+    enabled = admin.post(f"{_PROBE}/enable").json()
+    waiting = admin.get("/api/modules/probe/whoami")
+    fake_models.finish_download("tiny-q4")
+    _wait_for(admin, "idle")
+    started = admin.get("/api/modules/probe/whoami")
+
+    assert enabled["status"] == "downloading"
+    assert "tiny-q4" in enabled["status_reason"]
+    assert ("POST", "/downloads", {"variant": "tiny-q4"}) in fake_models.calls
+    assert waiting.status_code == httpx.codes.SERVICE_UNAVAILABLE
+    assert started.status_code == httpx.codes.OK
+
+
+def test_failed_download_blocks_module(admin: httpx.Client) -> None:
+    fake_models.downloaded.clear()
+
+    admin.post(f"{_PROBE}/enable")
+    fake_models.finish_download("tiny-q4", "failed", "disk full")
+    _wait_for(admin, "blocked")
+    blocked = admin.get(_PROBE).json()
+    fake_models.downloaded.add("tiny-q4")
+    enabled = admin.post(f"{_PROBE}/enable").json()
+
+    assert "disk full" in blocked["status_reason"]
+    assert enabled["status"] == "running"
+
+
+def test_enable_blocks_on_unsatisfied_required_slot(
+    admin: httpx.Client,
+) -> None:
+    fake_models.unsatisfiable.add("probe.writer")
+
+    blocked = admin.post(f"{_PROBE}/enable").json()
+    proxied = admin.get("/api/modules/probe/whoami")
+    fake_models.unsatisfiable.clear()
+    enabled = admin.post(f"{_PROBE}/enable").json()
+
+    assert blocked["status"] == "blocked"
+    assert "writer: Nothing fits." in blocked["status_reason"]
+    assert proxied.status_code == httpx.codes.SERVICE_UNAVAILABLE
+    assert enabled["status"] == "running"
+
+
+def test_proxy_tells_module_who_calls(member: httpx.Client) -> None:
+    response = member.get(
+        "/api/modules/probe/whoami?x=1",
+        headers={"X-Bloom-User-Role": "admin"},
+    )
+
+    seen = response.json()
+    assert seen["user"]["name"] == "Bob Müller"
+    assert seen["user"]["email"] == "bob@example.com"
+    assert seen["user"]["role"] == "member"
+    assert "cookie" not in seen["headers"]
+    assert seen["headers"]["x-bloom-user-name"] == "Bob%20M%C3%BCller"
+    assert response.headers["access-control-allow-origin"] == "*"
+
+
+def test_proxy_requires_a_user(client: httpx.Client) -> None:
+    response = client.get("/api/modules/probe/whoami")
+
+    assert response.status_code == httpx.codes.UNAUTHORIZED
+    # A module UI must be able to read the error, from its opaque origin.
+    assert response.headers["access-control-allow-origin"] == "*"
+
+
+def test_ui_token_works_only_for_its_module(
+    member: httpx.Client, client: httpx.Client
+) -> None:
+    minted = member.post(f"{_PROBE}/ui-token").json()
+    bearer = {"Authorization": f"Bearer {minted['token']}"}
+
+    own = client.get("/api/modules/probe/whoami", headers=bearer)
+    other = client.get("/api/modules/hello/hello", headers=bearer)
+    api = client.get("/api/v1/auth/me", headers=bearer)
+    forged = client.get(
+        "/api/modules/probe/whoami",
+        headers={"Authorization": f"Bearer {minted['token']}x"},
+    )
+
+    assert own.json()["user"]["email"] == "bob@example.com"
+    assert "authorization" not in own.json()["headers"]
+    assert other.status_code == httpx.codes.UNAUTHORIZED
+    assert api.status_code == httpx.codes.UNAUTHORIZED
+    assert forged.status_code == httpx.codes.UNAUTHORIZED
+
+
+def test_ui_token_needs_an_enabled_module(admin: httpx.Client) -> None:
+    response = admin.post("/api/v1/modules/hello/ui-token")
+
+    assert response.json()["code"] == "module_not_enabled"
+
+
+def test_preflight_allows_module_ui_calls(client: httpx.Client) -> None:
+    response = client.options(
+        "/api/modules/probe/whoami",
+        headers={
+            "Origin": "null",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+
+    assert response.status_code == httpx.codes.NO_CONTENT
+    assert response.headers["access-control-allow-origin"] == "*"
+    assert "POST" in response.headers["access-control-allow-methods"]
+    assert "Authorization" in response.headers["access-control-allow-headers"]
+
+
+def test_ui_files_are_sandboxed(client: httpx.Client) -> None:
+    index = client.get("/modules/probe/ui/")
+    root = client.get("/modules/probe/ui")
+    escape = client.get("/modules/probe/ui/..%2Fsecret.txt")
+    missing = client.get("/modules/probe/ui/nothing.js")
+
+    assert index.text.startswith("<!doctype html>")
+    assert index.headers["content-security-policy"] == (
+        "sandbox allow-scripts allow-forms allow-downloads"
+    )
+    assert index.headers["access-control-allow-origin"] == "*"
+    assert root.status_code == httpx.codes.TEMPORARY_REDIRECT
+    assert escape.status_code == httpx.codes.NOT_FOUND
+    assert missing.status_code == httpx.codes.NOT_FOUND
+
+
+def test_settings_are_validated_and_reach_the_module(
+    admin: httpx.Client,
+) -> None:
+    initial = admin.get(f"{_PROBE}/settings").json()
+    invalid = admin.put(f"{_PROBE}/settings", json={"count": -1})
+    valid = admin.put(f"{_PROBE}/settings", json={"count": 3})
+    seen = admin.get("/api/modules/probe/whoami").json()["settings"]
+
+    assert initial["schema"]["properties"]["count"]["minimum"] == 0
+    assert invalid.json()["code"] == "validation_failed"
+    assert invalid.json()["errors"][0]["loc"] == ["body", "count"]
+    assert valid.json()["values"] == {"count": 3}
+    assert seen == {"count": 3}
+
+
+def test_module_calls_models_by_slot(admin: httpx.Client) -> None:
+    chat = admin.post("/api/modules/probe/chat").json()
+    transcript = admin.post("/api/modules/probe/transcribe").json()
+    unknown = admin.post("/api/modules/probe/chat-unknown")
+
+    assert chat == {"text": "model=probe.writer"}
+    assert transcript == {"text": "model=probe.ears bytes=4"}
+    assert unknown.status_code == httpx.codes.BAD_GATEWAY
+    assert unknown.json()["code"] == "unknown_slot"
+
+
+def test_module_token_reaches_nothing_else(admin: httpx.Client) -> None:
+    whoami = admin.get("/api/modules/probe/whoami").json()
+    assert "x-bloom-module-token" not in whoami["headers"]
+
+    response = admin.get(
+        "/api/v1/module/settings", headers={"Authorization": "Bearer nope"}
+    )
+
+    assert response.json()["code"] == "module_token_required"
+
+
+def test_module_events_reach_their_user_only(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    def first_module_event(client: httpx.Client) -> list[str]:
+        with client.stream("GET", "/api/v1/events", timeout=5) as stream:
+            lines: list[str] = []
+            client.post("/api/modules/probe/publish")
+            for line in stream.iter_lines():
+                lines.append(line)
+                if line.startswith("data:") and "module.event" in line:
+                    return lines
+        return lines
+
+    lines = first_module_event(member)
+
+    event = json.loads(lines[-1].removeprefix("data:"))
+    assert "event: module.event" in lines
+    assert event["data"] == {
+        "module": "probe",
+        "name": "probe.ping",
+        "data": {"n": 1},
+    }
+
+
+def test_websocket_reaches_module(member: httpx.Client) -> None:
+    token = member.post(f"{_PROBE}/ui-token").json()["token"]
+    url = conftest.CORE_URL.replace("http", "ws")
+    bob = member.get("/api/v1/auth/me").json()
+
+    with ws_client.connect(
+        f"{url}/api/modules/probe/ws?access_token={token}"
+    ) as socket:
+        socket.send("hi")
+        answer = socket.recv(timeout=10)
+
+    assert answer == f"{bob['id']}:hi"
+
+
+def test_idle_module_stops_and_restarts_on_demand(
+    admin: httpx.Client,
+) -> None:
+    admin.get("/api/modules/probe/whoami")
+    _wait_for(admin, "idle")
+
+    response = admin.get("/api/modules/probe/whoami")
+
+    assert response.status_code == httpx.codes.OK
+    assert _status(admin) == "running"
+
+
+def test_crashing_module_is_restarted_then_given_up(
+    admin: httpx.Client,
+) -> None:
+    for _ in range(3):
+        admin.post("/api/modules/probe/crash")
+        _wait_for(admin, "running")
+    admin.post("/api/modules/probe/crash")
+    _wait_for(admin, "failed")
+    failed = admin.get(_PROBE).json()
+    logs = admin.get(f"{_PROBE}/logs", params={"limit": 50}).json()["lines"]
+    enabled = admin.post(f"{_PROBE}/enable").json()
+
+    assert "4 times in a row" in failed["status_reason"]
+    assert any("crashed (exit code 3)" in line for line in logs)
+    assert enabled["status"] == "running"
+
+
+def test_disabled_module_is_stopped_and_unreachable(
+    admin: httpx.Client,
+) -> None:
+    disabled = admin.post(f"{_PROBE}/disable").json()
+    proxied = admin.get("/api/modules/probe/whoami")
+    enabled = admin.post(f"{_PROBE}/enable").json()
+
+    assert disabled["status"] == "disabled"
+    assert proxied.json()["code"] == "module_unavailable"
+    assert enabled["status"] == "running"
+
+
+def test_builtin_modules_cannot_be_uninstalled(admin: httpx.Client) -> None:
+    response = admin.delete("/api/v1/modules/hello")
+
+    assert response.json()["code"] == "builtin_module"
+
+
+def test_uninstall_removes_module(admin: httpx.Client) -> None:
+    response = admin.delete(_PROBE, params={"purge": True})
+
+    assert response.status_code == httpx.codes.NO_CONTENT
+    assert admin.get(_PROBE).status_code == httpx.codes.NOT_FOUND
+    assert (conftest.FIXTURES / "probe" / "main.py").exists()
+    assert not (conftest.DATA_DIR / "venvs" / "probe").exists()
+    assert ("DELETE", "/roles/probe.writer", b"") in fake_models.calls

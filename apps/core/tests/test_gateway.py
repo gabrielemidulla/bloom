@@ -1,0 +1,128 @@
+"""Tests of the gateways to the model manager, events and system info."""
+
+import json
+
+import httpx
+import pytest
+
+from app import main
+from tests import fake_models
+
+
+def test_models_endpoints_let_anyone_read(member: httpx.Client) -> None:
+    response = member.get("/api/v1/models/hardware")
+
+    assert response.status_code == httpx.codes.OK
+    assert response.json()["devices"][0]["kind"] == "cpu"
+
+
+def test_models_endpoints_let_only_admins_change(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    body = {"variant": "tiny-q4"}
+
+    refused = member.put("/api/v1/models/roles/chat.default", json=body)
+    allowed = admin.put("/api/v1/models/roles/chat.default", json=body)
+
+    assert refused.json()["code"] == "admin_required"
+    assert allowed.json()["binding"]["variant"] == "tiny-q4"
+    assert fake_models.calls == [
+        ("PUT", "/roles/chat.default", {"variant": "tiny-q4"})
+    ]
+
+
+def test_catalog_says_which_variants_are_downloaded(
+    member: httpx.Client,
+) -> None:
+    catalog = member.get("/api/v1/models/catalog").json()
+
+    assert catalog["models"][0]["variants"][0]["downloaded"] is True
+
+
+def test_models_endpoints_require_sign_in(client: httpx.Client) -> None:
+    response = client.get("/api/v1/models/hardware")
+
+    assert response.status_code == httpx.codes.UNAUTHORIZED
+    assert fake_models.calls == []
+
+
+def test_model_manager_problems_pass_through(admin: httpx.Client) -> None:
+    missing = admin.delete("/api/v1/models/downloads/nope")
+    busy = admin.post("/api/v1/models/loaded/tiny-q4/unload")
+
+    assert missing.status_code == httpx.codes.NOT_FOUND
+    assert missing.json()["code"] == "download_not_found"
+    assert busy.status_code == httpx.codes.TOO_MANY_REQUESTS
+    assert busy.json()["code"] == "queue_full"
+    assert busy.headers["retry-after"] == "3"
+
+
+def test_refused_models_token_is_a_bad_gateway(
+    member: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    models_client = main.app.state.models_client
+    monkeypatch.setitem(models_client.headers, "authorization", "Bearer no")
+
+    response = member.get("/api/v1/models/hardware")
+
+    assert response.status_code == httpx.codes.BAD_GATEWAY
+    assert response.json()["code"] == "models_unauthorized"
+
+
+def test_inference_passes_user_requests_through(member: httpx.Client) -> None:
+    body = {"model": "chat.default", "messages": [], "stream": True}
+
+    with member.stream(
+        "POST", "/api/v1/inference/v1/chat/completions", json=body
+    ) as response:
+        chunks = [line for line in response.iter_lines() if line]
+
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert json.loads(chunks[0].removeprefix("data: ")) == {
+        "choices": [{"delta": {"content": "model=chat.default"}}]
+    }
+    assert chunks[-1] == "data: [DONE]"
+
+
+def test_inference_requires_sign_in_or_module_token(
+    client: httpx.Client,
+) -> None:
+    response = client.post(
+        "/api/v1/inference/v1/chat/completions",
+        json={"model": "chat.default"},
+        headers={"Authorization": "Bearer made-up"},
+    )
+
+    assert response.status_code == httpx.codes.UNAUTHORIZED
+    assert fake_models.calls == []
+
+
+def test_model_manager_events_are_forwarded(member: httpx.Client) -> None:
+    with member.stream("GET", "/api/v1/events", timeout=10) as stream:
+        lines = []
+        for line in stream.iter_lines():
+            lines.append(line)
+            if line.startswith("data:") and "download." in line:
+                break
+
+    event = json.loads(lines[-1].removeprefix("data:"))
+    assert "event: download.progress" in lines
+    assert event["data"]["id"] == "download-1"
+    assert event["data"]["bytes_done"] >= 1
+
+
+def test_events_require_sign_in(client: httpx.Client) -> None:
+    response = client.get("/api/v1/events")
+
+    assert response.status_code == httpx.codes.UNAUTHORIZED
+
+
+def test_system_info(member: httpx.Client) -> None:
+    info = member.get("/api/v1/system/info").json()
+
+    assert info == {
+        "name": "Bloom",
+        "version": "0.1.0",
+        "public_url": None,
+        "models_reachable": True,
+    }

@@ -1,0 +1,78 @@
+"""What a running module may call with its token, besides inference."""
+
+import http
+from typing import Annotated, Any
+
+import fastapi
+from fastapi import concurrency
+
+from app import deps
+from app import problems
+from app import registry
+from app import schemas
+from app.api.v1 import modules
+
+router = fastapi.APIRouter(prefix="/module", tags=["module"])
+
+
+def require_permission(
+    module_registry: registry.Registry, module_id: str, permission: str
+) -> None:
+    """Checks that a module's manifest asks for a permission.
+
+    Raises:
+        problems.ApiError: It does not.
+    """
+    module = module_registry.get(module_id)
+    if module is None or module.manifest is None:
+        granted = []
+    else:
+        granted = module.manifest.bloom.permissions
+    if permission not in granted:
+        raise problems.ApiError(
+            http.HTTPStatus.FORBIDDEN,
+            "permission_missing",
+            f"The module needs the {permission!r} permission for this. Add "
+            f"it to permissions in [tool.bloom].",
+        )
+
+
+@router.get("/settings")
+async def get_own_settings(
+    module_id: deps.CallingModule, session: deps.DbSession
+) -> dict[str, Any]:
+    """Returns the calling module's stored settings."""
+    return await concurrency.run_in_threadpool(
+        modules.stored_settings, session, module_id
+    )
+
+
+@router.put("/settings")
+async def update_own_settings(
+    module_id: deps.CallingModule,
+    values: Annotated[dict[str, Any], fastapi.Body()],
+    session: deps.DbSession,
+) -> dict[str, Any]:
+    """Replaces the calling module's settings; the module validates them."""
+    await concurrency.run_in_threadpool(
+        modules.store_settings, session, module_id, values
+    )
+    return values
+
+
+@router.post("/events", status_code=http.HTTPStatus.NO_CONTENT)
+def publish_event(
+    body: schemas.ModuleEvent,
+    module_id: deps.CallingModule,
+    module_registry: deps.Registry,
+    broker: deps.Broker,
+) -> None:
+    """Pushes an event from the calling module to dashboards."""
+    require_permission(module_registry, module_id, "events")
+    broker.publish(
+        schemas.Event(
+            type="module.event",
+            data={"module": module_id, "name": body.name, "data": body.data},
+        ),
+        user_id=body.user_id,
+    )

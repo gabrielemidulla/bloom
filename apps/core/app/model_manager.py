@@ -1,0 +1,250 @@
+"""Calls to the model manager: its API for the dashboard, and module plans."""
+
+import asyncio
+import http
+from typing import Any
+
+import httpx
+import pydantic
+
+from app import manager_schemas
+from app import manifest
+from app import problems
+from app import schemas
+from app import supervisor
+
+UNREACHABLE = (
+    "The model manager is not reachable. Check that the models service is "
+    "running and that BLOOM_MODELS_URL points to it."
+)
+
+
+def role(module_id: str, slot: str) -> str:
+    """Returns the model manager role of a module's slot."""
+    return f"{module_id}.{slot}"
+
+
+def _problem(response: httpx.Response, method: str, path: str) -> Exception:
+    """Turns a refusal of the model manager into core's problem.
+
+    Its problems reach the caller with their status and code unchanged;
+    only a refused token, which is core's configuration rather than the
+    caller's fault, becomes a 502.
+    """
+    if response.status_code == http.HTTPStatus.UNAUTHORIZED:
+        return problems.ApiError(
+            http.HTTPStatus.BAD_GATEWAY,
+            "models_unauthorized",
+            "The model manager refused core's token. Set the same "
+            "BLOOM_MODELS_TOKEN for core and the models service.",
+        )
+    try:
+        body = response.json()
+        errors = [
+            problems.FieldError(loc=error["loc"], message=error["msg"])
+            for error in body.get("errors") or []
+        ]
+        headers = {
+            key: response.headers[key]
+            for key in ("retry-after",)
+            if key in response.headers
+        }
+        return problems.ApiError(
+            response.status_code,
+            body["code"],
+            body["detail"],
+            headers=headers or None,
+            errors=errors or None,
+        )
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return problems.ApiError(
+            http.HTTPStatus.BAD_GATEWAY,
+            "models_error",
+            f"The model manager failed {method} {path} with status "
+            f"{response.status_code}.",
+        )
+
+
+async def call(
+    client: httpx.AsyncClient,
+    method: str,
+    path: str,
+    body: pydantic.BaseModel | None = None,
+) -> Any:
+    """Calls the model manager's API.
+
+    Args:
+        client: A client for the model manager, which sends core's token.
+        method: HTTP method.
+        path: Path on the model manager, e.g. `/roles/chat.default`.
+        body: The request body, if any; only fields set are sent.
+
+    Returns:
+        The decoded JSON response, or None if it has no body.
+
+    Raises:
+        problems.ApiError: The model manager is unreachable or refused the
+            request; its own problems keep their status and code.
+    """
+    json = None if body is None else manager_schemas.body(body)
+    try:
+        response = await client.request(method, path, json=json)
+    except httpx.TransportError as e:
+        raise problems.ApiError(
+            http.HTTPStatus.BAD_GATEWAY, "models_unreachable", UNREACHABLE
+        ) from e
+    if not response.is_success:
+        raise _problem(response, method, path)
+    return response.json() if response.content else None
+
+
+def _slot_plan(
+    slot: manifest.ModelSlot,
+    found: manager_schemas.SlotPlan,
+    names: dict[str, str],
+    bound: dict[str, list[str]],
+) -> schemas.ModuleSlotPlan:
+    if found.status != "ok":
+        status = "unsatisfied"
+    elif found.external is None and not found.downloaded:
+        status = "download"
+    else:
+        status = "ready"
+    return schemas.ModuleSlotPlan(
+        slot=slot.slot,
+        role=found.role,
+        capability=slot.capability,
+        required=slot.required,
+        status=status,
+        source=found.source,
+        model=found.model,
+        model_name=names.get(found.model or ""),
+        variant=found.variant,
+        external=found.external,
+        device=found.device,
+        memory_mb=found.memory_mb,
+        download_bytes=found.download_bytes,
+        license=found.license,
+        shared_with=[
+            other
+            for other in bound.get(found.variant or "", [])
+            if other != found.role
+        ],
+        reason=found.reason,
+    )
+
+
+async def plan(
+    client: httpx.AsyncClient, module: manifest.Manifest
+) -> schemas.ModulePlan:
+    """Asks the model manager how it would serve a module's model slots.
+
+    Args:
+        client: A client for the model manager.
+        module: The module's manifest.
+
+    Returns:
+        The plan, a dry run; enableable if the module declares no slots.
+
+    Raises:
+        problems.ApiError: The model manager is unreachable or failed.
+    """
+    slots = module.bloom.models
+    if not slots:
+        return schemas.ModulePlan(
+            can_enable=True, download_bytes=0, disk_free_bytes=None, slots=[]
+        )
+    request = manager_schemas.PlanIn(
+        slots=[
+            manager_schemas.SlotIn(
+                role=role(module.id, slot.slot),
+                capability=slot.capability,
+                features=slot.features,
+                required=slot.required,
+                tiers=slot.tiers,
+            )
+            for slot in slots
+        ]
+    )
+    planned, catalog, roles, storage = await asyncio.gather(
+        call(client, "POST", "/plan", request),
+        call(client, "GET", "/catalog"),
+        call(client, "GET", "/roles"),
+        call(client, "GET", "/storage"),
+    )
+    result = manager_schemas.PlanOut.model_validate(planned)
+    names = {
+        model.id: model.name
+        for model in manager_schemas.CatalogOut.model_validate(catalog).models
+    }
+    bound: dict[str, list[str]] = {}
+    for found in pydantic.TypeAdapter(
+        list[manager_schemas.RoleOut]
+    ).validate_python(roles):
+        if found.binding is not None and found.binding.variant is not None:
+            bound.setdefault(found.binding.variant, []).append(found.role)
+    return schemas.ModulePlan(
+        can_enable=result.satisfied,
+        download_bytes=result.download_bytes,
+        disk_free_bytes=manager_schemas.StorageOut.model_validate(
+            storage
+        ).disk_free_bytes,
+        slots=[
+            _slot_plan(slot, found, names, bound)
+            for slot, found in zip(slots, result.slots, strict=True)
+        ],
+    )
+
+
+async def fetch(
+    client: httpx.AsyncClient,
+    module_supervisor: supervisor.Supervisor,
+    module_id: str,
+    module_plan: schemas.ModulePlan,
+) -> None:
+    """Binds the roles a plan chose and downloads what they lack.
+
+    Roles already bound, by an admin or an earlier enable, are left as they
+    are; every module role needs a binding of its own, as the model manager
+    answers unbound roles with `role_not_bound`. Until the downloads of its
+    required slots complete, the module is `downloading` and does not start.
+
+    Args:
+        client: A client for the model manager.
+        module_supervisor: The supervisor, told what the module waits for.
+        module_id: The module.
+        module_plan: A plan from `plan` that can be enabled.
+
+    Raises:
+        problems.ApiError: The model manager is unreachable or failed.
+    """
+    # Registered first: a download may complete before its request returns.
+    module_supervisor.wait_for_downloads(
+        module_id,
+        {
+            slot.variant
+            for slot in module_plan.slots
+            if slot.required and slot.status == "download" and slot.variant
+        },
+    )
+    for slot in module_plan.slots:
+        if slot.status == "unsatisfied" or slot.variant is None:
+            continue
+        if slot.source in ("tier", "default"):
+            await call(
+                client,
+                "PUT",
+                f"/roles/{slot.role}",
+                manager_schemas.RoleIn(variant=slot.variant, origin="auto"),
+            )
+        if slot.status == "download":
+            download = manager_schemas.Download.model_validate(
+                await call(
+                    client,
+                    "POST",
+                    "/downloads",
+                    manager_schemas.DownloadIn(variant=slot.variant),
+                )
+            )
+            if download.status != "running":
+                module_supervisor.download_finished(download)

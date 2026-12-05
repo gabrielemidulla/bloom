@@ -1,0 +1,106 @@
+"""Passwords, opaque tokens and signed module UI tokens."""
+
+import base64
+import hashlib
+import hmac
+import json
+import secrets
+import time
+
+import argon2
+from argon2 import exceptions as argon2_exceptions
+
+UI_TOKEN_PREFIX = "ui."
+
+_hasher = argon2.PasswordHasher()
+# Verified against when the email is unknown, so that a failed sign-in takes
+# as long whether or not the account exists.
+_DUMMY_HASH = _hasher.hash("bloom-dummy-password")
+
+
+def hash_password(password: str) -> str:
+    """Hashes a password with argon2id."""
+    return _hasher.hash(password)
+
+
+def verify_password(password_hash: str | None, password: str) -> bool:
+    """Checks a password against its hash, in constant time.
+
+    Args:
+        password_hash: The stored hash, or None if there is no such user.
+        password: The password to check.
+
+    Returns:
+        Whether the password matches.
+    """
+    try:
+        _hasher.verify(password_hash or _DUMMY_HASH, password)
+    except (
+        argon2_exceptions.VerificationError,
+        argon2_exceptions.InvalidHashError,
+    ):
+        return False
+    return password_hash is not None
+
+
+def new_token() -> str:
+    """Returns a new random, URL-safe token with 256 bits of entropy."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_token(token: str) -> str:
+    """Returns the hex SHA-256 of a token, which is what gets stored."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _sign(secret_key: str, payload: bytes) -> str:
+    digest = hmac.new(secret_key.encode(), payload, hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
+
+
+def sign_ui_token(
+    secret_key: str, module_id: str, user_id: str, ttl_seconds: int
+) -> tuple[str, int]:
+    """Mints a token that lets one user call one module's API.
+
+    Args:
+        secret_key: Core's secret key.
+        module_id: The only module the token is valid for.
+        user_id: The user the token acts as.
+        ttl_seconds: How long the token is valid.
+
+    Returns:
+        The token and its expiry as a Unix timestamp.
+    """
+    expires = int(time.time()) + ttl_seconds
+    payload = json.dumps(
+        {"m": module_id, "u": user_id, "e": expires}, separators=(",", ":")
+    ).encode()
+    encoded = base64.urlsafe_b64encode(payload).rstrip(b"=").decode()
+    token = f"{UI_TOKEN_PREFIX}{encoded}.{_sign(secret_key, payload)}"
+    return token, expires
+
+
+def verify_ui_token(secret_key: str, token: str, module_id: str) -> str | None:
+    """Checks a module UI token.
+
+    Args:
+        secret_key: Core's secret key.
+        token: The token presented by the caller.
+        module_id: The module being called.
+
+    Returns:
+        The id of the user the token acts as, or None if the token is
+        invalid, expired or minted for another module.
+    """
+    try:
+        encoded, signature = token.removeprefix(UI_TOKEN_PREFIX).split(".")
+        payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        if not hmac.compare_digest(signature, _sign(secret_key, payload)):
+            return None
+        claims = json.loads(payload)
+    except ValueError:
+        return None
+    if claims["m"] != module_id or claims["e"] < time.time():
+        return None
+    return claims["u"]

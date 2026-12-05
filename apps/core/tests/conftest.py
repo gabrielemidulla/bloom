@@ -1,41 +1,149 @@
-"""Shared fixtures: an API client backed by a rolled-back database session.
+"""Shared fixtures: core and a fake model manager, served for real.
 
-Tests need a PostgreSQL database reachable at `DATABASE_URL`, e.g. the one of
-the local stack. Every test runs in a transaction that is rolled back, so no
-data is left behind.
+Core runs in a thread on a free port, as uvicorn runs it in production, so
+module processes it starts can call it back. Tests need PostgreSQL at
+`BLOOM_DATABASE_URL` (e.g. from `.env`); tables are emptied before each test.
 """
 
 from collections.abc import Iterator
+import os
+import pathlib
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
 
 from alembic import command
 from alembic import config as alembic_config
-from fastapi import testclient
+import httpx
 import pytest
-from sqlalchemy import orm
+import sqlalchemy
+import uvicorn
 
-from app import db
-from app import main
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+_CORE_PORT = _free_port()
+_MODELS_PORT = _free_port()
+DATA_DIR = pathlib.Path(tempfile.mkdtemp(prefix="bloom-test-"))
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+
+os.environ.update(
+    {
+        "BLOOM_SECRET_KEY": "test-secret",
+        "BLOOM_DATA_DIR": str(DATA_DIR),
+        "BLOOM_CORE_URL": f"http://127.0.0.1:{_CORE_PORT}",
+        "BLOOM_MODELS_URL": f"http://127.0.0.1:{_MODELS_PORT}",
+        "BLOOM_MODELS_TOKEN": "models-secret",
+        "BLOOM_WEB_DIR": str(DATA_DIR / "web"),
+        "BLOOM_SDK_JS_DIR": str(DATA_DIR / "sdk-js"),
+    }
+)
+# Module virtualenvs share the developer's uv cache rather than a new one.
+os.environ.setdefault(
+    "UV_CACHE_DIR",
+    subprocess.check_output(["uv", "cache", "dir"], text=True).strip(),
+)
+
+# Imported after the environment is set: settings are read once.
+from app import db  # noqa: E402
+from app import main  # noqa: E402
+from app import ratelimit  # noqa: E402
+from app.api.v1 import identity  # noqa: E402
+from tests import fake_models  # noqa: E402
+
+# Idle modules stop within a second in tests.
+main._IDLE_CHECK_SECONDS = 0.2
+
+CORE_URL = os.environ["BLOOM_CORE_URL"]
+PASSWORD = "correct horse battery"
+
+
+def _serve(app: object, port: int) -> uvicorn.Server:
+    server = uvicorn.Server(uvicorn.Config(app, port=port, log_level="warning"))
+    threading.Thread(target=server.run, daemon=True).start()
+    while not server.started:
+        time.sleep(0.01)
+    return server
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _migrated_database() -> None:
-    """Brings the database schema up to date once per test run."""
+def servers() -> Iterator[None]:
+    """Migrates the database, then serves core and the fake model manager."""
     command.upgrade(alembic_config.Config("alembic.ini"), "head")
+    with db.get_engine().begin() as connection:
+        connection.execute(sqlalchemy.text("TRUNCATE modules"))
+    models = _serve(fake_models.app, _MODELS_PORT)
+    core = _serve(main.app, _CORE_PORT)
+    yield
+    core.should_exit = models.should_exit = True
+    time.sleep(0.5)
+    shutil.rmtree(DATA_DIR, ignore_errors=True)
+
+
+@pytest.fixture(autouse=True)
+def _clean() -> None:
+    """Empties the identity tables and forgets the fake's calls."""
+    with db.get_engine().begin() as connection:
+        connection.execute(
+            sqlalchemy.text("TRUNCATE users, invitations CASCADE")
+        )
+    fake_models.calls.clear()
+    fake_models.unsatisfiable.clear()
+    fake_models.downloaded.clear()
+    fake_models.downloaded.add("tiny-q4")
+    identity._login_limiter = ratelimit.FailureLimiter(10, 900)
 
 
 @pytest.fixture
-def client() -> Iterator[testclient.TestClient]:
-    """Yields an API client whose database writes are rolled back."""
-    with db.get_engine().connect() as connection:
-        transaction = connection.begin()
-        session = orm.Session(
-            bind=connection, join_transaction_mode="create_savepoint"
-        )
-        main.app.dependency_overrides[db.get_session] = lambda: session
-        try:
-            with testclient.TestClient(main.app) as test_client:
-                yield test_client
-        finally:
-            main.app.dependency_overrides.clear()
-            session.close()
-            transaction.rollback()
+def client() -> Iterator[httpx.Client]:
+    """Yields an anonymous client of core."""
+    with httpx.Client(base_url=CORE_URL, timeout=60) as anonymous:
+        yield anonymous
+
+
+def sign_up_admin(client: httpx.Client) -> dict:
+    """Creates the first admin, which signs the client in."""
+    response = client.post(
+        "/api/v1/setup",
+        json={"name": "Ada", "email": "ada@example.com", "password": PASSWORD},
+    )
+    assert response.status_code == httpx.codes.CREATED, response.text
+    return response.json()
+
+
+def invite(admin: httpx.Client, client: httpx.Client, email: str) -> dict:
+    """Creates a member with an invitation, which signs the client in."""
+    created = admin.post("/api/v1/invitations", json={})
+    response = client.post(
+        "/api/v1/invitations/accept",
+        json={
+            "token": created.json()["token"],
+            "name": "Bob Müller",
+            "email": email,
+            "password": PASSWORD,
+        },
+    )
+    assert response.status_code == httpx.codes.CREATED, response.text
+    return response.json()
+
+
+@pytest.fixture
+def admin(client: httpx.Client) -> httpx.Client:
+    """Returns a client signed in as the first admin."""
+    sign_up_admin(client)
+    return client
+
+
+@pytest.fixture
+def member(admin: httpx.Client) -> Iterator[httpx.Client]:
+    """Yields a client signed in as a member."""
+    with httpx.Client(base_url=CORE_URL, timeout=60) as client:
+        invite(admin, client, "bob@example.com")
+        yield client

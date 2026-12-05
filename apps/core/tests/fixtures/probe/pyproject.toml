@@ -1,0 +1,28 @@
+[project]
+name = "probe"
+version = "0.1.0"
+description = "A module for core's tests: it reports what it sees."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk"]
+
+[tool.uv.sources]
+bloom-sdk = { path = "../../../../../packages/sdk-py", editable = true }
+
+[tool.bloom]
+manifest = 1
+name = "Probe"
+entrypoint = "main:app"
+permissions = ["models", "events"]
+idle_timeout = 1
+
+[tool.bloom.ui]
+entry = "ui/index.html"
+
+[[tool.bloom.models]]
+slot = "writer"
+capability = "chat"
+
+[[tool.bloom.models]]
+slot = "ears"
+capability = "stt"
+required = false

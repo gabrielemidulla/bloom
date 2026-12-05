@@ -1,0 +1,25 @@
+[project]
+name = "hello"
+version = "0.1.0"
+description = "Greets you and writes a short poem: the smallest Bloom module."
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk>=0.1,<0.2"]
+
+[tool.uv.sources]
+bloom-sdk = { path = "../../packages/sdk-py", editable = true }
+
+[tool.bloom]
+manifest = 1
+name = "Hello"
+icon = "hand"
+entrypoint = "main:app"
+permissions = ["models"]
+idle_timeout = 60
+
+[tool.bloom.ui]
+entry = "ui/index.html"
+
+# No tiers: the system default chat model writes the poems.
+[[tool.bloom.models]]
+slot = "writer"
+capability = "chat"

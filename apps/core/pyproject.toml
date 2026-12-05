@@ -1,18 +1,17 @@
 [project]
-name = "backend"
+name = "bloom-core"
 version = "0.1.0"
-description = "To-do API."
+description = "Bloom core: identity, modules, gateway to the model manager."
 requires-python = ">=3.15"
 dependencies = [
     "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
     "fastapi[standard]>=0.165.1",
-    "opentelemetry-exporter-prometheus>=0.66b3",
-    "opentelemetry-instrumentation-fastapi>=0.66b3",
-    "opentelemetry-sdk>=1.45.3",
-    "prometheus-client>=0.26.0",
+    "jsonschema>=4.26.0",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.4",
     "sqlalchemy>=2.1.9",
+    "websockets>=17.4",
 ]
 
 [dependency-groups]
@@ -45,6 +44,8 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "migrations/versions/*" = ["D103", "D400", "D415"]
+# Endpoints take one parameter per dependency.
+"app/api/*" = ["PLR0913", "PLR0917"]
 # Test names describe the behavior; Google style needs no docstrings there.
 "tests/*" = ["D103"]
 

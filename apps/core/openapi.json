@@ -1,47 +1,65 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "To-do API",
+    "title": "Bloom core",
     "version": "0.1.0"
   },
   "paths": {
-    "/api/v1/todos": {
+    "/api/v1/setup/status": {
       "get": {
         "tags": [
-          "todos"
+          "setup"
         ],
-        "summary": "List Todos",
-        "description": "Lists every to-do, oldest first.",
-        "operationId": "list_todos",
+        "summary": "Get Setup Status",
+        "description": "Says whether this instance still needs its first admin.",
+        "operationId": "get_setup_status",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Todo"
-                  },
-                  "type": "array",
-                  "title": "Response List Todos"
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
           }
         }
-      },
+      }
+    },
+    "/api/v1/setup": {
       "post": {
         "tags": [
-          "todos"
+          "setup"
         ],
-        "summary": "Create Todo",
-        "description": "Creates a to-do.",
-        "operationId": "create_todo",
+        "summary": "Set Up",
+        "description": "Creates the first admin and signs them in.\n\nOnly works once: the check and the creation happen in one transaction\nthat holds a lock on the users table.",
+        "operationId": "set_up",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TodoIn"
+                "$ref": "#/components/schemas/SetupRequest"
               }
             }
           },
@@ -53,17 +71,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Todo"
+                  "$ref": "#/components/schemas/User"
                 }
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "4XX": {
+            "description": "Client error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -71,22 +99,293 @@
         }
       }
     },
-    "/api/v1/todos/{todo_id}": {
-      "put": {
+    "/api/v1/auth/login": {
+      "post": {
         "tags": [
-          "todos"
+          "auth"
         ],
-        "summary": "Update Todo",
-        "description": "Replaces the text of a to-do.",
-        "operationId": "update_todo",
+        "summary": "Log In",
+        "description": "Signs in with an email and password; sets the session cookie.",
+        "operationId": "log_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Log Out",
+        "description": "Ends the current session.",
+        "operationId": "log_out",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Get Me",
+        "description": "Returns the signed-in user.",
+        "operationId": "get_me",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Update Me",
+        "description": "Changes your name or email.",
+        "operationId": "update_me",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Change Password",
+        "description": "Changes your password and signs out your other browsers.\n\nPaired devices stay paired; revoke them separately.",
+        "operationId": "change_password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "List Users",
+        "description": "Lists every user, oldest first.",
+        "operationId": "list_users",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/User"
+                  },
+                  "type": "array",
+                  "title": "Response List Users"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{user_id}": {
+      "patch": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Update User",
+        "description": "Renames a user or changes their role.",
+        "operationId": "update_user",
         "parameters": [
           {
-            "name": "todo_id",
+            "name": "user_id",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
-              "title": "Todo Id"
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
             }
           }
         ],
@@ -95,7 +394,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TodoIn"
+                "$ref": "#/components/schemas/UserUpdate"
               }
             }
           }
@@ -106,20 +405,27 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Todo"
+                  "$ref": "#/components/schemas/User"
                 }
               }
             }
           },
-          "404": {
-            "description": "Not found"
-          },
-          "422": {
-            "description": "Validation Error",
+          "4XX": {
+            "description": "Client error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -128,19 +434,20 @@
       },
       "delete": {
         "tags": [
-          "todos"
+          "users"
         ],
-        "summary": "Delete Todo",
-        "description": "Deletes a to-do.",
-        "operationId": "delete_todo",
+        "summary": "Delete User",
+        "description": "Deletes a user, their sessions and their devices.",
+        "operationId": "delete_user",
         "parameters": [
           {
-            "name": "todo_id",
+            "name": "user_id",
             "in": "path",
             "required": true,
             "schema": {
-              "type": "integer",
-              "title": "Todo Id"
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
             }
           }
         ],
@@ -148,15 +455,1979 @@
           "204": {
             "description": "Successful Response"
           },
-          "404": {
-            "description": "Not found"
-          },
-          "422": {
-            "description": "Validation Error",
+          "4XX": {
+            "description": "Client error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invitations": {
+      "get": {
+        "tags": [
+          "invitations"
+        ],
+        "summary": "List Invitations",
+        "description": "Lists the invitations that can still be accepted, newest first.",
+        "operationId": "list_invitations",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Invitation"
+                  },
+                  "type": "array",
+                  "title": "Response List Invitations"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "invitations"
+        ],
+        "summary": "Create Invitation",
+        "description": "Creates a single-use invitation link, valid for seven days.",
+        "operationId": "create_invitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedInvitation"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invitations/{invitation_id}": {
+      "delete": {
+        "tags": [
+          "invitations"
+        ],
+        "summary": "Delete Invitation",
+        "description": "Withdraws an invitation.",
+        "operationId": "delete_invitation",
+        "parameters": [
+          {
+            "name": "invitation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Invitation Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invitations/lookup/{token}": {
+      "get": {
+        "tags": [
+          "invitations"
+        ],
+        "summary": "Look Up Invitation",
+        "description": "Says what an invitation link invites to, without using it.",
+        "operationId": "look_up_invitation",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvitationLookup"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invitations/accept": {
+      "post": {
+        "tags": [
+          "invitations"
+        ],
+        "summary": "Accept Invitation",
+        "description": "Creates an account with an invitation and signs it in.",
+        "operationId": "accept_invitation",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvitationAccept"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "List Devices",
+        "description": "Lists your paired devices, newest first.",
+        "operationId": "list_devices",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Device"
+                  },
+                  "type": "array",
+                  "title": "Response List Devices"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{device_id}": {
+      "delete": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Revoke Device",
+        "description": "Unpairs one of your devices; its token stops working at once.",
+        "operationId": "revoke_device",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Device Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/pairings": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Create Pairing",
+        "description": "Creates a single-use code, valid for ten minutes, to pair a device.",
+        "operationId": "create_pairing",
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pairing"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/pair": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Pair Device",
+        "description": "Redeems a pairing code for a device token.",
+        "operationId": "pair_device",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PairRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PairedDevice"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/modules": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "List Modules",
+        "description": "Lists the installed modules.",
+        "operationId": "list_modules",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Module"
+                  },
+                  "type": "array",
+                  "title": "Response List Modules"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Install Module",
+        "description": "Installs a module from a git URL or a path on the server.\n\nThe code is fetched before this returns; its dependencies are then\ninstalled in the background, while the module's status is `installing`.\nWatch `GET /events` or poll the module. It ends up `disabled`, or\n`failed` with the reason in its logs. The response includes the plan\nfor its model slots, to show before enabling it.",
+        "operationId": "install_module",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleInstall"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledModule"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/modules/{module_id}": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Get Module",
+        "description": "Returns one installed module.",
+        "operationId": "get_module",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Module"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Uninstall Module",
+        "description": "Uninstalls a module: stops it, deletes its code and virtualenv.\n\nIts data, settings and model roles are kept, for a later reinstall,\nunless `purge`. First-party modules cannot be uninstalled; disable them\ninstead.",
+        "operationId": "uninstall_module",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          },
+          {
+            "name": "purge",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Purge"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/modules/{module_id}/enable": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Enable Module",
+        "description": "Enables a module.\n\nResolves its model slots with the model manager, binds them and starts\nthe downloads they lack; installs its dependencies; then starts it once,\nwhich runs its migrations. While its required models download it is\n`downloading`, and becomes `idle` when they are done (or `blocked` if one\nfails). A module whose required slots cannot be served ends up\n`blocked`, with the reason.",
+        "operationId": "enable_module",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Module"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/modules/{module_id}/disable": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Disable Module",
+        "description": "Disables a module and stops its process.",
+        "operationId": "disable_module",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Module"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/modules/{module_id}/plan": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Get Module Plan",
+        "description": "Says which models would serve a module's slots, as a dry run.",
+        "operationId": "get_module_plan",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModulePlan"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/modules/{module_id}/settings": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Get Module Settings",
+        "description": "Returns a module's settings and the schema of their form.",
+        "operationId": "get_module_settings",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleSettings"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Update Module Settings",
+        "description": "Replaces a module's settings, after checking them against its schema.",
+        "operationId": "update_module_settings",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "title": "Values"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleSettings"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/modules/{module_id}/logs": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Get Module Logs",
+        "description": "Returns the last lines a module printed, and what core did to it.",
+        "operationId": "get_module_logs",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 500,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleLogs"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/modules/{module_id}/ui-token": {
+      "post": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Create Ui Token",
+        "description": "Mints a token for a module's UI to call that module's API.\n\nThe UI runs in a sandboxed iframe without cookies, so the dashboard\npasses it this token. It is valid for ten minutes, for this user and\n`/api/modules/{module_id}/` only.",
+        "operationId": "create_ui_token",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UiToken"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/module/settings": {
+      "get": {
+        "tags": [
+          "module"
+        ],
+        "summary": "Get Own Settings",
+        "description": "Returns the calling module's stored settings.",
+        "operationId": "get_own_settings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Get Own Settings"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "module"
+        ],
+        "summary": "Update Own Settings",
+        "description": "Replaces the calling module's settings; the module validates them.",
+        "operationId": "update_own_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Values"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Update Own Settings"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/module/events": {
+      "post": {
+        "tags": [
+          "module"
+        ],
+        "summary": "Publish Event",
+        "description": "Pushes an event from the calling module to dashboards.",
+        "operationId": "publish_event",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/catalog": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Get Catalog",
+        "description": "Returns the model catalog and which variants are downloaded.",
+        "operationId": "models_get_catalog",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/hardware": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Get Hardware",
+        "description": "Returns what this machine offers to models.",
+        "operationId": "models_get_hardware",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Hardware"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/plan": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Plan Slots",
+        "description": "Says how slots would resolve on this machine, as a dry run.",
+        "operationId": "models_plan_slots",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/downloads": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models List Downloads",
+        "description": "Lists downloads, running and finished.",
+        "operationId": "models_list_downloads",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Download"
+                  },
+                  "type": "array",
+                  "title": "Response Models List Downloads"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Create Download",
+        "description": "Starts downloading a variant; progress arrives as events.",
+        "operationId": "models_create_download",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Download"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/downloads/{download_id}": {
+      "delete": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Cancel Download",
+        "description": "Cancels a download.",
+        "operationId": "models_cancel_download",
+        "parameters": [
+          {
+            "name": "download_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Download Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Download"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/roles": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models List Roles",
+        "description": "Lists bound roles and every system role, bound or not.",
+        "operationId": "models_list_roles",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RoleOut"
+                  },
+                  "type": "array",
+                  "title": "Response Models List Roles"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/roles/{role}": {
+      "put": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Put Role",
+        "description": "Binds a role to a model, a variant or an external server.",
+        "operationId": "models_put_role",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoleOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Delete Role",
+        "description": "Unbinds a role.",
+        "operationId": "models_delete_role",
+        "parameters": [
+          {
+            "name": "role",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Role"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/loaded": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models List Loaded",
+        "description": "Lists loaded and loading instances.",
+        "operationId": "models_list_loaded",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Loaded"
+                  },
+                  "type": "array",
+                  "title": "Response Models List Loaded"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/loaded/{instance_id}/unload": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Unload Instance",
+        "description": "Unloads an instance now.",
+        "operationId": "models_unload_instance",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/loaded/{instance_id}/pin": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Pin Instance",
+        "description": "Pins an instance, which is then never unloaded on its own.",
+        "operationId": "models_pin_instance",
+        "parameters": [
+          {
+            "name": "instance_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Instance Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Loaded"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/storage": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Get Storage",
+        "description": "Returns the disk usage of the model store.",
+        "operationId": "models_get_storage",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/models/storage/reclaim": {
+      "post": {
+        "tags": [
+          "models"
+        ],
+        "summary": "Models Reclaim Storage",
+        "description": "Deletes variants no role uses, and partial downloads.",
+        "operationId": "models_reclaim_storage",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReclaimOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/info": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Get System Info",
+        "description": "Describes this Bloom instance.",
+        "operationId": "get_system_info",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemInfo"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Stream Events",
+        "description": "Streams events as Server-Sent Events, named by their `type`.\n\nThe stream ends if the listener falls too far behind; reconnect, and\nrefetch what you show.",
+        "operationId": "stream_events",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "text/event-stream": {
+                "itemSchema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string",
+                      "contentMediaType": "application/json",
+                      "contentSchema": {
+                        "$ref": "#/components/schemas/Event"
+                      }
+                    },
+                    "event": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "retry": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -167,61 +2438,389 @@
   },
   "components": {
     "schemas": {
-      "HTTPValidationError": {
+      "BindingOut": {
         "properties": {
-          "detail": {
-            "items": {
-              "$ref": "#/components/schemas/ValidationError"
-            },
-            "type": "array",
-            "title": "Detail"
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "external": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "keep_alive": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Alive"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "auto"
+            ],
+            "title": "Origin"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
           }
         },
         "type": "object",
-        "title": "HTTPValidationError"
+        "required": [
+          "model",
+          "variant",
+          "external",
+          "dimensions",
+          "keep_alive",
+          "origin",
+          "updated_at"
+        ],
+        "title": "BindingOut",
+        "description": "A role's binding."
       },
-      "Todo": {
+      "CatalogOut": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/Model"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "roles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RoleDefault"
+            },
+            "type": "object",
+            "title": "Roles"
+          },
+          "downloaded": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Downloaded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "models",
+          "roles",
+          "downloaded"
+        ],
+        "title": "CatalogOut",
+        "description": "The catalog with what is already downloaded.\n\nAttributes:\n    models: Every catalog model.\n    roles: How each system role picks a model when unbound.\n    downloaded: Ids of variants whose files are all in the store."
+      },
+      "ComputeDevice": {
         "properties": {
           "id": {
-            "type": "integer",
+            "type": "string",
             "title": "Id"
           },
-          "text": {
+          "kind": {
             "type": "string",
-            "title": "Text"
+            "title": "Kind"
           },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
+          "total_mb": {
+            "type": "integer",
+            "title": "Total Mb"
+          },
+          "budget_mb": {
+            "type": "integer",
+            "title": "Budget Mb"
           }
         },
         "type": "object",
         "required": [
           "id",
-          "text",
-          "created_at"
+          "kind",
+          "total_mb",
+          "budget_mb"
         ],
-        "title": "Todo",
-        "description": "A to-do as returned by the API."
+        "title": "ComputeDevice",
+        "description": "A device the model manager places instances on.\n\nAttributes:\n    id: `cuda:<index>`, `metal` or `cpu`.\n    kind: `cuda`, `metal` or `cpu`.\n    total_mb: Total memory of the device.\n    budget_mb: What Bloom may use of it."
       },
-      "TodoIn": {
+      "CreatedInvitation": {
         "properties": {
-          "text": {
+          "invitation": {
+            "$ref": "#/components/schemas/Invitation"
+          },
+          "token": {
             "type": "string",
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Text"
+            "title": "Token"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
         "type": "object",
         "required": [
-          "text"
+          "invitation",
+          "token",
+          "url"
         ],
-        "title": "TodoIn",
-        "description": "Body used to create or edit a to-do."
+        "title": "CreatedInvitation",
+        "description": "A new invitation and its single-use link.\n\nAttributes:\n    invitation: The invitation.\n    token: The secret to accept it with. It cannot be shown again.\n    url: The link to send, if core knows its public address."
       },
-      "ValidationError": {
+      "Device": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_used_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Used At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "created_at",
+          "last_used_at"
+        ],
+        "title": "Device",
+        "description": "A paired device, such as a phone with the Bloom app."
+      },
+      "Download": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "bytes_total": {
+            "type": "integer",
+            "title": "Bytes Total"
+          },
+          "bytes_done": {
+            "type": "integer",
+            "title": "Bytes Done"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "model",
+          "variant",
+          "status",
+          "bytes_total",
+          "bytes_done",
+          "started_at"
+        ],
+        "title": "Download",
+        "description": "A download of one variant."
+      },
+      "DownloadIn": {
+        "properties": {
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "variant"
+        ],
+        "title": "DownloadIn",
+        "description": "Which variant to download."
+      },
+      "Event": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "data"
+        ],
+        "title": "Event",
+        "description": "Something that happened, pushed to dashboards over `GET /events`.\n\nAttributes:\n    type: `module.state` (data: `id`, `status`, `status_reason`),\n        `module.event` (data: `module`, `name`, `data`), or the model\n        manager's own, unchanged: `download.*`, `instance.*` and\n        `role.*` (data: the download, instance or role, as the\n        `/models/*` endpoints return it).\n    data: Details, as JSON."
+      },
+      "ExternalIn": {
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Api Key"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_url",
+          "model"
+        ],
+        "title": "ExternalIn",
+        "description": "An OpenAI-compatible server to bind a role to.\n\nAttributes:\n    base_url: Base URL up to and including `/v1`.\n    model: Model name to send upstream.\n    api_key: Bearer token, if the server needs one; never returned.\n    dimensions: Embedding size, for embed roles."
+      },
+      "ExternalOut": {
+        "properties": {
+          "base_url": {
+            "type": "string",
+            "title": "Base Url"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "has_api_key": {
+            "type": "boolean",
+            "title": "Has Api Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "base_url",
+          "model",
+          "has_api_key"
+        ],
+        "title": "ExternalOut",
+        "description": "An external target, without its key."
+      },
+      "FieldError": {
         "properties": {
           "loc": {
             "items": {
@@ -235,31 +2834,2077 @@
               ]
             },
             "type": "array",
-            "title": "Location"
+            "title": "Loc"
           },
-          "msg": {
+          "message": {
             "type": "string",
             "title": "Message"
-          },
-          "type": {
-            "type": "string",
-            "title": "Error Type"
-          },
-          "input": {
-            "title": "Input"
-          },
-          "ctx": {
-            "type": "object",
-            "title": "Context"
           }
         },
         "type": "object",
         "required": [
           "loc",
-          "msg",
-          "type"
+          "message"
         ],
-        "title": "ValidationError"
+        "title": "FieldError",
+        "description": "One invalid field of a request.\n\nAttributes:\n    loc: Where the field is, e.g. `[\"body\", \"email\"]`.\n    message: What is wrong with it."
+      },
+      "Gpu": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "total_mb": {
+            "type": "integer",
+            "title": "Total Mb"
+          },
+          "free_mb": {
+            "type": "integer",
+            "title": "Free Mb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "name",
+          "total_mb",
+          "free_mb"
+        ],
+        "title": "Gpu",
+        "description": "An NVIDIA GPU."
+      },
+      "Hardware": {
+        "properties": {
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "cpu_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Name"
+          },
+          "cpu_count": {
+            "type": "integer",
+            "title": "Cpu Count"
+          },
+          "ram_total_mb": {
+            "type": "integer",
+            "title": "Ram Total Mb"
+          },
+          "ram_available_mb": {
+            "type": "integer",
+            "title": "Ram Available Mb"
+          },
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/Gpu"
+            },
+            "type": "array",
+            "title": "Gpus"
+          },
+          "metal": {
+            "type": "boolean",
+            "title": "Metal"
+          },
+          "overridden": {
+            "type": "boolean",
+            "title": "Overridden"
+          },
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/ComputeDevice"
+            },
+            "type": "array",
+            "title": "Devices"
+          }
+        },
+        "type": "object",
+        "required": [
+          "platform",
+          "cpu_count",
+          "ram_total_mb",
+          "ram_available_mb",
+          "gpus",
+          "metal",
+          "overridden",
+          "devices"
+        ],
+        "title": "Hardware",
+        "description": "What this machine offers.\n\nAttributes:\n    cpu_name: CPU model name, once the model manager reports it.\n    cpu_count: Logical CPUs (threads) available."
+      },
+      "InstalledModule": {
+        "properties": {
+          "module": {
+            "$ref": "#/components/schemas/Module"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModulePlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "module",
+          "plan"
+        ],
+        "title": "InstalledModule",
+        "description": "A module just installed, and what enabling it would take.\n\nAttributes:\n    module: The module, `installing` its dependencies.\n    plan: The plan for its model slots, or None if the model manager\n        could not be asked."
+      },
+      "Invitation": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "note",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "Invitation",
+        "description": "A pending invitation. Its link is only shown once, at creation."
+      },
+      "InvitationAccept": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "name",
+          "email",
+          "password"
+        ],
+        "title": "InvitationAccept",
+        "description": "The account to create with an invitation."
+      },
+      "InvitationCreate": {
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "default": "member"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "InvitationCreate",
+        "description": "An invitation to create.\n\nAttributes:\n    role: The role the new user gets.\n    note: Who it is for, to recognize it in the list."
+      },
+      "InvitationLookup": {
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "note",
+          "expires_at"
+        ],
+        "title": "InvitationLookup",
+        "description": "What someone holding an invitation link is invited as."
+      },
+      "License": {
+        "properties": {
+          "spdx": {
+            "type": "string",
+            "title": "Spdx"
+          },
+          "commercial": {
+            "type": "boolean",
+            "title": "Commercial"
+          },
+          "gated": {
+            "type": "boolean",
+            "title": "Gated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "spdx",
+          "commercial"
+        ],
+        "title": "License",
+        "description": "License terms of a model, shown before download."
+      },
+      "Loaded": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "device": {
+            "type": "string",
+            "title": "Device"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "loading",
+              "ready",
+              "stopping"
+            ],
+            "title": "State"
+          },
+          "estimate_mb": {
+            "type": "integer",
+            "title": "Estimate Mb"
+          },
+          "measured_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Measured Mb"
+          },
+          "reserved_mb": {
+            "type": "integer",
+            "title": "Reserved Mb"
+          },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned"
+          },
+          "busy": {
+            "type": "integer",
+            "title": "Busy"
+          },
+          "keep_alive": {
+            "type": "number",
+            "title": "Keep Alive"
+          },
+          "unloads_in": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unloads In"
+          },
+          "loaded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loaded At"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "model",
+          "variant",
+          "engine",
+          "device",
+          "state",
+          "estimate_mb",
+          "measured_mb",
+          "reserved_mb",
+          "pinned",
+          "busy",
+          "keep_alive",
+          "unloads_in",
+          "loaded_at",
+          "roles"
+        ],
+        "title": "Loaded",
+        "description": "A loaded (or loading) instance."
+      },
+      "LoginRequest": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "title": "Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email",
+          "password"
+        ],
+        "title": "LoginRequest",
+        "description": "Credentials to sign in with."
+      },
+      "Memory": {
+        "properties": {
+          "weights_mb": {
+            "type": "integer",
+            "title": "Weights Mb"
+          },
+          "per_1k_ctx_mb": {
+            "type": "number",
+            "title": "Per 1K Ctx Mb",
+            "default": 0
+          },
+          "overhead_mb": {
+            "type": "integer",
+            "title": "Overhead Mb",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "weights_mb"
+        ],
+        "title": "Memory",
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB."
+      },
+      "Model": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "capability": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embed",
+              "stt",
+              "tts",
+              "image"
+            ],
+            "title": "Capability"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features",
+            "default": []
+          },
+          "license": {
+            "$ref": "#/components/schemas/License"
+          },
+          "context_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Max"
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/Variant"
+            },
+            "type": "array",
+            "title": "Variants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "capability",
+          "license",
+          "description",
+          "variants"
+        ],
+        "title": "Model",
+        "description": "A catalog entry."
+      },
+      "ModelSlot": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$",
+            "title": "Slot"
+          },
+          "capability": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embed",
+              "stt",
+              "tts",
+              "image"
+            ],
+            "title": "Capability"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features",
+            "default": []
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/Tier"
+            },
+            "type": "array",
+            "title": "Tiers",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slot",
+          "capability"
+        ],
+        "title": "ModelSlot",
+        "description": "A model the module needs, named by what it is for.\n\nAttributes:\n    slot: Name the code uses, e.g. `models.chat(\"summarizer\", ...)`.\n    capability: What the model must do.\n    features: What else it must support, e.g. `json_schema`.\n    required: Whether the module is blocked without it.\n    tiers: Preferred models, best first; none means the system default."
+      },
+      "Module": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "icon": {
+            "type": "string",
+            "title": "Icon"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ModuleStatus"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "permissions": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "models",
+                "events"
+              ]
+            },
+            "type": "array",
+            "title": "Permissions"
+          },
+          "has_ui": {
+            "type": "boolean",
+            "title": "Has Ui"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelSlot"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "manifest_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Manifest Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "description",
+          "icon",
+          "builtin",
+          "source",
+          "status",
+          "status_reason",
+          "permissions",
+          "has_ui",
+          "models",
+          "manifest_errors"
+        ],
+        "title": "Module",
+        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    models: The model slots it declares.\n    manifest_errors: Why its manifest is invalid, if it is."
+      },
+      "ModuleEvent": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.-]*$",
+            "title": "Name"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data",
+            "default": {}
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ModuleEvent",
+        "description": "An event a module publishes to the dashboard.\n\nAttributes:\n    name: What happened, e.g. `note.created`.\n    data: Details, as JSON.\n    user_id: Deliver only to this user's sessions; everyone if omitted."
+      },
+      "ModuleInstall": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "ref": {
+            "type": "string",
+            "title": "Ref",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "title": "ModuleInstall",
+        "description": "Where to install a module from.\n\nAttributes:\n    source: A git URL, or an absolute path on the server.\n    ref: For git, the branch, tag or commit; the default branch if empty."
+      },
+      "ModuleLogs": {
+        "properties": {
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lines"
+        ],
+        "title": "ModuleLogs",
+        "description": "The most recent lines a module printed, oldest first."
+      },
+      "ModulePlan": {
+        "properties": {
+          "can_enable": {
+            "type": "boolean",
+            "title": "Can Enable"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "title": "Download Bytes"
+          },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Free Bytes"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleSlotPlan"
+            },
+            "type": "array",
+            "title": "Slots"
+          }
+        },
+        "type": "object",
+        "required": [
+          "can_enable",
+          "download_bytes",
+          "disk_free_bytes",
+          "slots"
+        ],
+        "title": "ModulePlan",
+        "description": "What enabling a module will run and download, as a dry run.\n\nAttributes:\n    can_enable: Whether every required slot can be served; enabling\n        then downloads what is missing.\n    download_bytes: Bytes to download first, for all slots.\n    disk_free_bytes: Free space where models are stored.\n    slots: One plan per model slot."
+      },
+      "ModuleSettings": {
+        "properties": {
+          "schema": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Schema"
+          },
+          "values": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "schema",
+          "values"
+        ],
+        "title": "ModuleSettings",
+        "description": "A module's settings and the JSON Schema of the form to edit them.\n\nAttributes:\n    settings_schema: JSON Schema of the settings, from the module; sent\n        as `schema`, a name pydantic reserves.\n    values: The stored values."
+      },
+      "ModuleSlotPlan": {
+        "properties": {
+          "slot": {
+            "type": "string",
+            "title": "Slot"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "capability": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embed",
+              "stt",
+              "tts",
+              "image"
+            ],
+            "title": "Capability"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "download",
+              "unsatisfied"
+            ],
+            "title": "Status"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "binding",
+                  "tier",
+                  "default"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "external": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "title": "Download Bytes"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/License"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shared_with": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shared With"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slot",
+          "role",
+          "capability",
+          "required",
+          "status",
+          "source",
+          "model",
+          "model_name",
+          "variant",
+          "external",
+          "device",
+          "memory_mb",
+          "download_bytes",
+          "license",
+          "shared_with",
+          "reason"
+        ],
+        "title": "ModuleSlotPlan",
+        "description": "How a module's model slot will be served.\n\nAttributes:\n    slot: The slot name in the manifest.\n    role: Its model manager role, `<module>.<slot>`.\n    capability: What the model must do.\n    required: Whether the module cannot be enabled without it.\n    status: `ready` (bound or bindable, files present), `download`\n        (enabling downloads it first) or `unsatisfied`.\n    source: Why this model: `admin` or `binding` (the role is bound\n        already), `tier` (the module's preference that fits) or\n        `default` (the system default for its capability).\n    model: Catalog model id, if a local model serves it.\n    model_name: Display name of that model.\n    variant: Catalog variant id (quantization, format).\n    external: Upstream base URL, if an external server serves it.\n    device: Where it would load, e.g. `cuda:0` or `cpu`.\n    memory_mb: Expected memory use there.\n    download_bytes: Bytes still to download.\n    license: License of the model.\n    shared_with: Other roles bound to the same variant, which share\n        its loaded instance.\n    reason: Why this model, or why none, for people."
+      },
+      "ModuleStatus": {
+        "type": "string",
+        "enum": [
+          "installing",
+          "disabled",
+          "downloading",
+          "blocked",
+          "idle",
+          "starting",
+          "running",
+          "crashed",
+          "failed"
+        ],
+        "title": "ModuleStatus",
+        "description": "Where a module is in its lifecycle.\n\n`downloading` is an enabled module waiting for its required models; it\nbecomes `idle` when they are downloaded, or `blocked` if one fails."
+      },
+      "PairRequest": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "PairRequest",
+        "description": "A device redeeming a pairing code.\n\nAttributes:\n    code: The code from the QR code.\n    name: What to call the device, e.g. \"Ada's phone\"."
+      },
+      "PairedDevice": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "device",
+          "user"
+        ],
+        "title": "PairedDevice",
+        "description": "A device that was just paired.\n\nAttributes:\n    token: The device's bearer token. It cannot be shown again.\n    device: The device.\n    user: Who the device acts as."
+      },
+      "Pairing": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "qr": {
+            "type": "string",
+            "title": "Qr"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "expires_at",
+          "qr"
+        ],
+        "title": "Pairing",
+        "description": "A single-use pairing code, to show as a QR code.\n\nAttributes:\n    code: The code; the device posts it to `POST /devices/pair`.\n    expires_at: When the code stops working.\n    qr: The text to encode in the QR code: JSON with `v`, `urls`, `code`\n        and `name`."
+      },
+      "PasswordChange": {
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "maxLength": 256,
+            "title": "Current Password"
+          },
+          "new_password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "New Password"
+          }
+        },
+        "type": "object",
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "title": "PasswordChange",
+        "description": "A new password, confirmed with the current one."
+      },
+      "PinIn": {
+        "properties": {
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PinIn",
+        "description": "Pin or unpin an instance."
+      },
+      "PlanIn": {
+        "properties": {
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SlotIn"
+            },
+            "type": "array",
+            "title": "Slots"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "slots"
+        ],
+        "title": "PlanIn",
+        "description": "Slots to resolve, as a dry run."
+      },
+      "PlanOut": {
+        "properties": {
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/SlotPlan"
+            },
+            "type": "array",
+            "title": "Slots"
+          },
+          "download_bytes": {
+            "type": "integer",
+            "title": "Download Bytes"
+          },
+          "satisfied": {
+            "type": "boolean",
+            "title": "Satisfied"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slots",
+          "download_bytes",
+          "satisfied"
+        ],
+        "title": "PlanOut",
+        "description": "What would run, where, and what must be downloaded first."
+      },
+      "ProblemDetails": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "about:blank"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "integer",
+            "title": "Status"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "errors": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldError"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errors"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "status",
+          "detail",
+          "code"
+        ],
+        "title": "ProblemDetails",
+        "description": "An error, as an RFC 9457 problem document.\n\nAttributes:\n    type: A URI identifying the kind of problem.\n    title: A short summary of the kind of problem.\n    status: The HTTP status code.\n    detail: What happened and what to do next, for people.\n    code: A stable identifier of the problem, for programs.\n    errors: The invalid fields, for validation problems."
+      },
+      "ProfileUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 320,
+                "format": "email"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "title": "ProfileUpdate",
+        "description": "Changes to your own profile; omitted fields stay as they are."
+      },
+      "ReclaimOut": {
+        "properties": {
+          "freed_bytes": {
+            "type": "integer",
+            "title": "Freed Bytes"
+          },
+          "removed_files": {
+            "type": "integer",
+            "title": "Removed Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "freed_bytes",
+          "removed_files"
+        ],
+        "title": "ReclaimOut",
+        "description": "What a reclaim freed."
+      },
+      "Role": {
+        "type": "string",
+        "enum": [
+          "admin",
+          "member"
+        ],
+        "title": "Role",
+        "description": "What a user may do: admins manage the instance, members use it."
+      },
+      "RoleDefault": {
+        "properties": {
+          "capability": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embed",
+              "stt",
+              "tts",
+              "image"
+            ],
+            "title": "Capability"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features",
+            "default": []
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/Tier"
+            },
+            "type": "array",
+            "title": "Tiers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "capability",
+          "tiers"
+        ],
+        "title": "RoleDefault",
+        "description": "How a system role picks its model when nobody has bound it."
+      },
+      "RoleIn": {
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "external": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalIn"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "capability": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "chat",
+                  "embed",
+                  "stt",
+                  "tts",
+                  "image"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Capability"
+          },
+          "keep_alive": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Alive"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "admin",
+              "auto"
+            ],
+            "title": "Origin",
+            "default": "admin"
+          },
+          "acknowledge_reindex": {
+            "type": "boolean",
+            "title": "Acknowledge Reindex",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RoleIn",
+        "description": "A new binding for a role: one of `model`, `variant` or `external`.\n\nAttributes:\n    model: Catalog model id; its best variant that fits is chosen.\n    variant: Catalog variant id.\n    external: Upstream server instead of a local model.\n    capability: Required with `external`.\n    keep_alive: Seconds the instance stays loaded when idle.\n    origin: `admin` is always honoured; `auto` re-resolves when it stops\n        fitting.\n    acknowledge_reindex: Confirms rebinding an embedding role to another\n        model, which makes existing vectors useless."
+      },
+      "RoleOut": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "capability": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embed",
+              "stt",
+              "tts",
+              "image"
+            ],
+            "title": "Capability"
+          },
+          "system": {
+            "type": "boolean",
+            "title": "System"
+          },
+          "binding": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BindingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan": {
+            "$ref": "#/components/schemas/SlotPlan"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "capability",
+          "system",
+          "binding",
+          "plan"
+        ],
+        "title": "RoleOut",
+        "description": "A role: its binding, if any, and how it resolves on this machine."
+      },
+      "SetupRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "format": "email",
+            "title": "Email"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 8,
+            "title": "Password"
+          },
+          "setup_token": {
+            "type": "string",
+            "title": "Setup Token",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "email",
+          "password"
+        ],
+        "title": "SetupRequest",
+        "description": "The first admin, created by `POST /setup`."
+      },
+      "SetupStatus": {
+        "properties": {
+          "needs_setup": {
+            "type": "boolean",
+            "title": "Needs Setup"
+          },
+          "requires_token": {
+            "type": "boolean",
+            "title": "Requires Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "needs_setup",
+          "requires_token"
+        ],
+        "title": "SetupStatus",
+        "description": "Whether this instance still needs its first admin.\n\nAttributes:\n    needs_setup: No user exists yet.\n    requires_token: Setup needs the token set in `BLOOM_SETUP_TOKEN`."
+      },
+      "SlotIn": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "capability": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embed",
+              "stt",
+              "tts",
+              "image"
+            ],
+            "title": "Capability"
+          },
+          "features": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Features",
+            "default": []
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          },
+          "tiers": {
+            "items": {
+              "$ref": "#/components/schemas/Tier"
+            },
+            "type": "array",
+            "title": "Tiers",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "role",
+          "capability"
+        ],
+        "title": "SlotIn",
+        "description": "A model slot to resolve: a module's or a system role's."
+      },
+      "SlotPlan": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "unsatisfied"
+            ],
+            "title": "Status"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "admin",
+                  "binding",
+                  "tier",
+                  "default"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "external": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "downloaded": {
+            "type": "boolean",
+            "title": "Downloaded",
+            "default": false
+          },
+          "download_bytes": {
+            "type": "integer",
+            "title": "Download Bytes",
+            "default": 0
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "license": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/License"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimensions"
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "status",
+          "reason"
+        ],
+        "title": "SlotPlan",
+        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id.\n    external: Upstream base URL for an external role.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to download.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
+      },
+      "Source": {
+        "properties": {
+          "hf_repo": {
+            "type": "string",
+            "title": "Hf Repo"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/SourceFile"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hf_repo",
+          "revision",
+          "files"
+        ],
+        "title": "Source",
+        "description": "A pinned Hugging Face revision a variant's files come from."
+      },
+      "SourceFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "bytes",
+          "sha256"
+        ],
+        "title": "SourceFile",
+        "description": "One file of a variant."
+      },
+      "StorageOut": {
+        "properties": {
+          "disk_total_bytes": {
+            "type": "integer",
+            "title": "Disk Total Bytes"
+          },
+          "disk_free_bytes": {
+            "type": "integer",
+            "title": "Disk Free Bytes"
+          },
+          "used_bytes": {
+            "type": "integer",
+            "title": "Used Bytes"
+          },
+          "partial_bytes": {
+            "type": "integer",
+            "title": "Partial Bytes"
+          },
+          "reclaimable_bytes": {
+            "type": "integer",
+            "title": "Reclaimable Bytes"
+          },
+          "variants": {
+            "items": {
+              "$ref": "#/components/schemas/StoredVariant"
+            },
+            "type": "array",
+            "title": "Variants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "disk_total_bytes",
+          "disk_free_bytes",
+          "used_bytes",
+          "partial_bytes",
+          "reclaimable_bytes",
+          "variants"
+        ],
+        "title": "StorageOut",
+        "description": "Disk usage of the model store."
+      },
+      "StoredVariant": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          },
+          "bytes": {
+            "type": "integer",
+            "title": "Bytes"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Roles"
+          },
+          "reclaimable": {
+            "type": "boolean",
+            "title": "Reclaimable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "variant",
+          "bytes",
+          "complete",
+          "roles",
+          "reclaimable"
+        ],
+        "title": "StoredVariant",
+        "description": "A variant with files in the store."
+      },
+      "SystemInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "public_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Url"
+          },
+          "models_reachable": {
+            "type": "boolean",
+            "title": "Models Reachable"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "public_url",
+          "models_reachable"
+        ],
+        "title": "SystemInfo",
+        "description": "About this Bloom instance.\n\nAttributes:\n    name: The instance name.\n    version: Core's version.\n    public_url: The address people use to reach it, if configured.\n    models_reachable: Whether core can reach the model manager."
+      },
+      "Tier": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cuda",
+                  "metal",
+                  "cpu"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "min_vram_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Vram Gb"
+          },
+          "min_ram_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Ram Gb"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "title": "Tier",
+        "description": "A model to use for a slot if this machine has enough memory.\n\nAttributes:\n    model: Catalog id of the model.\n    device: Run on this kind of device only.\n    min_vram_gb: Fits only with this much GPU memory.\n    min_ram_gb: Fits only with this much RAM."
+      },
+      "UiToken": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "expires_at"
+        ],
+        "title": "UiToken",
+        "description": "A token for a module's UI to call that module's API.\n\nAttributes:\n    token: Send it as `Authorization: Bearer` to `/api/modules/{id}/`.\n    expires_at: When it stops working; mint another before then."
+      },
+      "User": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "email": {
+            "type": "string",
+            "title": "Email"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "email",
+          "name",
+          "role",
+          "created_at"
+        ],
+        "title": "User",
+        "description": "A person with an account."
+      },
+      "UserUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "UserUpdate",
+        "description": "Changes an admin makes to a user; omitted fields stay as they are."
+      },
+      "Variant": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "llamacpp",
+              "speech"
+            ],
+            "title": "Engine"
+          },
+          "source": {
+            "$ref": "#/components/schemas/Source"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/Memory"
+          },
+          "devices": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "cuda",
+                "metal",
+                "cpu"
+              ]
+            },
+            "type": "array",
+            "title": "Devices"
+          },
+          "quality": {
+            "type": "integer",
+            "title": "Quality"
+          },
+          "downloaded": {
+            "type": "boolean",
+            "title": "Downloaded",
+            "default": false
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VariantFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "engine",
+          "source",
+          "memory",
+          "devices",
+          "quality"
+        ],
+        "title": "Variant",
+        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    downloaded: Whether all its files are in the store; added by core.\n    fit: Whether it fits this machine, once the model manager reports\n        it (None until then)."
+      },
+      "VariantFit": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "gpu",
+              "cpu",
+              "none"
+            ],
+            "title": "Kind"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "reason"
+        ],
+        "title": "VariantFit",
+        "description": "Whether a variant fits this machine, and where.\n\nAttributes:\n    kind: `gpu`, `cpu`, or `none` when it fits no device.\n    device: The device it would load on, e.g. `cuda:0`.\n    memory_mb: Memory it is expected to need there.\n    reason: A sentence for people."
       }
     }
   }

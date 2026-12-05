@@ -1,0 +1,286 @@
+"""A fake model manager: records what core sends and answers like the real one.
+
+The real one is `apps/models`; this fake follows its API for the endpoints
+core uses.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator
+import http
+import json
+import queue
+from typing import Any
+
+import fastapi
+from fastapi import sse
+
+app = fastapi.FastAPI()
+
+# Requests received, as (method, path, body), oldest first.
+calls: list[tuple[str, str, Any]] = []
+# Roles that /plan reports as unsatisfiable.
+unsatisfiable: set[str] = set()
+# Variants whose files are in the store; others need downloading.
+downloaded: set[str] = {"tiny-q4"}
+# Events to send, from the test thread.
+_pending: queue.SimpleQueue[sse.ServerSentEvent] = queue.SimpleQueue()
+_AT = "2026-12-05T12:00:00Z"
+
+
+def _download(variant: str, status: str, error: str | None = None) -> dict:
+    return {
+        "id": f"download-{variant}",
+        "model": "tiny",
+        "variant": variant,
+        "status": status,
+        "bytes_total": 10,
+        "bytes_done": 10 if status == "completed" else 0,
+        "error": error,
+        "started_at": _AT,
+    }
+
+
+def finish_download(
+    variant: str, status: str = "completed", error: str | None = None
+) -> None:
+    """Ends a download, which the event stream then reports."""
+    if status == "completed":
+        downloaded.add(variant)
+    _pending.put(
+        sse.ServerSentEvent(
+            event=f"download.{status}",
+            data={
+                "type": f"download.{status}",
+                "at": _AT,
+                "data": _download(variant, status, error),
+            },
+        )
+    )
+
+
+@app.middleware("http")
+async def _record(request: fastapi.Request, call_next: Any) -> Any:
+    if request.url.path == "/events":
+        return await call_next(request)
+    body: Any = await request.body()
+    if request.headers.get("content-type", "").startswith("application/json"):
+        body = json.loads(body)
+    calls.append((request.method, request.url.path, body))
+    return await call_next(request)
+
+
+_TOKEN = "Bearer models-secret"
+
+
+@app.middleware("http")
+async def _authenticate(request: fastapi.Request, call_next: Any) -> Any:
+    if request.headers.get("authorization") != _TOKEN:
+        return _problem(401, "unauthorized", "Send the shared secret.")
+    return await call_next(request)
+
+
+def _problem(status: int, code: str, detail: str) -> fastapi.Response:
+    return fastapi.responses.JSONResponse(
+        {"title": "Error", "status": status, "detail": detail, "code": code},
+        status_code=status,
+        media_type="application/problem+json",
+        headers={"Retry-After": "3"}
+        if status == http.HTTPStatus.TOO_MANY_REQUESTS
+        else None,
+    )
+
+
+@app.get("/hardware")
+def hardware() -> dict[str, Any]:
+    """Describes a small machine."""
+    return {
+        "platform": "linux-x86_64",
+        "cpu_count": 4,
+        "ram_total_mb": 8000,
+        "ram_available_mb": 6000,
+        "gpus": [],
+        "metal": False,
+        "overridden": False,
+        "devices": [
+            {"id": "cpu", "kind": "cpu", "total_mb": 8000, "budget_mb": 5400}
+        ],
+    }
+
+
+@app.delete("/downloads/{download_id}")
+def cancel_download(download_id: str) -> fastapi.Response:
+    """Knows no downloads."""
+    return _problem(404, "download_not_found", f"No download {download_id}.")
+
+
+@app.post("/loaded/{instance_id}/unload")
+def unload(instance_id: str) -> fastapi.Response:
+    """Is always too busy."""
+    return _problem(429, "queue_full", f"{instance_id} is busy.")
+
+
+@app.get("/catalog")
+def catalog() -> dict[str, Any]:
+    """Offers one tiny chat model."""
+    variant = {
+        "id": "tiny-q4",
+        "engine": "llamacpp",
+        "source": {
+            "hf_repo": "bloom/tiny",
+            "revision": "0" * 40,
+            "files": [{"path": "tiny.gguf", "bytes": 10, "sha256": "0" * 64}],
+        },
+        "memory": {"weights_mb": 100},
+        "devices": ["cpu"],
+        "quality": 1,
+    }
+    model = {
+        "id": "tiny",
+        "name": "Tiny",
+        "capability": "chat",
+        "license": {"spdx": "MIT", "commercial": True},
+        "context_max": 4096,
+        "description": "A tiny model.",
+        "variants": [variant],
+    }
+    return {"models": [model], "roles": {}, "downloaded": sorted(downloaded)}
+
+
+@app.get("/roles")
+def list_roles() -> list[dict[str, Any]]:
+    """Has the system chat role bound to the tiny model."""
+    return [put_role("chat.default", {"variant": "tiny-q4"})]
+
+
+@app.get("/storage")
+def storage() -> dict[str, Any]:
+    """Has half the disk free."""
+    return {
+        "disk_total_bytes": 1000,
+        "disk_free_bytes": 500,
+        "used_bytes": 10,
+        "partial_bytes": 0,
+        "reclaimable_bytes": 0,
+        "variants": [],
+    }
+
+
+@app.post("/plan")
+def plan(body: dict[str, Any]) -> dict[str, Any]:
+    """Resolves every slot to the tiny model, except unsatisfiable roles."""
+    slots = []
+    for slot in body["slots"]:
+        if slot["role"] in unsatisfiable:
+            slots.append(
+                {
+                    "role": slot["role"],
+                    "status": "unsatisfied",
+                    "reason": "Nothing fits.",
+                }
+            )
+        else:
+            present = "tiny-q4" in downloaded
+            slots.append(
+                {
+                    "role": slot["role"],
+                    "status": "ok",
+                    "source": "default",
+                    "model": "tiny",
+                    "variant": "tiny-q4",
+                    "device": "cpu",
+                    "engine": "llamacpp",
+                    "downloaded": present,
+                    "download_bytes": 0 if present else 10,
+                    "memory_mb": 100,
+                    "license": {"spdx": "MIT", "commercial": True},
+                    "reason": "Shares the default.",
+                }
+            )
+        slots[-1]["required"] = slot["required"]
+    satisfied = all(p["status"] == "ok" for p in slots if p["required"])
+    total = 0 if "tiny-q4" in downloaded else 10
+    return {"slots": slots, "download_bytes": total, "satisfied": satisfied}
+
+
+@app.get("/events", response_class=sse.EventSourceResponse)
+async def events() -> AsyncIterator[sse.ServerSentEvent]:
+    """Sends ended downloads, and progress twice a second, forever."""
+    done = 0
+    while True:
+        for _ in range(5):
+            await asyncio.sleep(0.1)
+            while not _pending.empty():
+                yield _pending.get()
+        done += 1
+        yield sse.ServerSentEvent(
+            event="download.progress",
+            data={
+                "type": "download.progress",
+                "at": _AT,
+                "data": {"id": "download-1", "bytes_done": done},
+            },
+        )
+
+
+@app.put("/roles/{role}")
+def put_role(role: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Accepts any binding of a variant."""
+    return {
+        "role": role,
+        "capability": "chat",
+        "system": False,
+        "binding": {
+            "model": "tiny",
+            "variant": body.get("variant"),
+            "external": None,
+            "dimensions": None,
+            "keep_alive": None,
+            "origin": body.get("origin", "admin"),
+            "updated_at": _AT,
+        },
+        "plan": {"role": role, "status": "ok", "reason": "Bound."},
+    }
+
+
+@app.delete("/roles/{role}", status_code=204)
+def delete_role(role: str) -> None:
+    """Forgets any binding."""
+    del role  # Unused.
+
+
+@app.post("/downloads", status_code=202)
+def download(body: dict[str, Any]) -> dict[str, Any]:
+    """Starts a download, which runs until `finish_download`."""
+    variant = body["variant"]
+    return _download(
+        variant, "completed" if variant in downloaded else "running"
+    )
+
+
+@app.post("/v1/chat/completions")
+async def chat(body: dict[str, Any]) -> fastapi.Response:
+    """Answers with the model it was asked for."""
+    text = f"model={body['model']}"
+    if not body.get("stream"):
+        return fastapi.responses.JSONResponse(
+            {"choices": [{"message": {"role": "assistant", "content": text}}]}
+        )
+
+    async def chunks() -> Any:
+        for word in (text, "!"):
+            delta = {"choices": [{"delta": {"content": word}}]}
+            yield f"data: {json.dumps(delta)}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return fastapi.responses.StreamingResponse(
+        chunks(), media_type="text/event-stream"
+    )
+
+
+@app.post("/v1/audio/transcriptions")
+async def transcribe(request: fastapi.Request) -> dict[str, str]:
+    """Answers with the model and file size it got."""
+    form = await request.form()
+    file = form["file"]
+    assert not isinstance(file, str)
+    return {"text": f"model={form['model']} bytes={len(await file.read())}"}

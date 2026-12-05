@@ -1,0 +1,457 @@
+"""Installing, enabling and configuring modules."""
+
+import datetime
+import http
+import logging
+from typing import Annotated, Any
+
+import fastapi
+from fastapi import concurrency
+import httpx
+import jsonschema
+from sqlalchemy import orm
+
+from app import deps
+from app import model_manager
+from app import models
+from app import problems
+from app import registry
+from app import schemas
+from app import security
+from app import supervisor
+
+_logger = logging.getLogger(__name__)
+
+router = fastapi.APIRouter(prefix="/modules", tags=["modules"])
+
+UI_TOKEN_TTL = datetime.timedelta(minutes=10)
+
+
+def view(
+    module: registry.Installed, module_supervisor: supervisor.Supervisor
+) -> schemas.Module:
+    """Describes an installed module for the API."""
+    status, reason = module_supervisor.status(module.id)
+    manifest = module.manifest
+    if manifest is None:
+        return schemas.Module(
+            id=module.id,
+            name=module.id,
+            version="",
+            description="",
+            icon="box",
+            builtin=module.builtin,
+            source=module.source,
+            status=status,
+            status_reason=reason,
+            permissions=[],
+            has_ui=False,
+            models=[],
+            manifest_errors=module.manifest_errors,
+        )
+    return schemas.Module(
+        id=module.id,
+        name=manifest.bloom.name,
+        version=manifest.version,
+        description=manifest.description,
+        icon=manifest.bloom.icon,
+        builtin=module.builtin,
+        source=module.source,
+        status=status,
+        status_reason=reason,
+        permissions=manifest.bloom.permissions,
+        has_ui=manifest.bloom.ui is not None,
+        models=manifest.bloom.models,
+        manifest_errors=[],
+    )
+
+
+def _get(
+    module_registry: registry.Registry, module_id: str
+) -> registry.Installed:
+    module = module_registry.get(module_id)
+    if module is None:
+        raise problems.ApiError(
+            http.HTTPStatus.NOT_FOUND,
+            "module_not_found",
+            f"No module {module_id!r} is installed.",
+        )
+    return module
+
+
+def _get_valid(
+    module_registry: registry.Registry, module_id: str
+) -> registry.Installed:
+    module = _get(module_registry, module_id)
+    if module.manifest is None:
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT,
+            "invalid_manifest",
+            f"The module's manifest is invalid: "
+            f"{' '.join(module.manifest_errors)}",
+        )
+    return module
+
+
+def _save_state(
+    session: orm.Session,
+    module_id: str,
+    enabled: bool,
+    blocked_reason: str | None,
+) -> None:
+    state = session.get(models.ModuleState, module_id) or models.ModuleState(
+        id=module_id, settings={}
+    )
+    state.enabled = enabled
+    state.blocked_reason = blocked_reason
+    session.add(state)
+    session.commit()
+
+
+@router.get("")
+def list_modules(
+    _: deps.CurrentUser,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+) -> list[schemas.Module]:
+    """Lists the installed modules."""
+    return [
+        view(module, module_supervisor)
+        for module in module_registry.scan().values()
+    ]
+
+
+@router.get("/{module_id}")
+def get_module(
+    module_id: str,
+    _: deps.CurrentUser,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+) -> schemas.Module:
+    """Returns one installed module."""
+    return view(_get(module_registry, module_id), module_supervisor)
+
+
+@router.post("", status_code=http.HTTPStatus.ACCEPTED)
+async def install_module(
+    body: schemas.ModuleInstall,
+    _: deps.AdminUser,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+    models_client: deps.ModelsClient,
+) -> schemas.InstalledModule:
+    """Installs a module from a git URL or a path on the server.
+
+    The code is fetched before this returns; its dependencies are then
+    installed in the background, while the module's status is `installing`.
+    Watch `GET /events` or poll the module. It ends up `disabled`, or
+    `failed` with the reason in its logs. The response includes the plan
+    for its model slots, to show before enabling it.
+    """
+    try:
+        module = await module_registry.install(body.source, body.ref)
+    except registry.InstallError as e:
+        raise problems.ApiError(
+            http.HTTPStatus.UNPROCESSABLE_CONTENT, "install_failed", str(e)
+        ) from e
+    module_supervisor.install(module)
+    plan = None
+    if module.manifest is not None:
+        try:
+            plan = await model_manager.plan(models_client, module.manifest)
+        except problems.ApiError as e:
+            _logger.warning("No plan for %s: %s", module.id, e.detail)
+    return schemas.InstalledModule(
+        module=view(module, module_supervisor), plan=plan
+    )
+
+
+@router.post("/{module_id}/enable")
+async def enable_module(
+    module_id: str,
+    _: deps.AdminUser,
+    session: deps.DbSession,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+    models_client: deps.ModelsClient,
+) -> schemas.Module:
+    """Enables a module.
+
+    Resolves its model slots with the model manager, binds them and starts
+    the downloads they lack; installs its dependencies; then starts it once,
+    which runs its migrations. While its required models download it is
+    `downloading`, and becomes `idle` when they are done (or `blocked` if one
+    fails). A module whose required slots cannot be served ends up
+    `blocked`, with the reason.
+    """
+    module = _get_valid(module_registry, module_id)
+    assert module.manifest is not None
+    plan = await model_manager.plan(models_client, module.manifest)
+    if not plan.can_enable:
+        reason = "; ".join(
+            f"{slot.slot}: {slot.reason}"
+            for slot in plan.slots
+            if slot.required and slot.status == "unsatisfied"
+        )
+        reason = f"No model can serve some of its model slots ({reason})."
+        await concurrency.run_in_threadpool(
+            _save_state, session, module_id, False, reason
+        )
+        module_supervisor.set_enabled(module_id, False, reason)
+        await module_supervisor.stop(module_id)
+        return view(module, module_supervisor)
+    # Enabling again restarts the module with its current code and
+    # dependencies.
+    await module_supervisor.stop(module_id)
+    module_supervisor.set_enabled(module_id, True)
+    try:
+        await model_manager.fetch(
+            models_client, module_supervisor, module_id, plan
+        )
+        await module_supervisor.sync(module)
+        status, _ = module_supervisor.status(module_id)
+        if status not in (
+            schemas.ModuleStatus.DOWNLOADING,
+            schemas.ModuleStatus.BLOCKED,
+        ):
+            # Starting once runs its migrations.
+            await module_supervisor.acquire(module)
+            module_supervisor.release(module_id)
+    except problems.ApiError:
+        module_supervisor.set_enabled(module_id, False)
+        raise
+    except supervisor.StartError as e:
+        module_supervisor.set_enabled(module_id, False)
+        await module_supervisor.stop(module_id)
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT, "module_start_failed", str(e)
+        ) from e
+    await concurrency.run_in_threadpool(
+        _save_state, session, module_id, True, None
+    )
+    return view(module, module_supervisor)
+
+
+@router.post("/{module_id}/disable")
+async def disable_module(
+    module_id: str,
+    _: deps.AdminUser,
+    session: deps.DbSession,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+) -> schemas.Module:
+    """Disables a module and stops its process."""
+    module = _get(module_registry, module_id)
+    await concurrency.run_in_threadpool(
+        _save_state, session, module_id, False, None
+    )
+    module_supervisor.set_enabled(module_id, False)
+    await module_supervisor.stop(module_id)
+    return view(module, module_supervisor)
+
+
+def _forget(session: orm.Session, module_id: str) -> None:
+    state = session.get(models.ModuleState, module_id)
+    if state is not None:
+        session.delete(state)
+        session.commit()
+
+
+@router.delete("/{module_id}", status_code=http.HTTPStatus.NO_CONTENT)
+async def uninstall_module(
+    module_id: str,
+    _: deps.AdminUser,
+    session: deps.DbSession,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+    models_client: deps.ModelsClient,
+    purge: bool = False,
+) -> None:
+    """Uninstalls a module: stops it, deletes its code and virtualenv.
+
+    Its data, settings and model roles are kept, for a later reinstall,
+    unless `purge`. First-party modules cannot be uninstalled; disable them
+    instead.
+    """
+    module = _get(module_registry, module_id)
+    if module.builtin:
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT,
+            "builtin_module",
+            "This module ships with Bloom and cannot be uninstalled. Disable "
+            "it instead.",
+        )
+    await concurrency.run_in_threadpool(
+        _save_state, session, module_id, False, None
+    )
+    if purge:
+        await concurrency.run_in_threadpool(_forget, session, module_id)
+        for slot in module.manifest.bloom.models if module.manifest else []:
+            role = model_manager.role(module_id, slot.slot)
+            try:
+                await model_manager.call(
+                    models_client, "DELETE", f"/roles/{role}"
+                )
+            except problems.ApiError as e:
+                # Unbound already, or the manager is down: nothing to undo.
+                _logger.info("Role %s not deleted: %s", role, e.detail)
+    module_supervisor.set_enabled(module_id, False)
+    await module_supervisor.remove(module_id, purge)
+    module_registry.remove(module)
+
+
+@router.get("/{module_id}/plan")
+async def get_module_plan(
+    module_id: str,
+    _: deps.AdminUser,
+    module_registry: deps.Registry,
+    models_client: deps.ModelsClient,
+) -> schemas.ModulePlan:
+    """Says which models would serve a module's slots, as a dry run."""
+    module = _get_valid(module_registry, module_id)
+    assert module.manifest is not None
+    return await model_manager.plan(models_client, module.manifest)
+
+
+async def _settings_schema(
+    module_supervisor: supervisor.Supervisor, module: registry.Installed
+) -> dict[str, Any]:
+    """Asks a module for the JSON Schema of its settings, starting it."""
+    try:
+        client = await module_supervisor.acquire(module)
+    except supervisor.StartError as e:
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT,
+            "module_unavailable",
+            f"The module must be running to edit its settings. {e}",
+        ) from e
+    try:
+        response = await client.get("/_bloom/settings-schema")
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPError as e:
+        raise problems.ApiError(
+            http.HTTPStatus.BAD_GATEWAY,
+            "module_error",
+            "The module did not return its settings schema. See its logs.",
+        ) from e
+    finally:
+        module_supervisor.release(module.id)
+
+
+def stored_settings(session: orm.Session, module_id: str) -> dict[str, Any]:
+    """Returns a module's stored settings; empty if it has none."""
+    state = session.get(models.ModuleState, module_id)
+    return dict(state.settings) if state else {}
+
+
+@router.get("/{module_id}/settings")
+async def get_module_settings(
+    module_id: str,
+    _: deps.AdminUser,
+    session: deps.DbSession,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+) -> schemas.ModuleSettings:
+    """Returns a module's settings and the schema of their form."""
+    module = _get_valid(module_registry, module_id)
+    schema = await _settings_schema(module_supervisor, module)
+    values = await concurrency.run_in_threadpool(
+        stored_settings, session, module_id
+    )
+    return schemas.ModuleSettings(schema=schema, values=values)
+
+
+def store_settings(
+    session: orm.Session, module_id: str, values: dict[str, Any]
+) -> None:
+    """Replaces a module's stored settings."""
+    state = session.get(models.ModuleState, module_id) or models.ModuleState(
+        id=module_id, enabled=False
+    )
+    state.settings = values
+    session.add(state)
+    session.commit()
+
+
+@router.put("/{module_id}/settings")
+async def update_module_settings(
+    module_id: str,
+    values: Annotated[dict[str, Any], fastapi.Body()],
+    _: deps.AdminUser,
+    session: deps.DbSession,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+) -> schemas.ModuleSettings:
+    """Replaces a module's settings, after checking them against its schema."""
+    module = _get_valid(module_registry, module_id)
+    schema = await _settings_schema(module_supervisor, module)
+    validator = jsonschema.Draft202012Validator(schema)
+    errors = [
+        problems.FieldError(
+            loc=["body", *error.absolute_path], message=error.message
+        )
+        for error in validator.iter_errors(values)
+    ]
+    if errors:
+        raise problems.ApiError(
+            http.HTTPStatus.UNPROCESSABLE_CONTENT,
+            "validation_failed",
+            "Some settings are invalid. Correct them and try again.",
+            errors=errors,
+        )
+    await concurrency.run_in_threadpool(
+        store_settings, session, module_id, values
+    )
+    return schemas.ModuleSettings(schema=schema, values=values)
+
+
+@router.get("/{module_id}/logs")
+def get_module_logs(
+    module_id: str,
+    _: deps.AdminUser,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+    limit: Annotated[int, fastapi.Query(ge=1, le=5000)] = 500,
+) -> schemas.ModuleLogs:
+    """Returns the last lines a module printed, and what core did to it."""
+    _get(module_registry, module_id)
+    return schemas.ModuleLogs(lines=module_supervisor.logs(module_id, limit))
+
+
+@router.post("/{module_id}/ui-token")
+def create_ui_token(
+    module_id: str,
+    user: deps.CurrentUser,
+    settings: deps.Settings,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+) -> schemas.UiToken:
+    """Mints a token for a module's UI to call that module's API.
+
+    The UI runs in a sandboxed iframe without cookies, so the dashboard
+    passes it this token. It is valid for ten minutes, for this user and
+    `/api/modules/{module_id}/` only.
+    """
+    _get_valid(module_registry, module_id)
+    status, _ = module_supervisor.status(module_id)
+    if status in (
+        schemas.ModuleStatus.DISABLED,
+        schemas.ModuleStatus.BLOCKED,
+        schemas.ModuleStatus.INSTALLING,
+    ):
+        raise problems.ApiError(
+            http.HTTPStatus.CONFLICT,
+            "module_not_enabled",
+            "This module is not enabled. Ask an admin to enable it.",
+        )
+    token, expires = security.sign_ui_token(
+        settings.secret_key,
+        module_id,
+        str(user.id),
+        int(UI_TOKEN_TTL.total_seconds()),
+    )
+    return schemas.UiToken(
+        token=token,
+        expires_at=datetime.datetime.fromtimestamp(expires, datetime.UTC),
+    )

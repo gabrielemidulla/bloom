@@ -1,0 +1,185 @@
+"""Tests of users, invitations and paired devices."""
+
+import json
+
+import httpx
+import sqlalchemy
+
+from app import db
+from tests import conftest
+
+
+def test_users_are_listed_for_admins_only(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    listed = admin.get("/api/v1/users")
+    refused = member.get("/api/v1/users")
+
+    assert [user["email"] for user in listed.json()] == [
+        "ada@example.com",
+        "bob@example.com",
+    ]
+    assert refused.status_code == httpx.codes.FORBIDDEN
+    assert refused.json()["code"] == "admin_required"
+
+
+def test_admin_promotes_and_renames_member(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    bob = member.get("/api/v1/auth/me").json()
+
+    response = admin.patch(
+        f"/api/v1/users/{bob['id']}", json={"role": "admin", "name": "Rob"}
+    )
+
+    assert response.json()["role"] == "admin"
+    assert response.json()["name"] == "Rob"
+    assert member.get("/api/v1/users").status_code == httpx.codes.OK
+
+
+def test_last_admin_cannot_be_demoted_or_deleted(admin: httpx.Client) -> None:
+    ada = admin.get("/api/v1/auth/me").json()
+
+    demote = admin.patch(f"/api/v1/users/{ada['id']}", json={"role": "member"})
+    delete = admin.delete(f"/api/v1/users/{ada['id']}")
+
+    assert demote.json()["code"] == "last_admin"
+    assert delete.json()["code"] == "last_admin"
+
+
+def test_deleting_user_ends_their_sessions(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    bob = member.get("/api/v1/auth/me").json()
+
+    deleted = admin.delete(f"/api/v1/users/{bob['id']}")
+
+    assert deleted.status_code == httpx.codes.NO_CONTENT
+    gone = member.get("/api/v1/auth/me")
+    again = admin.delete(f"/api/v1/users/{bob['id']}")
+
+    assert gone.status_code == httpx.codes.UNAUTHORIZED
+    assert again.status_code == httpx.codes.NOT_FOUND
+
+
+def test_invitation_lifecycle(admin: httpx.Client) -> None:
+    created = admin.post(
+        "/api/v1/invitations", json={"role": "admin", "note": "For Grace"}
+    ).json()
+    token = created["token"]
+
+    listed = admin.get("/api/v1/invitations").json()
+    lookup = admin.get(f"/api/v1/invitations/lookup/{token}").json()
+    with httpx.Client(base_url=conftest.CORE_URL) as grace:
+        accepted = grace.post(
+            "/api/v1/invitations/accept",
+            json={
+                "token": token,
+                "name": "Grace",
+                "email": "grace@example.com",
+                "password": conftest.PASSWORD,
+            },
+        )
+        me = grace.get("/api/v1/auth/me").json()
+    reused = admin.get(f"/api/v1/invitations/lookup/{token}")
+
+    assert created["url"].endswith(f"/invite/{token}")
+    assert [i["note"] for i in listed] == ["For Grace"]
+    assert lookup["role"] == "admin"
+    assert accepted.status_code == httpx.codes.CREATED
+    assert me["role"] == "admin"
+    assert reused.json()["code"] == "invitation_invalid"
+    assert admin.get("/api/v1/invitations").json() == []
+
+
+def test_invitation_cannot_take_existing_email(admin: httpx.Client) -> None:
+    token = admin.post("/api/v1/invitations", json={}).json()["token"]
+
+    response = admin.post(
+        "/api/v1/invitations/accept",
+        json={
+            "token": token,
+            "name": "Ada again",
+            "email": "ada@example.com",
+            "password": conftest.PASSWORD,
+        },
+    )
+
+    assert response.json()["code"] == "email_taken"
+    assert admin.get(f"/api/v1/invitations/lookup/{token}").is_success
+
+
+def test_deleted_invitation_stops_working(admin: httpx.Client) -> None:
+    created = admin.post("/api/v1/invitations", json={}).json()
+
+    deleted = admin.delete(f"/api/v1/invitations/{created['invitation']['id']}")
+    lookup = admin.get(f"/api/v1/invitations/lookup/{created['token']}")
+
+    assert deleted.status_code == httpx.codes.NO_CONTENT
+    assert lookup.status_code == httpx.codes.NOT_FOUND
+
+
+def test_members_cannot_invite(member: httpx.Client) -> None:
+    response = member.post("/api/v1/invitations", json={})
+
+    assert response.status_code == httpx.codes.FORBIDDEN
+
+
+def _pair(client: httpx.Client, code: str) -> httpx.Response:
+    return client.post(
+        "/api/v1/devices/pair", json={"code": code, "name": "Ada's phone"}
+    )
+
+
+def test_device_pairing_lifecycle(
+    admin: httpx.Client, client: httpx.Client
+) -> None:
+    pairing = admin.post("/api/v1/devices/pairings").json()
+    qr = json.loads(pairing["qr"])
+
+    with httpx.Client(base_url=conftest.CORE_URL) as phone:
+        paired = _pair(phone, qr["code"])
+        token = paired.json()["token"]
+        phone.headers["Authorization"] = f"Bearer {token}"
+        me = phone.get("/api/v1/auth/me")
+        reused = _pair(phone, qr["code"])
+        devices = admin.get("/api/v1/devices").json()
+        revoked = admin.delete(f"/api/v1/devices/{devices[0]['id']}")
+        after = phone.get("/api/v1/auth/me")
+
+    assert qr["v"] == 1
+    assert qr["name"] == "Bloom"
+    assert qr["urls"] == [conftest.CORE_URL]
+    assert paired.status_code == httpx.codes.CREATED
+    assert paired.json()["user"]["email"] == "ada@example.com"
+    assert me.json()["email"] == "ada@example.com"
+    assert reused.json()["code"] == "pairing_invalid"
+    assert [device["name"] for device in devices] == ["Ada's phone"]
+    assert revoked.status_code == httpx.codes.NO_CONTENT
+    assert after.status_code == httpx.codes.UNAUTHORIZED
+
+
+def test_expired_pairing_code_is_refused(admin: httpx.Client) -> None:
+    code = admin.post("/api/v1/devices/pairings").json()["code"]
+    with db.get_engine().begin() as connection:
+        connection.execute(
+            sqlalchemy.text(
+                "UPDATE pairings SET expires_at = now() - interval '1 second'"
+            )
+        )
+
+    response = _pair(admin, code)
+
+    assert response.status_code == httpx.codes.NOT_FOUND
+
+
+def test_devices_of_others_cannot_be_revoked(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    code = admin.post("/api/v1/devices/pairings").json()["code"]
+    device = _pair(admin, code).json()["device"]
+
+    response = member.delete(f"/api/v1/devices/{device['id']}")
+
+    assert response.json()["code"] == "device_not_found"
+    assert len(admin.get("/api/v1/devices").json()) == 1
