@@ -1,7 +1,7 @@
 """Request and response bodies of the API."""
 
 import datetime
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import pydantic
 
@@ -329,3 +329,66 @@ class SpeechIn(pydantic.BaseModel):
     voice: str = "af_heart"
     response_format: Literal["wav", "pcm"] = "wav"
     speed: float = 1.0
+
+
+class ImagesIn(pydantic.BaseModel):
+    """OpenAI image generation request; `model` is a role name.
+
+    Attributes:
+        model: The role to draw with.
+        prompt: What to draw.
+        n: How many pictures; picture *i* uses `seed + i`.
+        size: `WxH`, kept up to the model's native area and scaled down,
+            aspect kept, beyond it; `auto` is the native square.
+        seed: Makes a picture repeatable; drawn at random when unset.
+        steps: Sampling steps; the model's own default when unset.
+        response_format: Only `b64_json`: Bloom keeps no pictures.
+        stream: Answer with server-sent events: `image_generation.progress`
+            while it works, one `image_generation.completed` per picture,
+            or an `error`.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    model: str
+    prompt: Annotated[str, pydantic.StringConstraints(min_length=1)]
+    n: Annotated[int, pydantic.Field(ge=1, le=4)] = 1
+    size: Annotated[
+        str, pydantic.StringConstraints(pattern=r"^(auto|\d{2,4}x\d{2,4})$")
+    ] = "auto"
+    seed: Annotated[int, pydantic.Field(ge=0, lt=2**31)] | None = None
+    steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
+    response_format: Literal["b64_json"] = "b64_json"
+    stream: bool = False
+
+
+class ImageOut(pydantic.BaseModel):
+    """One generated picture.
+
+    Attributes:
+        b64_json: The PNG, base64-encoded.
+        seed: The seed that makes it again.
+    """
+
+    b64_json: str
+    seed: int
+
+
+class ImagesOut(pydantic.BaseModel):
+    """OpenAI image generation response, with what was used.
+
+    Attributes:
+        created: Unix time.
+        data: The pictures, in order.
+        output_format: Always `png`.
+        size: The size generated, `WxH`.
+        steps: The sampling steps used.
+        model: The catalog model, or the external server's model name.
+    """
+
+    created: int
+    data: list[ImageOut]
+    output_format: Literal["png"] = "png"
+    size: str
+    steps: int
+    model: str

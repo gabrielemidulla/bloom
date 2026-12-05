@@ -43,6 +43,19 @@ Core lists them as `<module id>.<name>`, such as `notes.count_notes`, once the m
 
 The return value is sent back as JSON, and the model reads the start of it, so return what answers the question, not everything you have.
 
+### Show a preview
+
+A tool that makes something people want to see, such as a picture, can return a `preview` next to its answer:
+
+```python
+return {
+    "id": picture.id,
+    "preview": {"image": "data:image/webp;base64,…", "href": f"/m/images/g/{picture.id}"},
+}
+```
+
+`image` is a `data:` URL of a PNG, JPEG or WebP picture, at most 256 KB; `href`, optional, is a dashboard path, such as a page of your module, opened when the preview is clicked. The preview is for people: the assistant shows it under the tool call, and never sends it to the model, nor Bloom's MCP server to its client. A preview that is not valid is dropped, and the rest of the answer is kept.
+
 A function that is not async, a bad name or an unknown risk fails with `TypeError` when the module is imported, not when the tool is called.
 
 ## Who may call it

@@ -1,13 +1,31 @@
-/** A conversation's parts: the thread, its messages, tool calls, composer. */
+/** A conversation's parts: the thread, its turns, steps and composer. */
 
-export {CopyButton, Markdown} from './markdown';
 export {
   Composer,
-  Message,
-  MessageList,
-  ToolCallCard,
-  Typing,
+  ComposerControl,
+  ComposerDock,
+  DOCK,
+  ThinkToggle,
+  usePhoneWidth,
+} from './composer';
+export {CopyButton, Markdown} from './markdown';
+export {
+  ApprovalRequest,
+  stepIntent,
+  StepRow,
+  Steps,
+  stepSentence,
+  useExpiry,
   type ToolCallStatus,
   type ToolCallView,
   type ToolRisk,
+} from './steps';
+export {
+  EditMessage,
+  ErrorRow,
+  Message,
+  ReasoningRow,
+  StoppedRow,
+  ThinkingMark,
+  Thread,
 } from './thread';

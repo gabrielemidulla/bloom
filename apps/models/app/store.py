@@ -298,9 +298,10 @@ class Downloader:
     async def _fetch(self, job: _Job, file: catalog.SourceFile) -> None:
         """Downloads one file, resuming a partial one, and verifies it."""
         source = job.variant.source
+        repo = file.hf_repo or source.hf_repo
         url = (
-            f"{self._endpoint}/{source.hf_repo}/resolve/{source.revision}/"
-            f"{file.path}"
+            f"{self._endpoint}/{repo}/resolve/"
+            f"{file.revision or source.revision}/{file.path}"
         )
         partial = self._store.partial(file.sha256)
         digest = hashlib.sha256()
@@ -323,7 +324,7 @@ class Downloader:
             ) as reply:
                 if reply.status_code in (401, 403):
                     raise DownloadError(
-                        f"{source.hf_repo} refused access ({reply.status_code})"
+                        f"{repo} refused access ({reply.status_code})"
                         "; it may be gated: accept its license on Hugging Face"
                         " and set BLOOM_MODELS_HF_TOKEN."
                     )
@@ -349,7 +350,7 @@ class Downloader:
         if offset != file.bytes or digest.hexdigest() != file.sha256:
             partial.unlink(missing_ok=True)
             raise DownloadError(
-                f"{file.path} from {source.hf_repo} did not match the catalog "
+                f"{file.path} from {repo} did not match the catalog "
                 "(size or SHA-256); the partial file was discarded. Retry, "
                 "and report it if it happens again."
             )

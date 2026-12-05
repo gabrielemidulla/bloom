@@ -17,6 +17,7 @@ import {
   ART_SCENES,
   Avatar,
   Badge,
+  BloomIcon,
   Button,
   Card,
   CardDescription,
@@ -57,7 +58,8 @@ import {
   useConfirm,
 } from '@bloom/ui';
 import {EmptyState, ErrorState, SectionLabel} from '@bloom/ui/page';
-import {BloomIcon, BloomWordmark} from '~/components/brand';
+import {BloomWordmark} from '~/components/brand';
+import {ChatSamples} from '~/components/design-chat';
 import {ModelPlanView} from '~/components/model-plan';
 import {ModuleTile} from '~/components/module-bits';
 import {useTheme} from '~/components/theme';
@@ -128,7 +130,7 @@ const PLAN: ModelPlan = {
       slot: 'artist',
       capability: 'image',
       status: 'unsatisfied',
-      reason: 'No catalog model has the image capability yet.',
+      reason: 'FLUX.2 klein 4B needs 7.5 GB of VRAM; this GPU has 4 GB.',
     },
   ],
 };
@@ -529,6 +531,10 @@ export default function Design() {
               Error toast
             </Button>
           </div>
+        </Section>
+
+        <Section title="Chat">
+          <ChatSamples />
         </Section>
 
         <Section title="Model plan">

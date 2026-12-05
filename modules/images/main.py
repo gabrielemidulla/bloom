@@ -1,0 +1,384 @@
+"""Images: make pictures from a few words, on this machine.
+
+A generation runs in the background: the painter, the machine's image model,
+draws it while the gallery shows how far it is. Each person sees only their
+own pictures. The Assistant can make one too, through the `generate_image`
+tool, and shows it in the conversation.
+"""
+
+import asyncio
+import base64
+from collections.abc import AsyncIterator
+import contextlib
+import datetime
+import http
+import io
+import pathlib
+import time
+from typing import Annotated, Literal
+import uuid
+
+import bloom_sdk
+import fastapi
+from PIL import Image
+import pydantic
+
+Aspect = Literal["square", "portrait", "landscape", "wide", "tall"]
+# Sizes larger than any model's native one: the model manager scales them
+# down to the model's own area and keeps the shape.
+_SIZES: dict[str, str] = {
+    "square": "2048x2048",
+    "portrait": "1536x2048",
+    "landscape": "2048x1536",
+    "wide": "2048x1152",
+    "tall": "1152x2048",
+}
+# The gallery's tiles; and the Assistant's preview, which must stay under
+# the agent's 256 KB.
+_THUMBNAIL_SIDE = 640
+_PREVIEW_SIDE = 384
+
+# Generations being drawn, to wait for or cancel them, and how far they are.
+_work: dict[str, asyncio.Task[None]] = {}
+_progress: dict[str, float] = {}
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_: fastapi.FastAPI) -> AsyncIterator[None]:
+    """Resumes generations the module stopped drawing, e.g. after idling."""
+    rows = await app.db.fetchall(
+        "SELECT id FROM generations WHERE status = 'generating'"
+    )
+    for row in rows:
+        _start(row["id"])
+    yield
+    for task in _work.values():
+        task.cancel()
+
+
+app = bloom_sdk.Module(title="Images", lifespan=_lifespan)
+
+
+class GenerationError(pydantic.BaseModel):
+    """Why a picture could not be made.
+
+    Attributes:
+        code: A stable code, e.g. `model_not_downloaded`.
+        detail: What happened, for people.
+    """
+
+    code: str
+    detail: str
+
+
+class Generation(pydantic.BaseModel):
+    """A picture of the signed-in user, made or being made.
+
+    Attributes:
+        id: Its id.
+        status: `generating`, then `ready`; or `failed`, with `error`.
+        progress: How far it is, from 0 to 1.
+        prompt: What it shows.
+        aspect: Its shape.
+        seed: The seed that makes it again; until it is ready, the one
+            asked for, if any.
+        width: Width in pixels, once ready.
+        height: Height in pixels, once ready.
+        steps: Sampling steps, once ready.
+        model: The catalog id of the model that made it, once ready.
+        duration_ms: How long it took, once ready.
+        error: Why it failed, when it did.
+        created_at: When it was asked for.
+    """
+
+    id: str
+    status: Literal["generating", "ready", "failed"]
+    progress: float
+    prompt: str
+    aspect: Aspect
+    seed: int | None
+    width: int
+    height: int
+    steps: int
+    model: str
+    duration_ms: int
+    error: GenerationError | None
+    created_at: datetime.datetime
+
+
+class GenerationIn(pydantic.BaseModel):
+    """What to draw."""
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    prompt: Annotated[
+        str,
+        pydantic.StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=2_000
+        ),
+    ]
+    aspect: Aspect = "square"
+    seed: Annotated[int, pydantic.Field(ge=0, lt=2**31)] | None = None
+
+
+_COLUMNS = (
+    "id, status, prompt, aspect, seed, width, height, steps, model, "
+    "duration_ms, error_code, error_detail, created_at"
+)
+
+
+def _generation(row: dict[str, object]) -> Generation:
+    error = None
+    if row["error_code"]:
+        error = GenerationError(
+            code=str(row["error_code"]), detail=str(row["error_detail"])
+        )
+    progress = 1.0 if row["status"] == "ready" else _progress.get(row["id"], 0)
+    return Generation.model_validate(
+        {**row, "error": error, "progress": progress}
+    )
+
+
+def _pictures() -> pathlib.Path:
+    return app.data_dir / "pictures"
+
+
+async def _owned(generation_id: str, user: bloom_sdk.User) -> Generation:
+    """The generation in the path, if it is the user's."""
+    row = await app.db.fetchone(
+        f"SELECT {_COLUMNS} FROM generations WHERE id = ? AND user_id = ?",
+        (generation_id, user.id),
+    )
+    if row is None:
+        raise bloom_sdk.ProblemError(
+            http.HTTPStatus.NOT_FOUND,
+            "generation_not_found",
+            "This picture does not exist. It may have been deleted.",
+        )
+    return _generation(row)
+
+
+Owned = Annotated[Generation, fastapi.Depends(_owned)]
+
+
+def _ready(generation: Generation) -> Generation:
+    if generation.status != "ready":
+        raise bloom_sdk.ProblemError(
+            http.HTTPStatus.CONFLICT,
+            "generation_not_ready",
+            "This picture is not ready yet. Wait until it is done.",
+        )
+    return generation
+
+
+@app.get("/generations")
+async def list_generations(user: bloom_sdk.User) -> list[Generation]:
+    """Lists the user's pictures, the newest first."""
+    rows = await app.db.fetchall(
+        f"SELECT {_COLUMNS} FROM generations WHERE user_id = ? "
+        "ORDER BY created_at DESC",
+        (user.id,),
+    )
+    return [_generation(row) for row in rows]
+
+
+@app.post("/generations", status_code=http.HTTPStatus.ACCEPTED)
+async def create_generation(
+    body: GenerationIn, user: bloom_sdk.User
+) -> Generation:
+    """Starts drawing a picture.
+
+    It is returned at once, `generating`; poll it for its `progress` until
+    it is `ready` or `failed`.
+    """
+    generation_id = uuid.uuid4().hex
+    now = datetime.datetime.now(datetime.UTC).isoformat()
+    await app.db.execute(
+        "INSERT INTO generations (id, user_id, status, prompt, aspect, seed, "
+        "created_at) VALUES (?, ?, 'generating', ?, ?, ?, ?)",
+        (generation_id, user.id, body.prompt, body.aspect, body.seed, now),
+    )
+    row = await app.db.fetchone(
+        f"SELECT {_COLUMNS} FROM generations WHERE id = ?", (generation_id,)
+    )
+    assert row is not None
+    created = _generation(row)
+    _start(generation_id)
+    return created
+
+
+@app.get("/generations/{generation_id}")
+async def get_generation(generation: Owned) -> Generation:
+    """Returns a picture's details."""
+    return generation
+
+
+@app.get(
+    "/generations/{generation_id}/image",
+    response_class=fastapi.responses.FileResponse,
+    responses={http.HTTPStatus.OK: {"content": {"image/png": {}}}},
+)
+async def get_generation_image(
+    generation: Owned,
+) -> fastapi.responses.FileResponse:
+    """Returns the picture, a PNG, to show or download."""
+    _ready(generation)
+    return fastapi.responses.FileResponse(
+        _pictures() / f"{generation.id}.png",
+        media_type="image/png",
+        filename=f"{_slug(generation.prompt)}-{generation.seed}.png",
+        content_disposition_type="inline",
+    )
+
+
+@app.get(
+    "/generations/{generation_id}/thumbnail",
+    response_class=fastapi.responses.FileResponse,
+    responses={http.HTTPStatus.OK: {"content": {"image/webp": {}}}},
+)
+async def get_generation_thumbnail(
+    generation: Owned,
+) -> fastapi.responses.FileResponse:
+    """Returns a smaller WebP of the picture, for galleries."""
+    _ready(generation)
+    return fastapi.responses.FileResponse(
+        _pictures() / f"{generation.id}.webp", media_type="image/webp"
+    )
+
+
+@app.delete(
+    "/generations/{generation_id}", status_code=http.HTTPStatus.NO_CONTENT
+)
+async def delete_generation(generation: Owned) -> None:
+    """Deletes a picture, stopping it if it is still being drawn."""
+    task = _work.get(generation.id)
+    if task is not None:
+        task.cancel()
+        await asyncio.wait({task})
+    await app.db.execute(
+        "DELETE FROM generations WHERE id = ?", (generation.id,)
+    )
+    for suffix in (".png", ".webp"):
+        path = _pictures() / f"{generation.id}{suffix}"
+        await asyncio.to_thread(path.unlink, missing_ok=True)
+
+
+@app.tool(risk="write")
+async def generate_image(
+    user: bloom_sdk.User, prompt: str, aspect: Aspect = "square"
+) -> dict[str, object]:
+    """Makes a picture from a description and adds it to the user's Images.
+
+    Describe the subject, setting, style and light in one or two plain
+    sentences, in English. The picture is shown to the user; do not
+    describe it back to them.
+
+    Args:
+        user: Who it is for.
+        prompt: What to draw.
+        aspect: Its shape: square, portrait (3:4), landscape (4:3), wide
+            (16:9) or tall (9:16).
+    """
+    created = await create_generation(
+        GenerationIn(prompt=prompt, aspect=aspect), user
+    )
+    task = _work.get(created.id)
+    if task is not None:
+        await asyncio.shield(task)
+    generation = await _owned(created.id, user)
+    if generation.error is not None:
+        raise bloom_sdk.ProblemError(
+            http.HTTPStatus.SERVICE_UNAVAILABLE,
+            generation.error.code,
+            generation.error.detail,
+        )
+    preview = await asyncio.to_thread(_preview, generation.id)
+    return {
+        "id": generation.id,
+        "prompt": generation.prompt,
+        "seed": generation.seed,
+        "size": f"{generation.width}x{generation.height}",
+        "model": generation.model,
+        "preview": {
+            "image": preview,
+            "href": f"/m/{app.module_id or 'images'}/g/{generation.id}",
+        },
+    }
+
+
+def _start(generation_id: str) -> None:
+    """Draws a picture in the background, until it is ready or failed."""
+    task = asyncio.create_task(_draw(generation_id))
+    _work[generation_id] = task
+
+    def forget(_: object) -> None:
+        _work.pop(generation_id, None)
+        _progress.pop(generation_id, None)
+
+    task.add_done_callback(forget)
+
+
+async def _draw(generation_id: str) -> None:
+    row = await app.db.fetchone(
+        "SELECT prompt, aspect, seed FROM generations WHERE id = ?",
+        (generation_id,),
+    )
+    if row is None:
+        return
+    started = time.monotonic()
+
+    def heard(fraction: float) -> None:
+        _progress[generation_id] = fraction
+
+    try:
+        image = await app.models.generate_image(
+            "painter",
+            row["prompt"],
+            size=_SIZES[row["aspect"]],
+            seed=row["seed"],
+            on_progress=heard,
+        )
+    except bloom_sdk.BloomError as e:
+        await app.db.execute(
+            "UPDATE generations SET status = 'failed', error_code = ?, "
+            "error_detail = ? WHERE id = ?",
+            (e.code or "model_error", str(e), generation_id),
+        )
+        return
+    await asyncio.to_thread(_save, generation_id, image.data)
+    await app.db.execute(
+        "UPDATE generations SET status = 'ready', seed = ?, width = ?, "
+        "height = ?, steps = ?, model = ?, duration_ms = ? WHERE id = ?",
+        (
+            image.seed,
+            image.width,
+            image.height,
+            image.steps,
+            image.model,
+            int((time.monotonic() - started) * 1000),
+            generation_id,
+        ),
+    )
+
+
+def _save(generation_id: str, png: bytes) -> None:
+    """Keeps the picture and a WebP thumbnail of it."""
+    _pictures().mkdir(parents=True, exist_ok=True)
+    (_pictures() / f"{generation_id}.png").write_bytes(png)
+    with Image.open(io.BytesIO(png)) as picture:
+        picture.thumbnail((_THUMBNAIL_SIDE, _THUMBNAIL_SIDE))
+        picture.save(_pictures() / f"{generation_id}.webp", quality=85)
+
+
+def _preview(generation_id: str) -> str:
+    """Returns a small WebP of the picture, as a data URL."""
+    with Image.open(_pictures() / f"{generation_id}.webp") as picture:
+        picture.thumbnail((_PREVIEW_SIDE, _PREVIEW_SIDE))
+        out = io.BytesIO()
+        picture.save(out, format="WEBP", quality=80)
+    return "data:image/webp;base64," + base64.b64encode(out.getvalue()).decode()
+
+
+def _slug(prompt: str) -> str:
+    words = "".join(c if c.isalnum() else " " for c in prompt.lower()).split()
+    return "-".join(words[:6]) or "picture"

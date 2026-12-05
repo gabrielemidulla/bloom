@@ -4,16 +4,19 @@ import datetime
 import http
 import logging
 from typing import Annotated, Any
+import uuid
 
 import fastapi
 from fastapi import concurrency
 import httpx
 import jsonschema
+import pydantic
 import sqlalchemy
 from sqlalchemy import exc
 from sqlalchemy import orm
 
 from app import deps
+from app import events
 from app import launcher
 from app import model_manager
 from app import models
@@ -77,6 +80,7 @@ def view(
         download=download,
         permissions=manifest.bloom.permissions,
         has_ui=manifest.bloom.ui is not None,
+        items=manifest.bloom.ui.items if manifest.bloom.ui else None,
         models=manifest.bloom.models,
         sandbox=sandbox.describe(manifest, module_supervisor.sandbox.info),
         access_changes=module_supervisor.access_changes(module),
@@ -564,3 +568,159 @@ def create_ui_token(
         token=token,
         expires_at=datetime.datetime.fromtimestamp(expires, datetime.UTC),
     )
+
+
+User = Annotated[models.User, deps.require("modules:use")]
+
+
+async def _items_request(  # noqa: PLR0913 (one request, said whole)
+    module_registry: registry.Registry,
+    module_supervisor: supervisor.Supervisor,
+    module_id: str,
+    user: models.User,
+    method: str,
+    path: str = "",
+    **request: Any,
+) -> httpx.Response:
+    """Asks a module about its items, as the user, starting it if needed.
+
+    Raises:
+        problems.ApiError: The module lists no items, cannot run, or
+            answered with an error, whose problem is passed on.
+    """
+    module = _get_valid(module_registry, module_id, user)
+    assert module.manifest is not None
+    ui = module.manifest.bloom.ui
+    if ui is None or ui.items is None:
+        raise problems.ApiError(
+            http.HTTPStatus.NOT_FOUND,
+            "no_items",
+            "This module lists no items. It declares them with items "
+            "under [tool.bloom.ui].",
+        )
+    try:
+        client = await module_supervisor.acquire(module)
+    except supervisor.StartError as e:
+        raise problems.ApiError(
+            http.HTTPStatus.SERVICE_UNAVAILABLE, "module_unavailable", str(e)
+        ) from e
+    try:
+        response = await client.request(
+            method,
+            f"/_bloom/items{path}",
+            headers=deps.identity_headers(user),
+            **request,
+        )
+    except httpx.HTTPError as e:
+        raise problems.ApiError(
+            http.HTTPStatus.BAD_GATEWAY,
+            "module_error",
+            "The module stopped while listing its items. See its logs.",
+        ) from e
+    finally:
+        module_supervisor.release(module_id)
+    if response.is_error:
+        try:
+            problem = response.json()
+        except ValueError:
+            problem = {}
+        raise problems.ApiError(
+            response.status_code,
+            problem.get("code", "module_error"),
+            problem.get("detail", "The module failed. See its logs."),
+        )
+    return response
+
+
+def _items_changed(
+    broker: events.Broker, module_id: str, user_id: uuid.UUID
+) -> None:
+    broker.publish(
+        schemas.Event(type="module.items_changed", data={"module": module_id}),
+        user_id=user_id,
+    )
+
+
+@router.get("/{module_id}/items")
+async def list_module_items(  # noqa: PLR0913 (the query, as asked)
+    module_id: str,
+    user: User,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+    q: str = "",
+    limit: Annotated[int, fastapi.Query(ge=1, le=100)] = 20,
+    cursor: str | None = None,
+) -> schemas.ModuleItems:
+    """Lists a module's items for the signed-in user, e.g. their chats.
+
+    `q` searches their titles and content. The dashboard shows items in
+    its sidebar, its search and an "All …" dialog, also when the module's
+    UI is not open; `module.items_changed` says when to list them again.
+    """
+    params = {"q": q, "limit": limit}
+    if cursor is not None:
+        params["cursor"] = cursor
+    response = await _items_request(
+        module_registry,
+        module_supervisor,
+        module_id,
+        user,
+        "GET",
+        params=params,
+    )
+    try:
+        return schemas.ModuleItems.model_validate_json(response.content)
+    except pydantic.ValidationError as e:
+        raise problems.ApiError(
+            http.HTTPStatus.BAD_GATEWAY,
+            "module_error",
+            "The module listed its items in a shape Bloom does not know.",
+        ) from e
+
+
+@router.patch(
+    "/{module_id}/items/{item_id}", status_code=http.HTTPStatus.NO_CONTENT
+)
+async def rename_module_item(  # noqa: PLR0913 (the item, and who renames it)
+    module_id: str,
+    item_id: str,
+    body: schemas.ModuleItemIn,
+    user: User,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+    broker: deps.Broker,
+) -> None:
+    """Renames one of a module's items, if the module allows it."""
+    await _items_request(
+        module_registry,
+        module_supervisor,
+        module_id,
+        user,
+        "PATCH",
+        f"/{item_id}",
+        json=body.model_dump(),
+    )
+    _items_changed(broker, module_id, user.id)
+
+
+@router.delete(
+    "/{module_id}/items/{item_id}", status_code=http.HTTPStatus.NO_CONTENT
+)
+async def delete_module_item(  # noqa: PLR0913 (the item, and who deletes it)
+    module_id: str,
+    item_id: str,
+    user: User,
+    module_registry: deps.Registry,
+    module_supervisor: deps.Supervisor,
+    broker: deps.Broker,
+) -> None:
+    """Deletes one of a module's items, if the module allows it."""
+    await _items_request(
+        module_registry,
+        module_supervisor,
+        module_id,
+        user,
+        "DELETE",
+        f"/{item_id}",
+    )
+    _items_changed(broker, module_id, user.id)

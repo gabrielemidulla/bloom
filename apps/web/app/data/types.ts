@@ -26,6 +26,8 @@ export type {
   ModuleSlotPlan as PlanSlot,
   Module,
   ModuleInstall,
+  ModuleItem as Item,
+  ModuleItems as ItemPage,
   ModuleSettings,
   Pairing,
   PasswordChange,

@@ -33,10 +33,12 @@ export type BridgeErrorCode = 'cancelled' | 'denied' | 'unavailable';
 /**
  * Dashboard pages a module may send people to with `navigate` and
  * `host: true`: `/`, `/models`, `/modules`, `/modules/{id}` and `/settings`,
- * optionally with `?tab=<name>`. The host ignores anything else.
+ * optionally with `?tab=<name>`, and a module's own pages, `/m/{id}/...`
+ * (e.g. a picture the Assistant shows, in the module that made it). The
+ * host ignores anything else.
  */
 export const HOST_ROUTE =
-  /^\/(models|modules(\/[a-z][a-z0-9-]*)?|settings)?(\?tab=[a-z]+)?$/;
+  /^\/(models|modules(\/[a-z][a-z0-9-]*)?|settings|m\/[a-z][a-z0-9-]*(\/[\w~-][\w.~-]*)*)?(\?tab=[a-z]+)?$/;
 
 export interface BridgeUser {
   id: string;
@@ -65,6 +67,19 @@ export interface InitState {
   token: BridgeToken;
   /** Absent from hosts older than the features it lists. */
   features?: HostFeature[];
+}
+
+/**
+ * A first message the host hands to the page, as Home does to the chat's
+ * page waiting hidden at `/new?handoff=1`.
+ */
+export interface Compose {
+  text: string;
+  attachmentIds: string[];
+  /** Who answers; null for Bloom. */
+  agentId: string | null;
+  /** Think longer, with a model that reasons. */
+  thinking: boolean;
 }
 
 export interface ConfirmOptions {
@@ -111,7 +126,12 @@ export type ModuleEvent =
    */
   | {type: 'navigate'; path: string; replace?: boolean; host?: boolean}
   | {type: 'setTitle'; title: string}
-  | {type: 'toast'; message: string; kind?: ToastKind};
+  | {type: 'toast'; message: string; kind?: ToastKind}
+  /**
+   * The page has shown a message handed over with `compose` and is now at
+   * `path`, its own route: the host may take its composer away.
+   */
+  | {type: 'composed'; path: string};
 
 export type ModuleMessage = Envelope & (ModuleRequest | ModuleEvent);
 
@@ -128,4 +148,8 @@ export type HostMessage = Envelope &
     | {type: 'theme'; theme: Theme}
     /** The host's location changed (back, forward, a link). */
     | {type: 'route'; path: string}
+    /** Send this as the first message; answer with `composed`. */
+    | ({type: 'compose'} & Compose)
+    /** The host's composer is gone: focus the page's own. */
+    | {type: 'focusComposer'}
   );

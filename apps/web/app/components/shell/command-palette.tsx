@@ -1,6 +1,7 @@
 import {
   CableIcon,
   CornerDownLeftIcon,
+  MessageSquareIcon,
   MoonIcon,
   PlusIcon,
   SearchIcon,
@@ -21,11 +22,16 @@ import {
   DialogTitle,
 } from '@bloom/ui';
 import {useInstallBlocked} from '~/components/access';
-import {BloomIcon} from '~/components/brand';
+import {CHAT, chatHref, ItemState} from '~/components/chats';
 import {ModuleIcon} from '~/components/module-icon';
 import {managePages, openableModules} from '~/components/shell/sidebar';
 import {useTheme} from '~/components/theme';
-import {useCatalog, useCurrentUser, useModules} from '~/data/queries';
+import {
+  useCatalog,
+  useCurrentUser,
+  useModuleItems,
+  useModules,
+} from '~/data/queries';
 
 interface Command {
   id: string;
@@ -34,13 +40,15 @@ interface Command {
   icon: React.ReactNode;
   /** Shown muted after the label. */
   hint?: string;
+  /** Shown at the right end. */
+  trailing?: React.ReactNode;
   keywords?: string;
   run: () => void;
 }
 
-/** Opens the Assistant with a prompt, which it sends straight away. */
+/** Opens Home with a prompt, which it sends straight away. */
 export const askPath = (prompt: string) =>
-  `/m/chat/new?prompt=${encodeURIComponent(prompt)}`;
+  `/?prompt=${encodeURIComponent(prompt)}`;
 
 function useCommands(close: () => void): Command[] {
   const me = useCurrentUser();
@@ -79,15 +87,17 @@ function useCommands(close: () => void): Command[] {
       run: go('/settings'),
     },
   ];
-  const apps: Command[] = (openableModules(me, modules) ?? []).map(module => ({
-    id: `m/${module.id}`,
-    group: 'Modules',
-    label: module.name,
-    icon:
-      module.id === 'chat' ? <BloomIcon /> : <ModuleIcon name={module.icon} />,
-    keywords: module.description,
-    run: go(`/m/${module.id}`),
-  }));
+  // The Assistant is New chat, above.
+  const apps: Command[] = (openableModules(me, modules) ?? [])
+    .filter(module => module.id !== CHAT)
+    .map(module => ({
+      id: `m/${module.id}`,
+      group: 'Modules',
+      label: module.name,
+      icon: <ModuleIcon name={module.icon} />,
+      keywords: module.description,
+      run: go(`/m/${module.id}`),
+    }));
   const models: Command[] = canModels
     ? (catalog.data?.models ?? []).map(model => ({
         id: `model/${model.id}`,
@@ -149,48 +159,83 @@ function matches(command: Command, query: string): boolean {
     .every(word => text.includes(word));
 }
 
+/** Chats show once this much is typed. */
+const CHAT_QUERY_MIN = 2;
+
 /**
- * ⌘K: every page, module and action by name. Anything else typed is a
- * question for the Assistant.
+ * ⌘K: a question for Bloom first, then chats, pages, modules and actions
+ * matching what is typed.
  */
 function CommandPalette({
   open,
   onOpenChange,
+  onSearchChats,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Opens All chats searching for `query`. */
+  onSearchChats: (query: string) => void;
 }) {
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const list = useRef<HTMLUListElement>(null);
   const id = useId();
   const me = useCurrentUser();
+  const modules = useModules().data;
   const navigate = useNavigate();
   const close = () => onOpenChange(false);
   const commands = useCommands(close);
+  const trimmed = query.trim();
+  const asks =
+    me.permissions.includes('modules:use') &&
+    (openableModules(me, modules) ?? []).some(module => module.id === CHAT);
+  const chats = useModuleItems(CHAT, {
+    q: trimmed,
+    limit: 5,
+    enabled: open && asks && trimmed.length >= CHAT_QUERY_MIN,
+  });
 
   const shown = useMemo(() => {
-    const trimmed = query.trim();
     const found = trimmed
       ? commands.filter(command => matches(command, trimmed)).slice(0, 30)
       : commands.filter(command => command.group !== 'Models');
-    const ask: Command[] =
-      trimmed && me.permissions.includes('modules:use')
-        ? [
-            {
-              id: 'ask',
-              group: 'Ask the Assistant',
-              label: trimmed,
-              icon: <BloomIcon />,
-              run: () => {
-                close();
-                void navigate(askPath(trimmed), {viewTransition: true});
-              },
+    if (!trimmed || !asks) return found;
+    const ask: Command = {
+      id: 'ask',
+      group: '',
+      label: `Ask Bloom: “${trimmed}”`,
+      icon: <SquarePenIcon />,
+      run: () => {
+        close();
+        void navigate(askPath(trimmed), {viewTransition: true});
+      },
+    };
+    const items =
+      trimmed.length >= CHAT_QUERY_MIN ? (chats.data?.items ?? []) : [];
+    const matching: Command[] = items.length
+      ? [
+          ...items.map(item => ({
+            id: `chat/${item.id}`,
+            group: 'Chats',
+            label: item.title,
+            icon: <MessageSquareIcon />,
+            trailing: <ItemState state={item.state} />,
+            run: () => {
+              close();
+              void navigate(chatHref(item), {viewTransition: true});
             },
-          ]
-        : [];
-    return found.length ? [...found, ...ask] : ask;
-  }, [commands, query, me.permissions]);
+          })),
+          {
+            id: 'chats',
+            group: 'Chats',
+            label: 'Search all chats',
+            icon: <SearchIcon />,
+            run: () => onSearchChats(trimmed),
+          },
+        ]
+      : [];
+    return [ask, ...matching, ...found];
+  }, [commands, trimmed, asks, chats.data, navigate, onSearchChats]);
 
   useEffect(() => setActive(0), [query]);
   useEffect(() => {
@@ -224,7 +269,7 @@ function CommandPalette({
       >
         <DialogTitle className="sr-only">Search Bloom</DialogTitle>
         <DialogDescription className="sr-only">
-          Go to a page or a module, run an action, or ask the Assistant.
+          Ask Bloom, open a chat, go to a page or a module, or run an action.
         </DialogDescription>
         <div className="flex items-center gap-3 border-b px-4">
           <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
@@ -233,7 +278,7 @@ function CommandPalette({
             value={query}
             onChange={event => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search, or ask the Assistant"
+            placeholder="Search, or ask Bloom"
             role="combobox"
             aria-expanded
             aria-controls={id}
@@ -284,8 +329,13 @@ function CommandPalette({
                       {command.hint}
                     </span>
                   )}
+                  {command.trailing && (
+                    <span className="ml-auto flex">{command.trailing}</span>
+                  )}
                   {index === active && (
-                    <CornerDownLeftIcon className="ml-auto" />
+                    <CornerDownLeftIcon
+                      className={cn(!command.trailing && 'ml-auto')}
+                    />
                   )}
                 </div>
               </li>

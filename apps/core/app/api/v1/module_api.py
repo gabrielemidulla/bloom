@@ -76,3 +76,26 @@ def publish_event(
         ),
         user_id=body.user_id,
     )
+
+
+@router.post("/items/changed", status_code=http.HTTPStatus.NO_CONTENT)
+def announce_items_changed(
+    body: schemas.ItemsChanged,
+    module_id: deps.CallingModule,
+    module_registry: deps.Registry,
+    broker: deps.Broker,
+) -> None:
+    """Tells dashboards that the calling module's items changed."""
+    module = module_registry.get(module_id)
+    ui = module.manifest.bloom.ui if module and module.manifest else None
+    if ui is None or ui.items is None:
+        raise problems.ApiError(
+            http.HTTPStatus.FORBIDDEN,
+            "no_items",
+            "The module lists no items. Declare them with items under "
+            "[tool.bloom.ui].",
+        )
+    broker.publish(
+        schemas.Event(type="module.items_changed", data={"module": module_id}),
+        user_id=body.user_id,
+    )

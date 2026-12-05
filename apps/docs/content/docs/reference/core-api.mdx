@@ -154,6 +154,9 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `PUT` | `/api/v1/modules/{module_id}/settings` | `modules:manage`; tool, write | Replaces a module's settings, after checking them against its schema. |
 | `GET` | `/api/v1/modules/{module_id}/logs` | `modules:manage`; tool, read | Returns the last lines a module printed, and what core did to it. |
 | `POST` | `/api/v1/modules/{module_id}/ui-token` | `modules:use` | Mints a token for a module's UI to call that module's API. |
+| `GET` | `/api/v1/modules/{module_id}/items` | `modules:use` | Lists a module's items for the signed-in user, e.g. their chats. |
+| `PATCH` | `/api/v1/modules/{module_id}/items/{item_id}` | `modules:use` | Renames one of a module's items, if the module allows it. |
+| `DELETE` | `/api/v1/modules/{module_id}/items/{item_id}` | `modules:use` | Deletes one of a module's items, if the module allows it. |
 
 ### Calls a module makes
 
@@ -162,6 +165,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `GET` | `/api/v1/module/settings` | Module token | Returns the calling module's stored settings. |
 | `PUT` | `/api/v1/module/settings` | Module token | Replaces the calling module's settings; the module validates them. |
 | `POST` | `/api/v1/module/events` | Module token | Pushes an event from the calling module to dashboards. |
+| `POST` | `/api/v1/module/items/changed` | Module token | Tells dashboards that the calling module's items changed. |
 
 ### Models
 
@@ -227,6 +231,7 @@ data: {"type":"module.state","data":{"id":"hello","status":"running","status_rea
 | --- | --- |
 | `module.state` | `id`, `status`, `status_reason` and `download` of a module whose status changed. While it is `downloading`, `download` is `{"bytes_done", "bytes_total"}` of the models it waits for, and the event is sent again as they progress; otherwise it is `null`. |
 | `module.event` | `module`, `name` and `data`, from a module that called `POST /api/v1/module/events`. Sent to the user the module named, or to everyone. |
+| `module.items_changed` | `module`, whose [items](/build/module-ui#items) changed: list them again. Sent only to the user they belong to. |
 | `download.progress`, `download.completed`, `download.failed`, `download.cancelled` | The [download](/reference/model-manager-api#downloads), as `GET /api/v1/models/downloads` returns it. |
 | `instance.loading`, `instance.loaded`, `instance.failed`, `instance.unloaded`, `instance.pinned` | The loaded instance. |
 | `role.updated`, `role.deleted` | The role. |

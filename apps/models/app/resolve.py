@@ -304,15 +304,18 @@ def _best_fit(
 ) -> tuple[catalog.Variant, scheduler.Placement] | None:
     """Picks the best-quality variant that fits the preferred device.
 
-    The preferred device kind is the tier's, else the first kind the model's
-    best variant prefers that this machine has (a GPU, usually). Only when no
-    variant fits a device of that kind do other kinds count.
+    A tier's device kind is the only one it may use. Without one, the
+    preferred kind is the first the model's best variant prefers that this
+    machine has (a GPU, usually), and only when no variant fits a device of
+    that kind do other kinds count.
     """
     variants = sorted(model.variants, key=lambda v: -v.quality)
+    restricts: tuple[catalog.DeviceKind | None, ...] = (kind,)
     if kind is None:
         present = {device.kind for device in facts.hardware.devices}
-        kind = next((k for k in variants[0].devices if k in present), None)
-    for restrict in (kind, None):
+        preferred = next((k for k in variants[0].devices if k in present), None)
+        restricts = (preferred, None)
+    for restrict in restricts:
         for variant in variants:
             fits = placements(facts, model, variant, restrict)
             if fits:

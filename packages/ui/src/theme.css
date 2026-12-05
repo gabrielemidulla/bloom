@@ -89,8 +89,19 @@
   --font-mono: var(--font-code);
 
   --ease-out: var(--ease);
+  --animate-breathe: breathe var(--duration-breathe) ease-in-out infinite
+    alternate;
   --default-transition-duration: var(--duration-fast);
   --default-transition-timing-function: var(--ease);
+}
+
+@keyframes breathe {
+  from {
+    transform: scale(0.9) rotate(0deg);
+  }
+  to {
+    transform: scale(1) rotate(60deg);
+  }
 }
 
 @layer base {

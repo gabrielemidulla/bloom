@@ -16,6 +16,7 @@ from bloom_sdk import core as core_lib
 from bloom_sdk import db as db_lib
 from bloom_sdk import events as events_lib
 from bloom_sdk import inference
+from bloom_sdk import items as items_lib
 from bloom_sdk import tools as tools_lib
 
 Lifespan = Callable[
@@ -57,6 +58,8 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         events: Events to push to the dashboards.
         tools: Calls tools for the user being served; needs the `tools`
             permission.
+        items: Lists the module's items in the dashboard; needs `items`
+            under `[tool.bloom.ui]`.
         core: The client for calls back to core.
     """
 
@@ -88,6 +91,8 @@ class Module[SettingsT: pydantic.BaseModel](fastapi.FastAPI):
         self.models = inference.Models(self.core)
         self.events = events_lib.Events(self.core)
         self.tools = tools_lib.Tools(self.core)
+        self.items = items_lib.Items(self.core)
+        self.items.routes(self)
         self._offered: dict[str, tools_lib._Offered] = {}
         tools_lib.routes(self, self._offered)
         self.add_exception_handler(core_lib.BloomError, _bloom_error)

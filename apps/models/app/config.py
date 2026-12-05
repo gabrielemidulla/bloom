@@ -19,6 +19,8 @@ class Settings(pydantic_settings.BaseSettings):
         catalog_dir: The curated catalog shipped with Bloom. Admins add local
             entries as YAML files in `<data_dir>/catalog`.
         llama_server: Path or name (looked up on PATH) of `llama-server`.
+        sd_server: Path or name of stable-diffusion.cpp's `sd-server`; its
+            shared libraries sit next to it.
         hf_token: Hugging Face token, needed only for gated repositories.
         hf_endpoint: Base URL files are downloaded from.
         context: Context size (tokens) engines run chat models with, capped
@@ -44,6 +46,7 @@ class Settings(pydantic_settings.BaseSettings):
     data_dir: pathlib.Path
     catalog_dir: pathlib.Path = _REPO_CATALOG
     llama_server: str = "llama-server"
+    sd_server: str = "sd-server"
     hf_token: pydantic.SecretStr | None = None
     hf_endpoint: str = "https://huggingface.co"
     context: int = 8192

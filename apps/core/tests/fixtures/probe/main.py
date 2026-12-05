@@ -1,9 +1,11 @@
 """A module for core's tests: it reports what it sees."""
 
 import dataclasses
+import datetime
 import os
 
 import bloom_sdk
+from bloom_sdk import items
 import fastapi
 import pydantic
 
@@ -107,3 +109,42 @@ async def call_tool(
 async def delegation(user: bloom_sdk.User) -> dict[str, str]:
     """Returns the caller's delegation, to test misuse of it."""
     return {"delegation": user.delegation}
+
+
+# The probe's items: one per user, renamed and deleted in memory.
+_titles: dict[str, str] = {}
+
+
+@app.items.list
+async def probes(
+    user: bloom_sdk.UserInfo, q: str, limit: int, cursor: str | None
+) -> items.Page:
+    """Lists one item, titled after what was asked."""
+    title = _titles.get(user.id, f"{q or 'all'} {limit} {cursor}")
+    return items.Page(
+        items=[
+            items.Item(
+                id="1",
+                title=title,
+                path="/p/1",
+                updated_at=datetime.datetime.now(datetime.UTC),
+                state="working",
+            )
+        ]
+    )
+
+
+@app.items.rename
+async def rename_probe(
+    user: bloom_sdk.UserInfo, item_id: str, title: str
+) -> None:
+    """Renames the item, if it is the one."""
+    if item_id != "1":
+        raise bloom_sdk.ProblemError(404, "probe_not_found", "No such probe.")
+    _titles[user.id] = title
+
+
+@app.post("/items/touch", status_code=204)
+async def touch_items(user: bloom_sdk.User) -> None:
+    """Says the caller's items changed."""
+    await app.items.changed(user.id)

@@ -39,7 +39,8 @@ export type ApprovalRequired = {
  *
  * Attributes:
  * id: Its id.
- * title: Its title; empty until the first reply names it.
+ * title: Its title: the start of its first question until the model
+ * or its user names it; empty before its first message.
  * created_at: When it was started.
  * updated_at: When it last had a message.
  */
@@ -60,18 +61,6 @@ export type Conversation = {
      * Updated At
      */
     updated_at: string;
-};
-
-/**
- * ConversationIn
- *
- * A new title for a conversation.
- */
-export type ConversationIn = {
-    /**
-     * Title
-     */
-    title: string;
 };
 
 /**
@@ -150,6 +139,8 @@ export type HttpValidationError = {
  * stopped: Whether the reply was stopped before it was complete.
  * created_at: When it was saved.
  * tools: The tools the assistant called for it, in order.
+ * reasoning: What a reasoning model thought before answering.
+ * thought_seconds: How long it thought, if it did.
  */
 export type Message = {
     /**
@@ -176,24 +167,88 @@ export type Message = {
      * Tools
      */
     tools?: Array<ToolStep>;
+    /**
+     * Reasoning
+     */
+    reasoning?: string;
+    /**
+     * Thought Seconds
+     */
+    thought_seconds?: number | null;
 };
 
 /**
  * MessageIn
  *
  * What the user says.
+ *
+ * Attributes:
+ * content: The message.
+ * thinking: Whether a reasoning model may think first; the admin's
+ * setting if omitted.
+ * replace_last: Ask this instead of the last question: its exchange
+ * is replaced once the reply is saved. Editing the last question
+ * and asking it again both do this.
  */
 export type MessageIn = {
     /**
      * Content
      */
     content: string;
+    /**
+     * Thinking
+     */
+    thinking?: boolean | null;
+    /**
+     * Replace Last
+     */
+    replace_last?: boolean;
+};
+
+/**
+ * Preview
+ *
+ * Something for people to see that a tool made, e.g. a picture.
+ *
+ * Attributes:
+ * image: A PNG, JPEG or WebP data URL of at most `PREVIEW_BYTES`.
+ * href: A dashboard path that opens what it shows, e.g.
+ * `/m/images/g/<id>`.
+ */
+export type Preview = {
+    /**
+     * Image
+     */
+    image?: string | null;
+    /**
+     * Href
+     */
+    href?: string | null;
+};
+
+/**
+ * Reasoning
+ *
+ * A piece of a reasoning model's thinking, before or between answers.
+ *
+ * People may read it; it is not the answer, and it is never given back
+ * to the model.
+ */
+export type Reasoning = {
+    /**
+     * Type
+     */
+    type?: 'reasoning';
+    /**
+     * Text
+     */
+    text: string;
 };
 
 /**
  * Titled
  *
- * The conversation was named after its first exchange.
+ * The conversation has a new title.
  */
 export type Titled = {
     /**
@@ -258,6 +313,8 @@ export type ToolCall = {
  * status: `ok`, `denied` (refused, or the user said no), `expired`
  * (nobody approved it in time) or `error`.
  * summary: The start of its result or error, for people.
+ * preview: What the result's `preview` shows, never given to the
+ * model.
  */
 export type ToolResult = {
     /**
@@ -276,6 +333,7 @@ export type ToolResult = {
      * Summary
      */
     summary: string;
+    preview?: Preview | null;
 };
 
 /**
@@ -291,6 +349,7 @@ export type ToolResult = {
  * risk: `read`, `write` or `destructive`.
  * status: How it ended; `stopped` if the reply was stopped first.
  * summary: The start of its result or error.
+ * preview: What it made for people to see, e.g. a picture.
  */
 export type ToolStep = {
     /**
@@ -323,6 +382,7 @@ export type ToolStep = {
      * Summary
      */
     summary: string;
+    preview?: Preview | null;
 };
 
 /**
@@ -353,24 +413,6 @@ export type ValidationError = {
     };
 };
 
-export type ListConversationsData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/conversations';
-};
-
-export type ListConversationsResponses = {
-    /**
-     * Response List Conversations
-     *
-     * Successful Response
-     */
-    200: Array<Conversation>;
-};
-
-export type ListConversationsResponse = ListConversationsResponses[keyof ListConversationsResponses];
-
 export type CreateConversationData = {
     body?: never;
     path?: never;
@@ -387,7 +429,7 @@ export type CreateConversationResponses = {
 
 export type CreateConversationResponse = CreateConversationResponses[keyof CreateConversationResponses];
 
-export type DeleteConversationData = {
+export type GetConversationData = {
     body?: never;
     path: {
         /**
@@ -399,53 +441,23 @@ export type DeleteConversationData = {
     url: '/conversations/{conversation_id}';
 };
 
-export type DeleteConversationErrors = {
+export type GetConversationErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type DeleteConversationError = DeleteConversationErrors[keyof DeleteConversationErrors];
+export type GetConversationError = GetConversationErrors[keyof GetConversationErrors];
 
-export type DeleteConversationResponses = {
-    /**
-     * Successful Response
-     */
-    204: void;
-};
-
-export type DeleteConversationResponse = DeleteConversationResponses[keyof DeleteConversationResponses];
-
-export type RenameConversationData = {
-    body: ConversationIn;
-    path: {
-        /**
-         * Conversation Id
-         */
-        conversation_id: string;
-    };
-    query?: never;
-    url: '/conversations/{conversation_id}';
-};
-
-export type RenameConversationErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RenameConversationError = RenameConversationErrors[keyof RenameConversationErrors];
-
-export type RenameConversationResponses = {
+export type GetConversationResponses = {
     /**
      * Successful Response
      */
     200: Conversation;
 };
 
-export type RenameConversationResponse = RenameConversationResponses[keyof RenameConversationResponses];
+export type GetConversationResponse = GetConversationResponses[keyof GetConversationResponses];
 
 export type ListMessagesData = {
     body?: never;

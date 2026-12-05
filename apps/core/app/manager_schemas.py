@@ -31,11 +31,20 @@ class License(pydantic.BaseModel):
 
 
 class SourceFile(pydantic.BaseModel):
-    """One file of a variant."""
+    """One file of a variant.
+
+    Attributes:
+        component: The part of an image pipeline it is.
+        hf_repo: Its own repository, when not the variant's.
+        revision: Its own revision, with `hf_repo`.
+    """
 
     path: str
     bytes: int
     sha256: str
+    component: Literal["model", "diffusion_model", "llm", "vae"] | None = None
+    hf_repo: str | None = None
+    revision: str | None = None
 
 
 class Source(pydantic.BaseModel):
@@ -80,13 +89,27 @@ class Variant(pydantic.BaseModel):
     """
 
     id: str
-    engine: Literal["llamacpp", "speech"]
+    engine: Literal["llamacpp", "speech", "sdcpp"]
     source: Source
     memory: Memory
     devices: list[DeviceKind]
     quality: int
     downloaded: bool
     fit: VariantFit
+
+
+class ImageDefaults(pydantic.BaseModel):
+    """What an image model draws when a request does not say.
+
+    Attributes:
+        size: Side of its native square, in pixels.
+        steps: Sampling steps it was made for.
+        cfg_scale: Guidance scale it was made for.
+    """
+
+    size: int
+    steps: int
+    cfg_scale: float = 1.0
 
 
 class Model(pydantic.BaseModel):
@@ -99,6 +122,7 @@ class Model(pydantic.BaseModel):
     license: License
     context_max: int | None = None
     dimensions: int | None = None
+    image: ImageDefaults | None = None
     description: str
     variants: list[Variant]
 

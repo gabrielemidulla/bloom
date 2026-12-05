@@ -43,6 +43,7 @@ services:
     build:
       args:
         BASE: ghcr.io/ggml-org/llama.cpp:server-cuda-b13004
+        SD: ghcr.io/leejet/stable-diffusion.cpp:master-cuda@sha256:91b7d54d995a8378bc100070a8f3a9e436195e284d66962764067f05c606001b
     deploy:
       resources:
         reservations:
@@ -52,7 +53,7 @@ services:
               capabilities: [gpu]
 ```
 
-The build argument swaps the llama.cpp base image for its CUDA build. The reservation hands every GPU on the host to the model manager. To use the files without `./bloom`:
+The build arguments swap the llama.cpp base image, and the stable-diffusion.cpp image that `sd-server` (for pictures) is copied from, for their CUDA builds. The reservation hands every GPU on the host to the model manager. To use the files without `./bloom`:
 
 ```sh
 docker compose -f compose.yaml -f compose.gpu.yaml up --build --detach --wait

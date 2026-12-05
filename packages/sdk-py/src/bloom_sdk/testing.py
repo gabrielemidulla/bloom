@@ -25,6 +25,7 @@ Fake tools with `FakeCore.tool`, and a model that calls one with
 Run tests from the module's directory, where its `migrations/` are.
 """
 
+import base64
 from collections.abc import Callable, Iterable
 import datetime
 import http
@@ -86,6 +87,11 @@ class FakeCore:
         self.on("GET", "/module/settings", lambda _: _json(self.settings))
         self.on("PUT", "/module/settings", self._save_settings)
         self.on("GET", "/tools", self._search_tools)
+        self.on(
+            "POST",
+            "/module/items/changed",
+            lambda _: httpx.Response(http.HTTPStatus.NO_CONTENT),
+        )
 
     def on(self, method: str, path: str, handler: Handler) -> None:
         """Answers the module's `method path` calls with a handler.
@@ -271,9 +277,19 @@ def chat_reply(text: str) -> httpx.Response:
     return _json({"choices": [{"message": {"content": text}}]})
 
 
-def chat_stream_reply(pieces: Iterable[str]) -> httpx.Response:
-    """Returns a streamed chat completion that writes `pieces` in turn."""
-    events = [{"choices": [{"delta": {"content": piece}}]} for piece in pieces]
+def chat_stream_reply(
+    pieces: Iterable[str], reasoning: Iterable[str] = ()
+) -> httpx.Response:
+    """Returns a streamed chat completion that writes `pieces` in turn.
+
+    Args:
+        pieces: The answer, in pieces.
+        reasoning: What a reasoning model thinks first, in pieces.
+    """
+    events = [
+        {"choices": [{"delta": {"reasoning_content": piece}}]}
+        for piece in reasoning
+    ] + [{"choices": [{"delta": {"content": piece}}]} for piece in pieces]
     body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
     return httpx.Response(
         http.HTTPStatus.OK,
@@ -307,6 +323,42 @@ def chat_stream_tool_call(
     return httpx.Response(
         http.HTTPStatus.OK,
         content=f"{body}data: [DONE]\n\n".encode(),
+        headers={"content-type": "text/event-stream"},
+    )
+
+
+def image_reply(
+    picture: bytes = b"\x89PNG\r\n\x1a\n",
+    *,
+    seed: int = 1,
+    size: str = "512x512",
+    steps: int = 1,
+    model: str = "sdxs-512",
+) -> httpx.Response:
+    """Returns a streamed image generation, as `generate_image` reads it.
+
+    Args:
+        picture: The picture's bytes.
+        seed: Its seed.
+        size: Its `WxH`.
+        steps: Steps it took.
+        model: The model that made it.
+    """
+    events = [
+        {"type": "image_generation.progress", "progress": 0.5},
+        {
+            "type": "image_generation.completed",
+            "b64_json": base64.b64encode(picture).decode(),
+            "seed": seed,
+            "size": size,
+            "steps": steps,
+            "model": model,
+        },
+    ]
+    body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
+    return httpx.Response(
+        http.HTTPStatus.OK,
+        content=body.encode(),
         headers={"content-type": "text/event-stream"},
     )
 

@@ -23,6 +23,7 @@ from app import store as store_lib
 from app.engines import external
 from app.engines import llamacpp
 from app.engines import process
+from app.engines import sdcpp
 from app.engines import speech
 
 _LOG = logging.getLogger(__name__)
@@ -77,6 +78,7 @@ class Runtime:
         self.engines: dict[str, sched.Engine] = {
             "llamacpp": llamacpp.LlamaCpp(settings.llama_server, ports, logs),
             "speech": speech.Speech(ports, logs),
+            "sdcpp": sdcpp.SdCpp(settings.sd_server, ports, logs, self.client),
             "external": external.External(self.client),
             **(engines or {}),
         }
@@ -226,6 +228,17 @@ class Runtime:
                 model_path=directory / gguf,
                 context=resolve.context_for(facts, model),
                 embedding=model.capability == catalog_lib.Capability.EMBED,
+            )
+        elif variant.engine == "sdcpp":
+            assert model.image is not None
+            engine_config = sdcpp.Config(
+                model_dir=directory,
+                files={
+                    str(file.component): directory / file.path
+                    for file in variant.source.files
+                },
+                steps=model.image.steps,
+                cfg_scale=model.image.cfg_scale,
             )
         else:
             engine_config = speech.Config(

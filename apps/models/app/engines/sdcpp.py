@@ -1,0 +1,361 @@
+"""The `sdcpp` engine: one stable-diffusion.cpp `sd-server` per image model.
+
+`sd-server` reads its weights on the first job, not when it starts, so a
+load ends with a tiny warm-up job: then the weights are in memory, the
+scheduler measures them, and a model that cannot run on a device fails
+there (and falls back to the next) instead of on the first request.
+
+Generation goes through its native job API rather than its OpenAI one,
+because only jobs report progress and can be cancelled.
+
+Each instance gets a private empty directory, its working directory and
+home of its DGL scripts and outputs, and a random API key: its DGL routes
+cannot be turned off, and they read and write files there, so only the
+manager may call it. Automatic downloads (`--autodl`) stay off, its
+default.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator
+import contextlib
+import dataclasses
+import math
+import os
+import pathlib
+import secrets
+import shutil
+import tempfile
+from typing import Any
+
+import httpx
+
+from app import catalog
+from app import scheduler
+from app.engines import process
+
+_POLL = 0.25
+# Big enough to load every component, small enough to take a moment.
+_WARM_UP = {"prompt": "warm-up", "width": 64, "height": 64, "seed": 0}
+_DONE = ("completed", "failed", "cancelled")
+# Where a pass spends its time, as fractions of it: encoding the prompt,
+# sampling, then decoding and encoding the picture.
+_SAMPLING_STARTS = 0.1
+_SAMPLING_ENDS = 0.9
+
+
+@dataclasses.dataclass(frozen=True)
+class Config:
+    """How to run one image model.
+
+    Attributes:
+        model_dir: Directory with the variant's files.
+        files: Path of each component's file, e.g. `diffusion_model`.
+        steps: Default sampling steps.
+        cfg_scale: Default guidance scale.
+    """
+
+    model_dir: pathlib.Path
+    files: dict[str, pathlib.Path]
+    steps: int
+    cfg_scale: float
+
+
+class GenerationError(Exception):
+    """`sd-server` could not make the picture; the message says why."""
+
+
+def fit_size(size: str, native: int) -> tuple[int, int]:
+    """Returns the width and height to generate for a requested `size`.
+
+    `auto` is the model's native square. Any other size keeps its aspect
+    but is scaled down to the native area if larger; both sides are
+    rounded down to multiples of 16, which every model accepts.
+
+    Args:
+        size: `WxH` or `auto`.
+        native: Side of the model's native square, in pixels.
+
+    Returns:
+        Width and height.
+    """
+    if size == "auto":
+        return native, native
+    width, height = (int(side) for side in size.split("x"))
+    scale = min(1.0, math.sqrt(native * native / (width * height)))
+    return (
+        max(16, int(width * scale) // 16 * 16),
+        max(16, int(height * scale) // 16 * 16),
+    )
+
+
+def _progress(job: dict[str, Any], images: int) -> tuple[float, str]:
+    """Returns how far a job is, from 0 to 1, and its current stage."""
+    progress = job.get("progress") or {}
+    stage = progress.get("stage") or job.get("status", "")
+    done = max(0, (progress.get("pass") or 1) - 1)
+    if stage == "sampling" and progress.get("total"):
+        part = progress.get("completed", 0) / progress["total"]
+        within = _SAMPLING_STARTS + part * (_SAMPLING_ENDS - _SAMPLING_STARTS)
+    elif stage in ("vae_decode", "encoding"):
+        within = _SAMPLING_ENDS
+    else:
+        within = 0.0
+    return min(1.0, (done + within) / images), stage
+
+
+class SdCpp:
+    """Runs `sd-server`.
+
+    Args:
+        binary: Path or name of `sd-server`.
+        ports: Port allocator.
+        log_dir: Where each instance's log goes.
+        client: HTTP client for warm-ups and jobs.
+    """
+
+    def __init__(
+        self,
+        binary: str,
+        ports: process.Ports,
+        log_dir: pathlib.Path,
+        client: httpx.AsyncClient,
+    ) -> None:
+        # Absolute, since each instance runs in a directory of its own.
+        self._binary = os.path.abspath(binary) if os.sep in binary else binary
+        self._ports = ports
+        self._log_dir = log_dir
+        self._client = client
+        self._warm_ups: dict[int, str] = {}
+        self._directories: dict[int, pathlib.Path] = {}
+
+    def estimate(
+        self, variant: catalog.Variant, kind: str, context: int
+    ) -> int:
+        """Returns the catalog's estimate; image models have no context."""
+        del kind, context  # Unused.
+        return variant.memory.estimate_mb(0)
+
+    async def spawn(
+        self, spec: scheduler.LoadSpec, placement: scheduler.Placement
+    ) -> process.ProcessHandle:
+        """Starts `sd-server` for `spec` on `placement.device`."""
+        config: Config = spec.config
+        directory = pathlib.Path(tempfile.mkdtemp(prefix="sd-server-"))
+        port = self._ports.take()
+        key = secrets.token_urlsafe(32)
+        key_file = directory / "api-key"
+        key_file.write_text(key + "\n")
+        command = [
+            self._binary,
+            "--listen-ip",
+            "127.0.0.1",
+            "--listen-port",
+            str(port),
+            # A file keeps the key out of `ps`.
+            "--api-key-file",
+            str(key_file),
+            "--dgl-dir",
+            str(directory / "dgl"),
+            "--output-dir",
+            str(directory / "output"),
+            # Its catalog of models to switch to: only this variant's.
+            "--model-dir",
+            str(config.model_dir.absolute()),
+            "--no-media-view",
+            "--steps",
+            str(config.steps),
+            "--cfg-scale",
+            str(config.cfg_scale),
+            # Decoding 1024² in one piece takes about 6 GB; tiles keep it
+            # within the catalog's overhead for a barely visible seam risk.
+            "--vae-tiling",
+        ]
+        for component, path in sorted(config.files.items()):
+            command += [
+                f"--{component.replace('_', '-')}",
+                str(path.absolute()),
+            ]
+        if placement.device == "cpu":
+            command += ["--backend", "cpu"]
+        else:
+            # The ledger's reservation: it offloads rather than exceed it.
+            budget = placement.estimate_mb / 1024
+            command += ["--max-vram", f"{budget:.2f}"]
+        # It needs none of our settings, and has no business with our secrets.
+        env = {
+            name: value
+            for name, value in process.device_env(placement.device).items()
+            if not name.startswith("BLOOM_")
+        }
+        # Its own ggml libraries, before any other on the path (the image's
+        # llama.cpp ones are another build).
+        libraries = str(pathlib.Path(self._binary).parent)
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(
+            filter(None, [libraries, env.get("LD_LIBRARY_PATH")])
+        )
+        try:
+            handle = await process.start(
+                command,
+                port=port,
+                device=placement.device,
+                log_path=self._log_dir / f"{spec.key}.log",
+                env=env,
+                cwd=directory,
+                headers={"Authorization": f"Bearer {key}"},
+            )
+        except OSError as error:
+            self._ports.give_back(port)
+            shutil.rmtree(directory, ignore_errors=True)
+            raise RuntimeError(
+                f"cannot run {self._binary!r} ({error.strerror}); install "
+                "stable-diffusion.cpp or set BLOOM_MODELS_SD_SERVER"
+            ) from error
+        self._directories[handle.process.pid] = directory
+        return handle
+
+    async def health(self, handle: process.ProcessHandle) -> bool:
+        """Returns whether the server answers and its warm-up is done.
+
+        Raises:
+            RuntimeError: The process exited, or the warm-up failed (the
+                model cannot run there).
+        """
+        if not await process.health(handle, "/sdcpp/v1/capabilities"):
+            return False
+        pid = handle.process.pid
+        job_id = self._warm_ups.get(pid)
+        if job_id is None:
+            job = await self._submit(handle, _WARM_UP | {"batch_count": 1})
+            self._warm_ups[pid] = job["id"]
+            return False
+        job = await self._job(handle, job_id)
+        if job["status"] not in _DONE:
+            return False
+        del self._warm_ups[pid]
+        if job["status"] != "completed":
+            raise RuntimeError(
+                f"the model failed to run: {_error(job)}; "
+                f"{process.tail(handle.log_path)}"
+            )
+        return True
+
+    async def stop(self, handle: process.ProcessHandle) -> None:
+        """Stops the server, frees its port and removes its directory."""
+        self._warm_ups.pop(handle.process.pid, None)
+        await process.stop(handle)
+        self._ports.give_back(process.port_of(handle))
+        directory = self._directories.pop(handle.process.pid, None)
+        if directory is not None:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    async def generate(  # noqa: PLR0913 (one request's every setting)
+        self,
+        handle: process.ProcessHandle,
+        *,
+        prompt: str,
+        width: int,
+        height: int,
+        seed: int,
+        steps: int,
+        n: int,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Generates pictures, reporting progress on the way.
+
+        Image *i* uses `seed + i`. If the caller stops iterating, the job
+        is cancelled.
+
+        Yields:
+            `{"progress": <0 to 1>, "stage": ...}` while it works, then
+            `{"images": [<base64 PNG>, ...]}`.
+
+        Raises:
+            GenerationError: The job failed.
+            httpx.HTTPError: The server did not answer.
+        """
+        job = await self._submit(
+            handle,
+            {
+                "prompt": prompt,
+                "width": width,
+                "height": height,
+                "seed": seed,
+                "batch_count": n,
+                "output_format": "png",
+                "sample_params": {"sample_steps": steps},
+            },
+        )
+        finished = False
+        try:
+            last = None
+            while True:
+                job = await self._job(handle, job["id"])
+                if job["status"] in _DONE:
+                    finished = True
+                    break
+                now = _progress(job, n)
+                if now != last:
+                    last = now
+                    yield {"progress": now[0], "stage": now[1]}
+                await asyncio.sleep(_POLL)
+        finally:
+            if not finished:
+                with contextlib.suppress(httpx.HTTPError):
+                    await asyncio.shield(self._cancel(handle, job["id"]))
+        if job["status"] != "completed":
+            raise GenerationError(_error(job))
+        images = sorted(job["result"]["images"], key=lambda i: i["index"])
+        yield {"images": [image["b64_json"] for image in images]}
+
+    async def _submit(
+        self, handle: process.ProcessHandle, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        reply = await self._client.post(
+            f"{_root(handle)}/sdcpp/v1/img_gen",
+            json=body,
+            headers=handle.headers,
+            timeout=30,
+        )
+        if reply.is_error:
+            raise GenerationError(_error(_json(reply)))
+        return reply.json()
+
+    async def _job(
+        self, handle: process.ProcessHandle, job_id: str
+    ) -> dict[str, Any]:
+        reply = await self._client.get(
+            f"{_root(handle)}/sdcpp/v1/jobs/{job_id}",
+            headers=handle.headers,
+            timeout=30,
+        )
+        reply.raise_for_status()
+        return reply.json()
+
+    async def _cancel(self, handle: process.ProcessHandle, job_id: str) -> None:
+        await self._client.post(
+            f"{_root(handle)}/sdcpp/v1/jobs/{job_id}/cancel",
+            headers=handle.headers,
+            timeout=5,
+        )
+
+
+def _root(handle: process.ProcessHandle) -> str:
+    return handle.base_url.removesuffix("/v1")
+
+
+def _json(reply: httpx.Response) -> dict[str, Any]:
+    try:
+        body = reply.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return {"error": {"message": f"{reply.status_code} {reply.text}"}}
+    return body
+
+
+def _error(job: dict[str, Any]) -> str:
+    error = job.get("error")
+    if isinstance(error, dict) and error.get("message"):
+        return str(error["message"])
+    if isinstance(error, str) and error:
+        return error
+    return f"the job ended {job.get('status', 'without a result')}"

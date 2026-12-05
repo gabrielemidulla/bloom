@@ -87,6 +87,7 @@ async def test_a_read_tool_runs_and_its_result_reaches_the_model(
         "id": events[0]["id"],
         "status": "ok",
         "summary": '[{"id": "chat"}]',
+        "preview": None,
     }
     assert events[-1]["message"] == "Only chat."
     first, second = bodies
@@ -98,6 +99,60 @@ async def test_a_read_tool_runs_and_its_result_reaches_the_model(
     assert second["messages"][-1]["content"] == '[{"id": "chat"}]'
     run_ids = {call["run_id"] for call in core.tool_calls}
     assert len(run_ids) == 1
+
+
+async def test_a_long_list_is_summed_up_by_its_entries_names(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    modules = [
+        {"id": name.lower(), "name": name, "description": "x" * 80}
+        for name in ("Assistant", "Hello", "Voice", "Images", "Notes")
+    ]
+    core.tool("core.list_modules", modules, title="List modules")
+    bodies = _script(core, _calls("core.list_modules", {}), _says("Five."))
+
+    events = await _run(app, core)
+
+    assert json.loads(events[1]["summary"]) == [
+        {"name": "Assistant"},
+        {"name": "Hello"},
+        {"name": "Voice"},
+        {"name": "Images"},
+        {"name": "Notes"},
+    ]
+    assert json.loads(bodies[1]["messages"][-1]["content"]) == modules
+
+
+@pytest.mark.parametrize(
+    ("preview", "shown"),
+    [
+        (
+            {"image": "data:image/webp;base64,UklGRg==", "href": "/m/a/g/1"},
+            {"image": "data:image/webp;base64,UklGRg==", "href": "/m/a/g/1"},
+        ),
+        ({"image": "https://elsewhere.test/a.png"}, None),
+        ({"href": "javascript:alert(1)"}, None),
+        ({"href": "//elsewhere.test/"}, None),
+    ],
+)
+async def test_a_preview_reaches_people_but_never_the_model(
+    app: bloom_sdk.Module,
+    core: testing.FakeCore,
+    preview: dict,
+    shown: dict | None,
+) -> None:
+    core.tool(
+        "pictures.draw",
+        {"id": "1", "preview": preview},
+        description="Draws a picture.",
+    )
+    bodies = _script(core, _calls("pictures.draw", {}), _says("Done."))
+
+    events = await _run(app, core, tools=["pictures.draw"])
+
+    assert events[1]["preview"] == shown
+    assert events[1]["summary"] == '{"id": "1"}'
+    assert bodies[1]["messages"][-1]["content"] == '{"id": "1"}'
 
 
 async def test_a_call_waits_for_approval(
@@ -310,3 +365,21 @@ async def test_a_model_error_ends_the_run(
             "detail": "Not downloaded yet.",
         }
     ]
+
+
+async def test_reasoning_reaches_people_before_the_answer(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    _script(
+        core,
+        lambda body: testing.chat_stream_reply(["Two."], reasoning=["1+1"]),
+    )
+
+    events = await _run(app, core)
+
+    assert [event["type"] for event in events] == [
+        "reasoning",
+        "delta",
+        "done",
+    ]
+    assert events[0]["text"] == "1+1"

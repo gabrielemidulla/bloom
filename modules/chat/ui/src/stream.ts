@@ -3,6 +3,7 @@ import type {
   Delta,
   Done,
   Error as Failure,
+  Reasoning,
   Titled,
   ToolCall,
   ToolResult,
@@ -13,6 +14,7 @@ type Sent<T extends {type?: string}> = T & {type: NonNullable<T['type']>};
 
 /** What the reply stream sends, as `send_message` documents it. */
 export type StreamEvent =
+  | Sent<Reasoning>
   | Sent<Delta>
   | Sent<ToolCall>
   | Sent<ApprovalRequired>

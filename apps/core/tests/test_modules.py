@@ -4,7 +4,7 @@ They run the `probe` fixture module as a real process, installed from its
 local path; it calls core back for settings, models and events.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import json
 import time
 
@@ -452,6 +452,56 @@ def test_builtin_modules_cannot_be_uninstalled(admin: httpx.Client) -> None:
     response = admin.delete("/api/v1/modules/hello")
 
     assert response.json()["code"] == "builtin_module"
+
+
+def test_items_are_listed_for_the_caller(member: httpx.Client) -> None:
+    probe = member.get(_PROBE).json()
+    listed = member.get(
+        f"{_PROBE}/items", params={"q": "milk", "limit": 3, "cursor": "c2"}
+    )
+
+    assert probe["items"] == {"label": "Probes", "icon": "radar"}
+    assert listed.status_code == httpx.codes.OK, listed.text
+    page = listed.json()
+    assert page["actions"] == ["rename"]
+    assert page["next_cursor"] is None
+    [item] = page["items"]
+    assert item["title"] == "milk 3 c2"
+    assert (item["path"], item["state"]) == ("/p/1", "working")
+
+
+def test_items_are_renamed_through_the_module(member: httpx.Client) -> None:
+    def changed_after(action: Callable[[], httpx.Response]) -> list[str]:
+        with member.stream("GET", "/api/v1/events", timeout=5) as stream:
+            answer = action()
+            assert answer.status_code == httpx.codes.NO_CONTENT, answer.text
+            for line in stream.iter_lines():
+                if line.startswith("data:") and "items_changed" in line:
+                    return [line]
+        return []
+
+    renamed = changed_after(
+        lambda: member.patch(f"{_PROBE}/items/1", json={"title": "Mine"})
+    )
+    touched = changed_after(
+        lambda: member.post("/api/modules/probe/items/touch")
+    )
+    missing = member.patch(f"{_PROBE}/items/2", json={"title": "Mine"})
+    deleted = member.delete(f"{_PROBE}/items/1")
+
+    assert json.loads(renamed[0].removeprefix("data:"))["data"] == {
+        "module": "probe"
+    }
+    assert touched
+    assert member.get(f"{_PROBE}/items").json()["items"][0]["title"] == "Mine"
+    assert missing.json()["code"] == "probe_not_found"
+    assert deleted.json()["code"] == "not_allowed"
+
+
+def test_items_need_a_module_that_lists_them(admin: httpx.Client) -> None:
+    hello = admin.get("/api/v1/modules/hello/items")
+
+    assert hello.json()["code"] in ("no_items", "module_not_found")
 
 
 def test_uninstall_removes_module(admin: httpx.Client) -> None:

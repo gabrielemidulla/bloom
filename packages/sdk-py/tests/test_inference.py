@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 import bloom_sdk
+from bloom_sdk import testing
 from tests import conftest
 
 
@@ -163,3 +164,71 @@ async def test_thinking_is_sent_as_bloom_field(
     assert bodies[1]["thinking"] is True
     assert "chat_template_kwargs" not in bodies[1]
     assert "thinking" not in bodies[2]
+
+
+async def test_generate_image_streams_progress_and_returns_the_picture(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/generations",
+        lambda request: testing.image_reply(b"PNG", seed=5, size="768x512"),
+    )
+    heard = []
+
+    async def on_progress(fraction: float) -> None:
+        heard.append(fraction)
+
+    image = await module.models.generate_image(
+        "painter", "a fox", size="768x512", seed=5, on_progress=on_progress
+    )
+
+    assert (image.data, image.seed, image.width, image.height) == (
+        b"PNG",
+        5,
+        768,
+        512,
+    )
+    assert (image.model, image.media_type) == ("sdxs-512", "image/png")
+    assert heard == [0.5]
+    assert conftest.json_body(core.requests[0]) == {
+        "model": "painter",
+        "prompt": "a fox",
+        "size": "768x512",
+        "seed": 5,
+        "stream": True,
+    }
+
+
+async def test_generate_image_raises_problems_and_stream_errors(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/generations",
+        lambda request: testing.problem(409, "model_not_downloaded", "Get it."),
+    )
+    with pytest.raises(bloom_sdk.BloomError) as refused:
+        await module.models.generate_image("painter", "a fox")
+
+    core.on(
+        "POST",
+        "/inference/v1/images/generations",
+        lambda request: httpx.Response(
+            200,
+            content=b'data: {"type": "error", "code": "generation_failed", '
+            b'"detail": "Out of memory."}\n\n',
+            headers={"content-type": "text/event-stream"},
+        ),
+    )
+    with pytest.raises(bloom_sdk.BloomError) as failed:
+        await module.models.generate_image("painter", "a fox")
+
+    assert (refused.value.status, refused.value.code) == (
+        409,
+        "model_not_downloaded",
+    )
+    assert (failed.value.code, str(failed.value)) == (
+        "generation_failed",
+        "Out of memory.",
+    )

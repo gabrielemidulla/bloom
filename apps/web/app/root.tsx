@@ -5,7 +5,13 @@ import {
   QueryClientProvider,
 } from '@tanstack/react-query';
 import {useState} from 'react';
-import {Button, ConfirmProvider, Toaster, TooltipProvider} from '@bloom/ui';
+import {
+  BloomIcon,
+  Button,
+  ConfirmProvider,
+  Toaster,
+  TooltipProvider,
+} from '@bloom/ui';
 import {
   isRouteErrorResponse,
   Link,
@@ -19,7 +25,6 @@ import {toast} from 'sonner';
 
 import type {Route} from './+types/root';
 import './app.css';
-import {BloomIcon} from './components/brand';
 import {ThemeProvider, themeScript, useTheme} from './components/theme';
 import {ApiError} from './data/types';
 

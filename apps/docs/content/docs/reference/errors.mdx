@@ -118,6 +118,7 @@ Model manager, passed through by core unchanged.
 | <span id="queue_full" />`queue_full` | 429 | Too many requests are waiting for a model to load. Retry after the seconds in the `Retry-After` header. |
 | <span id="engine_failed" />`engine_failed` | 503 | The model's engine failed to start. See the engine log in the models volume's `logs/`. |
 | <span id="engine_error" />`engine_error` | 502 | The engine failed to answer a request. It may have crashed; the next request loads it again. |
+| <span id="generation_failed" />`generation_failed` | 502 | The image engine could not draw the picture: the prompt or size was refused, or it ran out of memory while drawing. Try another prompt or a smaller size; the engine log says why. |
 | <span id="unreadable_audio" />`unreadable_audio` | 400 | A transcription upload could not be decoded as audio: it is empty, damaged or in an unsupported format. Send a recording in a common format, such as WAV, MP3, M4A, OGG or WebM. |
 | <span id="unauthorized" />`unauthorized` | 401 | The model manager's own token is missing or wrong. Only seen by a direct caller; core reports it as `models_unauthorized`. |
 

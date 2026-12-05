@@ -30,6 +30,7 @@ class ProcessHandle:
         device: Device id it runs on.
         gpu_baseline_mb: GPU memory in use before it started, so its own
             usage can be measured where NVML cannot see its PID.
+        headers: Headers every request to it carries, e.g. its API key.
     """
 
     base_url: str
@@ -37,6 +38,7 @@ class ProcessHandle:
     log_path: pathlib.Path
     device: str
     gpu_baseline_mb: int | None = None
+    headers: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 class Ports:
@@ -96,8 +98,23 @@ async def start(
     device: str,
     log_path: pathlib.Path,
     env: dict[str, str],
+    cwd: pathlib.Path | None = None,
+    headers: dict[str, str] | None = None,
 ) -> ProcessHandle:
-    """Starts a server process with its output appended to `log_path`."""
+    """Starts a server process with its output appended to `log_path`.
+
+    Args:
+        command: The program and its arguments.
+        port: Port it listens on, on loopback.
+        device: Device id it runs on.
+        log_path: Where its output goes.
+        env: Its whole environment.
+        cwd: Its working directory; ours if None.
+        headers: Headers every request to it must carry.
+
+    Returns:
+        The handle of the started process.
+    """
     log_path.parent.mkdir(parents=True, exist_ok=True)
     index = gpu_index(device)
     baseline = hardware.gpu_used_mb(index) if index is not None else None
@@ -111,6 +128,7 @@ async def start(
             stdout=log,
             stderr=asyncio.subprocess.STDOUT,
             env=env,
+            cwd=cwd,
             start_new_session=True,
         )
     return ProcessHandle(
@@ -119,6 +137,7 @@ async def start(
         log_path=log_path,
         device=device,
         gpu_baseline_mb=baseline,
+        headers=headers or {},
     )
 
 
@@ -139,7 +158,7 @@ async def health(handle: ProcessHandle, path: str) -> bool:
     root = handle.base_url.removesuffix("/v1")
     try:
         async with httpx.AsyncClient(timeout=2) as client:
-            reply = await client.get(root + path)
+            reply = await client.get(root + path, headers=handle.headers)
     except httpx.HTTPError:
         return False
     return reply.status_code == httpx.codes.OK

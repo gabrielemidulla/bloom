@@ -29,10 +29,14 @@ RoleName = Annotated[
     str, pydantic.StringConstraints(pattern=r"^[a-z][a-z0-9-]*\.[a-z0-9_-]+$")
 ]
 Sha256 = Annotated[str, pydantic.StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+HfRepo = Annotated[
+    str, pydantic.StringConstraints(pattern=r"^[\w.-]+/[\w.-]+$")
+]
+Revision = Annotated[str, pydantic.StringConstraints(pattern=r"^[0-9a-f]{40}$")]
 
 
 class Capability(enum.StrEnum):
-    """What a model does. `image` is reserved and has no engine yet."""
+    """What a model does."""
 
     CHAT = "chat"
     EMBED = "embed"
@@ -68,11 +72,25 @@ class License(_Strict):
 
 
 class SourceFile(_Strict):
-    """One file of a variant, verified by hash after download."""
+    """One file of a variant, verified by hash after download.
+
+    Attributes:
+        path: Path in the repository.
+        bytes: Size.
+        sha256: Hash.
+        component: For an image model, the part of its pipeline the file
+            is: the whole checkpoint (`model`) or one of its parts.
+        hf_repo: The repository, when not the variant's: an image model's
+            text encoder or VAE often comes from another one.
+        revision: The commit of `hf_repo`; given with it.
+    """
 
     path: str
     bytes: pydantic.PositiveInt
     sha256: Sha256
+    component: Literal["model", "diffusion_model", "llm", "vae"] | None = None
+    hf_repo: HfRepo | None = None
+    revision: Revision | None = None
 
     @pydantic.field_validator("path")
     @classmethod
@@ -81,16 +99,18 @@ class SourceFile(_Strict):
             raise ValueError("must be a relative path inside the repository")
         return path
 
+    @pydantic.model_validator(mode="after")
+    def _repo_with_revision(self) -> Self:
+        if (self.hf_repo is None) != (self.revision is None):
+            raise ValueError("give `hf_repo` and `revision` together")
+        return self
+
 
 class Source(_Strict):
     """Where a variant's files come from: a pinned Hugging Face revision."""
 
-    hf_repo: Annotated[
-        str, pydantic.StringConstraints(pattern=r"^[\w.-]+/[\w.-]+$")
-    ]
-    revision: Annotated[
-        str, pydantic.StringConstraints(pattern=r"^[0-9a-f]{40}$")
-    ]
+    hf_repo: HfRepo
+    revision: Revision
     files: Annotated[list[SourceFile], pydantic.Field(min_length=1)]
 
 
@@ -124,16 +144,46 @@ class Variant(_Strict):
     """
 
     id: Id
-    engine: Literal["llamacpp", "speech"]
+    engine: Literal["llamacpp", "speech", "sdcpp"]
     source: Source
     memory: Memory
     devices: Annotated[list[DeviceKind], pydantic.Field(min_length=1)]
     quality: int
 
+    @pydantic.model_validator(mode="after")
+    def _components(self) -> Self:
+        named = [f.component for f in self.source.files if f.component]
+        if self.engine != "sdcpp":
+            if named:
+                raise ValueError("only `sdcpp` files name a `component`")
+            return self
+        if len(named) != len(self.source.files) or len(set(named)) != len(
+            named
+        ):
+            raise ValueError("each `sdcpp` file names a different `component`")
+        if "model" not in named and "diffusion_model" not in named:
+            raise ValueError("an `sdcpp` variant needs a `model` file")
+        return self
+
     @property
     def bytes(self) -> int:
         """Total download size."""
         return sum(file.bytes for file in self.source.files)
+
+
+class ImageDefaults(_Strict):
+    """How an image model generates when a request does not say.
+
+    Attributes:
+        size: Side of its native square, in pixels; larger requests are
+            scaled down to this area.
+        steps: Sampling steps.
+        cfg_scale: Classifier-free guidance; 1 for distilled models.
+    """
+
+    size: Annotated[int, pydantic.Field(ge=256, le=2048, multiple_of=16)]
+    steps: Annotated[int, pydantic.Field(ge=1, le=100)]
+    cfg_scale: Annotated[float, pydantic.Field(ge=1, le=30)] = 1.0
 
 
 class Model(_Strict):
@@ -147,6 +197,7 @@ class Model(_Strict):
         license: License terms.
         context_max: Longest context it supports, in tokens.
         dimensions: Embedding size; required for `embed` models.
+        image: Generation defaults; required for `image` models.
         description: One or two sentences for people choosing a model.
         variants: Runnable forms, at least one.
     """
@@ -158,6 +209,7 @@ class Model(_Strict):
     license: License
     context_max: pydantic.PositiveInt | None = None
     dimensions: pydantic.PositiveInt | None = None
+    image: ImageDefaults | None = None
     description: str
     variants: Annotated[list[Variant], pydantic.Field(min_length=1)]
 
@@ -171,6 +223,11 @@ class Model(_Strict):
             self.context_max is None
         ):
             raise ValueError("`context_max` is required for chat and embed")
+        image = self.capability == Capability.IMAGE
+        if image != (self.image is not None):
+            raise ValueError("`image` is required for image models only")
+        if image != all(v.engine == "sdcpp" for v in self.variants):
+            raise ValueError("image models, and only they, run on `sdcpp`")
         return self
 
 

@@ -17,6 +17,7 @@ import httpx
 import main
 
 _CHAT = "/inference/v1/chat/completions"
+_HEADERS = testing.headers(testing.USER)
 _OTHER = testing.headers(
     bloom_sdk.UserInfo("u-2", "Grace Hopper", "grace@example.com", "member")
 )
@@ -43,6 +44,22 @@ def _start(client: testclient.TestClient) -> str:
     return response.json()["id"]
 
 
+def _chats(core: testing.FakeCore) -> list[dict]:
+    """The bodies of the module's requests to the chat model, in order."""
+    return [
+        json.loads(r.content)
+        for r in core.requests
+        if r.url.path.endswith(_CHAT)
+    ]
+
+
+def _listed(client: testclient.TestClient, **request: object) -> list[dict]:
+    """The conversations the dashboard lists for the user."""
+    response = client.get("/_bloom/items", **request)
+    assert response.status_code == http.HTTPStatus.OK, response.text
+    return response.json()["items"]
+
+
 def _ask(client: testclient.TestClient, conversation: str) -> None:
     response = client.post(
         f"/conversations/{conversation}/messages", json={"content": "Hi"}
@@ -60,16 +77,18 @@ def test_conversations_can_be_created_renamed_and_deleted(
         _ask(client, first)
         _ask(client, second)
         renamed = client.patch(
-            f"/conversations/{first}", json={"title": "  Plans  "}
+            f"/_bloom/items/{first}", json={"title": "  Plans  "}
         )
-        listed = client.get("/conversations").json()
-        deleted = client.delete(f"/conversations/{second}")
-        after = client.get("/conversations").json()
+        listed = _listed(client)
+        deleted = client.delete(f"/_bloom/items/{second}")
+        after = _listed(client)
 
-    assert renamed.json()["title"] == "Plans"
+    assert renamed.status_code == http.HTTPStatus.NO_CONTENT
     assert {c["id"] for c in listed} == {first, second}
     assert deleted.status_code == http.HTTPStatus.NO_CONTENT
-    assert [c["id"] for c in after] == [first]
+    assert [(c["id"], c["title"], c["path"]) for c in after] == [
+        (first, "Plans", f"/c/{first}")
+    ]
 
 
 def test_users_only_see_their_own_conversations(
@@ -82,8 +101,9 @@ def test_users_only_see_their_own_conversations(
         core.requests.clear()
         calls = [
             client.get(f"/conversations/{mine}/messages", headers=_OTHER),
+            client.get(f"/conversations/{mine}", headers=_OTHER),
             client.patch(
-                f"/conversations/{mine}", json={"title": "x"}, headers=_OTHER
+                f"/_bloom/items/{mine}", json={"title": "x"}, headers=_OTHER
             ),
             client.post(
                 f"/conversations/{mine}/messages",
@@ -91,10 +111,10 @@ def test_users_only_see_their_own_conversations(
                 headers=_OTHER,
             ),
             client.post(f"/conversations/{mine}/stop", headers=_OTHER),
-            client.delete(f"/conversations/{mine}", headers=_OTHER),
+            client.delete(f"/_bloom/items/{mine}", headers=_OTHER),
         ]
-        theirs = client.get("/conversations", headers=_OTHER).json()
-        still_mine = client.get("/conversations").json()
+        theirs = _listed(client, headers=_OTHER)
+        still_mine = _listed(client)
 
     for response in calls:
         assert response.status_code == http.HTTPStatus.NOT_FOUND
@@ -116,7 +136,7 @@ def test_reply_streams_is_saved_and_names_the_conversation(
             json={"content": "How do I sort a list?"},
         )
         messages = client.get(f"/conversations/{conversation}/messages")
-        listed = client.get("/conversations").json()
+        listed = _listed(client)
 
     events = _events(response)
     assert response.headers["content-type"].startswith("text/event-stream")
@@ -158,7 +178,7 @@ def test_later_messages_carry_the_conversation(
                 json={"content": question},
             )
 
-    last = json.loads(core.requests[-1].content)
+    last = _chats(core)[-1]
     assert [event["type"] for event in _events(response)] == [
         "delta",
         "delta",
@@ -190,7 +210,7 @@ def test_model_error_before_a_word_saves_nothing(
             f"/conversations/{conversation}/messages", json={"content": "Hi"}
         )
         messages = client.get(f"/conversations/{conversation}/messages")
-        listed = client.get("/conversations")
+        listed = _listed(client)
 
     assert _events(response) == [
         {
@@ -200,7 +220,7 @@ def test_model_error_before_a_word_saves_nothing(
         }
     ]
     assert messages.json() == []
-    assert listed.json() == []
+    assert listed == []
 
 
 def test_conversations_left_empty_are_deleted_after_a_day(
@@ -275,13 +295,11 @@ def test_stopping_keeps_what_was_written(core: testing.FakeCore) -> None:
         stopped = client.post(f"/conversations/{conversation}/stop")
         response = sent.result(timeout=5)
         messages = client.get(f"/conversations/{conversation}/messages")
+        listed = _listed(client)
 
     assert stopped.status_code == http.HTTPStatus.NO_CONTENT
-    assert [event["type"] for event in _events(response)] == [
-        "delta",
-        "done",
-        "title",
-    ]
+    assert [event["type"] for event in _events(response)] == ["delta", "done"]
+    assert listed[0]["title"] == "A story?"
     assert messages.json()[1]["content"] == "Once upon"
     assert messages.json()[1]["stopped"]
     assert not main._replies
@@ -321,7 +339,7 @@ def _titled(core: testing.FakeCore, title: str) -> str:
             f"/conversations/{conversation}/messages",
             json={"content": "How do I sort a list in Python, quickly?"},
         )
-        return client.get("/conversations").json()[0]["title"]
+        return _listed(client)[0]["title"]
 
 
 def test_title_is_asked_from_the_question_alone(
@@ -329,7 +347,7 @@ def test_title_is_asked_from_the_question_alone(
 ) -> None:
     title = _titled(core, "**Sorting lists in Python with the sorted builtin**")
 
-    request = json.loads(core.requests[-1].content)
+    request = _chats(core)[-1]
     assert title == "Sorting lists in Python with the"
     assert request["thinking"] is False
     assert request["messages"][1] == {
@@ -349,7 +367,7 @@ def test_title_that_repeats_the_answer_falls_back_to_the_question(
 def test_title_that_repeats_the_instructions_falls_back_to_the_question(
     core: testing.FakeCore,
 ) -> None:
-    title = _titled(core, "In two to six words.")
+    title = _titled(core, "In three to six words.")
 
     assert title == "How do I sort a list in Python, quickly?"
 
@@ -402,6 +420,7 @@ def test_the_assistant_calls_tools_and_keeps_them_with_the_reply(
         "risk": "read",
         "status": "ok",
         "summary": '[{"id": "chat"}]',
+        "preview": None,
     }
     assert events[3]["message"]["tools"] == [step]
     question, answer = messages.json()
@@ -409,6 +428,25 @@ def test_the_assistant_calls_tools_and_keeps_them_with_the_reply(
     assert answer["content"] == "Only Chat is installed."
     assert answer["tools"] == [step]
     assert core.tool_calls[0]["name"] == "core.list_modules"
+
+
+def test_a_tools_preview_is_kept_with_the_reply(
+    core: testing.FakeCore,
+) -> None:
+    preview = {"image": "data:image/webp;base64,UklGRg==", "href": "/m/a/g/1"}
+    core.tool("core.list_modules", {"id": "chat", "preview": preview})
+    core.on("POST", _CHAT, _agent_model)
+    with core.client() as client:
+        conversation = _start(client)
+        response = client.post(
+            f"/conversations/{conversation}/messages",
+            json={"content": "Which modules are installed?"},
+        )
+        messages = client.get(f"/conversations/{conversation}/messages")
+
+    assert _events(response)[1]["preview"] == preview
+    step = messages.json()[1]["tools"][0]
+    assert (step["summary"], step["preview"]) == ('{"id": "chat"}', preview)
 
 
 def test_a_call_waiting_for_approval_is_streamed(
@@ -471,3 +509,182 @@ def test_without_tools_the_assistant_says_so_and_answers(
         "title",
     ]
     assert events[2]["message"]["content"] == "Hello."
+
+
+def test_search_finds_titles_and_messages_titles_first(
+    core: testing.FakeCore,
+) -> None:
+    def model(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        question = body["messages"][-1]["content"]
+        if body.get("stream"):
+            return testing.chat_stream_reply(
+                ["## Pumps\n\nLook into **heat-pumps**."]
+            )
+        return testing.chat_reply(question.removesuffix("?"))
+
+    core.on("POST", _CHAT, model)
+    with core.client() as client:
+        ids = {}
+        for question in ("Heat pumps?", "Gardening tips?", "Insulation?"):
+            ids[question] = _start(client)
+            client.post(
+                f"/conversations/{ids[question]}/messages",
+                json={"content": question},
+            )
+        found = _listed(client, params={"q": "heat PUMPS"})
+        none = _listed(client, params={"q": "tomatoes"})
+        first = client.get("/_bloom/items", params={"limit": 2}).json()
+        rest = client.get(
+            "/_bloom/items", params={"limit": 2, "cursor": first["next_cursor"]}
+        ).json()
+
+    assert [c["id"] for c in found][0] == ids["Heat pumps?"]
+    assert {c["id"] for c in found} == set(ids.values())
+    assert found[1]["snippet"] == "Look into heat-pumps."
+    assert none == []
+    assert [c["title"] for c in first["items"] + rest["items"]] == [
+        "Insulation",
+        "Gardening tips",
+        "Heat pumps",
+    ]
+    assert rest["next_cursor"] is None
+    assert first["actions"] == ["rename", "delete"]
+
+
+def test_a_chat_is_listed_while_it_works_and_says_when_it_waits(
+    core: testing.FakeCore,
+) -> None:
+    seen: list[list[dict]] = []
+    states: list[str | None] = []
+
+    async def changed(user_id: str) -> None:
+        del user_id
+        states.extend(main._state(c) for c in main._replies)
+
+    core.tool("core.list_modules", [], risk="write", approval="approved")
+
+    def model(request: httpx.Request) -> httpx.Response:
+        # Another client, as the dashboard would list chats meanwhile.
+        listing = testclient.TestClient(main.app).get(
+            "/_bloom/items", headers=_HEADERS
+        )
+        seen.append(listing.json()["items"])
+        return _agent_model(request)
+
+    core.on("POST", _CHAT, model)
+    with (
+        core.client() as client,
+        mock.patch.object(main.app.items, "changed", changed),
+    ):
+        conversation = _start(client)
+        client.post(
+            f"/conversations/{conversation}/messages",
+            json={"content": "Turn on voice, please, it is quiet in here"},
+        )
+        after = _listed(client)
+
+    assert seen[0] == [
+        {
+            "id": conversation,
+            "title": "Turn on voice, please, it is quiet in h…",
+            "path": f"/c/{conversation}",
+            "updated_at": seen[0][0]["updated_at"],
+            "snippet": None,
+            "state": "working",
+            "group": None,
+        }
+    ]
+    # Started, waited, answered; then it ended.
+    assert states == ["working", "needs_you", "working"]
+    assert after[0]["state"] is None
+
+
+def test_a_failed_question_marks_the_chat_until_the_next(
+    core: testing.FakeCore,
+) -> None:
+    replies = iter(
+        [
+            testing.chat_stream_reply(["Hello."]),
+            testing.chat_reply("Greeting"),
+            testing.problem(http.HTTPStatus.CONFLICT, "model_busy", "Busy."),
+            testing.chat_stream_reply(["Fine."]),
+        ]
+    )
+    core.on("POST", _CHAT, lambda request: next(replies))
+    with core.client() as client:
+        conversation = _start(client)
+        states = []
+        for _ in range(3):
+            _ask(client, conversation)
+            states.append(_listed(client)[0]["state"])
+
+    assert states == [None, "failed", None]
+
+
+def test_the_last_question_can_be_asked_again_or_edited(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _CHAT, _model)
+    with core.client() as client:
+        conversation = _start(client)
+        for content in ("First?", "Second?"):
+            client.post(
+                f"/conversations/{conversation}/messages",
+                json={"content": content},
+            )
+        client.post(
+            f"/conversations/{conversation}/messages",
+            json={"content": "Second, edited?", "replace_last": True},
+        )
+        messages = client.get(f"/conversations/{conversation}/messages").json()
+
+    assert [m["content"] for m in messages] == [
+        "First?",
+        "Use `sorted`.",
+        "Second, edited?",
+        "Use `sorted`.",
+    ]
+    assert [m["content"] for m in _chats(core)[-1]["messages"][1:]] == [
+        "First?",
+        "Use `sorted`.",
+        "Second, edited?",
+    ]
+
+
+def test_thinking_is_chosen_per_message_and_kept(
+    core: testing.FakeCore,
+) -> None:
+    def model(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content).get("stream"):
+            return testing.chat_stream_reply(["Two."], reasoning=["1+1", "=2"])
+        return testing.chat_reply("Sums")
+
+    core.on("POST", _CHAT, model)
+    with core.client() as client:
+        conversation = _start(client)
+        response = client.post(
+            f"/conversations/{conversation}/messages",
+            json={"content": "1+1?", "thinking": True},
+        )
+        messages = client.get(f"/conversations/{conversation}/messages").json()
+
+    assert _chats(core)[0]["thinking"] is True
+    assert [e["type"] for e in _events(response)][:3] == [
+        "reasoning",
+        "reasoning",
+        "delta",
+    ]
+    assert messages[1]["reasoning"] == "1+1=2"
+    assert messages[1]["thought_seconds"] == 1
+
+
+def test_a_renamed_chat_keeps_its_name(core: testing.FakeCore) -> None:
+    core.on("POST", _CHAT, _model)
+    with core.client() as client:
+        conversation = _start(client)
+        client.patch(f"/_bloom/items/{conversation}", json={"title": "Mine"})
+        _ask(client, conversation)
+        fetched = client.get(f"/conversations/{conversation}").json()
+
+    assert fetched["title"] == "Mine"

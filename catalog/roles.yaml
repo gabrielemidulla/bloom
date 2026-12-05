@@ -30,3 +30,12 @@ roles:
     capability: tts
     tiers:
       - {model: kokoro-82m}
+
+  # FLUX.2 klein takes minutes on a CPU, so only a GPU it fits on gets it;
+  # SDXS answers in seconds anywhere.
+  image.default:
+    capability: image
+    tiers:
+      - {min_vram_gb: 7.5, device: cuda, model: flux.2-klein-4b}
+      - {min_vram_gb: 7.5, device: metal, model: flux.2-klein-4b}
+      - {model: sdxs-512}

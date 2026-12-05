@@ -28,6 +28,7 @@ and its first event says so.
 from collections.abc import AsyncIterator, Sequence
 import datetime
 import json
+import re
 from typing import Annotated, Any, Literal
 import uuid
 
@@ -42,6 +43,13 @@ FIND_TOOLS = "find_tools"
 # What the model is shown of a tool's result, in characters.
 RESULT_CHARS = 4_000
 SUMMARY_CHARS = 200
+# A preview's picture, as a data URL; enough for a 512-pixel WebP.
+PREVIEW_BYTES = 256 * 1024
+_PREVIEW_IMAGE = re.compile(
+    r"data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+"
+)
+# A path on the dashboard: never `//host`, which leaves it.
+_PREVIEW_HREF = re.compile(r"/(?!/)[A-Za-z0-9/_.~?=&%-]*")
 _FIND_TOOLS = {
     "type": "function",
     "function": {
@@ -67,6 +75,17 @@ class Delta(pydantic.BaseModel):
     """A piece of the answer, as the model writes it."""
 
     type: Literal["delta"] = "delta"
+    text: str
+
+
+class Reasoning(pydantic.BaseModel):
+    """A piece of a reasoning model's thinking, before or between answers.
+
+    People may read it; it is not the answer, and it is never given back
+    to the model.
+    """
+
+    type: Literal["reasoning"] = "reasoning"
     text: str
 
 
@@ -107,6 +126,35 @@ class ApprovalRequired(pydantic.BaseModel):
     expires_at: datetime.datetime | None
 
 
+class Preview(pydantic.BaseModel):
+    """Something for people to see that a tool made, e.g. a picture.
+
+    Attributes:
+        image: A PNG, JPEG or WebP data URL of at most `PREVIEW_BYTES`.
+        href: A dashboard path that opens what it shows, e.g.
+            `/m/images/g/<id>`.
+    """
+
+    image: str | None = None
+    href: str | None = None
+
+    @pydantic.field_validator("image")
+    @classmethod
+    def _small_picture(cls, image: str | None) -> str | None:
+        if image is not None and (
+            not _PREVIEW_IMAGE.fullmatch(image) or len(image) > PREVIEW_BYTES
+        ):
+            raise ValueError("not a small PNG, JPEG or WebP data URL")
+        return image
+
+    @pydantic.field_validator("href")
+    @classmethod
+    def _dashboard_path(cls, href: str | None) -> str | None:
+        if href is not None and not _PREVIEW_HREF.fullmatch(href):
+            raise ValueError("not a dashboard path")
+        return href
+
+
 class ToolResult(pydantic.BaseModel):
     """How a tool call ended.
 
@@ -115,12 +163,15 @@ class ToolResult(pydantic.BaseModel):
         status: `ok`, `denied` (refused, or the user said no), `expired`
             (nobody approved it in time) or `error`.
         summary: The start of its result or error, for people.
+        preview: What the result's `preview` shows, never given to the
+            model.
     """
 
     type: Literal["tool_result"] = "tool_result"
     id: str
     status: Literal["ok", "denied", "expired", "error"]
     summary: str
+    preview: Preview | None = None
 
 
 class Done(pydantic.BaseModel):
@@ -149,16 +200,40 @@ class Error(pydantic.BaseModel):
 
 
 Event = Annotated[
-    Delta | ToolCall | ApprovalRequired | ToolResult | Done | Error,
+    Delta | Reasoning | ToolCall | ApprovalRequired | ToolResult | Done | Error,
     pydantic.Field(discriminator="type"),
 ]
 
 
+def _split_preview(value: Any) -> tuple[Any, Preview | None]:
+    """Takes a result's `preview` out, keeping it only when valid."""
+    if not isinstance(value, dict) or "preview" not in value:
+        return value, None
+    rest = {key: item for key, item in value.items() if key != "preview"}
+    try:
+        return rest, Preview.model_validate(value["preview"])
+    except pydantic.ValidationError:
+        return rest, None
+
+
 def _summary(value: Any) -> str:
     text = value if isinstance(value, str) else json.dumps(value)
+    if len(text) > SUMMARY_CHARS and isinstance(value, list):
+        # Too long to show whole: what each entry is called still says
+        # how many there are and which, e.g. "5 modules: Assistant, …".
+        text = json.dumps([_name(entry) for entry in value])
     if len(text) <= SUMMARY_CHARS:
         return text
     return text[: SUMMARY_CHARS - 1] + "…"
+
+
+def _name(entry: Any) -> Any:
+    """A list entry by its name, title or id, when it has one."""
+    if isinstance(entry, dict):
+        for key in ("name", "title", "id"):
+            if isinstance(entry.get(key), str | int):
+                return {key: entry[key]}
+    return entry
 
 
 def _for_model(value: Any) -> str:
@@ -281,6 +356,8 @@ class _Run:
                     thinking=self.agent.thinking,
                     **offered,
                 ):
+                    if delta.get("reasoning_content"):
+                        yield Reasoning(text=delta["reasoning_content"])
                     if delta.get("content"):
                         text += delta["content"]
                         yield Delta(text=delta["content"])
@@ -439,10 +516,14 @@ class _Run:
                 self.reply = Error(code=e.code or "tool_error", detail=str(e))
                 return
         if made.status == "ok":
+            result, preview = _split_preview(made.result)
             yield ToolResult(
-                id=made.id, status="ok", summary=_summary(made.result)
+                id=made.id,
+                status="ok",
+                summary=_summary(result),
+                preview=preview,
             )
-            self.reply = _for_model(made.result)
+            self.reply = _for_model(result)
             return
         status = (
             made.status if made.status in ("denied", "expired") else "error"

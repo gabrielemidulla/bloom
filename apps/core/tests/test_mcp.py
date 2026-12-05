@@ -8,9 +8,11 @@ import asyncio
 from collections.abc import Iterator
 import concurrent.futures
 import contextlib
+import datetime
 import threading
 import time
 from typing import Any
+import uuid
 
 import httpx
 import httpx2
@@ -19,6 +21,7 @@ from mcp.client import client as mcp_client
 from mcp.client import streamable_http
 import pytest
 
+from app import schemas
 from app.api import mcp_server
 from tests import conftest
 from tests import test_tokens
@@ -311,3 +314,26 @@ def test_approval_events_go_to_the_calls_user_only(
         "tool.approval_resolved",
     ]
     assert seen_by_member == []
+
+
+def test_a_preview_is_for_people_not_for_the_client() -> None:
+    call = schemas.ToolCall(
+        id=uuid.uuid4(),
+        tool="images.generate_image",
+        title="Make an image",
+        description="Makes a picture.",
+        risk="write",
+        args={},
+        status="ok",
+        result={"id": "1", "preview": {"image": "data:image/webp;base64,AA=="}},
+        error=None,
+        run_id=None,
+        actor="user",
+        at=datetime.datetime.now(datetime.UTC),
+        expires_at=None,
+    )
+
+    result = mcp_server._answer(call)
+
+    assert result.structured_content == {"id": "1"}
+    assert "preview" not in _text(result)

@@ -4,7 +4,10 @@ A module names its model slots, as declared in `[[tool.bloom.models]]`;
 core maps them to the models the admin's machine runs.
 """
 
-from collections.abc import AsyncIterator
+import base64
+from collections.abc import AsyncIterator, Awaitable, Callable
+import dataclasses
+import inspect
 import json
 from typing import Any
 
@@ -13,6 +16,31 @@ import httpx
 from bloom_sdk import core as core_lib
 
 Messages = str | list[dict[str, Any]]
+Progress = Callable[[float], Awaitable[None] | None]
+
+
+@dataclasses.dataclass(frozen=True)
+class GeneratedImage:
+    """A picture an image model made.
+
+    Attributes:
+        data: The PNG file's bytes.
+        seed: The seed that makes it again, with the same prompt, size,
+            steps and model.
+        width: Width in pixels.
+        height: Height in pixels.
+        steps: Sampling steps used.
+        model: Catalog id of the model that made it.
+        media_type: Always `image/png`.
+    """
+
+    data: bytes
+    seed: int
+    width: int
+    height: int
+    steps: int
+    model: str
+    media_type: str = "image/png"
 
 
 def _chat_body(
@@ -231,3 +259,85 @@ class Models:
             json={"model": slot, "input": text, **options},
         )
         return response.content
+
+    async def generate_image(  # noqa: PLR0913 (one picture's every setting)
+        self,
+        slot: str,
+        prompt: str,
+        *,
+        size: str = "auto",
+        seed: int | None = None,
+        steps: int | None = None,
+        on_progress: Progress | None = None,
+    ) -> GeneratedImage:
+        """Makes a picture from a prompt.
+
+        It can take seconds on a GPU and minutes on a CPU; `on_progress`
+        hears how far it is.
+
+        Args:
+            slot: The slot name, e.g. `"painter"`.
+            prompt: What to draw.
+            size: `WxH`, e.g. `"1024x768"`, or `"auto"` for the model's
+                native square. Larger sizes are scaled down to the model's
+                native area, aspect kept; sides become multiples of 16.
+            seed: The seed, to make a picture again; random when None.
+            steps: Sampling steps; the model's own default when None.
+            on_progress: Called with the fraction done, from 0 to 1; may
+                be a coroutine function.
+
+        Returns:
+            The picture and what made it.
+
+        Raises:
+            bloom_sdk.BloomError: The call failed. Codes include
+                `model_not_downloaded`, `insufficient_memory`,
+                `queue_full` (busy) and `generation_failed`.
+        """
+        body: dict[str, Any] = {
+            "model": slot,
+            "prompt": prompt,
+            "size": size,
+            "stream": True,
+        }
+        if seed is not None:
+            body["seed"] = seed
+        if steps is not None:
+            body["steps"] = steps
+        try:
+            async with self._core.client().stream(
+                "POST", "/inference/v1/images/generations", json=body
+            ) as response:
+                if not response.is_success:
+                    await response.aread()
+                    core_lib.raise_for_status(response)
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    event = json.loads(line.removeprefix("data:"))
+                    kind = event.get("type")
+                    if kind == "image_generation.progress" and on_progress:
+                        heard = on_progress(event["progress"])
+                        if inspect.isawaitable(heard):
+                            await heard
+                    elif kind == "image_generation.completed":
+                        width, height = event["size"].split("x")
+                        return GeneratedImage(
+                            data=base64.b64decode(event["b64_json"]),
+                            seed=event["seed"],
+                            width=int(width),
+                            height=int(height),
+                            steps=event["steps"],
+                            model=event["model"],
+                        )
+                    elif kind == "error":
+                        raise core_lib.BloomError(
+                            event["detail"], 502, event["code"]
+                        )
+        except httpx.TransportError as e:
+            raise core_lib.BloomError(f"Cannot reach Bloom core: {e}") from e
+        raise core_lib.BloomError(
+            "The image model stopped before the picture was done. Try again.",
+            502,
+            "engine_error",
+        )

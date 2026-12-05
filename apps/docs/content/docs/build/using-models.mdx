@@ -31,7 +31,7 @@ The module needs the `models` permission to call any slot. The slot's role is `<
 | `embed` | `embed` | Vectors. See [embeddings](#embeddings). |
 | `stt` | `transcribe` | Speech to text. |
 | `tts` | `speak` | Text to speech. |
-| `image` | none | Reserved. Nothing serves it yet. |
+| `image` | `generate_image` | Pictures from a prompt. See [images](#images). |
 
 A call whose kind does not match the slot's capability fails with `capability_mismatch`.
 
@@ -65,7 +65,7 @@ tiers = [
 Tiers are tried in order, best first. A tier fits when:
 
 - the model is in the catalog and has the slot's capability and features,
-- the machine meets `min_vram_gb` (the total memory of its largest GPU) and `min_ram_gb` (its total RAM) if given, and has a `device` of the kind named (`cuda`, `metal` or `cpu`) if given,
+- the machine meets `min_vram_gb` (the total memory of its largest GPU) and `min_ram_gb` (its total RAM) if given, and has a `device` of the kind named (`cuda`, `metal` or `cpu`) if given, in which case the model is placed only on that kind,
 - and one of the model's variants fits in the memory Bloom may use.
 
 `model` is a catalog model id, listed in [Model catalog format](/reference/model-catalog). Bloom picks the best-quality variant of that model that fits.
@@ -170,6 +170,25 @@ Instances are keyed by model variant. If two roles are bound to the same variant
 ### Embeddings
 
 Vectors from different models do not mix. An embed role records its model and the vector size, and rebinding it to another model needs an explicit `acknowledge_reindex`. Store the vector size next to your vectors, and expect to re-embed if an admin rebinds the slot.
+
+### Images
+
+An image slot asks for the `image` capability. The default tiers give a GPU with 8 GB or more FLUX.2 klein 4B, and everything else SDXS 512, which draws a rough 512-pixel picture in under a second on a GPU and a few seconds on a CPU. Klein runs on a CPU too, but takes minutes.
+
+```toml
+[[tool.bloom.models]]
+slot = "painter"
+capability = "image"
+```
+
+```python
+picture = await app.models.generate_image(
+    "painter", "A fox in snow", size="1024x768", on_progress=report
+)
+path.write_bytes(picture.data)
+```
+
+A picture is one request on the same memory ledger as chat: it may unload idle models, waits in the same queue, and fails with `queue_full` when the queue is long. Keep the `seed` it returns, so people can make it again.
 
 ## Next
 

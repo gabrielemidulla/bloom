@@ -12,5 +12,6 @@ export default defineConfig({
     // Sets up the admin that the other tests sign in as.
     {name: 'smoke', testMatch: 'smoke.spec.ts'},
     {name: 'manage', testMatch: 'manage.spec.ts', dependencies: ['smoke']},
+    {name: 'chat', testMatch: 'chat.spec.ts', dependencies: ['smoke']},
   ],
 });

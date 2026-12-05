@@ -1,7 +1,7 @@
 import {Outlet} from 'react-router';
 
-import {Art} from '@bloom/ui';
-import {BloomIcon, BloomWordmark} from '~/components/brand';
+import {Art, BloomIcon} from '@bloom/ui';
+import {BloomWordmark} from '~/components/brand';
 
 export default function AuthLayout() {
   return (

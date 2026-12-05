@@ -14,6 +14,7 @@ import {
   type BridgeErrorCode,
   type BridgeToken,
   type BridgeUser,
+  type Compose,
   type ConfirmOptions,
   type HostMessage,
   type InitState,
@@ -30,6 +31,7 @@ import {
 export type {
   BridgeErrorCode,
   BridgeUser,
+  Compose,
   ConfirmOptions,
   Platform,
   Theme,
@@ -107,6 +109,18 @@ export interface Bloom {
    * after the module's name, so it should not repeat it.
    */
   setTitle(title: string): void;
+  /**
+   * Called with a first message the host hands over (see `Compose`); the
+   * page shows it, sends it, then calls `composed`.
+   */
+  onCompose(listener: (compose: Compose) => void): Unsubscribe;
+  /**
+   * Says a composed message is shown, at the page's new `path`. The host
+   * then shows that route without telling the page again.
+   */
+  composed(path: string): void;
+  /** Called when the host asks the page to focus its composer. */
+  onFocusComposer(listener: () => void): Unsubscribe;
   /**
    * Records from the microphone through the host, which shows its own
    * recorder: a sandboxed page may not use the microphone itself. Resolves
@@ -193,6 +207,8 @@ async function open(): Promise<Bloom> {
   >();
   const routeListeners = listeners<string>();
   const themeListeners = listeners<Theme>();
+  const composeListeners = listeners<Compose>();
+  const focusListeners = listeners<void>();
   let nextId = 1;
 
   const post = createTransport(message => {
@@ -208,6 +224,11 @@ async function open(): Promise<Bloom> {
     } else if (message.type === 'route') {
       state.route = message.path;
       routeListeners.emit(message.path);
+    } else if (message.type === 'compose') {
+      const {text, attachmentIds, agentId, thinking} = message;
+      composeListeners.emit({text, attachmentIds, agentId, thinking});
+    } else if (message.type === 'focusComposer') {
+      focusListeners.emit();
     }
   });
 
@@ -305,6 +326,13 @@ async function open(): Promise<Bloom> {
     toast: (message, kind) => send({type: 'toast', message, kind}),
     confirm: options => request<'confirm'>({type: 'confirm', options}),
     setTitle: title => send({type: 'setTitle', title}),
+    onCompose: composeListeners.add,
+    composed(path) {
+      state.route = path;
+      routeListeners.emit(path);
+      send({type: 'composed', path});
+    },
+    onFocusComposer: focusListeners.add,
     recordAudio: state.features?.includes('recordAudio')
       ? () => request<'recordAudio'>({type: 'recordAudio'})
       : undefined,

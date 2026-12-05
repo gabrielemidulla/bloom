@@ -105,6 +105,9 @@ def _answer(call: schemas.ToolCall) -> mcp_types.CallToolResult:
     """Says how a call ended, or that it still awaits approval."""
     if call.status == "ok":
         result = call.result
+        if isinstance(result, dict):
+            # For people in Bloom's Assistant, not for a model.
+            result = {k: v for k, v in result.items() if k != "preview"}
         text = result if isinstance(result, str) else json.dumps(result)
         return mcp_types.CallToolResult(
             content=[mcp_types.TextContent(type="text", text=text)],

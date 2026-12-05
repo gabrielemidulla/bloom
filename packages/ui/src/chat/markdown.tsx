@@ -7,7 +7,7 @@
  * it goes.
  */
 
-import {CheckIcon, CopyIcon} from 'lucide-react';
+import {CheckIcon, CopyIcon, WrapTextIcon} from 'lucide-react';
 import {Fragment, useState} from 'react';
 
 import {cn} from '../cn';
@@ -73,8 +73,8 @@ function CopyButton({
     <Button
       variant="ghost"
       size="icon-sm"
-      aria-label={label}
-      title={label}
+      aria-label={copied ? 'Copied' : label}
+      title={copied ? 'Copied' : label}
       className={cn('text-muted-foreground hover:text-foreground', className)}
       onClick={() =>
         copyText(text).then(() => {
@@ -120,7 +120,7 @@ function inline(text: string): React.ReactNode[] {
       nodes.push(
         <code
           key={key}
-          className="rounded-sm bg-muted px-1 py-0.5 font-mono text-[0.84em]"
+          className="rounded-sm bg-muted px-1.25 py-0.5 font-mono text-[0.8125rem]"
         >
           {m[3].replace(/^ (.+) $/, '$1')}
         </code>,
@@ -171,6 +171,11 @@ const startsBlock = (line: string) =>
   ITEM.test(line);
 
 const HEADINGS = ['h3', 'h4', 'h5', 'h6', 'h6', 'h6'] as const;
+const HEADING_SIZES = [
+  'text-[1.25rem]',
+  'text-[1.0625rem]',
+  'text-[0.9375rem]',
+];
 
 /**
  * Renders Markdown lines as blocks. In a tight list item a lone paragraph
@@ -200,13 +205,14 @@ function blocks(lines: string[], tight = false): React.ReactNode[] {
         <CodeBlock key={key} code={code.join('\n')} language={match[2]} />,
       );
     } else if ((match = HEADING.exec(line))) {
-      const Heading = HEADINGS[match[1].length - 1];
+      const level = match[1].length - 1;
+      const Heading = HEADINGS[level];
       nodes.push(
         <Heading
           key={key}
           className={cn(
-            'mt-6 mb-2 font-semibold tracking-tight',
-            Heading === 'h3' ? 'text-lg' : 'text-base',
+            'mt-6 mb-2 leading-snug font-semibold tracking-tight',
+            HEADING_SIZES[Math.min(level, 2)],
           )}
         >
           {inline(match[2])}
@@ -225,7 +231,7 @@ function blocks(lines: string[], tight = false): React.ReactNode[] {
       nodes.push(
         <blockquote
           key={key}
-          className="mb-4 border-l-2 pl-4 text-muted-foreground"
+          className="mb-3 border-l-2 pl-4 text-muted-foreground"
         >
           {blocks(quoted)}
         </blockquote>,
@@ -280,7 +286,7 @@ function blocks(lines: string[], tight = false): React.ReactNode[] {
           key={key}
           start={start === 1 ? undefined : start}
           className={cn(
-            'mb-4 pl-6 [&_li+li]:mt-1.5 [&_li>ol]:mt-1.5 [&_li>p]:mb-2 [&_li>ul]:mt-1.5',
+            'mb-3 pl-6 marker:text-muted-foreground [&_li+li]:mt-1.5 [&_li>ol]:mt-1.5 [&_li>p]:mb-2 [&_li>ul]:mt-1.5',
             ordered ? 'list-decimal' : 'list-disc [&_ul]:list-[circle]',
           )}
         >
@@ -303,12 +309,15 @@ function blocks(lines: string[], tight = false): React.ReactNode[] {
         i++;
       }
       nodes.push(
-        <div key={key} className="mb-4 overflow-x-auto">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="border-b">
+        <div key={key} className="mb-3 overflow-x-auto rounded-md border">
+          <table className="w-full border-collapse text-[0.84375rem]">
+            <thead className="bg-muted">
+              <tr>
                 {head.map((cell, index) => (
-                  <th key={index} className="py-2 pr-3 text-left font-medium">
+                  <th
+                    key={index}
+                    className="px-3 py-2 text-left font-medium whitespace-nowrap"
+                  >
                     {inline(cell)}
                   </th>
                 ))}
@@ -316,9 +325,9 @@ function blocks(lines: string[], tight = false): React.ReactNode[] {
             </thead>
             <tbody>
               {rows.map((row, index) => (
-                <tr key={index} className="border-b last:border-0">
+                <tr key={index} className="border-t">
                   {row.map((cell, column) => (
-                    <td key={column} className="py-2 pr-3 align-top">
+                    <td key={column} className="px-3 py-2 align-top">
                       {inline(cell)}
                     </td>
                   ))}
@@ -338,7 +347,7 @@ function blocks(lines: string[], tight = false): React.ReactNode[] {
       const content = inline(paragraph.join('\n'));
       if (!nodes.length) lonePara = content;
       nodes.push(
-        <p key={key} className="mb-4">
+        <p key={key} className="mb-3">
           {content}
         </p>,
       );
@@ -350,16 +359,99 @@ function blocks(lines: string[], tight = false): React.ReactNode[] {
   return nodes;
 }
 
+/** Longer code shows this many lines until the reader asks for all. */
+const CODE_LINES = 24;
+
+/** Languages that are prose, so naming them says nothing. */
+const PROSE = new Set(['markdown', 'md', 'text', 'txt', 'plain', 'plaintext']);
+
+const KEYWORDS = new Set(
+  (
+    'async await break case catch class const continue def default del do ' +
+    'elif else enum export extends false finally fn for from func function ' +
+    'if impl import in interface is let match new nil none not null or ' +
+    'package pass pub raise return self static struct super switch this ' +
+    'throw true try type var void while with yield'
+  ).split(' '),
+);
+
+const TOKENS =
+  /((?:^|\s)(?:\/\/|#|--\s).*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\b([A-Za-z_]\w*)\b/gm;
+
+/**
+ * Monochrome highlighting: comments and strings in two greys, keywords in
+ * medium weight. Colour is for state, not for code.
+ */
+function highlight(code: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  let last = 0;
+  for (const match of code.matchAll(TOKENS)) {
+    const [text, comment, string, word] = match;
+    if (word !== undefined && !KEYWORDS.has(word)) continue;
+    if (match.index > last) nodes.push(code.slice(last, match.index));
+    last = match.index + text.length;
+    const className = comment
+      ? 'text-muted-foreground'
+      : string
+        ? 'text-foreground/70'
+        : 'font-medium';
+    nodes.push(
+      <span key={match.index} className={className}>
+        {text}
+      </span>,
+    );
+  }
+  nodes.push(code.slice(last));
+  return nodes;
+}
+
 function CodeBlock({code, language}: {code: string; language: string}) {
+  const [wrap, setWrap] = useState(false);
+  const [all, setAll] = useState(false);
+  const lines = code.split('\n');
+  const folded = !all && lines.length > CODE_LINES;
+  const named = language && !PROSE.has(language.toLowerCase());
   return (
-    <div className="mb-4 overflow-hidden rounded-lg border bg-muted">
-      <div className="flex items-center justify-between border-b py-1 pr-1.5 pl-4 font-mono text-xs text-muted-foreground">
-        <span>{language || 'code'}</span>
+    <div className="mb-3 overflow-hidden rounded-md border bg-muted">
+      <div className="flex h-9 items-center gap-1 pr-1 pl-4">
+        <span className="flex-1 font-mono text-xs text-muted-foreground">
+          {named ? language : ''}
+        </span>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label="Wrap lines"
+          title="Wrap lines"
+          aria-pressed={wrap}
+          onClick={() => setWrap(value => !value)}
+          className={cn(
+            'text-muted-foreground hover:text-foreground',
+            wrap && 'text-foreground',
+          )}
+        >
+          <WrapTextIcon />
+        </Button>
         <CopyButton text={code} label="Copy code" />
       </div>
-      <pre className="overflow-x-auto p-4 font-mono text-[0.8125rem] leading-relaxed">
-        <code>{code}</code>
-      </pre>
+      <div className="relative">
+        <pre
+          className={cn(
+            'px-4 py-3 font-mono text-[0.8125rem] leading-[1.6]',
+            wrap ? 'break-words whitespace-pre-wrap' : 'overflow-x-auto',
+          )}
+        >
+          <code>
+            {highlight(folded ? lines.slice(0, CODE_LINES).join('\n') : code)}
+          </code>
+        </pre>
+        {folded && (
+          <div className="absolute inset-x-0 bottom-0 flex justify-center bg-linear-to-b from-transparent to-muted to-55% pt-12 pb-2">
+            <Button variant="ghost" size="sm" onClick={() => setAll(true)}>
+              Show all {lines.length} lines
+            </Button>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
@@ -369,7 +461,7 @@ function Markdown({text, className}: {text: string; className?: string}) {
   return (
     <div
       className={cn(
-        'text-[0.9375rem] leading-[1.7] break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0',
+        'text-[0.9375rem] leading-[1.65] break-words [&>:first-child]:mt-0 [&>:last-child]:mb-0',
         className,
       )}
     >

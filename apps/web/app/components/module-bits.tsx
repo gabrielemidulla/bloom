@@ -1,7 +1,6 @@
 import {BadgeCheckIcon, BoxesIcon, RadioIcon, WrenchIcon} from 'lucide-react';
 
-import {Art, ART_SCENES, cn, Progress, StatusDot} from '@bloom/ui';
-import {BloomIcon} from '~/components/brand';
+import {Art, ART_SCENES, BloomIcon, cn, Progress, StatusDot} from '@bloom/ui';
 import {ModuleIcon} from '~/components/module-icon';
 import type {Module} from '~/data/types';
 import {formatBytes} from '~/lib/format';

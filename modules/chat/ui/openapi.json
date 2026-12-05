@@ -6,30 +6,9 @@
   },
   "paths": {
     "/conversations": {
-      "get": {
-        "summary": "List Conversations",
-        "description": "Lists the user's conversations, the most recently active first.\n\nA conversation is listed once its first message is saved: one whose\nfirst question failed is not.",
-        "operationId": "list_conversations",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/Conversation"
-                  },
-                  "type": "array",
-                  "title": "Response List Conversations"
-                }
-              }
-            }
-          }
-        }
-      },
       "post": {
         "summary": "Create Conversation",
-        "description": "Starts an empty conversation.\n\nIt is listed once its first message is saved. The user's conversations\nleft empty for a day are deleted.",
+        "description": "Starts an empty conversation.\n\nIt is listed once its first message is sent. The user's conversations\nleft empty for a day are deleted.",
         "operationId": "create_conversation",
         "responses": {
           "201": {
@@ -46,10 +25,10 @@
       }
     },
     "/conversations/{conversation_id}": {
-      "patch": {
-        "summary": "Rename Conversation",
-        "description": "Renames a conversation.",
-        "operationId": "rename_conversation",
+      "get": {
+        "summary": "Get Conversation",
+        "description": "Returns one of the user's conversations.",
+        "operationId": "get_conversation",
         "parameters": [
           {
             "name": "conversation_id",
@@ -61,16 +40,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ConversationIn"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -81,37 +50,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "summary": "Delete Conversation",
-        "description": "Deletes a conversation and its messages, stopping its reply.",
-        "operationId": "delete_conversation",
-        "parameters": [
-          {
-            "name": "conversation_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Conversation Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -171,7 +109,7 @@
       },
       "post": {
         "summary": "Send Message",
-        "description": "Sends a message and streams the reply as server-sent events.\n\nThe events are `delta`s of the reply as it is written; `tool_call`,\n`approval_required` and `tool_result` as the assistant calls tools;\nthen `done` once the exchange is saved, then `title` if this named the\nconversation. An `error` says the model failed: if it neither wrote a\nword nor called a tool, nothing is saved. An empty answer is such an\nerror, with code `empty_answer`. An `error` with code\n`tools_unavailable` is only a notice: the reply goes on without tools.\nClosing the stream stops the reply.",
+        "description": "Sends a message and streams the reply as server-sent events.\n\nThe events are `reasoning` while a reasoning model thinks and `delta`s\nof the reply as it is written; `tool_call`, `approval_required` and\n`tool_result` as the assistant calls tools; then `done` once the\nexchange is saved, then `title` if this named the conversation. An\n`error` says the model failed: if it neither wrote a word nor called a\ntool, nothing is saved. An empty answer is such an error, with code\n`empty_answer`. An `error` with code `tools_unavailable` is only a\nnotice: the reply goes on without tools. Closing the stream stops the\nreply.",
         "operationId": "send_message",
         "parameters": [
           {
@@ -211,6 +149,9 @@
                             "$ref": "#/components/schemas/Delta"
                           },
                           {
+                            "$ref": "#/components/schemas/Reasoning"
+                          },
+                          {
                             "$ref": "#/components/schemas/ToolCall"
                           },
                           {
@@ -233,6 +174,7 @@
                           "propertyName": "type",
                           "mapping": {
                             "delta": "#/components/schemas/Delta",
+                            "reasoning": "#/components/schemas/Reasoning",
                             "tool_call": "#/components/schemas/ToolCall",
                             "approval_required": "#/components/schemas/ApprovalRequired",
                             "tool_result": "#/components/schemas/ToolResult",
@@ -373,23 +315,7 @@
           "updated_at"
         ],
         "title": "Conversation",
-        "description": "A conversation of the signed-in user.\n\nAttributes:\n    id: Its id.\n    title: Its title; empty until the first reply names it.\n    created_at: When it was started.\n    updated_at: When it last had a message."
-      },
-      "ConversationIn": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Title"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title"
-        ],
-        "title": "ConversationIn",
-        "description": "A new title for a conversation."
+        "description": "A conversation of the signed-in user.\n\nAttributes:\n    id: Its id.\n    title: Its title: the start of its first question until the model\n        or its user names it; empty before its first message.\n    created_at: When it was started.\n    updated_at: When it last had a message."
       },
       "Delta": {
         "properties": {
@@ -509,6 +435,22 @@
             "type": "array",
             "title": "Tools",
             "default": []
+          },
+          "reasoning": {
+            "type": "string",
+            "title": "Reasoning",
+            "default": ""
+          },
+          "thought_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thought Seconds"
           }
         },
         "type": "object",
@@ -520,7 +462,7 @@
           "created_at"
         ],
         "title": "Message",
-        "description": "A message of a conversation.\n\nAttributes:\n    id: Its id; later messages have larger ids.\n    role: Who wrote it.\n    content: Its text, Markdown for the assistant.\n    stopped: Whether the reply was stopped before it was complete.\n    created_at: When it was saved.\n    tools: The tools the assistant called for it, in order."
+        "description": "A message of a conversation.\n\nAttributes:\n    id: Its id; later messages have larger ids.\n    role: Who wrote it.\n    content: Its text, Markdown for the assistant.\n    stopped: Whether the reply was stopped before it was complete.\n    created_at: When it was saved.\n    tools: The tools the assistant called for it, in order.\n    reasoning: What a reasoning model thought before answering.\n    thought_seconds: How long it thought, if it did."
       },
       "MessageIn": {
         "properties": {
@@ -529,6 +471,22 @@
             "maxLength": 32000,
             "minLength": 1,
             "title": "Content"
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
+          },
+          "replace_last": {
+            "type": "boolean",
+            "title": "Replace Last",
+            "default": false
           }
         },
         "type": "object",
@@ -536,7 +494,56 @@
           "content"
         ],
         "title": "MessageIn",
-        "description": "What the user says."
+        "description": "What the user says.\n\nAttributes:\n    content: The message.\n    thinking: Whether a reasoning model may think first; the admin's\n        setting if omitted.\n    replace_last: Ask this instead of the last question: its exchange\n        is replaced once the reply is saved. Editing the last question\n        and asking it again both do this."
+      },
+      "Preview": {
+        "properties": {
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image"
+          },
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          }
+        },
+        "type": "object",
+        "title": "Preview",
+        "description": "Something for people to see that a tool made, e.g. a picture.\n\nAttributes:\n    image: A PNG, JPEG or WebP data URL of at most `PREVIEW_BYTES`.\n    href: A dashboard path that opens what it shows, e.g.\n        `/m/images/g/<id>`."
+      },
+      "Reasoning": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "reasoning",
+            "title": "Type",
+            "default": "reasoning"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "Reasoning",
+        "description": "A piece of a reasoning model's thinking, before or between answers.\n\nPeople may read it; it is not the answer, and it is never given back\nto the model."
       },
       "Titled": {
         "properties": {
@@ -556,7 +563,7 @@
           "title"
         ],
         "title": "Titled",
-        "description": "The conversation was named after its first exchange."
+        "description": "The conversation has a new title."
       },
       "ToolCall": {
         "properties": {
@@ -629,6 +636,16 @@
           "summary": {
             "type": "string",
             "title": "Summary"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Preview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -638,7 +655,7 @@
           "summary"
         ],
         "title": "ToolResult",
-        "description": "How a tool call ended.\n\nAttributes:\n    id: The call's id, as in its `tool_call`.\n    status: `ok`, `denied` (refused, or the user said no), `expired`\n        (nobody approved it in time) or `error`.\n    summary: The start of its result or error, for people."
+        "description": "How a tool call ended.\n\nAttributes:\n    id: The call's id, as in its `tool_call`.\n    status: `ok`, `denied` (refused, or the user said no), `expired`\n        (nobody approved it in time) or `error`.\n    summary: The start of its result or error, for people.\n    preview: What the result's `preview` shows, never given to the\n        model."
       },
       "ToolStep": {
         "properties": {
@@ -682,6 +699,16 @@
           "summary": {
             "type": "string",
             "title": "Summary"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Preview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -695,7 +722,7 @@
           "summary"
         ],
         "title": "ToolStep",
-        "description": "A tool the assistant called while writing a reply.\n\nAttributes:\n    id: Core's id of the call.\n    name: The tool's name.\n    title: The tool's title.\n    args: Its arguments, with secret-looking values redacted.\n    risk: `read`, `write` or `destructive`.\n    status: How it ended; `stopped` if the reply was stopped first.\n    summary: The start of its result or error."
+        "description": "A tool the assistant called while writing a reply.\n\nAttributes:\n    id: Core's id of the call.\n    name: The tool's name.\n    title: The tool's title.\n    args: Its arguments, with secret-looking values redacted.\n    risk: `read`, `write` or `destructive`.\n    status: How it ended; `stopped` if the reply was stopped first.\n    summary: The start of its result or error.\n    preview: What it made for people to see, e.g. a picture."
       },
       "ValidationError": {
         "properties": {

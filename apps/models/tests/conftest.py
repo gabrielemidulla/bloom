@@ -5,11 +5,13 @@ servers are an `httpx.MockTransport`, and engines spawn nothing.
 """
 
 import asyncio
-from collections.abc import Iterator
+import base64
+from collections.abc import AsyncIterator, Iterator
 import dataclasses
 import hashlib
 import json
 import pathlib
+import threading
 import time
 
 from fastapi import testclient
@@ -22,8 +24,10 @@ from app import hardware
 from app import main
 from app import runtime
 from app import scheduler
+from app.engines import sdcpp
 
 TOKEN = "test-token"
+PICTURE = base64.b64encode(b"\x89PNG").decode()
 HF = "https://huggingface.test"
 REVISION = "0123456789abcdef0123456789abcdef01234567"
 
@@ -42,15 +46,20 @@ FILES = {
         "model.bin": b"big whisper " * 100,
         "config.json": b"{}",
     },
+    # An image model's parts come from three repositories.
+    "org/painter": {"painter.gguf": b"painter " * 100},
+    "org/encoder": {"encoder.gguf": b"encoder " * 100},
+    "org/vae": {"vae/model.safetensors": b"vae " * 100},
 }
 
 
-def _file(repo: str, path: str) -> dict:
+def _file(repo: str, path: str, **extra: str) -> dict:
     content = FILES[repo][path]
     return {
         "path": path,
         "bytes": len(content),
         "sha256": hashlib.sha256(content).hexdigest(),
+        **extra,
     }
 
 
@@ -179,8 +188,50 @@ CATALOG = {
                 )
             ],
         ),
+        _model(
+            "painter",
+            "image",
+            [
+                {
+                    **_variant(
+                        "painter-q4", "org/painter", [], 6500, ["cuda", "cpu"]
+                    ),
+                    "engine": "sdcpp",
+                    "source": {
+                        "hf_repo": "org/painter",
+                        "revision": REVISION,
+                        "files": [
+                            _file(
+                                "org/painter",
+                                "painter.gguf",
+                                component="diffusion_model",
+                            ),
+                            _file(
+                                "org/encoder",
+                                "encoder.gguf",
+                                component="llm",
+                                hf_repo="org/encoder",
+                                revision=REVISION,
+                            ),
+                            _file(
+                                "org/vae",
+                                "vae/model.safetensors",
+                                component="vae",
+                                hf_repo="org/vae",
+                                revision=REVISION,
+                            ),
+                        ],
+                    },
+                }
+            ],
+            image={"size": 512, "steps": 4},
+        ),
     ],
     "roles": {
+        "image.default": {
+            "capability": "image",
+            "tiers": [{"model": "painter"}],
+        },
         "chat.default": {
             "capability": "chat",
             "tiers": [
@@ -198,7 +249,11 @@ CATALOG = {
 }
 
 
-def make_hardware(gpu_total_mb: int = 12288, gpu_budget_mb: int = 9000):
+def make_hardware(
+    gpu_total_mb: int = 12288,
+    gpu_budget_mb: int = 9000,
+    cpu_budget_mb: int = 20000,
+):
     """Returns a machine with one GPU (none if `gpu_total_mb` is 0)."""
     devices = []
     gpus = []
@@ -217,7 +272,9 @@ def make_hardware(gpu_total_mb: int = 12288, gpu_budget_mb: int = 9000):
             )
         )
     devices.append(
-        hardware.Device(id="cpu", kind="cpu", total_mb=32000, budget_mb=20000)
+        hardware.Device(
+            id="cpu", kind="cpu", total_mb=32000, budget_mb=cpu_budget_mb
+        )
     )
     return hardware.Hardware(
         platform="linux-x86_64",
@@ -238,11 +295,22 @@ class FakeHandle:
 
 
 class FakeEngine:
-    """Pretends to start servers at `http://engine/<key>/v1`."""
+    """Pretends to start servers at `http://engine/<key>/v1`.
+
+    Attributes:
+        spawned: Key and device of every start.
+        stopped: Key of every stop.
+        generations: Arguments of every `generate`.
+        failure: When set, `generate` fails with it.
+        gate: When set, `generate` waits for it before finishing.
+    """
 
     def __init__(self) -> None:
         self.spawned: list[tuple[str, str]] = []
         self.stopped: list[str] = []
+        self.generations: list[dict] = []
+        self.failure: str | None = None
+        self.gate: threading.Event | None = None
 
     def estimate(
         self, variant: catalog.Variant, kind: str, context: int
@@ -262,6 +330,20 @@ class FakeEngine:
 
     async def stop(self, handle: FakeHandle) -> None:
         self.stopped.append(handle.base_url.split("/")[3])
+
+    async def generate(
+        self, handle: FakeHandle, **request: object
+    ) -> AsyncIterator[dict]:
+        """Draws `n` one-byte "pictures" after two progress events."""
+        del handle
+        self.generations.append(request)
+        yield {"progress": 0.0, "stage": "preparing"}
+        while self.gate is not None and not self.gate.is_set():
+            await asyncio.sleep(0.01)
+        yield {"progress": 0.5, "stage": "sampling"}
+        if self.failure:
+            raise sdcpp.GenerationError(self.failure)
+        yield {"images": [PICTURE] * int(request["n"])}
 
 
 class FakeNetwork:
@@ -399,7 +481,7 @@ def client(
             settings,
             catalog.load([settings.catalog_dir]),
             machine,
-            engines={"llamacpp": engine, "speech": engine},
+            engines={"llamacpp": engine, "speech": engine, "sdcpp": engine},
             transport=httpx.MockTransport(network),
         )
 

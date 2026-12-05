@@ -1,5 +1,4 @@
 import {
-  ArrowUpIcon,
   AudioLinesIcon,
   BoxesIcon,
   CircleAlertIcon,
@@ -8,6 +7,7 @@ import {
   DownloadIcon,
   GaugeIcon,
   HardDriveIcon,
+  ImageIcon,
   LanguagesIcon,
   LayoutGridIcon,
   PenLineIcon,
@@ -16,11 +16,21 @@ import {
   RotateCwIcon,
   UserPlusIcon,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
-import {Link, useNavigate} from 'react-router';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {Link, useNavigate, useSearchParams} from 'react-router';
 
-import {Art, Button, cn, Skeleton, Spinner} from '@bloom/ui';
-import {BloomIcon} from '~/components/brand';
+import {Art, BloomIcon, Button, cn, Skeleton} from '@bloom/ui';
+import {
+  Composer,
+  ComposerControl,
+  ComposerDock,
+  DOCK,
+  ThinkingMark,
+  ThinkToggle,
+  usePhoneWidth,
+} from '@bloom/ui/chat';
+import {ErrorState} from '@bloom/ui/page';
+import {CHAT} from '~/components/chats';
 import {
   isEnabled,
   isUsable,
@@ -28,7 +38,7 @@ import {
   ModuleDownloadProgress,
   ModuleTile,
 } from '~/components/module-bits';
-import {askPath} from '~/components/shell/command-palette';
+import {useChatStage} from '~/components/shell/chat-stage';
 import {useCrumbs} from '~/components/shell/crumbs';
 import {
   useCatalog,
@@ -39,10 +49,9 @@ import {
   useModelNames,
   useModules,
   useRoles,
-  useStartDownload,
   useStorage,
 } from '~/data/queries';
-import type {CatalogVariant, Me, Module} from '~/data/types';
+import type {Me, Module} from '~/data/types';
 import {formatBytes, formatMemory} from '~/lib/format';
 
 function greeting(): string {
@@ -62,9 +71,18 @@ interface Prompt {
 }
 
 /** Four ways to start, from what this person may actually do. */
-function prompts(me: Me, voice: boolean): Prompt[] {
+const MAKE_AN_IMAGE: Prompt = {
+  icon: ImageIcon,
+  label: 'Make an image',
+  prompt: 'Make an image for me. Ask me what it should show first.',
+};
+
+/** Four suggestions for what the person may do and has. */
+function prompts(me: Me, has: {voice: boolean; images: boolean}): Prompt[] {
+  const images = has.images ? [MAKE_AN_IMAGE] : [];
   if (can(me, 'models:manage') || can(me, 'modules:manage')) {
     return [
+      ...images,
       {
         icon: DownloadIcon,
         label: 'Find a model that fits my GPU',
@@ -92,10 +110,10 @@ function prompts(me: Me, voice: boolean): Prompt[] {
         prompt:
           'Which models are loaded right now, and how much memory do they use?',
       },
-    ];
+    ].slice(0, 4);
   }
   return [
-    voice
+    has.voice
       ? {
           icon: AudioLinesIcon,
           label: 'Summarise my last voice note',
@@ -106,6 +124,7 @@ function prompts(me: Me, voice: boolean): Prompt[] {
           label: 'Translate a message',
           prompt: 'Help me translate a message.',
         },
+    ...images,
     {
       icon: PenLineIcon,
       label: 'Draft an email',
@@ -121,118 +140,39 @@ function prompts(me: Me, voice: boolean): Prompt[] {
       label: 'What can you do here?',
       prompt: 'What can you do for me in Bloom?',
     },
-  ].filter(
-    (prompt, index, all) =>
-      all.findIndex(other => other.label === prompt.label) === index,
-  );
+  ]
+    .filter(
+      (prompt, index, all) =>
+        all.findIndex(other => other.label === prompt.label) === index,
+    )
+    .slice(0, 4);
 }
 
-/** The model behind the Assistant, as the system's default chat role. */
-function ModelChip() {
+/** The model behind the Assistant: the system's default chat role. */
+function useChatModel() {
   const roles = useRoles();
+  const catalog = useCatalog();
   const name = useModelNames();
-  const model = roles.data?.find(role => role.role === 'chat.default')?.plan
-    .model;
-  if (!model) return null;
-  return (
-    <Link
-      to="/models?tab=assignments"
-      viewTransition
-      className="flex h-8 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[0.8125rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-    >
-      <BoxesIcon className="size-3.5 shrink-0" />
-      <span className="truncate">{name(model)}</span>
-    </Link>
-  );
+  const id = roles.data?.find(role => role.role === 'chat.default')?.plan.model;
+  const model = catalog.data?.models.find(model => model.id === id);
+  return id
+    ? {name: name(id), reasons: model?.features?.includes('reasoning') ?? false}
+    : undefined;
 }
 
 function ConnectorsChip() {
   const connectors = useConnectors();
+  const navigate = useNavigate();
   const count = connectors.data?.filter(item => item.enabled).length ?? 0;
   if (!count) return null;
   return (
-    <Link
-      to="/connectors"
-      viewTransition
+    <ComposerControl
       aria-label={`${count} connectors`}
-      className="flex h-8 items-center gap-1.5 rounded-full px-2.5 text-[0.8125rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      onClick={() => void navigate('/connectors', {viewTransition: true})}
     >
-      <PlugIcon className="size-3.5" />
+      <PlugIcon />
       {count}
-    </Link>
-  );
-}
-
-function Composer({
-  disabled,
-  onSend,
-}: {
-  disabled: boolean;
-  onSend: (prompt: string) => void;
-}) {
-  const me = useCurrentUser();
-  const [text, setText] = useState('');
-  const box = useRef<HTMLTextAreaElement>(null);
-  const ready = text.trim().length > 0 && !disabled;
-
-  function submit(event?: React.FormEvent) {
-    event?.preventDefault();
-    if (ready) onSend(text.trim());
-  }
-
-  return (
-    <form
-      onSubmit={submit}
-      onClick={event => {
-        if (event.target === event.currentTarget) box.current?.focus();
-      }}
-      className={cn(
-        'relative rounded-2xl border bg-card shadow-sm transition-[border-color,opacity] focus-within:border-foreground/25',
-        disabled && 'opacity-60',
-      )}
-    >
-      <label htmlFor="ask" className="sr-only">
-        Ask Bloom
-      </label>
-      <textarea
-        id="ask"
-        ref={box}
-        rows={3}
-        value={text}
-        disabled={disabled}
-        autoFocus={!disabled && window.matchMedia('(min-width: 48rem)').matches}
-        onChange={event => setText(event.target.value)}
-        onKeyDown={event => {
-          // Enter mid-composition picks a character in an IME, not sends.
-          if (
-            event.key === 'Enter' &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing
-          ) {
-            event.preventDefault();
-            submit();
-          }
-        }}
-        aria-label="Ask Bloom"
-        placeholder="Ask, or tell Bloom what to do"
-        className="block max-h-[40dvh] min-h-24 w-full resize-none bg-transparent px-5 pt-4 text-[0.9375rem] outline-none field-sizing-content placeholder:text-muted-foreground disabled:cursor-not-allowed"
-      />
-      <div className="flex items-center gap-1 px-2.5 pb-2.5">
-        {can(me, 'models:read') && <ModelChip />}
-        {(can(me, 'connectors:use') || can(me, 'connectors:manage')) && (
-          <ConnectorsChip />
-        )}
-        <Button
-          type="submit"
-          size="icon-sm"
-          aria-label="Send"
-          disabled={!ready}
-          className="ml-auto"
-        >
-          <ArrowUpIcon />
-        </Button>
-      </div>
-    </form>
+    </ComposerControl>
   );
 }
 
@@ -265,63 +205,16 @@ function Blocker({
   );
 }
 
-/** The best chat build for this machine: on the GPU first, then quality. */
-function recommended(
-  models: {name: string; capability: string; variants: CatalogVariant[]}[],
-) {
-  const options = models
-    .filter(model => model.capability === 'chat')
-    .flatMap(model =>
-      model.variants
-        .filter(variant => variant.fit.kind !== 'none')
-        .map(variant => ({model, variant})),
-    );
-  return options.sort(
-    (a, b) =>
-      Number(b.variant.fit.kind === 'gpu') -
-        Number(a.variant.fit.kind === 'gpu') ||
-      b.variant.quality - a.variant.quality,
-  )[0];
-}
-
-const sizeOf = (variant: CatalogVariant) =>
-  variant.source.files.reduce((sum, file) => sum + file.bytes, 0);
-
-/** Without a chat model, the Assistant cannot answer: offer one. */
-function NeedsChatModel() {
+/** Whether a chat model is downloaded; undefined until the catalog says. */
+function useHasChatModel(): boolean | undefined {
   const me = useCurrentUser();
   const catalog = useCatalog();
-  const start = useStartDownload();
-  const models = catalog.data?.models ?? [];
-  const hasChat = models.some(
+  // Without `models:read` nobody can say; the Assistant says when it asks.
+  if (!can(me, 'models:read')) return true;
+  return catalog.data?.models.some(
     model =>
       model.capability === 'chat' &&
       model.variants.some(variant => variant.downloaded),
-  );
-  if (!catalog.data || hasChat) return null;
-  const pick = recommended(models);
-  return (
-    <Blocker
-      icon={<DownloadIcon />}
-      title="Bloom needs a chat model"
-      detail={
-        pick
-          ? `${pick.model.name} ${
-              pick.variant.fit.kind === 'gpu' ? 'fits your GPU' : 'runs here'
-            } · ${formatBytes(sizeOf(pick.variant))}`
-          : 'No chat model in the catalog fits this machine.'
-      }
-    >
-      {pick && can(me, 'models:manage') && (
-        <Button
-          disabled={start.isPending || start.isSuccess}
-          onClick={() => start.mutate(pick.variant.id)}
-        >
-          {start.isPending || start.isSuccess ? <Spinner /> : <DownloadIcon />}
-          {start.isSuccess ? 'Downloading' : 'Download'}
-        </Button>
-      )}
-    </Blocker>
   );
 }
 
@@ -539,83 +432,383 @@ function JumpBackIn({
   );
 }
 
+/** The composer's controls: the model, thinking longer, connectors. */
+function ComposerTools({
+  thinking,
+  onThinking,
+}: {
+  thinking: boolean;
+  onThinking: (on: boolean) => void;
+}) {
+  const me = useCurrentUser();
+  const navigate = useNavigate();
+  const model = useChatModel();
+  return (
+    <>
+      {model && (
+        <ComposerControl
+          className="min-w-0"
+          onClick={() =>
+            void navigate('/models?tab=assignments', {viewTransition: true})
+          }
+        >
+          <BoxesIcon />
+          <span className="truncate">{model.name}</span>
+        </ComposerControl>
+      )}
+      {model?.reasons && <ThinkToggle on={thinking} onChange={onThinking} />}
+      {(can(me, 'connectors:use') || can(me, 'connectors:manage')) && (
+        <ConnectorsChip />
+      )}
+    </>
+  );
+}
+
+/** How long Home waits for the chat's page before it says so. */
+const START_TIMEOUT_MS = 8000;
+
+/** The handoff's moments: the frame shows, then the composer has landed. */
+const REVEAL_AT_MS = 100;
+const LANDED_AT_MS = 250;
+
+type Phase =
+  | {kind: 'idle'}
+  | {kind: 'travel'; text: string; thinking: boolean; since: number}
+  | {kind: 'stuck'; text: string};
+
+/**
+ * Hands a sent message to the chat's page, which takes over in place: the
+ * composer travels to the dock while Home fades, the page fades in with the
+ * message, and the URL follows once it has (see SPEC: Home → chat).
+ */
+function useHandoff(
+  phase: Phase,
+  setPhase: (phase: Phase) => void,
+  /** Resolves once the composer is on its way, or has nowhere to go. */
+  departure: () => Promise<unknown>,
+  /** Resolves once the composer has stopped moving. */
+  arrival: () => Promise<unknown>,
+) {
+  const stage = useChatStage();
+  const navigate = useNavigate();
+  const latest = useRef(stage);
+  latest.current = stage;
+  const ready = stage?.ready ?? false;
+  const started = useRef(false);
+
+  useEffect(() => {
+    if (phase.kind !== 'travel') return;
+    started.current = false;
+    const timer = setTimeout(
+      () => setPhase({kind: 'stuck', text: phase.text}),
+      START_TIMEOUT_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [phase, setPhase]);
+
+  useEffect(() => {
+    if (phase.kind !== 'travel' || !ready || started.current) return;
+    started.current = true;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const at = (ms: number) => (reduced ? 0 : ms);
+    let landed = false;
+    let path: string | undefined;
+    let live = true;
+    const finish = () => {
+      if (!live || !landed || !path) return;
+      live = false;
+      // The page shows its composer under this one, which then goes: they
+      // are in the same place, so nothing moves.
+      latest.current?.focusComposer();
+      requestAnimationFrame(() =>
+        requestAnimationFrame(
+          () => void navigate(`/m/${CHAT}${path}`, {replace: true}),
+        ),
+      );
+    };
+    // The page's work would hold up the travel's first frame (it shares
+    // this thread): it starts once the composer is on its way.
+    const handOver = () =>
+      void latest.current
+        ?.compose({
+          text: phase.text,
+          attachmentIds: [],
+          agentId: null,
+          thinking: phase.thinking,
+        })
+        .then(composed => {
+          path = composed;
+          finish();
+        });
+    const handedOver = departure().then(() => live && handOver());
+    // Late (the page was not ready at send), it carries on from there.
+    const late = Date.now() - phase.since;
+    // Shown once it shows the message too.
+    const reveal = setTimeout(
+      () =>
+        void handedOver.then(() =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => live && latest.current?.reveal()),
+          ),
+        ),
+      at(Math.max(0, REVEAL_AT_MS - late)),
+    );
+    // No sooner than the spec's moment, and never mid-flight: a busy main
+    // thread can start the travel late.
+    const land = setTimeout(
+      () =>
+        void arrival().then(() => {
+          landed = true;
+          finish();
+        }),
+      at(Math.max(0, LANDED_AT_MS - late)),
+    );
+    return () => {
+      live = false;
+      clearTimeout(reveal);
+      clearTimeout(land);
+    };
+  }, [phase, ready, navigate, departure, arrival]);
+}
+
 export default function Home() {
   useCrumbs({label: 'New chat'});
   const me = useCurrentUser();
   const modules = useModules();
-  const navigate = useNavigate();
-  const assistant = modules.data?.find(module => module.id === 'chat');
-  const voice = modules.data?.find(module => module.id === 'voice');
+  const stage = useChatStage();
+  const hasChatModel = useHasChatModel();
+  const [params, setParams] = useSearchParams();
+  const [draft, setDraft] = useState('');
+  const [thinking, setThinking] = useState(false);
+  const [phase, setPhase] = useState<Phase>({kind: 'idle'});
+  const [offset, setOffset] = useState(0);
+  const [root, setRoot] = useState<HTMLDivElement | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const phone = usePhoneWidth(root);
+  const arrival = useCallback(
+    () =>
+      Promise.allSettled(
+        box.current?.getAnimations().map(animation => animation.finished) ?? [],
+      ),
+    [],
+  );
+  const departure = useCallback(
+    () =>
+      new Promise(resolve =>
+        requestAnimationFrame(() =>
+          Promise.allSettled(
+            box.current?.getAnimations().map(animation => animation.ready) ??
+              [],
+          ).then(resolve),
+        ),
+      ),
+    [],
+  );
+  useHandoff(phase, setPhase, departure, arrival);
+
+  const assistant = modules.data?.find(module => module.id === CHAT);
+  const usable = (id: string) => {
+    const module = modules.data?.find(module => module.id === id);
+    return module !== undefined && isUsable(module);
+  };
   const ready = assistant !== undefined && isUsable(assistant);
   const others =
     modules.data?.filter(
-      module => module.id !== 'chat' && module.has_ui && isUsable(module),
+      module => module.id !== CHAT && module.has_ui && isUsable(module),
     ) ?? [];
-  const send = (prompt: string) =>
-    void navigate(askPath(prompt), {viewTransition: true});
+  const away = phase.kind !== 'idle';
+
+  const send = (text: string) => {
+    if (away) return;
+    setDraft('');
+    setPhase({kind: 'travel', text, thinking, since: Date.now()});
+  };
+
+  // A question asked elsewhere (⌘K) arrives as `?prompt=` and is sent.
+  const prompt = params.get('prompt');
+  useEffect(() => {
+    if (!prompt || !ready || hasChatModel === false) return;
+    setParams({}, {replace: true});
+    send(prompt);
+  }, [prompt, ready, hasChatModel]);
+
+  // The composer docks where the chat's page has its own, measured once
+  // per send from where it stands then.
+  useLayoutEffect(() => {
+    if (phase.kind === 'idle') return setOffset(0);
+    if (phone || !box.current) return;
+    const area = stage?.area ?? document.body;
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    // The page fills the area inside its border, and docks from there.
+    const inner =
+      area.getBoundingClientRect().top + area.clientTop + area.clientHeight;
+    const bottom = inner - parseFloat(DOCK.inset) * rem;
+    setOffset(bottom - box.current.getBoundingClientRect().bottom);
+  }, [phase.kind]);
+
+  const fade = cn(
+    'transition-opacity duration-(--duration-fast) ease-out',
+    away && 'pointer-events-none opacity-0',
+  );
+
+  const composer = modules.isPending ? (
+    <Skeleton className="h-36 rounded-(--radius-composer)" />
+  ) : (
+    <div className="flex flex-col gap-3">
+      {!away && <AssistantState assistant={assistant} />}
+      <div
+        ref={box}
+        className="relative z-30 transition-transform duration-(--duration-slow) ease-out"
+        style={{transform: offset ? `translateY(${offset}px)` : undefined}}
+      >
+        {phase.kind === 'travel' && !stage?.ready && (
+          <ThinkingMark className="absolute bottom-full mb-4 left-4.5" />
+        )}
+        {phase.kind === 'stuck' && (
+          <ErrorState
+            className="absolute bottom-full mb-3 w-full"
+            title="The assistant didn’t start"
+            error={
+              new Error('Its page did not answer. It may still be starting.')
+            }
+            onRetry={() => {
+              setDraft(phase.text);
+              setPhase({kind: 'idle'});
+            }}
+          />
+        )}
+        <Composer
+          label="Ask Bloom"
+          value={draft}
+          onValueChange={setDraft}
+          onSend={send}
+          lines={away ? 1 : 3}
+          working={away}
+          disabled={!ready || hasChatModel === false}
+          autoFocus={!phone && ready}
+          placeholder={
+            away ? 'Tell Bloom what to change' : 'Ask, or tell Bloom what to do'
+          }
+          notice={
+            hasChatModel === false && (
+              <>
+                <BoxesIcon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="flex-1">Bloom needs a chat model.</span>
+                <Button size="sm" asChild>
+                  <Link to="/models?tab=library&capability=chat" viewTransition>
+                    Get one
+                  </Link>
+                </Button>
+              </>
+            )
+          }
+          tools={
+            can(me, 'models:read') || can(me, 'connectors:use') ? (
+              <div className={cn('flex min-w-0 items-center gap-1', fade)}>
+                {can(me, 'models:read') ? (
+                  <ComposerTools thinking={thinking} onThinking={setThinking} />
+                ) : (
+                  <ConnectorsChip />
+                )}
+              </div>
+            ) : undefined
+          }
+        />
+      </div>
+    </div>
+  );
+
+  const suggestions = ready && hasChatModel !== false && (
+    <ul
+      aria-label="Suggestions"
+      className={cn(
+        'grid gap-2 sm:grid-cols-2 max-sm:-mx-4 max-sm:flex max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none]',
+        fade,
+      )}
+    >
+      {prompts(me, {voice: usable('voice'), images: usable('images')}).map(
+        prompt => (
+          <li key={prompt.label} className="max-sm:shrink-0">
+            <button
+              type="button"
+              onClick={() => send(prompt.prompt)}
+              className="flex h-11 w-full items-center gap-2.5 rounded-full border bg-background/70 px-4 text-left text-muted-foreground backdrop-blur-sm transition-colors hover:border-foreground/20 hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0"
+            >
+              <prompt.icon />
+              <span className="truncate">{prompt.label}</span>
+            </button>
+          </li>
+        ),
+      )}
+    </ul>
+  );
 
   return (
-    <div className="relative flex flex-1 flex-col">
+    <div ref={setRoot} className="relative flex flex-1 flex-col">
       {/* The light opens behind the composer, and fades into the page. */}
       <Art
         scene="home"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[40rem] [mask-image:linear-gradient(transparent,#000_12%,#000_50%,transparent)] max-md:h-[26rem]"
-      />
-      <div className="relative mx-auto flex w-full max-w-2xl flex-1 flex-col px-(--space-page) pt-[min(13dvh,7.5rem)] pb-8 max-md:pt-8">
-        <div className="mb-8 flex flex-col items-center gap-4 text-center max-md:mb-6">
-          <BloomIcon className="size-10" />
-          <h2 className="text-[2rem] leading-tight font-semibold tracking-tight max-md:text-2xl">
-            {greeting()}, {me.name.split(' ')[0]}
-          </h2>
-        </div>
-
-        {others.length > 0 && (
-          <JumpBackIn
-            modules={others}
-            className="order-1 mt-14 max-md:order-none max-md:mt-0"
-          />
+        className={cn(
+          'pointer-events-none absolute inset-x-0 top-0 h-[40rem] transition-opacity duration-(--duration-slow) ease-out [mask-image:linear-gradient(#000_50%,transparent)] max-md:h-[26rem]',
+          away && 'opacity-35',
         )}
+      />
+      <div
+        className="relative flex flex-1 flex-col pt-[calc(3.5rem+min(10dvh,5.5rem))] pb-8 max-md:pt-20"
+        style={{
+          paddingInline: phone ? DOCK.phoneGutter : DOCK.gutter,
+          // On a phone the composer is docked already: keep clear of it.
+          paddingBottom: phone ? '12rem' : undefined,
+        }}
+      >
+        <div
+          className="mx-auto flex w-full flex-1 flex-col"
+          style={{maxWidth: DOCK.width}}
+        >
+          <div
+            className={cn(
+              'mb-8 flex flex-col items-center gap-4 text-center max-md:mb-6',
+              fade,
+            )}
+          >
+            <BloomIcon className="size-10" />
+            <h2 className="text-[2rem] leading-tight font-semibold tracking-tight max-md:text-2xl">
+              {greeting()}, {me.name.split(' ')[0]}
+            </h2>
+          </div>
 
-        <div className="flex flex-col gap-4 max-md:mt-auto max-md:flex-col-reverse max-md:pt-8">
-          {modules.isPending ? (
-            <Skeleton className="h-32 rounded-2xl" />
-          ) : (
-            <div className="flex flex-col gap-3">
-              <AssistantState assistant={assistant} />
-              {can(me, 'models:read') && <NeedsChatModel />}
-              <Composer disabled={!ready} onSend={send} />
+          {others.length > 0 && (
+            <JumpBackIn
+              modules={others}
+              className={cn(
+                'order-1 mt-14 max-md:order-none max-md:mt-0',
+                fade,
+              )}
+            />
+          )}
+
+          <div className="flex flex-col gap-4 max-md:mt-auto">
+            {!phone && composer}
+            {suggestions}
+          </div>
+
+          {can(me, 'models:read') && (
+            <div
+              className={cn(
+                'order-2 mt-auto w-[min(48rem,calc(100vw-22rem))] self-center pt-12 max-md:hidden',
+                fade,
+              )}
+            >
+              <Glance modules={modules.data} />
             </div>
           )}
-
-          {ready && (
-            <ul
-              aria-label="Suggestions"
-              className="grid gap-2 sm:grid-cols-2 max-sm:-mx-(--space-page) max-sm:flex max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:[scrollbar-width:none]"
-            >
-              {prompts(me, voice !== undefined && isUsable(voice)).map(
-                prompt => (
-                  <li key={prompt.label} className="max-sm:shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => send(prompt.prompt)}
-                      className="flex h-11 w-full items-center gap-2.5 rounded-full border bg-background/70 px-4 text-left text-muted-foreground backdrop-blur-sm transition-colors hover:border-foreground/20 hover:text-foreground [&_svg]:size-4 [&_svg]:shrink-0"
-                    >
-                      <prompt.icon />
-                      <span className="truncate">{prompt.label}</span>
-                    </button>
-                  </li>
-                ),
-              )}
-            </ul>
-          )}
         </div>
-
-        {can(me, 'models:read') && (
-          <div className="order-2 mt-auto w-[min(48rem,calc(100vw-22rem))] self-center pt-12 max-md:hidden">
-            <Glance modules={modules.data} />
-          </div>
-        )}
       </div>
+      {phone && (
+        <ComposerDock phone className="z-30">
+          {composer}
+        </ComposerDock>
+      )}
     </div>
   );
 }

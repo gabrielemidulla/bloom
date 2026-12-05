@@ -1,11 +1,17 @@
 # bloom-models on top of the official llama.cpp server image, which supplies
-# `llama-server` (and, in the CUDA variant, the CUDA runtime and cuBLAS).
-# Build from the repository root, which holds the catalog:
+# `llama-server` (and, in the CUDA variant, the CUDA runtime and cuBLAS), with
+# stable-diffusion.cpp's `sd-server` copied from its official image: the
+# Vulkan build on CPU hosts (its CPU backends need no GPU), the CUDA build
+# for NVIDIA. Build from the repository root, which holds the catalog:
 #
 #   docker build -f apps/models/Dockerfile .                          # CPU
 #   docker build -f apps/models/Dockerfile \
-#     --build-arg BASE=ghcr.io/ggml-org/llama.cpp:server-cuda-b13004 .  # CUDA
+#     --build-arg BASE=ghcr.io/ggml-org/llama.cpp:server-cuda-b13004 \
+#     --build-arg SD=ghcr.io/leejet/stable-diffusion.cpp:master-cuda@sha256:91b7d54d995a8378bc100070a8f3a9e436195e284d66962764067f05c606001b .  # CUDA
 ARG BASE=ghcr.io/ggml-org/llama.cpp:server-b13004
+ARG SD=ghcr.io/leejet/stable-diffusion.cpp:master-vulkan@sha256:206af2f1278cccb352c18bbff807a50d280af57a07437911b71ab6d2326b4473
+FROM ${SD} AS sd
+
 FROM ${BASE}
 
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
@@ -24,6 +30,8 @@ COPY apps/models/pyproject.toml apps/models/uv.lock apps/models/.python-version 
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project --extra speech
 
+# sd-server and its own ggml, kept apart from llama-server's.
+COPY --from=sd /sd.cpp/bin /opt/sd
 COPY catalog /srv/catalog
 COPY apps/models/app ./app
 
@@ -35,6 +43,7 @@ RUN useradd --system --create-home bloom \
 ENV BLOOM_MODELS_DATA_DIR=/data \
     BLOOM_MODELS_CATALOG_DIR=/srv/catalog \
     BLOOM_MODELS_LLAMA_SERVER=/app/llama-server \
+    BLOOM_MODELS_SD_SERVER=/opt/sd/sd-server \
     LD_LIBRARY_PATH="/app${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 USER bloom

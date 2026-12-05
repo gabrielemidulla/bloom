@@ -1633,6 +1633,163 @@
           }
         ]
       }
+    },
+    "/v1/images/generations": {
+      "post": {
+        "tags": [
+          "inference"
+        ],
+        "summary": "Create Image",
+        "description": "Draws pictures with the role's model.\n\nThe role's instance stays busy until the last picture is done. A\nstreamed request that goes away cancels its job.",
+        "operationId": "create_image",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImagesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The pictures, or server-sent events when `stream` is true.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImagesOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -1782,7 +1939,7 @@
           "image"
         ],
         "title": "Capability",
-        "description": "What a model does. `image` is reserved and has no engine yet."
+        "description": "What a model does."
       },
       "CatalogOut": {
         "properties": {
@@ -2284,6 +2441,171 @@
         "title": "Hardware",
         "description": "What this machine offers.\n\nAttributes:\n    platform: OS and architecture, e.g. `linux-x86_64`.\n    cpu_name: CPU model name, if the OS says.\n    cpu_count: Logical CPUs available to this process.\n    ram_total_mb: RAM, honouring a cgroup limit.\n    ram_available_mb: RAM available when Bloom started.\n    gpus: NVIDIA GPUs.\n    metal: Whether Apple Metal is available.\n    overridden: Whether an admin override replaced detected values.\n    devices: Devices with Bloom's memory budget on each."
       },
+      "ImageDefaults": {
+        "properties": {
+          "size": {
+            "type": "integer",
+            "multipleOf": 16.0,
+            "maximum": 2048.0,
+            "minimum": 256.0,
+            "title": "Size"
+          },
+          "steps": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Steps"
+          },
+          "cfg_scale": {
+            "type": "number",
+            "maximum": 30.0,
+            "minimum": 1.0,
+            "title": "Cfg Scale",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "size",
+          "steps"
+        ],
+        "title": "ImageDefaults",
+        "description": "How an image model generates when a request does not say.\n\nAttributes:\n    size: Side of its native square, in pixels; larger requests are\n        scaled down to this area.\n    steps: Sampling steps.\n    cfg_scale: Classifier-free guidance; 1 for distilled models."
+      },
+      "ImageOut": {
+        "properties": {
+          "b64_json": {
+            "type": "string",
+            "title": "B64 Json"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "b64_json",
+          "seed"
+        ],
+        "title": "ImageOut",
+        "description": "One generated picture.\n\nAttributes:\n    b64_json: The PNG, base64-encoded.\n    seed: The seed that makes it again."
+      },
+      "ImagesIn": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Prompt"
+          },
+          "n": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "N",
+            "default": 1
+          },
+          "size": {
+            "type": "string",
+            "pattern": "^(auto|\\d{2,4}x\\d{2,4})$",
+            "title": "Size",
+            "default": "auto"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
+          },
+          "response_format": {
+            "type": "string",
+            "const": "b64_json",
+            "title": "Response Format",
+            "default": "b64_json"
+          },
+          "stream": {
+            "type": "boolean",
+            "title": "Stream",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "prompt"
+        ],
+        "title": "ImagesIn",
+        "description": "OpenAI image generation request; `model` is a role name.\n\nAttributes:\n    model: The role to draw with.\n    prompt: What to draw.\n    n: How many pictures; picture *i* uses `seed + i`.\n    size: `WxH`, kept up to the model's native area and scaled down,\n        aspect kept, beyond it; `auto` is the native square.\n    seed: Makes a picture repeatable; drawn at random when unset.\n    steps: Sampling steps; the model's own default when unset.\n    response_format: Only `b64_json`: Bloom keeps no pictures.\n    stream: Answer with server-sent events: `image_generation.progress`\n        while it works, one `image_generation.completed` per picture,\n        or an `error`."
+      },
+      "ImagesOut": {
+        "properties": {
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ImageOut"
+            },
+            "type": "array",
+            "title": "Data"
+          },
+          "output_format": {
+            "type": "string",
+            "const": "png",
+            "title": "Output Format",
+            "default": "png"
+          },
+          "size": {
+            "type": "string",
+            "title": "Size"
+          },
+          "steps": {
+            "type": "integer",
+            "title": "Steps"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          }
+        },
+        "type": "object",
+        "required": [
+          "created",
+          "data",
+          "size",
+          "steps",
+          "model"
+        ],
+        "title": "ImagesOut",
+        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    model: The catalog model, or the external server's model name."
+      },
       "License": {
         "properties": {
           "spdx": {
@@ -2565,6 +2887,16 @@
               }
             ],
             "title": "Dimensions"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "description": {
             "type": "string",
@@ -3095,6 +3427,47 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "title": "Sha256"
+          },
+          "component": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "model",
+                  "diffusion_model",
+                  "llm",
+                  "vae"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component"
+          },
+          "hf_repo": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[\\w.-]+/[\\w.-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hf Repo"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
           }
         },
         "additionalProperties": false,
@@ -3105,7 +3478,7 @@
           "sha256"
         ],
         "title": "SourceFile",
-        "description": "One file of a variant, verified by hash after download."
+        "description": "One file of a variant, verified by hash after download.\n\nAttributes:\n    path: Path in the repository.\n    bytes: Size.\n    sha256: Hash.\n    component: For an image model, the part of its pipeline the file\n        is: the whole checkpoint (`model`) or one of its parts.\n    hf_repo: The repository, when not the variant's: an image model's\n        text encoder or VAE often comes from another one.\n    revision: The commit of `hf_repo`; given with it."
       },
       "SpeechIn": {
         "properties": {
@@ -3331,7 +3704,8 @@
             "type": "string",
             "enum": [
               "llamacpp",
-              "speech"
+              "speech",
+              "sdcpp"
             ],
             "title": "Engine"
           },

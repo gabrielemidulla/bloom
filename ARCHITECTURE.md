@@ -52,9 +52,9 @@ browser / mobile app
 │ /api/v1/inference/v1/* (OpenAI) ────────────▶ engines:       │
 │ /api/modules/{id}/*  ──┐             │      │  llama-server  │
 │ /modules/{id}/ui/*     │ unix socket │      │  speech worker │
-│ /sdk/v1/*              ▼             │      │  external URL  │
-│   module processes (uv venv each,    │      └────────────────┘
-│   sandboxed; see Sandbox)            │
+│ /sdk/v1/*              ▼             │      │  sd-server     │
+│   module processes (uv venv each,    │      │  external URL  │
+│   sandboxed; see Sandbox)            │      └────────────────┘
 │ 127.0.0.1:4180   egress proxy        │──▶ internet (declared hosts)
 └──────────────────────────────────────┘
         │
@@ -126,13 +126,13 @@ operation id = endpoint function name.
 | invitations | `GET /invitations`, `POST /invitations`, `DELETE /invitations/{id}` (`users:manage`); `GET /invitations/lookup/{token}`, `POST /invitations/accept` (public) |
 | devices | `GET /devices`, `DELETE /devices/{id}`, `POST /devices/pairings`, `POST /devices/pair` (public) |
 | tokens | `GET /tokens`, `POST /tokens` (`name`, `allow_write`, `expires_at`; the secret once), `DELETE /tokens/{id}` (own, signed in) |
-| modules | `GET /modules`, `GET /modules/{id}`, `POST /modules` (install), `POST /modules/{id}/enable`, `POST /modules/{id}/disable`, `DELETE /modules/{id}`, `GET /modules/{id}/plan`, `GET/PUT /modules/{id}/settings`, `GET /modules/{id}/logs`, `POST /modules/{id}/ui-token` |
+| modules | `GET /modules`, `GET /modules/{id}`, `POST /modules` (install), `POST /modules/{id}/enable`, `POST /modules/{id}/disable`, `DELETE /modules/{id}`, `GET /modules/{id}/plan`, `GET/PUT /modules/{id}/settings`, `GET /modules/{id}/logs`, `POST /modules/{id}/ui-token`; `GET /modules/{id}/items?q=&limit=&cursor=`, `PATCH /modules/{id}/items/{item_id}` (rename), `DELETE /modules/{id}/items/{item_id}` (the user's own items) |
 | models | `/models/*` — the model manager's API re-declared as typed endpoints (`models_*`), so the dashboard's client stays generated (`models:read`, `models:manage`) |
 | inference | `/inference/v1/*` — OpenAI-compatible, gateway to the model manager |
 | tools | `GET /tools?q=&limit=`, `POST /tools/{name}/calls` (200, or 202 awaiting approval), `GET /tools/calls/{id}?wait=` (user or delegated module); `POST /tools/calls/{id}/approve`, `/deny` (the user's own session only); `GET /audit` |
 | agent | `GET /agent/grants`, `PUT /agent/grants` |
 | connectors | `GET /connectors`, `POST /connectors`, `PATCH /connectors/{id}`, `DELETE /connectors/{id}`, `POST /connectors/{id}/refresh` (`connectors:use`; shared and private-network ones `connectors:manage`) |
-| system | `GET /system/info`, `GET /events` (SSE: `module.state`, `module.event`, `tool.approval_requested`, `tool.approval_resolved`, and the model manager's `download.*`, `instance.*`, `role.*`) |
+| system | `GET /system/info`, `GET /events` (SSE: `module.state`, `module.event`, `module.items_changed` (to the user whose items changed), `tool.approval_requested`, `tool.approval_resolved`, and the model manager's `download.*`, `instance.*`, `role.*`) |
 
 A `downloading` module carries `download` (bytes done and total of the
 downloads it waits for), so every user sees its progress; plan, settings and
@@ -157,6 +157,15 @@ tool has a name, title, description, JSON Schema input, permission and risk
   needing `modules:use` and the role's modules. The proxy refuses `/_bloom`.
 - **Connectors**: below; named `mcp.<connector>.<tool>`, needing
   `connectors:use`.
+
+A tool's result that is an object may carry `preview`: `{"image": <data URL
+of a PNG, JPEG or WebP, at most 256 KB>, "href": <a dashboard path, e.g.
+/m/images/g/<id>>}`, something for people to see (a picture the tool made)
+rather than for a model to read. The agent never passes it to the model,
+nor Bloom's MCP server to its client:
+its `tool_result` event carries it, and the Assistant keeps it with the
+call and shows it, linking to `href`. Data rather than a link to the module,
+because a module UI may not read another module's files.
 
 A user calling with their own session acts as themself: their role decides,
 nothing asks. A module with the `tools` permission calls with its token and
@@ -239,6 +248,7 @@ disk_mb = 2048                  # its data directory
 [tool.bloom.ui]
 entry = "ui/dist/index.html"    # the build of ui/, made with @bloom/ui
 sdk = 1                         # the @bloom/ui major version it targets
+items = { label = "Notes", icon = "notebook" }  # optional; see Items
 
 [[tool.bloom.models]]
 slot = "summarizer"             # code says models.chat("summarizer", ...)
@@ -304,8 +314,9 @@ sandbox, with this environment:
 
 - Ready when `GET /_bloom/health` answers on the socket. The module also serves
   `/openapi.json`, `GET /_bloom/settings-schema` and its tools at
-  `GET /_bloom/tools` and `POST /_bloom/tools/{name}`. Only core calls
-  `/_bloom`.
+  `GET /_bloom/tools` and `POST /_bloom/tools/{name}`, and with `ui.items`
+  `GET /_bloom/items`, `PATCH` and `DELETE /_bloom/items/{id}`. Only core
+  calls `/_bloom`.
 - Core proxies `/api/modules/{id}/{path}` to the socket (streaming both ways,
   SSE and WebSocket included) and adds `X-Bloom-User-Id`, `-Name`, `-Email`,
   `-Role` (the role's name), and `X-Bloom-Delegation` for a module with the
@@ -313,6 +324,7 @@ sandbox, with this environment:
   the module's user and core's group), so the module trusts these.
 - With its token, a module may call: `/api/v1/inference/v1/*` (its slots as the
   `model` field), `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`,
+  `POST /api/v1/module/items/changed` (a user's items changed),
   and with a delegation `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`,
   `GET /api/v1/tools/calls/{id}`. Nothing else.
 - Module data: `BLOOM_DATA_DIR` (the SDK offers a SQLite database with numbered,
@@ -409,10 +421,29 @@ components, page layouts, chat parts, the bridge as hooks, and a Vite plugin.
   shows it, and approves or denies it with core as the user; the page only
   learns `approved`, `denied` or `expired`. `navigate(path, {host: true})` opens a
   dashboard page from an allow-list (`HOST_ROUTE`: `/`, `/models`,
-  `/modules`, `/modules/{id}`, `/settings`, optional `?tab=`). A refused
+  `/modules`, `/modules/{id}`, `/settings`, optional `?tab=`, and a
+  module's own pages, `/m/{id}/…`). A refused
   request rejects with `BloomBridgeError`, `code` `cancelled`, `denied` or
   `unavailable`.
+- The chat's page and Home share one composer: Home sends `compose` (`text`,
+  `attachmentIds`, `agentId`, `thinking`) to the chat's page, which waits
+  hidden on Home at `/new?handoff=1`; the page shows the message, creates
+  the chat and answers `composed` with its route; the host then puts the
+  page in place and sends `focusComposer`. Any module may use them; only the
+  chat does.
 - The same page runs in the mobile app's WebView; only the transport differs.
+
+**Items.** A module whose UI holds a list of things, such as the Assistant's
+chats, declares `ui.items` (`label`, plural, and `icon`) and serves them
+(`bloom_sdk.items`): a page of the user's items, the most recent first, each
+with `id`, `title`, `path` (its page in the module's UI), `updated_at`, an
+optional `snippet` (a line of it, around what was searched for), `state`
+(`working`, `needs_you`, `unread`, `failed` or none) and `group`, and the `actions`
+the module allows (`rename`, `delete`). Core asks the module as the user and
+answers at `/modules/{id}/items`, so the dashboard lists them in its
+sidebar, the command palette and an "All …" dialog while the module's UI is
+not open; when they change the module says so and core sends
+`module.items_changed`. Items are data, never UI: the dashboard draws them.
 
 Runtime-loaded React components and server-driven UI are deliberately out:
 the first makes React a permanent ABI and puts third-party code in the admin's
@@ -426,18 +457,45 @@ engines** — never another model manager, or two things would own the VRAM.
 - **Engines** implement `estimate`, `spawn`, `health`, `stop`:
   `llamacpp` (one `llama-server` per loaded model: chat, embeddings),
   `speech` (Bloom worker: faster-whisper STT, Kokoro TTS),
+  `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images),
   `external` (any OpenAI-compatible URL).
+- **Why stable-diffusion.cpp for images**: like `llama-server`, it is one
+  small native process per model on ggml, with quantized GGUF weights, CPU
+  backends for every x86 level (picked at run time), CUDA, Vulkan and
+  Metal, and it runs the models worth running (one-step SD-class models,
+  FLUX.2 klein, Z-Image, Qwen Image). Its upstream images ship the
+  binaries, so the models image copies them and compiles nothing: the
+  Vulkan build for CPU hosts (its CPU backends need no GPU; about 120 MB),
+  the CUDA build for NVIDIA. A diffusers worker would add torch and CUDA
+  wheels, several GB, to the image and to every host, and would not run
+  quantized weights on a CPU. `sd-server` reads the weights on its first
+  job, so a load ends with a 64-pixel warm-up job: a load is then measured
+  like any other, and a model that cannot run on a device fails there and
+  falls back. It is given its ledger reservation (`--max-vram`) to stay
+  within, and decodes in tiles to keep 1024-pixel pictures small. Each
+  instance listens on loopback with a random API key the manager sends,
+  and runs in a private empty directory, removed when it stops, that holds
+  its DGL scripts and outputs: its DGL routes cannot be turned off.
+  Downloads (`--autodl`) stay off, and it gets none of the manager's
+  `BLOOM_*` settings. The manager calls only `img_gen`, the job routes and
+  `capabilities`.
 - **Catalog** (`catalog/*.yaml`): a model has a capability, features, license
   and **variants** (engine, source repo/file/revision, sha256, size, memory
-  estimate, devices, quality). Admins can add local entries in
+  estimate, devices, quality). Each file of an image variant names its
+  `component` (`model`, `diffusion_model`, `llm` or `vae`) and may come
+  from its own repo and revision (a shared text encoder or VAE), and an image
+  model its generation defaults (`image`: native `size`, `steps`,
+  `cfg_scale`). Admins can add local entries in
   `<data dir>/catalog/*.yaml`.
 - **Roles**: modules never name a loaded model. System roles are
-  `chat.default`, `embed.default`, `stt.default`, `tts.default`; a module slot
+  `chat.default`, `embed.default`, `stt.default`, `tts.default`,
+  `image.default`; a module slot
   is the role `<module>.<slot>`. A role is bound to a catalog variant; admins
   can rebind. Sharing a role is what shares the instance.
 - **Resolution** for a slot: the admin's binding → the role's own automatic
   binding while it still satisfies capability + features → the slot's first
-  tier that fits (best-quality variant that fits the largest single device);
+  tier that fits (best-quality variant that fits the largest single device,
+  only of the tier's `device` kind when it names one);
   a slot without tiers shares `<capability>.default` → unsatisfied, with a
   reason. Defaults for the system roles are tiers too, in `catalog/roles.yaml`.
 - **Embeddings** are not interchangeable: an embed role records its model and
@@ -461,12 +519,24 @@ API (reached by clients through core at `/api/v1/models/*` and
 
 | Purpose | Endpoints |
 | --- | --- |
-| Inference | `POST /v1/chat/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/speech`; `model` is a role; chat takes Bloom's boolean `thinking`, which the manager translates per engine |
+| Inference | `POST /v1/chat/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/images/generations`; `model` is a role; chat takes Bloom's boolean `thinking`, which the manager translates per engine |
 | Catalog, hardware | `GET /catalog`, `GET /hardware` |
 | Plan, install | `POST /plan`, `POST /downloads`, `GET /downloads`, `DELETE /downloads/{id}`, `GET /events` (SSE) |
 | Roles | `GET /roles`, `PUT /roles/{role}`, `DELETE /roles/{role}` |
 | Runtime | `GET /loaded`, `POST /loaded/{id}/unload`, `POST /loaded/{id}/pin` |
 | Storage | `GET /storage`, `POST /storage/reclaim` |
+
+**Images** (`POST /v1/images/generations`, OpenAI's shape): `prompt`, `n`
+(1–4), `size` (`WxH` or `auto`), `seed` and `steps`, answered with
+`b64_json` PNGs, each with its `seed` (image *i* uses `seed + i`; one is
+drawn when none is given), and the `size`, `steps` and `model` used. A
+`size` is kept as asked up to the model's native area and scaled down,
+aspect kept, beyond it; sides are multiples of 16. With `stream: true` the
+answer is server-sent events: `image_generation.progress` (`progress` from
+0 to 1, `stage`), one `image_generation.completed` per image, or `error`
+(`code`, `detail`). The instance is busy for the whole generation, which
+the manager drives through `sd-server`'s job API and cancels when its
+client goes away.
 
 `models` trusts its caller (core) via a shared secret, `BLOOM_MODELS_TOKEN`.
 It runs on Python 3.13, the newest version its speech dependencies support, and
@@ -492,9 +562,16 @@ OpenAI addresses and access tokens, system, with the sandbox tier), and the
 public `/pair` page.
 
 The Assistant is the `chat` module in the frame like any other; the dashboard
-keeps no conversations. Home is a composer that opens
-`/m/chat/new?prompt=…`, and the chat UI sends the prompt it finds there,
-with the person's other modules that have a UI below it ("Jump back in"). A
+keeps no conversations, it lists the chat's items (recent chats in the
+sidebar, "All chats", chats in ⌘K) and gives the chat a top bar with its
+title, rename and delete. Home is a composer, with the person's other
+modules that have a UI below it ("Jump back in"). The chat's page stays
+mounted, hidden, under Home; sending hands it the message (`compose`) and
+the composer travels to the chat's dock while the page fades in, so the
+chat starts in place, with no reload. `/?prompt=…` (the palette's "Ask
+Bloom") sends a prompt from Home.
+Its suggestions follow what the person may do and has: "Make an image"
+only while the Images module is usable. A
 command palette (⌘K) reaches every page, module and common action.
 
 ## Mobile
@@ -505,7 +582,7 @@ web-only; that is the part that must be right now.
 
 ## Deferred, on purpose
 
-Image generation (the `image` capability is reserved), splitting a model over
+Image editing and image inputs, splitting a model over
 several GPUs, AMD/Intel GPU support, a module registry and signing,
 module-to-module calls other than through tools, home-screen widgets,
 container-per-module sandboxing, remote access/VPN. For the agent: stdio and OAuth

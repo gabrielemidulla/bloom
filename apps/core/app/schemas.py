@@ -528,6 +528,8 @@ class Module(pydantic.BaseModel):
         download: While it is `downloading`, how far its models are.
         permissions: What it may do, shown to the admin.
         has_ui: Whether it has a UI at `/modules/{id}/ui/`.
+        items: What its items are, if it lists them in the dashboard
+            (`GET /modules/{id}/items`).
         models: The model slots it declares.
         sandbox: What its process may reach and use; None if its manifest
             is invalid. Show it, with `permissions`, before enabling it.
@@ -551,6 +553,7 @@ class Module(pydantic.BaseModel):
     download: ModuleDownload | None
     permissions: list[manifest.Permission]
     has_ui: bool
+    items: manifest.Items | None = None
     models: list[manifest.ModelSlot]
     sandbox: ModuleSandbox | None
     access_changes: list[str]
@@ -689,6 +692,81 @@ class ModuleEvent(pydantic.BaseModel):
         str, pydantic.StringConstraints(pattern=r"^[a-z][a-z0-9_.-]*$")
     ]
     data: dict[str, Any] = {}
+    user_id: uuid.UUID | None = None
+
+
+class ItemGroup(pydantic.BaseModel):
+    """Who or what an item belongs to, e.g. the agent of a chat.
+
+    Attributes:
+        id: Its id.
+        name: Its name, for people.
+        seed: Seeds the art drawn for it.
+    """
+
+    id: str
+    name: str
+    seed: str
+
+
+class ModuleItem(pydantic.BaseModel):
+    """One of a module's things, as the dashboard lists it.
+
+    Attributes:
+        id: Its id within the module.
+        title: Its title, one line.
+        path: The module's own route that opens it: open
+            `/m/{module}{path}`.
+        updated_at: When it last changed.
+        snippet: A line of its content; when searching, the one that
+            matched.
+        state: What it waits for: `working`, `needs_you`, `unread` or
+            `failed`; None when there is nothing to say.
+        group: Who or what it belongs to, if anything.
+    """
+
+    id: str
+    title: str
+    path: str
+    updated_at: datetime.datetime
+    snippet: str | None = None
+    state: Literal["working", "needs_you", "unread", "failed"] | None = None
+    group: ItemGroup | None = None
+
+
+class ModuleItems(pydantic.BaseModel):
+    """A page of a module's items for the signed-in user.
+
+    Attributes:
+        items: Newest first; best match first when searching.
+        next_cursor: Pass it as `cursor` for the next page; None at the end.
+        actions: What people may do to them from the dashboard: `rename`,
+            `delete`.
+    """
+
+    items: list[ModuleItem]
+    next_cursor: str | None = None
+    actions: list[Literal["rename", "delete"]] = []
+
+
+class ModuleItemIn(pydantic.BaseModel):
+    """A new title for an item."""
+
+    title: Annotated[
+        str,
+        pydantic.StringConstraints(
+            strip_whitespace=True, min_length=1, max_length=200
+        ),
+    ]
+
+
+class ItemsChanged(pydantic.BaseModel):
+    """Whose items a module changed.
+
+    Attributes:
+        user_id: Tell only this user's dashboards; everyone's if omitted.
+    """
+
     user_id: uuid.UUID | None = None
 
 
@@ -983,7 +1061,9 @@ class Event(pydantic.BaseModel):
     Attributes:
         type: `module.state` (data: `id`, `status`, `status_reason`,
             `download`; sent again as download progress changes),
-            `module.event` (data: `module`, `name`, `data`), or the model
+            `module.event` (data: `module`, `name`, `data`),
+            `module.items_changed` (data: `module`; list its items again),
+            or the model
             manager's own, unchanged: `download.*`, `instance.*` and
             `role.*` (data: the download, instance or role, as the
             `/models/*` endpoints return it), and, to its user only,

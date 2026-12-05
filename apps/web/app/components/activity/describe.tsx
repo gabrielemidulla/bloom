@@ -12,8 +12,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 
-import {BrandLogo, brandLabel, cn, type BrandName} from '@bloom/ui';
-import {BloomIcon} from '~/components/brand';
+import {BloomIcon, BrandLogo, brandLabel, cn, type BrandName} from '@bloom/ui';
 import {clientOf} from '~/components/settings/clients';
 import type {AuditEntry} from '~/data/types';
 

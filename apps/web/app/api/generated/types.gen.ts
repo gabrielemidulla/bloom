@@ -610,7 +610,9 @@ export type DownloadIn = {
  * Attributes:
  * type: `module.state` (data: `id`, `status`, `status_reason`,
  * `download`; sent again as download progress changes),
- * `module.event` (data: `module`, `name`, `data`), or the model
+ * `module.event` (data: `module`, `name`, `data`),
+ * `module.items_changed` (data: `module`; list its items again),
+ * or the model
  * manager's own, unchanged: `download.*`, `instance.*` and
  * `role.*` (data: the download, instance or role, as the
  * `/models*` endpoints return it), and, to its user only,
@@ -774,6 +776,31 @@ export type Hardware = {
 };
 
 /**
+ * ImageDefaults
+ *
+ * What an image model draws when a request does not say.
+ *
+ * Attributes:
+ * size: Side of its native square, in pixels.
+ * steps: Sampling steps it was made for.
+ * cfg_scale: Guidance scale it was made for.
+ */
+export type ImageDefaults = {
+    /**
+     * Size
+     */
+    size: number;
+    /**
+     * Steps
+     */
+    steps: number;
+    /**
+     * Cfg Scale
+     */
+    cfg_scale?: number;
+};
+
+/**
  * InstalledModule
  *
  * A module just installed, and what enabling it would take.
@@ -906,6 +933,70 @@ export type InvitationLookup = {
      * Instance Name
      */
     instance_name: string;
+};
+
+/**
+ * ItemGroup
+ *
+ * Who or what an item belongs to, e.g. the agent of a chat.
+ *
+ * Attributes:
+ * id: Its id.
+ * name: Its name, for people.
+ * seed: Seeds the art drawn for it.
+ */
+export type ItemGroup = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Seed
+     */
+    seed: string;
+};
+
+/**
+ * Items
+ *
+ * Things of the module's that the dashboard lists outside its UI.
+ *
+ * The dashboard shows them in its sidebar, its search and an "All …"
+ * dialog, also when the module's UI is not open. The module serves them
+ * at `GET /_bloom/items` (see `bloom_sdk.items`).
+ *
+ * Attributes:
+ * label: What they are, plural, e.g. `Chats`.
+ * icon: A lucide icon name for one of them.
+ */
+export type Items = {
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Icon
+     */
+    icon?: string;
+};
+
+/**
+ * ItemsChanged
+ *
+ * Whose items a module changed.
+ *
+ * Attributes:
+ * user_id: Tell only this user's dashboards; everyone's if omitted.
+ */
+export type ItemsChanged = {
+    /**
+     * User Id
+     */
+    user_id?: string | null;
 };
 
 /**
@@ -1107,6 +1198,7 @@ export type Model = {
      * Dimensions
      */
     dimensions?: number | null;
+    image?: ImageDefaults | null;
     /**
      * Description
      */
@@ -1174,6 +1266,8 @@ export type ModelSlot = {
  * download: While it is `downloading`, how far its models are.
  * permissions: What it may do, shown to the admin.
  * has_ui: Whether it has a UI at `/modules/{id}/ui/`.
+ * items: What its items are, if it lists them in the dashboard
+ * (`GET /modules/{id}/items`).
  * models: The model slots it declares.
  * sandbox: What its process may reach and use; None if its manifest
  * is invalid. Show it, with `permissions`, before enabling it.
@@ -1233,6 +1327,7 @@ export type Module = {
      * Has Ui
      */
     has_ui: boolean;
+    items?: Items | null;
     /**
      * Models
      */
@@ -1313,6 +1408,89 @@ export type ModuleInstall = {
      * Ref
      */
     ref?: string;
+};
+
+/**
+ * ModuleItem
+ *
+ * One of a module's things, as the dashboard lists it.
+ *
+ * Attributes:
+ * id: Its id within the module.
+ * title: Its title, one line.
+ * path: The module's own route that opens it: open
+ * `/m/{module}{path}`.
+ * updated_at: When it last changed.
+ * snippet: A line of its content; when searching, the one that
+ * matched.
+ * state: What it waits for: `working`, `needs_you`, `unread` or
+ * `failed`; None when there is nothing to say.
+ * group: Who or what it belongs to, if anything.
+ */
+export type ModuleItem = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Path
+     */
+    path: string;
+    /**
+     * Updated At
+     */
+    updated_at: string;
+    /**
+     * Snippet
+     */
+    snippet?: string | null;
+    /**
+     * State
+     */
+    state?: 'working' | 'needs_you' | 'unread' | 'failed' | null;
+    group?: ItemGroup | null;
+};
+
+/**
+ * ModuleItemIn
+ *
+ * A new title for an item.
+ */
+export type ModuleItemIn = {
+    /**
+     * Title
+     */
+    title: string;
+};
+
+/**
+ * ModuleItems
+ *
+ * A page of a module's items for the signed-in user.
+ *
+ * Attributes:
+ * items: Newest first; best match first when searching.
+ * next_cursor: Pass it as `cursor` for the next page; None at the end.
+ * actions: What people may do to them from the dashboard: `rename`,
+ * `delete`.
+ */
+export type ModuleItems = {
+    /**
+     * Items
+     */
+    items: Array<ModuleItem>;
+    /**
+     * Next Cursor
+     */
+    next_cursor?: string | null;
+    /**
+     * Actions
+     */
+    actions?: Array<'rename' | 'delete'>;
 };
 
 /**
@@ -2154,6 +2332,11 @@ export type Source = {
  * SourceFile
  *
  * One file of a variant.
+ *
+ * Attributes:
+ * component: The part of an image pipeline it is.
+ * hf_repo: Its own repository, when not the variant's.
+ * revision: Its own revision, with `hf_repo`.
  */
 export type SourceFile = {
     /**
@@ -2168,6 +2351,18 @@ export type SourceFile = {
      * Sha256
      */
     sha256: string;
+    /**
+     * Component
+     */
+    component?: 'model' | 'diffusion_model' | 'llm' | 'vae' | null;
+    /**
+     * Hf Repo
+     */
+    hf_repo?: string | null;
+    /**
+     * Revision
+     */
+    revision?: string | null;
 };
 
 /**
@@ -2548,7 +2743,7 @@ export type Variant = {
     /**
      * Engine
      */
-    engine: 'llamacpp' | 'speech';
+    engine: 'llamacpp' | 'speech' | 'sdcpp';
     source: Source;
     memory: Memory;
     /**
@@ -3813,6 +4008,129 @@ export type CreateUiTokenResponses = {
 
 export type CreateUiTokenResponse = CreateUiTokenResponses[keyof CreateUiTokenResponses];
 
+export type ListModuleItemsData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+    };
+    query?: {
+        /**
+         * Q
+         */
+        q?: string;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Cursor
+         */
+        cursor?: string | null;
+    };
+    url: '/api/v1/modules/{module_id}/items';
+};
+
+export type ListModuleItemsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListModuleItemsError = ListModuleItemsErrors[keyof ListModuleItemsErrors];
+
+export type ListModuleItemsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModuleItems;
+};
+
+export type ListModuleItemsResponse = ListModuleItemsResponses[keyof ListModuleItemsResponses];
+
+export type DeleteModuleItemData = {
+    body?: never;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+        /**
+         * Item Id
+         */
+        item_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}/items/{item_id}';
+};
+
+export type DeleteModuleItemErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type DeleteModuleItemError = DeleteModuleItemErrors[keyof DeleteModuleItemErrors];
+
+export type DeleteModuleItemResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteModuleItemResponse = DeleteModuleItemResponses[keyof DeleteModuleItemResponses];
+
+export type RenameModuleItemData = {
+    body: ModuleItemIn;
+    path: {
+        /**
+         * Module Id
+         */
+        module_id: string;
+        /**
+         * Item Id
+         */
+        item_id: string;
+    };
+    query?: never;
+    url: '/api/v1/modules/{module_id}/items/{item_id}';
+};
+
+export type RenameModuleItemErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type RenameModuleItemError = RenameModuleItemErrors[keyof RenameModuleItemErrors];
+
+export type RenameModuleItemResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RenameModuleItemResponse = RenameModuleItemResponses[keyof RenameModuleItemResponses];
+
 export type GetOwnSettingsData = {
     body?: never;
     path?: never;
@@ -3912,6 +4230,35 @@ export type PublishEventResponses = {
 };
 
 export type PublishEventResponse = PublishEventResponses[keyof PublishEventResponses];
+
+export type AnnounceItemsChangedData = {
+    body: ItemsChanged;
+    path?: never;
+    query?: never;
+    url: '/api/v1/module/items/changed';
+};
+
+export type AnnounceItemsChangedErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type AnnounceItemsChangedError = AnnounceItemsChangedErrors[keyof AnnounceItemsChangedErrors];
+
+export type AnnounceItemsChangedResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type AnnounceItemsChangedResponse = AnnounceItemsChangedResponses[keyof AnnounceItemsChangedResponses];
 
 export type ModelsGetCatalogData = {
     body?: never;

@@ -194,6 +194,42 @@ export const useModuleLogs = (id: string) =>
 
 export const createUiToken = (id: string) => api.createUiToken({module_id: id});
 
+// A module's items (the Assistant's chats), listed outside its page.
+
+const itemsKey = (moduleId: string) => ['modules', moduleId, 'items'];
+
+/** A module's items matching `q`, newest first; none while `enabled` is off. */
+export const useModuleItems = (
+  moduleId: string,
+  {
+    q = '',
+    limit = 20,
+    enabled = true,
+  }: {q?: string; limit?: number; enabled?: boolean} = {},
+) =>
+  useQuery({
+    queryKey: [...itemsKey(moduleId), {q, limit}],
+    queryFn: () => api.listModuleItems({module_id: moduleId, q, limit}),
+    enabled,
+    // Last results stay while a search types on.
+    placeholderData: previous => previous,
+  });
+export const useRenameModuleItem = (moduleId: string) =>
+  useAction(
+    ({id, title}: {id: string; title: string}) =>
+      api.renameModuleItem({
+        module_id: moduleId,
+        item_id: id,
+        moduleItemIn: {title},
+      }),
+    [itemsKey(moduleId)],
+  );
+export const useDeleteModuleItem = (moduleId: string) =>
+  useAction(
+    (id: string) => api.deleteModuleItem({module_id: moduleId, item_id: id}),
+    [itemsKey(moduleId)],
+  );
+
 // Tool calls a module's assistant asks the user to approve, over the bridge.
 
 export const getToolCall = (id: string) => api.getToolCall({call_id: id});
@@ -341,6 +377,8 @@ function apply(client: QueryClient, {type, data}: ServerEvent) {
     stale(['models', 'roles'], ['models', 'storage'], ['modules']);
   } else if (type.startsWith('tool.approval_')) {
     stale(['audit']);
+  } else if (type === 'module.items_changed') {
+    stale(itemsKey(String(data.module)));
   }
 }
 

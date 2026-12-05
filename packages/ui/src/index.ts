@@ -4,6 +4,7 @@ export {cn} from './cn';
 export * from './components/art';
 export * from './components/avatar';
 export * from './components/badge';
+export * from './components/bloom-icon';
 export * from './components/brand-logo';
 export * from './components/button';
 export * from './components/card';

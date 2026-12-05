@@ -10,6 +10,7 @@ async def hello(user: bloom_sdk.User) -> dict[str, str]:
 """
 
 from bloom_sdk import agent
+from bloom_sdk import items
 from bloom_sdk.app import Module
 from bloom_sdk.app import ProblemError
 from bloom_sdk.core import BloomError
@@ -23,4 +24,5 @@ __all__ = [
     "User",
     "UserInfo",
     "agent",
+    "items",
 ]

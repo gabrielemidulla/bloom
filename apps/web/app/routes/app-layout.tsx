@@ -1,24 +1,38 @@
 import {
   ChevronRightIcon,
+  EllipsisIcon,
   LayoutGridIcon,
   PanelLeftIcon,
+  PencilIcon,
   SettingsIcon,
   SquarePenIcon,
+  Trash2Icon,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {Link, Navigate, Outlet, useLocation} from 'react-router';
 
 import {ErrorState} from '@bloom/ui/page';
 import {
+  BloomIcon,
   Button,
   cn,
   Dialog,
   DialogDescription,
   DialogTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
   SheetContent,
 } from '@bloom/ui';
-import {BloomIcon} from '~/components/brand';
+import {
+  AllChatsDialog,
+  CHAT,
+  RenameInput,
+  useChatActions,
+} from '~/components/chats';
 import {ModuleIcon} from '~/components/module-icon';
+import {ChatStageProvider, useChatStage} from '~/components/shell/chat-stage';
 import {CommandPalette} from '~/components/shell/command-palette';
 import {
   ActionsSlotContext,
@@ -28,6 +42,7 @@ import {
 import {MANAGE, Sidebar} from '~/components/shell/sidebar';
 import {
   useMe,
+  useModuleItems,
   useModules,
   useServerEvents,
   useSetupStatus,
@@ -40,7 +55,6 @@ const COLLAPSED_KEY = 'bloom.sidebar.collapsed';
 function PageIcon({pathname}: {pathname: string}) {
   const modules = useModules().data;
   const moduleId = /^\/m\/([^/]+)/.exec(pathname)?.[1];
-  if (moduleId === 'chat') return <BloomIcon />;
   if (moduleId) {
     const icon = modules?.find(module => module.id === moduleId)?.icon;
     return <ModuleIcon name={icon ?? 'box'} />;
@@ -97,6 +111,82 @@ function Title({crumbs}: {crumbs: Crumb[]}) {
   );
 }
 
+/**
+ * A chat's title, renamed in place, and its menu. Titles come from the
+ * sidebar's list once there, else from the chat's page.
+ */
+function ChatBar({pathname}: {pathname: string}) {
+  const stage = useChatStage();
+  const recents = useModuleItems(CHAT, {limit: 8});
+  const actions = useChatActions();
+  const [renaming, setRenaming] = useState(false);
+  const [renamed, setRenamed] = useState<{id: string; title: string}>();
+  const id = /^\/m\/chat\/c\/([\w-]+)/.exec(pathname)?.[1];
+  useEffect(() => setRenaming(false), [id]);
+  if (!id) return <div className="flex-1" />;
+  const listed = recents.data?.items.find(item => item.id === id);
+  const title =
+    (renamed?.id === id ? renamed.title : undefined) ??
+    listed?.title ??
+    stage?.title ??
+    '';
+  const item = listed ?? {id, title, path: `/c/${id}`, updated_at: ''};
+  return (
+    <>
+      <div className="flex min-w-0 flex-1 items-center">
+        {renaming ? (
+          <RenameInput
+            initial={title}
+            className="h-8 max-w-md text-[0.9375rem] font-medium"
+            onDone={next => {
+              setRenaming(false);
+              if (!next) return;
+              setRenamed({id, title: next});
+              void actions.rename(item, next);
+            }}
+          />
+        ) : (
+          <h1 className="min-w-0">
+            <button
+              type="button"
+              title="Rename"
+              onClick={() => setRenaming(true)}
+              className="block max-w-full truncate rounded-sm px-1.5 py-1 text-left text-[0.9375rem] font-medium transition-colors hover:bg-accent"
+            >
+              {title}
+            </button>
+          </h1>
+        )}
+      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Chat options"
+            className="text-muted-foreground max-md:hidden"
+          >
+            <EllipsisIcon />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={() => setRenaming(true)}>
+            <PencilIcon />
+            Rename
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => void actions.remove(item)}
+          >
+            <Trash2Icon />
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </>
+  );
+}
+
 /** Typing in a field must not open the palette with `/`. */
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -109,8 +199,10 @@ function Shell() {
   );
   const [sheetOpen, setSheetOpen] = useState(false);
   const [searching, setSearching] = useState(false);
+  const [allChats, setAllChats] = useState<{query: string} | null>(null);
   const [crumbs, setCrumbs] = useState<Crumb[]>([]);
   const [actions, setActions] = useState<HTMLElement | null>(null);
+  const [area, setArea] = useState<HTMLElement | null>(null);
   const {pathname} = useLocation();
   const main = useRef<HTMLElement>(null);
   useServerEvents();
@@ -138,8 +230,11 @@ function Shell() {
   }, []);
 
   const search = () => setSearching(true);
+  const openAllChats = (query = '') => setAllChats({query});
+  const home = pathname === '/';
+  const chat = pathname.startsWith(`/m/${CHAT}/`);
   // The module's page draws its own: the frame shows only its name.
-  const frame = pathname.startsWith('/m/');
+  const frame = pathname.startsWith('/m/') && !chat;
 
   return (
     <div className="flex h-dvh">
@@ -152,6 +247,7 @@ function Shell() {
         <Sidebar
           collapsed={collapsed}
           onSearch={search}
+          onAllChats={openAllChats}
           onToggle={() => setCollapsed(value => !value)}
         />
       </aside>
@@ -161,58 +257,93 @@ function Shell() {
           <DialogDescription className="sr-only">
             Pages and your modules
           </DialogDescription>
-          <Sidebar onNavigate={() => setSheetOpen(false)} onSearch={search} />
+          <Sidebar
+            onNavigate={() => setSheetOpen(false)}
+            onSearch={search}
+            onAllChats={openAllChats}
+          />
         </SheetContent>
       </Dialog>
-      <CommandPalette open={searching} onOpenChange={setSearching} />
+      <CommandPalette
+        open={searching}
+        onOpenChange={setSearching}
+        onSearchChats={query => {
+          setSearching(false);
+          openAllChats(query);
+        }}
+      />
+      <AllChatsDialog
+        open={allChats !== null}
+        query={allChats?.query}
+        onOpenChange={open => !open && setAllChats(null)}
+      />
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:my-2 md:mr-2 md:rounded-2xl md:border md:shadow-xs">
-        <header
-          className={cn(
-            'flex h-14 shrink-0 items-center gap-2.5 px-3 md:px-5',
-            frame && 'border-b',
-          )}
-        >
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Open navigation"
-            onClick={() => setSheetOpen(true)}
-            className="-ml-1 text-muted-foreground md:hidden"
+      <div
+        ref={setArea}
+        className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-background md:my-2 md:mr-2 md:rounded-2xl md:border md:shadow-xs"
+      >
+        <ChatStageProvider area={area}>
+          <header
+            className={cn(
+              'flex h-14 shrink-0 items-center gap-2.5 px-3 md:px-5',
+              (home || chat) && 'absolute inset-x-0 top-0 z-20',
+              frame && 'border-b',
+            )}
           >
-            <PanelLeftIcon />
-          </Button>
-          <span className="flex shrink-0 text-muted-foreground [&_svg]:size-4">
-            <PageIcon pathname={pathname} />
-          </span>
-          <Title crumbs={crumbs} />
-          <div
-            ref={setActions}
-            className="ml-auto flex shrink-0 items-center gap-2"
-          />
-          {pathname !== '/' && (
             <Button
-              asChild
               variant="ghost"
               size="icon-sm"
-              className="text-muted-foreground md:hidden"
+              aria-label="Open navigation"
+              onClick={() => setSheetOpen(true)}
+              className="-ml-1 text-muted-foreground md:hidden"
             >
-              <Link to="/" aria-label="New chat" viewTransition>
-                <SquarePenIcon />
-              </Link>
+              <PanelLeftIcon />
             </Button>
-          )}
-        </header>
-        <CrumbsContext value={setCrumbs}>
-          <ActionsSlotContext value={actions}>
-            <main
-              ref={main}
-              className="content-transition flex min-h-0 flex-1 flex-col overflow-y-auto"
-            >
-              <Outlet />
-            </main>
-          </ActionsSlotContext>
-        </CrumbsContext>
+            {chat ? (
+              <ChatBar pathname={pathname} />
+            ) : (
+              !home && (
+                <>
+                  <span className="flex shrink-0 text-muted-foreground [&_svg]:size-4">
+                    <PageIcon pathname={pathname} />
+                  </span>
+                  <Title crumbs={crumbs} />
+                </>
+              )
+            )}
+            <div
+              ref={setActions}
+              className="ml-auto flex shrink-0 items-center gap-2"
+            />
+            {!home && (
+              <Button
+                asChild
+                variant="ghost"
+                size="icon-sm"
+                className="text-muted-foreground md:hidden"
+              >
+                <Link to="/" aria-label="New chat" viewTransition>
+                  <SquarePenIcon />
+                </Link>
+              </Button>
+            )}
+          </header>
+          <CrumbsContext value={setCrumbs}>
+            <ActionsSlotContext value={actions}>
+              <main
+                ref={main}
+                className={cn(
+                  'flex min-h-0 flex-1 flex-col overflow-y-auto',
+                  // Home's composer travels above the chat's page, so Home
+                  // must not be a stacking context of its own.
+                  !home && 'content-transition',
+                )}
+              >
+                <Outlet />
+              </main>
+            </ActionsSlotContext>
+          </CrumbsContext>
+        </ChatStageProvider>
       </div>
     </div>
   );

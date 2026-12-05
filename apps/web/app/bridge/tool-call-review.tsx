@@ -4,6 +4,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
+import {stepIntent, useExpiry} from '@bloom/ui/chat';
 import {type ToolCallDecision} from '@bloom/ui/protocol';
 import {
   Button,
@@ -100,11 +101,10 @@ export function useToolCallReview(moduleName: string) {
   const call = shown;
   const destructive = call?.risk === 'destructive';
   const args = Object.entries(call?.args ?? {});
-  // Core's titles are imperatives ("Delete a model"): the verb leads.
-  const title = call
-    ? `Bloom wants to ${call.title.charAt(0).toLowerCase()}${call.title.slice(1)}`
-    : '';
+  // As the thread's request card says it.
+  const title = call ? `Bloom wants to ${stepIntent(call.title)}` : '';
   const verb = call?.title.split(' ')[0] ?? 'Allow';
+  const expiry = useExpiry(call?.expires_at);
   const dialog = (
     <Dialog
       open={review !== undefined}
@@ -159,7 +159,12 @@ export function useToolCallReview(moduleName: string) {
             </details>
           )}
         </div>
-        <DialogFooter>
+        <DialogFooter className="sm:items-center">
+          {expiry && (
+            <p className="text-[0.8125rem] text-muted-foreground max-sm:text-center sm:mr-auto">
+              {expiry.charAt(0).toUpperCase() + expiry.slice(1)}
+            </p>
+          )}
           <Button
             variant="secondary"
             disabled={deciding !== undefined}

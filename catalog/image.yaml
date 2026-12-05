@@ -1,0 +1,92 @@
+# Image models, run by stable-diffusion.cpp's `sd-server` (the `sdcpp`
+# engine). Each file names the part of the pipeline it is (`component`);
+# `image` holds what a request does not say: the native square size, the
+# steps and the guidance the model was distilled for.
+#
+# Memory is in MiB: weights = file sizes; overhead = compute buffers at the
+# native size (and the CUDA context). Measured usage replaces these priors
+# after the first load.
+
+models:
+  - id: sdxs-512
+    name: SDXS 512
+    capability: image
+    license: {spdx: LicenseRef-OpenRAIL++-M, commercial: true}
+    image: {size: 512, steps: 1, cfg_scale: 1}
+    description: >-
+      One-step pictures at 512 pixels in a few seconds, even on a CPU. Rough
+      on hands, faces and text.
+    variants:
+      - id: sdxs-512-dreamshaper
+        engine: sdcpp
+        source:
+          hf_repo: akleine/sdxs-512
+          revision: 17ef024d73ebee1db9b0643f9c90454dae6c5772
+          files:
+            - path: sdxs.safetensors
+              bytes: 882587118
+              sha256: 6cca5bfd11b588cdfb4602018c7e623d24c95fdfdc5ab2d4b9e6978b3186980f
+              component: model
+        memory: {weights_mb: 842, overhead_mb: 500}
+        devices: [cuda, metal, cpu]
+        quality: 1
+
+  - id: flux.2-klein-4b
+    name: FLUX.2 klein 4B
+    capability: image
+    license: {spdx: Apache-2.0, commercial: true}
+    image: {size: 1024, steps: 4, cfg_scale: 1}
+    description: >-
+      Detailed, faithful pictures at up to 1024 pixels in four steps, with
+      legible text. Wants a GPU with 8 GB or more; slow on a CPU.
+    variants:
+      - id: flux.2-klein-4b-q4_0
+        engine: sdcpp
+        source:
+          hf_repo: leejet/FLUX.2-klein-4B-GGUF
+          revision: 3b1f5a9dc3abb32238b053aeb3d823c30afdacbd
+          files:
+            - path: flux-2-klein-4b-Q4_0.gguf
+              bytes: 2460378560
+              sha256: d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4
+              component: diffusion_model
+            - path: Qwen3-4B-Q4_K_M.gguf
+              bytes: 2497281312
+              sha256: f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a
+              component: llm
+              hf_repo: unsloth/Qwen3-4B-GGUF
+              revision: 22c9fc8a8c7700b76a1789366280a6a5a1ad1120
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 168120878
+              sha256: ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04
+              component: vae
+              hf_repo: black-forest-labs/FLUX.2-klein-4B
+              revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
+        memory: {weights_mb: 4888, overhead_mb: 1500}
+        devices: [cuda, metal, cpu]
+        quality: 1
+      - id: flux.2-klein-4b-q8_0
+        engine: sdcpp
+        source:
+          hf_repo: leejet/FLUX.2-klein-4B-GGUF
+          revision: 3b1f5a9dc3abb32238b053aeb3d823c30afdacbd
+          files:
+            - path: flux-2-klein-4b-Q8_0.gguf
+              bytes: 4300629440
+              sha256: 0bba6951258ec8f92d51114a8fa13e66828297bfff58a738f52729b3ef66fa28
+              component: diffusion_model
+            - path: Qwen3-4B-Q4_K_M.gguf
+              bytes: 2497281312
+              sha256: f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a
+              component: llm
+              hf_repo: unsloth/Qwen3-4B-GGUF
+              revision: 22c9fc8a8c7700b76a1789366280a6a5a1ad1120
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 168120878
+              sha256: ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04
+              component: vae
+              hf_repo: black-forest-labs/FLUX.2-klein-4B
+              revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
+        memory: {weights_mb: 6643, overhead_mb: 1500}
+        devices: [cuda, metal, cpu]
+        quality: 2

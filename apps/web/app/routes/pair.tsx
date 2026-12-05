@@ -6,8 +6,8 @@ import {
 } from 'lucide-react';
 import {useSearchParams} from 'react-router';
 
-import {Button} from '@bloom/ui';
-import {BloomIcon, BloomWordmark} from '~/components/brand';
+import {BloomIcon, Button} from '@bloom/ui';
+import {BloomWordmark} from '~/components/brand';
 import {formatCode} from '~/components/settings/devices';
 import {CopyButton, CopyField} from '~/components/settings/parts';
 

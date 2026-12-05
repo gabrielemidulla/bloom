@@ -1967,6 +1967,218 @@
         "x-bloom-permission": "modules:use"
       }
     },
+    "/api/v1/modules/{module_id}/items": {
+      "get": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "List Module Items",
+        "description": "Lists a module's items for the signed-in user, e.g. their chats.\n\n`q` searches their titles and content. The dashboard shows items in\nits sidebar, its search and an \"All …\" dialog, also when the module's\nUI is not open; `module.items_changed` says when to list them again.",
+        "operationId": "list_module_items",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleItems"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-bloom-permission": "modules:use"
+      }
+    },
+    "/api/v1/modules/{module_id}/items/{item_id}": {
+      "patch": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Rename Module Item",
+        "description": "Renames one of a module's items, if the module allows it.",
+        "operationId": "rename_module_item",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleItemIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-bloom-permission": "modules:use"
+      },
+      "delete": {
+        "tags": [
+          "modules"
+        ],
+        "summary": "Delete Module Item",
+        "description": "Deletes one of a module's items, if the module allows it.",
+        "operationId": "delete_module_item",
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Module Id"
+            }
+          },
+          {
+            "name": "item_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        },
+        "x-bloom-permission": "modules:use"
+      }
+    },
     "/api/v1/module/settings": {
       "get": {
         "tags": [
@@ -2078,6 +2290,51 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ModuleEvent"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/module/items/changed": {
+      "post": {
+        "tags": [
+          "module"
+        ],
+        "summary": "Announce Items Changed",
+        "description": "Tells dashboards that the calling module's items changed.",
+        "operationId": "announce_items_changed",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemsChanged"
               }
             }
           },
@@ -4695,7 +4952,7 @@
           "data"
         ],
         "title": "Event",
-        "description": "Something that happened, pushed to dashboards over `GET /events`.\n\nAttributes:\n    type: `module.state` (data: `id`, `status`, `status_reason`,\n        `download`; sent again as download progress changes),\n        `module.event` (data: `module`, `name`, `data`), or the model\n        manager's own, unchanged: `download.*`, `instance.*` and\n        `role.*` (data: the download, instance or role, as the\n        `/models/*` endpoints return it), and, to its user only,\n        `tool.approval_requested` and `tool.approval_resolved` (data:\n        the tool call, as `GET /tools/calls/{id}` returns it).\n    data: Details, as JSON."
+        "description": "Something that happened, pushed to dashboards over `GET /events`.\n\nAttributes:\n    type: `module.state` (data: `id`, `status`, `status_reason`,\n        `download`; sent again as download progress changes),\n        `module.event` (data: `module`, `name`, `data`),\n        `module.items_changed` (data: `module`; list its items again),\n        or the model\n        manager's own, unchanged: `download.*`, `instance.*` and\n        `role.*` (data: the download, instance or role, as the\n        `/models/*` endpoints return it), and, to its user only,\n        `tool.approval_requested` and `tool.approval_resolved` (data:\n        the tool call, as `GET /tools/calls/{id}` returns it).\n    data: Details, as JSON."
       },
       "ExternalIn": {
         "properties": {
@@ -4888,6 +5145,30 @@
         "title": "Hardware",
         "description": "What this machine offers.\n\nAttributes:\n    cpu_name: CPU model name, if the OS says.\n    cpu_count: Logical CPUs (threads) available."
       },
+      "ImageDefaults": {
+        "properties": {
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "steps": {
+            "type": "integer",
+            "title": "Steps"
+          },
+          "cfg_scale": {
+            "type": "number",
+            "title": "Cfg Scale",
+            "default": 1.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "size",
+          "steps"
+        ],
+        "title": "ImageDefaults",
+        "description": "What an image model draws when a request does not say.\n\nAttributes:\n    size: Side of its native square, in pixels.\n    steps: Sampling steps it was made for.\n    cfg_scale: Guidance scale it was made for."
+      },
       "InstalledModule": {
         "properties": {
           "module": {
@@ -5050,6 +5331,71 @@
         ],
         "title": "InvitationLookup",
         "description": "What someone holding an invitation link is invited to, and as what.\n\nAttributes:\n    role: The name of the role the new account gets.\n    note: Who it is for, as the admin wrote it.\n    expires_at: When the link stops working.\n    invited_by: Name of the admin who created it; None if their account\n        was deleted since.\n    instance_name: Name of this Bloom (`BLOOM_INSTANCE_NAME`)."
+      },
+      "ItemGroup": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "seed": {
+            "type": "string",
+            "title": "Seed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "seed"
+        ],
+        "title": "ItemGroup",
+        "description": "Who or what an item belongs to, e.g. the agent of a chat.\n\nAttributes:\n    id: Its id.\n    name: Its name, for people.\n    seed: Seeds the art drawn for it."
+      },
+      "Items": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Label"
+          },
+          "icon": {
+            "type": "string",
+            "title": "Icon",
+            "default": "list"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "title": "Items",
+        "description": "Things of the module's that the dashboard lists outside its UI.\n\nThe dashboard shows them in its sidebar, its search and an \"All …\"\ndialog, also when the module's UI is not open. The module serves them\nat `GET /_bloom/items` (see `bloom_sdk.items`).\n\nAttributes:\n    label: What they are, plural, e.g. `Chats`.\n    icon: A lucide icon name for one of them."
+      },
+      "ItemsChanged": {
+        "properties": {
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "type": "object",
+        "title": "ItemsChanged",
+        "description": "Whose items a module changed.\n\nAttributes:\n    user_id: Tell only this user's dashboards; everyone's if omitted."
       },
       "License": {
         "properties": {
@@ -5369,6 +5715,16 @@
             ],
             "title": "Dimensions"
           },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "description": {
             "type": "string",
             "title": "Description"
@@ -5530,6 +5886,16 @@
             "type": "boolean",
             "title": "Has Ui"
           },
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Items"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/ModelSlot"
@@ -5584,7 +5950,7 @@
           "manifest_errors"
         ],
         "title": "Module",
-        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    first_party: Whether the Bloom team makes it: it ships in Bloom's\n        own repository.\n    authors: Who made it, from its `[project] authors`.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    download: While it is `downloading`, how far its models are.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    models: The model slots it declares.\n    sandbox: What its process may reach and use; None if its manifest\n        is invalid. Show it, with `permissions`, before enabling it.\n    access_changes: What it asks for beyond what an admin approved,\n        one sentence each; enabling it again approves them. Until then\n        it is `blocked`.\n    manifest_errors: Why its manifest is invalid, if it is."
+        "description": "An installed module.\n\nAttributes:\n    id: The module id, also its URL segment.\n    name: Display name.\n    version: Its version.\n    description: One sentence about what it does.\n    icon: A lucide icon name.\n    builtin: Whether it ships with Bloom.\n    first_party: Whether the Bloom team makes it: it ships in Bloom's\n        own repository.\n    authors: Who made it, from its `[project] authors`.\n    source: Where it was installed from: `<git URL>@<ref>` or a path\n        on the server; None for first-party modules.\n    status: Where it is in its lifecycle.\n    status_reason: Why it is blocked or failed, for people.\n    download: While it is `downloading`, how far its models are.\n    permissions: What it may do, shown to the admin.\n    has_ui: Whether it has a UI at `/modules/{id}/ui/`.\n    items: What its items are, if it lists them in the dashboard\n        (`GET /modules/{id}/items`).\n    models: The model slots it declares.\n    sandbox: What its process may reach and use; None if its manifest\n        is invalid. Show it, with `permissions`, before enabling it.\n    access_changes: What it asks for beyond what an admin approved,\n        one sentence each; enabling it again approves them. Until then\n        it is `blocked`.\n    manifest_errors: Why its manifest is invalid, if it is."
       },
       "ModuleDownload": {
         "properties": {
@@ -5656,6 +6022,130 @@
         ],
         "title": "ModuleInstall",
         "description": "Where to install a module from.\n\nAttributes:\n    source: A git URL, or an absolute path on the server.\n    ref: For git, the branch, tag or commit; the default branch if empty."
+      },
+      "ModuleItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "working",
+                  "needs_you",
+                  "unread",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ItemGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "path",
+          "updated_at"
+        ],
+        "title": "ModuleItem",
+        "description": "One of a module's things, as the dashboard lists it.\n\nAttributes:\n    id: Its id within the module.\n    title: Its title, one line.\n    path: The module's own route that opens it: open\n        `/m/{module}{path}`.\n    updated_at: When it last changed.\n    snippet: A line of its content; when searching, the one that\n        matched.\n    state: What it waits for: `working`, `needs_you`, `unread` or\n        `failed`; None when there is nothing to say.\n    group: Who or what it belongs to, if anything."
+      },
+      "ModuleItemIn": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ModuleItemIn",
+        "description": "A new title for an item."
+      },
+      "ModuleItems": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "actions": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "rename",
+                "delete"
+              ]
+            },
+            "type": "array",
+            "title": "Actions",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ModuleItems",
+        "description": "A page of a module's items for the signed-in user.\n\nAttributes:\n    items: Newest first; best match first when searching.\n    next_cursor: Pass it as `cursor` for the next page; None at the end.\n    actions: What people may do to them from the dashboard: `rename`,\n        `delete`."
       },
       "ModuleLogs": {
         "properties": {
@@ -6922,6 +7412,45 @@
           "sha256": {
             "type": "string",
             "title": "Sha256"
+          },
+          "component": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "model",
+                  "diffusion_model",
+                  "llm",
+                  "vae"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Component"
+          },
+          "hf_repo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hf Repo"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
           }
         },
         "type": "object",
@@ -6931,7 +7460,7 @@
           "sha256"
         ],
         "title": "SourceFile",
-        "description": "One file of a variant."
+        "description": "One file of a variant.\n\nAttributes:\n    component: The part of an image pipeline it is.\n    hf_repo: Its own repository, when not the variant's.\n    revision: Its own revision, with `hf_repo`."
       },
       "StorageOut": {
         "properties": {
@@ -7406,7 +7935,8 @@
             "type": "string",
             "enum": [
               "llamacpp",
-              "speech"
+              "speech",
+              "sdcpp"
             ],
             "title": "Engine"
           },

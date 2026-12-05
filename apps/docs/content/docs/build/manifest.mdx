@@ -33,6 +33,7 @@ disk_mb = 2048
 [tool.bloom.ui]
 entry = "ui/dist/index.html"    # the build of ui/, made with @bloom/ui
 sdk = 1                         # the @bloom/ui major version it was built with
+items = { label = "Notes", icon = "notebook" }  # optional: listed by the dashboard
 
 [[tool.bloom.models]]
 slot = "summarizer"             # code says models.chat("summarizer", ...)
@@ -93,6 +94,7 @@ Present means the module has a UI. Leave the table out for a module with no UI.
 | --- | --- | --- |
 | `entry` | `"ui/dist/index.html"` | The UI's entry file, relative to the module directory. Bloom serves the files in its directory, and the files below it, at `/modules/{id}/ui/`. See [Module UI and the bridge](/build/module-ui). |
 | `sdk` | `1` | The major version of `@bloom/ui` the UI was built with. A Bloom serves the versions it knows; any other value is an error, which says to rebuild the UI or update Bloom. |
+| `items` | none | The things the UI holds that the dashboard lists outside it, in its sidebar, search and an "All …" dialog: `label`, what they are, plural (`"Chats"`, at most 32 characters), and `icon`, a [lucide](https://lucide.dev/icons) name for one of them (default `"list"`). The module then serves them; see [Items](/build/module-ui#items). |
 
 ## `[[tool.bloom.models]]`
 
@@ -101,7 +103,7 @@ One table per model slot. See [Using models](/build/using-models) for how slots 
 | Field | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `slot` | yes | | The slot name, matching `[a-z][a-z0-9_-]*`. Code refers to it, as in `models.chat("summarizer", ...)`. The role is `<module>.<slot>`. |
-| `capability` | yes | | One of `chat`, `embed`, `stt`, `tts`, `image`. `image` is reserved. |
+| `capability` | yes | | One of `chat`, `embed`, `stt`, `tts`, `image`. |
 | `features` | no | `[]` | Features the model must support, such as `json_schema`. |
 | `required` | no | `true` | Whether the module is blocked when this slot cannot be served. |
 | `tiers` | no | `[]` | A list of choices, best first; the first that fits this machine wins. Without tiers, the system default for the capability is used. |
@@ -115,7 +117,7 @@ Each tier is an inline table:
 | `model` | yes | A model id from the [catalog](/reference/model-catalog). |
 | `min_vram_gb` | no | The machine's largest GPU must have at least this much total memory. |
 | `min_ram_gb` | no | The machine must have at least this much total RAM. |
-| `device` | no | `cuda`, `metal` or `cpu`: the machine must have a device of that kind, and the model runs on it. |
+| `device` | no | `cuda`, `metal` or `cpu`: the machine must have a device of that kind, and the model runs only on it. |
 
 Settings are not declared in the manifest. The module defines a Pydantic model, `app = Module(settings=Settings)`. Core stores the values and the dashboard renders the form from its JSON Schema. See [Settings](/build/settings).
 

@@ -1,16 +1,18 @@
 import {SlidersHorizontalIcon} from 'lucide-react';
 import {useState} from 'react';
-import {Link, useParams} from 'react-router';
+import {Link, Navigate, useLocation, useParams} from 'react-router';
 
 import {Button, Spinner, Tooltip} from '@bloom/ui';
 import {ErrorState} from '@bloom/ui/page';
 import {ModuleFrame} from '~/bridge/module-frame';
+import {CHAT} from '~/components/chats';
 import {
   isUsable,
   ModuleArt,
   ModuleDownloadProgress,
   ModuleTile,
 } from '~/components/module-bits';
+import {useChatStage} from '~/components/shell/chat-stage';
 import {TopBarActions, useCrumbs} from '~/components/shell/crumbs';
 import {useCan, useModule} from '~/data/queries';
 import type {Module} from '~/data/types';
@@ -77,6 +79,18 @@ function ManageLink({id}: {id: string}) {
   );
 }
 
+/**
+ * A chat: the shell shows the chat's page, which outlives this route so
+ * Home can hand it the first message. A new chat is Home.
+ */
+function Chat() {
+  const {pathname, search} = useLocation();
+  if (!pathname.startsWith(`/m/${CHAT}/c/`)) {
+    return <Navigate to={`/${search}`} replace />;
+  }
+  return null;
+}
+
 export default function ModuleHost() {
   const {id = ''} = useParams();
   const module = useModule(id);
@@ -85,10 +99,13 @@ export default function ModuleHost() {
   // A page titled like the module itself adds nothing to the crumbs.
   const pageTitle =
     title?.id === id && title.text !== name ? title.text : undefined;
+  const chatTitle = useChatStage()?.title;
   useCrumbs(
-    ...(pageTitle
-      ? [{label: name, to: `/m/${id}`}, {label: pageTitle}]
-      : [{label: name}]),
+    ...(id === CHAT
+      ? [{label: chatTitle || 'Chat'}]
+      : pageTitle
+        ? [{label: name, to: `/m/${id}`}, {label: pageTitle}]
+        : [{label: name}]),
   );
 
   if (module.isPending) {
@@ -112,6 +129,7 @@ export default function ModuleHost() {
   if (!isUsable(module.data) || !module.data.has_ui) {
     return <Unavailable module={module.data} />;
   }
+  if (id === CHAT) return <Chat />;
   return (
     <>
       <ManageLink id={id} />

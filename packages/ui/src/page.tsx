@@ -174,10 +174,13 @@ function EmptyState({
 /** What failed to load, said inline, with a way to try again. */
 function ErrorState({
   error,
+  title,
   onRetry,
   className,
 }: {
   error: Error;
+  /** What failed, when the page can say it better than the error. */
+  title?: string;
   onRetry?: () => void;
   className?: string;
 }) {
@@ -192,7 +195,10 @@ function ErrorState({
       <CircleAlertIcon className="size-4 shrink-0 text-destructive" />
       <div className="min-w-0 flex-1 basis-56">
         <p className="font-medium">
-          {error.name === 'ApiError' ? 'That didn’t load' : 'Something broke'}
+          {title ??
+            (error.name === 'ApiError'
+              ? 'That didn’t load'
+              : 'Something broke')}
         </p>
         <p className="break-words text-muted-foreground">{error.message}</p>
       </div>

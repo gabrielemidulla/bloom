@@ -19,13 +19,14 @@ import {
 
 import {connect, type Bloom, type Theme} from './bridge/bloom';
 import {Toaster} from './components/sonner';
+import {TooltipProvider} from './components/tooltip';
 
 const BloomContext = createContext<Bloom | null>(null);
 
 /**
  * Connects to the host and renders its children once it has answered. The
  * bridge applies the theme to `<html>`; this adds the outlet for toasts
- * shown inside the page.
+ * shown inside the page, and what tooltips need.
  */
 export function BloomProvider({children}: {children: React.ReactNode}) {
   const [bloom, setBloom] = useState<Bloom>();
@@ -35,7 +36,7 @@ export function BloomProvider({children}: {children: React.ReactNode}) {
   if (!bloom) return null;
   return (
     <BloomContext value={bloom}>
-      {children}
+      <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
       <PageToaster bloom={bloom} />
     </BloomContext>
   );

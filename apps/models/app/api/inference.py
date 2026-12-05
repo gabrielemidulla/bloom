@@ -8,6 +8,9 @@ server-sent event streams. A role whose model is not downloaded yields a
 
 from collections.abc import AsyncIterator
 import contextlib
+import json
+import secrets
+import time
 from typing import Annotated, Any
 
 import fastapi
@@ -22,6 +25,7 @@ from app import schemas
 from app.api import deps
 from app.engines import external
 from app.engines import process
+from app.engines import sdcpp
 
 router = fastapi.APIRouter(prefix="/v1", tags=["inference"])
 
@@ -165,6 +169,142 @@ async def create_speech(
         "/audio/speech",
         body.model_dump(),
     )
+
+
+@router.post(
+    "/images/generations",
+    response_class=responses.Response,
+    responses={
+        200: {
+            "model": schemas.ImagesOut,
+            "description": "The pictures, or server-sent events when "
+            "`stream` is true.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        },
+        **_ERRORS,
+    },
+)
+async def create_image(
+    body: schemas.ImagesIn, rt: deps.Runtime
+) -> responses.Response:
+    """Draws pictures with the role's model.
+
+    The role's instance stays busy until the last picture is done. A
+    streamed request that goes away cancels its job.
+    """
+    binding = rt.binding(body.model, catalog.Capability.IMAGE)
+    if binding.external is not None:
+        return await _forward(
+            rt,
+            body.model,
+            catalog.Capability.IMAGE,
+            "/images/generations",
+            body.model_dump(exclude_none=True),
+        )
+    spec = rt.spec(binding)
+    model, _ = rt.catalog.variant(spec.key) or (None, None)
+    assert model is not None and model.image is not None
+    width, height = sdcpp.fit_size(body.size, model.image.size)
+    seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
+    steps = body.steps or model.image.steps
+    stack = contextlib.AsyncExitStack()
+    instance = await stack.enter_async_context(rt.acquire(spec))
+    events = rt.engines[spec.engine].generate(
+        instance.handle,
+        prompt=body.prompt,
+        width=width,
+        height=height,
+        seed=seed,
+        steps=steps,
+        n=body.n,
+    )
+    stack.push_async_callback(events.aclose)
+    done = {"size": f"{width}x{height}", "steps": steps, "model": model.id}
+    if body.stream:
+        return responses.StreamingResponse(
+            _image_events(rt, instance, events, stack, seed, done),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+    try:
+        async for event in events:
+            if "images" in event:
+                images = event["images"]
+    except (sdcpp.GenerationError, httpx.HTTPError) as error:
+        await stack.aclose()
+        raise await _image_error(rt, instance, error) from None
+    finally:
+        await stack.aclose()
+    out = schemas.ImagesOut(
+        created=int(time.time()),
+        data=[
+            schemas.ImageOut(b64_json=image, seed=seed + index)
+            for index, image in enumerate(images)
+        ],
+        **done,
+    )
+    return responses.Response(
+        out.model_dump_json(), media_type="application/json"
+    )
+
+
+async def _image_events(  # noqa: PLR0913 (one stream's every part)
+    rt: runtime.Runtime,
+    instance: scheduler.Instance,
+    events: AsyncIterator[dict[str, Any]],
+    stack: contextlib.AsyncExitStack,
+    seed: int,
+    done: dict[str, Any],
+) -> AsyncIterator[bytes]:
+    """Relays a generation as server-sent events; closing cancels it."""
+    try:
+        async for event in events:
+            if "images" not in event:
+                yield _sse({"type": "image_generation.progress", **event})
+                continue
+            for index, image in enumerate(event["images"]):
+                yield _sse(
+                    {
+                        "type": "image_generation.completed",
+                        "index": index,
+                        "b64_json": image,
+                        "seed": seed + index,
+                        "output_format": "png",
+                        "created_at": int(time.time()),
+                        **done,
+                    }
+                )
+    except (sdcpp.GenerationError, httpx.HTTPError) as error:
+        await stack.aclose()
+        problem = await _image_error(rt, instance, error)
+        yield _sse(
+            {
+                "type": "error",
+                "code": problem.problem.code,
+                "detail": problem.problem.detail,
+            }
+        )
+    finally:
+        await stack.aclose()
+
+
+def _sse(event: dict[str, Any]) -> bytes:
+    return f"data: {json.dumps(event)}\n\n".encode()
+
+
+async def _image_error(
+    rt: runtime.Runtime, instance: scheduler.Instance, error: Exception
+) -> problems.ProblemError:
+    if isinstance(error, sdcpp.GenerationError):
+        return problems.ProblemError(
+            502,
+            "generation_failed",
+            "Picture failed",
+            f"{instance.key} could not make the picture: {error}. Try "
+            "another prompt or size.",
+        )
+    await _drop_if_dead(rt, instance)
+    return _engine_error(instance.key, error)
 
 
 def _ensure_tools(rt: runtime.Runtime, role: str) -> None:

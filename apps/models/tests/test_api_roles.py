@@ -8,11 +8,17 @@ def test_list_roles_shows_unbound_system_roles_with_a_suggestion(
 ) -> None:
     roles = {r["role"]: r for r in client.get("/roles").json()}
 
-    assert set(roles) == {"chat.default", "embed.default", "stt.default"}
+    assert set(roles) == {
+        "chat.default",
+        "embed.default",
+        "stt.default",
+        "image.default",
+    }
     chat = roles["chat.default"]
     assert chat["system"] is True
     assert chat["binding"] is None
     assert chat["plan"]["variant"] == "tiny-q8"
+    assert roles["image.default"]["plan"]["variant"] == "painter-q4"
 
 
 def test_put_role_by_model_picks_the_best_fitting_variant(

@@ -1,23 +1,45 @@
 import {
   BoxesIcon,
+  EllipsisIcon,
+  HistoryIcon,
   LayoutGridIcon,
   PanelLeftIcon,
+  PencilIcon,
   PlugIcon,
   ScrollTextIcon,
   SearchIcon,
   SettingsIcon,
   SquarePenIcon,
+  Trash2Icon,
   UsersIcon,
 } from 'lucide-react';
+import {useState} from 'react';
 import {Link, NavLink} from 'react-router';
 
-import {Button, cn, Skeleton, Tooltip} from '@bloom/ui';
-import {BloomIcon, BloomWordmark} from '~/components/brand';
+import {
+  BloomIcon,
+  Button,
+  cn,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Skeleton,
+  Tooltip,
+} from '@bloom/ui';
+import {BloomWordmark} from '~/components/brand';
+import {
+  CHAT,
+  chatHref,
+  ItemState,
+  RenameInput,
+  useChatActions,
+} from '~/components/chats';
 import {isEnabled, ModuleStatus} from '~/components/module-bits';
 import {ModuleIcon} from '~/components/module-icon';
 import {UserMenu} from '~/components/shell/user-menu';
-import {useCurrentUser, useModules} from '~/data/queries';
-import type {Me, Module} from '~/data/types';
+import {useCurrentUser, useModuleItems, useModules} from '~/data/queries';
+import type {Item, Me, Module} from '~/data/types';
 
 /** The pages people manage Bloom with, and who sees each. */
 export const MANAGE = [
@@ -147,6 +169,87 @@ function Group({
   );
 }
 
+/** A recent chat: its title, fading out, and what it waits for. */
+function RecentRow({item, onNavigate}: {item: Item; onNavigate?: () => void}) {
+  const [renaming, setRenaming] = useState(false);
+  const actions = useChatActions();
+  return (
+    <div className="group/recent relative">
+      {renaming ? (
+        <div className="flex h-8 items-center pr-1 pl-8.5">
+          <RenameInput
+            initial={item.title}
+            className="text-[0.84375rem]"
+            onDone={title => {
+              setRenaming(false);
+              if (title) void actions.rename(item, title);
+            }}
+          />
+        </div>
+      ) : (
+        <NavLink
+          to={chatHref(item)}
+          viewTransition
+          onClick={onNavigate}
+          className={({isActive}) =>
+            cn(
+              'flex h-8 items-center rounded-md pr-8 pl-10 text-[0.84375rem] text-muted-foreground transition-colors hover:bg-foreground/5 hover:text-foreground',
+              isActive && 'bg-accent font-medium text-foreground',
+            )
+          }
+        >
+          <span className="min-w-0 flex-1 overflow-hidden whitespace-nowrap [mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)]">
+            {item.title}
+          </span>
+        </NavLink>
+      )}
+      {!renaming && (
+        <div className="absolute top-0 right-2 flex h-8 items-center gap-1">
+          <span className="flex group-focus-within/recent:hidden group-hover/recent:hidden has-[+[data-state=open]]:hidden">
+            <ItemState state={item.state} />
+          </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              aria-label={`More for ${item.title}`}
+              className="hidden size-5 items-center justify-center rounded-sm text-muted-foreground group-focus-within/recent:flex group-hover/recent:flex hover:text-foreground data-[state=open]:flex pointer-coarse:flex"
+            >
+              <EllipsisIcon className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem onSelect={() => setRenaming(true)}>
+                <PencilIcon />
+                Rename
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => void actions.remove(item)}
+              >
+                <Trash2Icon />
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The eight newest chats. Hidden when there are none, or they won't load. */
+function Recents({onNavigate}: {onNavigate?: () => void}) {
+  const items = useModuleItems(CHAT, {limit: 8});
+  if (items.isError || items.data?.items.length === 0) return null;
+  return (
+    <Group label="Recents" collapsed={false}>
+      {items.data
+        ? items.data.items.map(item => (
+            <RecentRow key={item.id} item={item} onNavigate={onNavigate} />
+          ))
+        : [1, 2, 3].map(row => <Skeleton key={row} className="h-8" />)}
+    </Group>
+  );
+}
+
 const isMac = () =>
   typeof navigator !== 'undefined' &&
   /Mac|iP(hone|ad)/.test(navigator.platform);
@@ -155,19 +258,21 @@ function Sidebar({
   collapsed = false,
   onNavigate,
   onSearch,
+  onAllChats,
   onToggle,
 }: {
   collapsed?: boolean;
   onNavigate?: () => void;
   onSearch: () => void;
+  onAllChats: () => void;
   /** Collapses the sidebar; absent in the phone's sheet. */
   onToggle?: () => void;
 }) {
   const me = useCurrentUser();
   const modules = useModules();
   const apps = openableModules(me, modules.data);
-  const assistant = apps?.find(module => module.id === 'chat');
-  const others = apps?.filter(module => module !== assistant);
+  const chats = apps?.some(module => module.id === CHAT) ?? false;
+  const others = apps?.filter(module => module.id !== CHAT);
   const manage = managePages(me);
   const shared = {collapsed, onNavigate};
 
@@ -255,34 +360,62 @@ function Sidebar({
       </Group>
 
       <div className="-mx-1 flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-1">
-        <Group collapsed={collapsed}>
-          {modules.isPending &&
-            [1, 2, 3].map(row => (
+        {chats && (
+          <div className="flex flex-col gap-0.5">
+            {!collapsed && <Recents onNavigate={onNavigate} />}
+            <Group collapsed={collapsed}>
+              <button
+                type="button"
+                onClick={() => {
+                  onNavigate?.();
+                  onAllChats();
+                }}
+                aria-label="All chats"
+                className={cn(ROW, collapsed && 'w-9 justify-center px-0')}
+              >
+                {collapsed ? (
+                  <Tooltip label="All chats" side="right">
+                    <span className="flex size-full items-center justify-center">
+                      <HistoryIcon />
+                    </span>
+                  </Tooltip>
+                ) : (
+                  <>
+                    <HistoryIcon />
+                    <span className="flex-1 text-left">All chats</span>
+                  </>
+                )}
+              </button>
+            </Group>
+          </div>
+        )}
+
+        {modules.isPending ? (
+          <Group collapsed={collapsed}>
+            {[1, 2, 3].map(row => (
               <Skeleton
                 key={row}
                 className={cn('h-9 rounded-full', collapsed && 'w-9')}
               />
             ))}
-          {me.permissions.includes('modules:use') && (
-            <NavItem
-              to="/m/chat"
-              label="Assistant"
-              icon={<BloomIcon />}
-              trailing={assistant && <ModuleStatus module={assistant} />}
-              {...shared}
-            />
-          )}
-          {others?.map(module => (
-            <NavItem
-              key={module.id}
-              to={`/m/${module.id}`}
-              label={module.name}
-              icon={<ModuleIcon name={module.icon} />}
-              trailing={<ModuleStatus module={module} />}
-              {...shared}
-            />
-          ))}
-        </Group>
+          </Group>
+        ) : (
+          others &&
+          others.length > 0 && (
+            <Group label="Modules" collapsed={collapsed}>
+              {others.map(module => (
+                <NavItem
+                  key={module.id}
+                  to={`/m/${module.id}`}
+                  label={module.name}
+                  icon={<ModuleIcon name={module.icon} />}
+                  trailing={<ModuleStatus module={module} />}
+                  {...shared}
+                />
+              ))}
+            </Group>
+          )
+        )}
 
         {manage.length > 0 && (
           <Group label="Manage" collapsed={collapsed}>

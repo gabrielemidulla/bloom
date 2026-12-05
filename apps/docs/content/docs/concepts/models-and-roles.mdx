@@ -7,7 +7,7 @@ Modules never name a loaded model. They ask for a **role**, and the model manage
 
 ## Roles
 
-- **System roles:** `chat.default`, `embed.default`, `stt.default` and `tts.default`. Each has tiers in `catalog/roles.yaml` that pick a model for the machine.
+- **System roles:** `chat.default`, `embed.default`, `image.default`, `stt.default` and `tts.default`. Each has tiers in `catalog/roles.yaml` that pick a model for the machine.
 - **Module slots:** a slot a module declares is the role `<module>.<slot>`. The module's code calls `app.models.chat("summarizer", ...)`; core turns the slot name in the `model` field of the OpenAI-compatible request into the role.
 - **Binding:** a role is bound to a catalog variant, or to an external OpenAI-compatible server. Admins can rebind it.
 

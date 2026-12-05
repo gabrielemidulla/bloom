@@ -62,6 +62,24 @@ class ModelSlot(_Strict):
     tiers: list[Tier] = []
 
 
+class Items(_Strict):
+    """Things of the module's that the dashboard lists outside its UI.
+
+    The dashboard shows them in its sidebar, its search and an "All …"
+    dialog, also when the module's UI is not open. The module serves them
+    at `GET /_bloom/items` (see `bloom_sdk.items`).
+
+    Attributes:
+        label: What they are, plural, e.g. `Chats`.
+        icon: A lucide icon name for one of them.
+    """
+
+    label: Annotated[
+        str, pydantic.StringConstraints(min_length=1, max_length=32)
+    ]
+    icon: str = "list"
+
+
 class Ui(_Strict):
     """The module's web UI.
 
@@ -69,10 +87,12 @@ class Ui(_Strict):
         entry: Path of its built HTML page, relative to the module directory.
         sdk: Major version of the bridge and tokens it was built against;
             this Bloom serves version 1 only.
+        items: Its items, if the dashboard should list them.
     """
 
     entry: str = "ui/dist/index.html"
     sdk: Literal[1] = 1
+    items: Items | None = None
 
 
 class Sandbox(_Strict):
@@ -184,6 +204,7 @@ class ManifestError(Exception):
 _FIELDS_BY_TABLE = {
     "bloom": Bloom.model_fields,
     "ui": Ui.model_fields,
+    "items": Items.model_fields,
     "models": ModelSlot.model_fields,
     "tiers": Tier.model_fields,
     "sandbox": Sandbox.model_fields,

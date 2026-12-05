@@ -46,6 +46,16 @@ Recording goes through the dashboard with [`bloom.recordAudio()`](/build/module-
 
 A recording becomes a note in the background: it is `transcribing`, then `summarizing`, then `ready`, or `failed` with an error such as `no_speech` (nothing was said) or [`unreadable_audio`](/reference/errors#unreadable_audio) (the recording could not be decoded). A failed note can be tried again, keeping a transcript it already has. Its API is in `modules/voice/README.md`.
 
+## Images
+
+Makes pictures from a description, on this machine. Write a prompt, pick a shape (1:1, 3:4, 4:3, 16:9 or 9:16) and, under Advanced, a seed to make a picture again. Each picture develops in the gallery with its progress, then opens large with everything that made it: size, seed, steps and model. Pictures are private to the person who made them.
+
+| Slot | Capability | Used for |
+| --- | --- | --- |
+| `painter` | `image` | Drawing the picture. FLUX.2 klein 4B on a GPU with 8 GB or more, SDXS 512 elsewhere. |
+
+The assistant can draw too, with the `generate_image` tool (`risk = write`, so it asks first): it answers with the picture's id and seed, and a [preview](/build/tools#show-a-preview) the chat shows under the call, which opens the picture in Images. Its API is in `modules/images/README.md`.
+
 ## Next
 
 - [Your first module](/build/first-module)

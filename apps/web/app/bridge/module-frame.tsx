@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {useLocation, useNavigate} from 'react-router';
 import {toast} from 'sonner';
 
@@ -23,11 +23,24 @@ import {createUiToken, useCurrentUser} from '~/data/queries';
 /** How long a module's page gets to say `ready` before we call it stuck. */
 const READY_TIMEOUT_MS = 10_000;
 
-type HostEvent = HostMessage extends infer M
+export type HostEvent = HostMessage extends infer M
   ? M extends {protocol: string}
     ? Omit<M, 'protocol'>
     : never
   : never;
+
+/** Where a module's page is: loading, ready, or failed one way or another. */
+export type FrameStatus = 'loading' | 'ready' | 'stuck' | 'left';
+
+/** What a frame's owner can send the page beyond what the frame does. */
+export interface FrameHandle {
+  post(message: HostEvent): void;
+  /**
+   * Moves the focus into the page. A page may not take it by itself without
+   * a gesture of its own, and the person's was on the host.
+   */
+  focus(): void;
+}
 
 /**
  * The host side of the `bloom/1` bridge: a sandboxed iframe showing a
@@ -36,16 +49,24 @@ type HostEvent = HostMessage extends infer M
 function ModuleFrame({
   moduleId,
   moduleName,
+  route: shownRoute,
   onTitle,
+  onStatus,
+  onComposed,
+  handle,
 }: {
   moduleId: string;
   moduleName: string;
+  /** The module's route, when the dashboard's location does not say it. */
+  route?: string;
   onTitle: (title: string) => void;
+  onStatus?: (status: FrameStatus) => void;
+  /** The page showed a composed message and is now at `path`. */
+  onComposed?: (path: string) => void;
+  handle?: React.Ref<FrameHandle>;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const [status, setStatus] = useState<'loading' | 'ready' | 'stuck' | 'left'>(
-    'loading',
-  );
+  const [status, setStatus] = useState<FrameStatus>('loading');
   const [attempt, setAttempt] = useState(0);
   const user = useCurrentUser();
   const {resolved: theme} = useTheme();
@@ -57,13 +78,30 @@ function ModuleFrame({
 
   const base = `/m/${moduleId}`;
   const route =
+    shownRoute ??
     (location.pathname.slice(base.length) || '/') +
-    location.search +
-    location.hash;
+      location.search +
+      location.hash;
 
   // The message handler outlives renders; it reads the latest values here.
-  const latest = useRef({user, theme, route, confirm, navigate, onTitle});
-  latest.current = {user, theme, route, confirm, navigate, onTitle};
+  const latest = useRef({
+    user,
+    theme,
+    route,
+    confirm,
+    navigate,
+    onTitle,
+    onComposed,
+  });
+  latest.current = {
+    user,
+    theme,
+    route,
+    confirm,
+    navigate,
+    onTitle,
+    onComposed,
+  };
   const record = useRef(recorder.record);
   record.current = recorder.record;
   const showCall = useRef(review.show);
@@ -146,6 +184,10 @@ function ModuleFrame({
           return now.navigate(base + message.path, {replace: message.replace});
         case 'setTitle':
           return now.onTitle(message.title);
+        case 'composed':
+          // The page is there already: the host follows without telling it.
+          moduleRoute.current = message.path;
+          return now.onComposed?.(message.path);
         case 'toast':
           return message.kind === 'success' || message.kind === 'error'
             ? toast[message.kind](message.message)
@@ -195,6 +237,13 @@ function ModuleFrame({
       setStatus('left');
     }
   }
+
+  useImperativeHandle(handle, () => ({
+    post,
+    focus: () => frame.current?.focus(),
+  }));
+
+  useEffect(() => onStatus?.(status), [onStatus, status]);
 
   useEffect(() => {
     if (moduleRoute.current !== undefined) post({type: 'theme', theme});

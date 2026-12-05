@@ -20,6 +20,7 @@ def test_shipped_catalog_loads_with_defaults_for_every_capability() -> None:
         "embed.default",
         "stt.default",
         "tts.default",
+        "image.default",
     }
     for model in shipped.models.values():
         for variant in model.variants:

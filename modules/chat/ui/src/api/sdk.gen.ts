@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { ConversationIn, CreateConversationResponses, DeleteConversationErrors, DeleteConversationResponses, ListConversationsResponses, ListMessagesErrors, ListMessagesResponses, MessageIn, RenameConversationErrors, RenameConversationResponses, SendMessageErrors, SendMessageResponses, StopReplyErrors, StopReplyResponses } from './types.gen';
+import type { CreateConversationResponses, GetConversationErrors, GetConversationResponses, ListMessagesErrors, ListMessagesResponses, MessageIn, SendMessageErrors, SendMessageResponses, StopReplyErrors, StopReplyResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -19,25 +19,11 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
 };
 
 /**
- * List Conversations
- *
- * Lists the user's conversations, the most recently active first.
- *
- * A conversation is listed once its first message is saved: one whose
- * first question failed is not.
- */
-export const listConversations = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ListConversationsResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<ListConversationsResponses, unknown, ThrowOnError, 'data'>({
-    responseStyle: 'data',
-    url: '/conversations',
-    ...options
-});
-
-/**
  * Create Conversation
  *
  * Starts an empty conversation.
  *
- * It is listed once its first message is saved. The user's conversations
+ * It is listed once its first message is sent. The user's conversations
  * left empty for a day are deleted.
  */
 export const createConversation = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<CreateConversationResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).post<CreateConversationResponses, unknown, ThrowOnError, 'data'>({
@@ -47,42 +33,19 @@ export const createConversation = <ThrowOnError extends boolean = true>(options?
 });
 
 /**
- * Delete Conversation
+ * Get Conversation
  *
- * Deletes a conversation and its messages, stopping its reply.
+ * Returns one of the user's conversations.
  */
-export const deleteConversation = <ThrowOnError extends boolean = true>(parameters: {
+export const getConversation = <ThrowOnError extends boolean = true>(parameters: {
     conversation_id: string;
-}, options?: Options<never, ThrowOnError>): RequestResult<DeleteConversationResponses, DeleteConversationErrors, ThrowOnError, 'data'> => {
+}, options?: Options<never, ThrowOnError>): RequestResult<GetConversationResponses, GetConversationErrors, ThrowOnError, 'data'> => {
     const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'conversation_id' }] }]);
-    return (options?.client ?? client).delete<DeleteConversationResponses, DeleteConversationErrors, ThrowOnError, 'data'>({
+    return (options?.client ?? client).get<GetConversationResponses, GetConversationErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
         url: '/conversations/{conversation_id}',
         ...options,
         ...params
-    });
-};
-
-/**
- * Rename Conversation
- *
- * Renames a conversation.
- */
-export const renameConversation = <ThrowOnError extends boolean = true>(parameters: {
-    conversation_id: string;
-    conversationIn: ConversationIn;
-}, options?: Options<never, ThrowOnError>): RequestResult<RenameConversationResponses, RenameConversationErrors, ThrowOnError, 'data'> => {
-    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'conversation_id' }, { key: 'conversationIn', map: 'body' }] }]);
-    return (options?.client ?? client).patch<RenameConversationResponses, RenameConversationErrors, ThrowOnError, 'data'>({
-        responseStyle: 'data',
-        url: '/conversations/{conversation_id}',
-        ...options,
-        ...params,
-        headers: {
-            'Content-Type': 'application/json',
-            ...options?.headers,
-            ...params.headers
-        }
     });
 };
 
@@ -108,14 +71,15 @@ export const listMessages = <ThrowOnError extends boolean = true>(parameters: {
  *
  * Sends a message and streams the reply as server-sent events.
  *
- * The events are `delta`s of the reply as it is written; `tool_call`,
- * `approval_required` and `tool_result` as the assistant calls tools;
- * then `done` once the exchange is saved, then `title` if this named the
- * conversation. An `error` says the model failed: if it neither wrote a
- * word nor called a tool, nothing is saved. An empty answer is such an
- * error, with code `empty_answer`. An `error` with code
- * `tools_unavailable` is only a notice: the reply goes on without tools.
- * Closing the stream stops the reply.
+ * The events are `reasoning` while a reasoning model thinks and `delta`s
+ * of the reply as it is written; `tool_call`, `approval_required` and
+ * `tool_result` as the assistant calls tools; then `done` once the
+ * exchange is saved, then `title` if this named the conversation. An
+ * `error` says the model failed: if it neither wrote a word nor called a
+ * tool, nothing is saved. An empty answer is such an error, with code
+ * `empty_answer`. An `error` with code `tools_unavailable` is only a
+ * notice: the reply goes on without tools. Closing the stream stops the
+ * reply.
  */
 export const sendMessage = <ThrowOnError extends boolean = true>(parameters: {
     conversation_id: string;

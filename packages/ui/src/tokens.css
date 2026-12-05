@@ -40,6 +40,8 @@
   --radius-control: 0.875rem;
   --radius-card: 1.25rem;
   --radius-dialog: 1.5rem;
+  /* The send button's radius plus its inset, so the corners run parallel. */
+  --radius-composer: 1.75rem;
 
   /* Spacing rhythm */
   --space-page: 2.5rem;
@@ -57,6 +59,8 @@
   --duration-base: 200ms;
   --duration-slow: 250ms;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* The Bloom mark breathing while the assistant thinks. */
+  --duration-breathe: 1600ms;
 
   /* Art: how strong the film grain over it is, and text laid on dark art */
   --grain-opacity: 0.3;

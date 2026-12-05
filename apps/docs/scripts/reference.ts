@@ -35,7 +35,12 @@ const PUBLIC = [
   'accept_invitation',
   'pair_device',
 ];
-const MODULE = ['get_own_settings', 'update_own_settings', 'publish_event'];
+const MODULE = [
+  'get_own_settings',
+  'update_own_settings',
+  'publish_event',
+  'announce_items_changed',
+];
 // A user, or a module with the `tools` permission acting for one.
 const TOOL_GATEWAY = ['list_tools', 'call_tool', 'get_tool_call'];
 
