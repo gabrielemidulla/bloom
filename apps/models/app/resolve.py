@@ -158,6 +158,88 @@ def placements(
     ]
 
 
+class Fit(pydantic.BaseModel):
+    """How a variant fits this machine when nothing else is loaded.
+
+    Attributes:
+        kind: `gpu`, `cpu`, or `none` when it fits no device.
+        device: Device it would load on, e.g. `cuda:0`.
+        memory_mb: Memory it is expected to need there (on the closest
+            device when it fits none).
+        reason: A sentence for people.
+    """
+
+    kind: Literal["gpu", "cpu", "none"]
+    device: str | None
+    memory_mb: int | None
+    reason: str
+
+
+def fit(facts: Facts, model: catalog.Model, variant: catalog.Variant) -> Fit:
+    """Says where a variant would load on an empty machine, or why nowhere.
+
+    Uses the same estimates and device budgets as resolution and the
+    scheduler, but ignores what is loaded now.
+    """
+    hw = facts.hardware
+    fits = placements(facts, model, variant)
+    if fits:
+        device = next(d for d in hw.devices if d.id == fits[0].device)
+        need = _round_gb(fits[0].estimate_mb / 1024)
+        if device.kind == catalog.DeviceKind.CPU:
+            return Fit(
+                kind="cpu",
+                device=device.id,
+                memory_mb=fits[0].estimate_mb,
+                reason=f"Runs on CPU; needs {need} GB of RAM.",
+            )
+        return Fit(
+            kind="gpu",
+            device=device.id,
+            memory_mb=fits[0].estimate_mb,
+            reason=(
+                f"Fits on {_gpu_name(hw, device)} ({need} GB of "
+                f"{_round_gb(device.total_mb / 1024)} GB)."
+            ),
+        )
+    usable = sorted(
+        (d for d in hw.devices if d.kind in variant.devices),
+        key=lambda d: (variant.devices.index(d.kind), -d.budget_mb),
+    )
+    if not usable:
+        names = {"cuda": "an NVIDIA GPU", "metal": "Apple Metal"}
+        wanted = " or ".join(names.get(kind, kind) for kind in variant.devices)
+        return Fit(
+            kind="none",
+            device=None,
+            memory_mb=None,
+            reason=f"Needs {wanted}; this machine has none.",
+        )
+    closest = usable[0]
+    need_mb = facts.estimate(variant, closest.kind, context_for(facts, model))
+    need = _round_gb(need_mb / 1024)
+    memory = "RAM" if closest.kind == catalog.DeviceKind.CPU else "VRAM"
+    total = _round_gb(closest.total_mb / 1024)
+    if need_mb > closest.total_mb:
+        reason = f"Needs {need} GB of {memory}; this machine has {total} GB."
+    else:
+        reason = (
+            f"Needs {need} GB of {memory}; Bloom may use "
+            f"{_round_gb(closest.budget_mb / 1024)} GB of this machine's "
+            f"{total} GB."
+        )
+    return Fit(kind="none", device=None, memory_mb=need_mb, reason=reason)
+
+
+def _gpu_name(hw: hardware.Hardware, device: hardware.Device) -> str:
+    for gpu in hw.gpus:
+        if f"cuda:{gpu.index}" == device.id:
+            return f"the {gpu.name}"
+    if device.kind == catalog.DeviceKind.METAL:
+        return "the Apple GPU"
+    return device.id
+
+
 def resolve(facts: Facts, slot: SlotIn) -> SlotPlan:
     """Resolves one slot; see the module docstring for the order."""
     binding = facts.bindings.get(slot.role)

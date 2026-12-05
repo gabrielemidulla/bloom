@@ -12,10 +12,26 @@ router = fastapi.APIRouter(tags=["catalog"])
 
 @router.get("/catalog")
 def get_catalog(rt: deps.Runtime) -> schemas.CatalogOut:
-    """Lists every model Bloom can download, and which variants it has."""
+    """Lists every model Bloom can download, and which variants it has.
+
+    Each variant says whether it fits this machine, ignoring what is loaded.
+    """
+    facts = rt.facts()
     models = list(rt.catalog.models.values())
     return schemas.CatalogOut(
-        models=models,
+        models=[
+            schemas.ModelOut(
+                **model.model_dump(exclude={"variants"}),
+                variants=[
+                    schemas.VariantOut(
+                        **variant.model_dump(),
+                        fit=resolve.fit(facts, model, variant),
+                    )
+                    for variant in model.variants
+                ],
+            )
+            for model in models
+        ],
         roles=rt.catalog.roles,
         downloaded=[
             variant.id

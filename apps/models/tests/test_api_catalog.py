@@ -31,6 +31,13 @@ def test_get_catalog_lists_models_and_downloads(
     assert [m["id"] for m in body["models"]][:2] == ["tiny-chat", "big-chat"]
     assert body["downloaded"] == ["tiny-q4"]
     assert "chat.default" in body["roles"]
+    tiny_q4 = body["models"][0]["variants"][0]
+    assert tiny_q4["fit"] == {
+        "kind": "gpu",
+        "device": "cuda:0",
+        "memory_mb": 1000,
+        "reason": "Fits on the Fake GPU (1 GB of 12 GB).",
+    }
 
 
 def test_get_hardware_reports_devices(client: testclient.TestClient) -> None:
@@ -38,6 +45,7 @@ def test_get_hardware_reports_devices(client: testclient.TestClient) -> None:
 
     assert [d["id"] for d in body["devices"]] == ["cuda:0", "cpu"]
     assert body["gpus"][0]["total_mb"] == 12288
+    assert body["cpu_name"] == "Fake CPU"
 
 
 def test_plan_slots_resolves_tiers_and_explains_misses(

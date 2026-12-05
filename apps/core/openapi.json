@@ -2933,6 +2933,7 @@
         "type": "object",
         "required": [
           "platform",
+          "cpu_name",
           "cpu_count",
           "ram_total_mb",
           "ram_available_mb",
@@ -2942,7 +2943,7 @@
           "devices"
         ],
         "title": "Hardware",
-        "description": "What this machine offers.\n\nAttributes:\n    cpu_name: CPU model name, once the model manager reports it.\n    cpu_count: Logical CPUs (threads) available."
+        "description": "What this machine offers.\n\nAttributes:\n    cpu_name: CPU model name, if the OS says.\n    cpu_count: Logical CPUs (threads) available."
       },
       "InstalledModule": {
         "properties": {
@@ -4838,14 +4839,7 @@
             "default": false
           },
           "fit": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VariantFit"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/VariantFit"
           }
         },
         "type": "object",
@@ -4855,10 +4849,11 @@
           "source",
           "memory",
           "devices",
-          "quality"
+          "quality",
+          "fit"
         ],
         "title": "Variant",
-        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    downloaded: Whether all its files are in the store; added by core.\n    fit: Whether it fits this machine, once the model manager reports\n        it (None until then)."
+        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    downloaded: Whether all its files are in the store; added by core.\n    fit: How it fits this machine."
       },
       "VariantFit": {
         "properties": {
@@ -4901,10 +4896,12 @@
         "type": "object",
         "required": [
           "kind",
+          "device",
+          "memory_mb",
           "reason"
         ],
         "title": "VariantFit",
-        "description": "Whether a variant fits this machine, and where.\n\nAttributes:\n    kind: `gpu`, `cpu`, or `none` when it fits no device.\n    device: The device it would load on, e.g. `cuda:0`.\n    memory_mb: Memory it is expected to need there.\n    reason: A sentence for people."
+        "description": "How a variant fits this machine when nothing else is loaded.\n\nAttributes:\n    kind: `gpu`, `cpu`, or `none` when it fits no device.\n    device: The device it would load on, e.g. `cuda:0`.\n    memory_mb: Memory it is expected to need there (on the closest\n        device when it fits none).\n    reason: A sentence for people."
       }
     }
   }

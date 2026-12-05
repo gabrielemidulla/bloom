@@ -95,6 +95,7 @@ def hardware() -> dict[str, Any]:
     """Describes a small machine."""
     return {
         "platform": "linux-x86_64",
+        "cpu_name": "Fake CPU",
         "cpu_count": 4,
         "ram_total_mb": 8000,
         "ram_available_mb": 6000,
@@ -133,6 +134,12 @@ def catalog() -> dict[str, Any]:
         "memory": {"weights_mb": 100},
         "devices": ["cpu"],
         "quality": 1,
+        "fit": {
+            "kind": "cpu",
+            "device": "cpu",
+            "memory_mb": 100,
+            "reason": "Runs on CPU; needs 0.1 GB of RAM.",
+        },
     }
     model = {
         "id": "tiny",

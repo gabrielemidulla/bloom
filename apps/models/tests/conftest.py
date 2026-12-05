@@ -202,6 +202,7 @@ def make_hardware(gpu_total_mb: int = 12288, gpu_budget_mb: int = 9000):
     )
     return hardware.Hardware(
         platform="linux-x86_64",
+        cpu_name="Fake CPU",
         cpu_count=8,
         ram_total_mb=32000,
         ram_available_mb=24000,

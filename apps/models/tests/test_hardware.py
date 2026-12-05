@@ -86,3 +86,21 @@ def test_cgroup_v1_limit_and_its_unlimited_value(
 
 def test_no_cgroup(tmp_path: pathlib.Path) -> None:
     assert hardware._cgroup_memory(tmp_path) == (None, None)
+
+
+def test_cpu_name_from_proc_cpuinfo(tmp_path: pathlib.Path) -> None:
+    cpuinfo = tmp_path / "cpuinfo"
+    cpuinfo.write_text(
+        "processor\t: 0\nmodel name\t: AMD Ryzen 7 5800X 8-Core Processor\n"
+    )
+
+    name = hardware._cpu_name("linux", cpuinfo)
+
+    assert name == "AMD Ryzen 7 5800X 8-Core Processor"
+
+
+def test_cpu_name_is_none_when_unknown(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "cpuinfo").write_text("processor\t: 0\nCPU part\t: 0xd0c\n")
+
+    assert hardware._cpu_name("linux", tmp_path / "cpuinfo") is None
+    assert hardware._cpu_name("linux", tmp_path / "missing") is None

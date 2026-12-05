@@ -1,5 +1,6 @@
 """Tests of resolution: which variant a slot runs, where, and why."""
 
+import dataclasses
 import datetime
 import json
 import pathlib
@@ -270,3 +271,73 @@ def test_download_state_comes_from_the_store(
 
     assert (plan.downloaded, plan.download_bytes) == (True, 0)
     assert json.loads(plan.model_dump_json())["variant"] == "tiny-q8"
+
+
+@pytest.mark.parametrize(
+    ("variant", "machine", "kind", "device", "reason"),
+    [
+        (
+            "tiny-q8",
+            conftest.make_hardware(),
+            "gpu",
+            "cuda:0",
+            "Fits on the Fake GPU (2.9 GB of 12 GB).",
+        ),
+        (
+            "tiny-q8",
+            conftest.make_hardware(gpu_budget_mb=2000),
+            "cpu",
+            "cpu",
+            "Runs on CPU; needs 2.9 GB of RAM.",
+        ),
+        (
+            "big-q4",
+            conftest.make_hardware(),
+            "none",
+            None,
+            "Needs 19.5 GB of VRAM; this machine has 12 GB.",
+        ),
+        (
+            "big-q4",
+            conftest.make_hardware(gpu_total_mb=24576),
+            "none",
+            None,
+            "Needs 19.5 GB of VRAM; Bloom may use 8.8 GB of this machine's "
+            "24 GB.",
+        ),
+        (
+            "big-q4",
+            conftest.make_hardware(gpu_total_mb=0),
+            "none",
+            None,
+            "Needs an NVIDIA GPU; this machine has none.",
+        ),
+    ],
+)
+def test_fit_says_where_a_variant_runs_or_why_not(
+    the_catalog: catalog.Catalog,
+    tmp_path: pathlib.Path,
+    variant: str,
+    machine: hardware.Hardware,
+    kind: str,
+    device: str | None,
+    reason: str,
+) -> None:
+    model, found = the_catalog.variant(variant)
+
+    fit = resolve.fit(_facts(the_catalog, tmp_path, machine), model, found)
+
+    assert (fit.kind, fit.device, fit.reason) == (kind, device, reason)
+
+
+def test_fit_ignores_what_is_loaded_but_uses_measured_usage(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    model, variant = the_catalog.variant("tiny-q8")
+    facts = dataclasses.replace(
+        _facts(the_catalog, tmp_path), estimate=lambda *_: 9500
+    )
+
+    fit = resolve.fit(facts, model, variant)
+
+    assert (fit.kind, fit.memory_mb) == ("cpu", 9500)

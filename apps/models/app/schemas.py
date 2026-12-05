@@ -9,6 +9,18 @@ from app import catalog
 from app import resolve
 
 
+class VariantOut(catalog.Variant):
+    """A catalog variant and how it fits this machine."""
+
+    fit: resolve.Fit
+
+
+class ModelOut(catalog.Model):
+    """A catalog model whose variants say how they fit this machine."""
+
+    variants: list[VariantOut]
+
+
 class CatalogOut(pydantic.BaseModel):
     """The catalog with what is already downloaded.
 
@@ -18,7 +30,7 @@ class CatalogOut(pydantic.BaseModel):
         downloaded: Ids of variants whose files are all in the store.
     """
 
-    models: list[catalog.Model]
+    models: list[ModelOut]
     roles: dict[str, catalog.RoleDefault]
     downloaded: list[str]
 

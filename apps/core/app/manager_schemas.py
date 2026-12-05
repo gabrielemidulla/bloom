@@ -55,18 +55,19 @@ class Memory(pydantic.BaseModel):
 
 
 class VariantFit(pydantic.BaseModel):
-    """Whether a variant fits this machine, and where.
+    """How a variant fits this machine when nothing else is loaded.
 
     Attributes:
         kind: `gpu`, `cpu`, or `none` when it fits no device.
         device: The device it would load on, e.g. `cuda:0`.
-        memory_mb: Memory it is expected to need there.
+        memory_mb: Memory it is expected to need there (on the closest
+            device when it fits none).
         reason: A sentence for people.
     """
 
     kind: Literal["gpu", "cpu", "none"]
-    device: str | None = None
-    memory_mb: int | None = None
+    device: str | None
+    memory_mb: int | None
     reason: str
 
 
@@ -75,8 +76,7 @@ class Variant(pydantic.BaseModel):
 
     Attributes:
         downloaded: Whether all its files are in the store; added by core.
-        fit: Whether it fits this machine, once the model manager reports
-            it (None until then).
+        fit: How it fits this machine.
     """
 
     id: str
@@ -86,7 +86,7 @@ class Variant(pydantic.BaseModel):
     devices: list[DeviceKind]
     quality: int
     downloaded: bool = False
-    fit: VariantFit | None = None
+    fit: VariantFit
 
 
 class Model(pydantic.BaseModel):
@@ -154,12 +154,12 @@ class Hardware(pydantic.BaseModel):
     """What this machine offers.
 
     Attributes:
-        cpu_name: CPU model name, once the model manager reports it.
+        cpu_name: CPU model name, if the OS says.
         cpu_count: Logical CPUs (threads) available.
     """
 
     platform: str
-    cpu_name: str | None = None
+    cpu_name: str | None
     cpu_count: int
     ram_total_mb: int
     ram_available_mb: int

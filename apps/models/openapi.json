@@ -11,7 +11,7 @@
           "catalog"
         ],
         "summary": "Get Catalog",
-        "description": "Lists every model Bloom can download, and which variants it has.",
+        "description": "Lists every model Bloom can download, and which variants it has.\n\nEach variant says whether it fits this machine, ignoring what is loaded.",
         "operationId": "get_catalog",
         "responses": {
           "200": {
@@ -1788,7 +1788,7 @@
         "properties": {
           "models": {
             "items": {
-              "$ref": "#/components/schemas/Model"
+              "$ref": "#/components/schemas/ModelOut"
             },
             "type": "array",
             "title": "Models"
@@ -2095,6 +2095,54 @@
         "title": "ExternalOut",
         "description": "An external target, without its key."
       },
+      "Fit": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "gpu",
+              "cpu",
+              "none"
+            ],
+            "title": "Kind"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "memory_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Mb"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "device",
+          "memory_mb",
+          "reason"
+        ],
+        "title": "Fit",
+        "description": "How a variant fits this machine when nothing else is loaded.\n\nAttributes:\n    kind: `gpu`, `cpu`, or `none` when it fits no device.\n    device: Device it would load on, e.g. `cuda:0`.\n    memory_mb: Memory it is expected to need there (on the closest\n        device when it fits none).\n    reason: A sentence for people."
+      },
       "Gpu": {
         "properties": {
           "index": {
@@ -2143,6 +2191,17 @@
             "type": "string",
             "title": "Platform"
           },
+          "cpu_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Name"
+          },
           "cpu_count": {
             "type": "integer",
             "title": "Cpu Count"
@@ -2181,6 +2240,7 @@
         "type": "object",
         "required": [
           "platform",
+          "cpu_name",
           "cpu_count",
           "ram_total_mb",
           "ram_available_mb",
@@ -2190,7 +2250,7 @@
           "devices"
         ],
         "title": "Hardware",
-        "description": "What this machine offers.\n\nAttributes:\n    platform: OS and architecture, e.g. `linux-x86_64`.\n    cpu_count: Logical CPUs available to this process.\n    ram_total_mb: RAM, honouring a cgroup limit.\n    ram_available_mb: RAM available when Bloom started.\n    gpus: NVIDIA GPUs.\n    metal: Whether Apple Metal is available.\n    overridden: Whether an admin override replaced detected values.\n    devices: Devices with Bloom's memory budget on each."
+        "description": "What this machine offers.\n\nAttributes:\n    platform: OS and architecture, e.g. `linux-x86_64`.\n    cpu_name: CPU model name, if the OS says.\n    cpu_count: Logical CPUs available to this process.\n    ram_total_mb: RAM, honouring a cgroup limit.\n    ram_available_mb: RAM available when Bloom started.\n    gpus: NVIDIA GPUs.\n    metal: Whether Apple Metal is available.\n    overridden: Whether an admin override replaced detected values.\n    devices: Devices with Bloom's memory budget on each."
       },
       "License": {
         "properties": {
@@ -2373,7 +2433,59 @@
         "title": "Memory",
         "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead. Measured usage\nreplaces this estimate once the variant has been loaded."
       },
-      "Model": {
+      "ModelEntry": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "object": {
+            "type": "string",
+            "const": "model",
+            "title": "Object",
+            "default": "model"
+          },
+          "owned_by": {
+            "type": "string",
+            "title": "Owned By",
+            "default": "bloom"
+          },
+          "capability": {
+            "$ref": "#/components/schemas/Capability"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "capability"
+        ],
+        "title": "ModelEntry",
+        "description": "A role in the OpenAI `GET /v1/models` shape."
+      },
+      "ModelList": {
+        "properties": {
+          "object": {
+            "type": "string",
+            "const": "list",
+            "title": "Object",
+            "default": "list"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ModelEntry"
+            },
+            "type": "array",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "ModelList",
+        "description": "OpenAI `GET /v1/models`: the bound roles."
+      },
+      "ModelOut": {
         "properties": {
           "id": {
             "type": "string",
@@ -2428,10 +2540,9 @@
           },
           "variants": {
             "items": {
-              "$ref": "#/components/schemas/Variant"
+              "$ref": "#/components/schemas/VariantOut"
             },
             "type": "array",
-            "minItems": 1,
             "title": "Variants"
           }
         },
@@ -2445,60 +2556,8 @@
           "description",
           "variants"
         ],
-        "title": "Model",
-        "description": "A catalog entry.\n\nAttributes:\n    id: Unique model id, referenced by tiers.\n    name: Display name.\n    capability: What it does.\n    features: Optional abilities, e.g. `tools`, `json_schema`.\n    license: License terms.\n    context_max: Longest context it supports, in tokens.\n    dimensions: Embedding size; required for `embed` models.\n    description: One or two sentences for people choosing a model.\n    variants: Runnable forms, at least one."
-      },
-      "ModelEntry": {
-        "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "object": {
-            "type": "string",
-            "const": "model",
-            "title": "Object",
-            "default": "model"
-          },
-          "owned_by": {
-            "type": "string",
-            "title": "Owned By",
-            "default": "bloom"
-          },
-          "capability": {
-            "$ref": "#/components/schemas/Capability"
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "capability"
-        ],
-        "title": "ModelEntry",
-        "description": "A role in the OpenAI `GET /v1/models` shape."
-      },
-      "ModelList": {
-        "properties": {
-          "object": {
-            "type": "string",
-            "const": "list",
-            "title": "Object",
-            "default": "list"
-          },
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/ModelEntry"
-            },
-            "type": "array",
-            "title": "Data"
-          }
-        },
-        "type": "object",
-        "required": [
-          "data"
-        ],
-        "title": "ModelList",
-        "description": "OpenAI `GET /v1/models`: the bound roles."
+        "title": "ModelOut",
+        "description": "A catalog model whose variants say how they fit this machine."
       },
       "PinIn": {
         "properties": {
@@ -3230,7 +3289,7 @@
         ],
         "title": "ValidationError"
       },
-      "Variant": {
+      "VariantOut": {
         "properties": {
           "id": {
             "type": "string",
@@ -3262,6 +3321,9 @@
           "quality": {
             "type": "integer",
             "title": "Quality"
+          },
+          "fit": {
+            "$ref": "#/components/schemas/Fit"
           }
         },
         "additionalProperties": false,
@@ -3272,10 +3334,11 @@
           "source",
           "memory",
           "devices",
-          "quality"
+          "quality",
+          "fit"
         ],
-        "title": "Variant",
-        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    id: Unique across the whole catalog.\n    engine: The engine that runs it.\n    source: Files to download.\n    memory: Memory estimate.\n    devices: Device kinds it can run on, preferred first.\n    quality: Higher is better; ranks the variants of one model."
+        "title": "VariantOut",
+        "description": "A catalog variant and how it fits this machine."
       }
     },
     "securitySchemes": {

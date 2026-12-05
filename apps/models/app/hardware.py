@@ -9,6 +9,7 @@ import logging
 import os
 import pathlib
 import platform
+import subprocess
 
 import psutil
 import pydantic
@@ -58,6 +59,7 @@ class Hardware(pydantic.BaseModel):
 
     Attributes:
         platform: OS and architecture, e.g. `linux-x86_64`.
+        cpu_name: CPU model name, if the OS says.
         cpu_count: Logical CPUs available to this process.
         ram_total_mb: RAM, honouring a cgroup limit.
         ram_available_mb: RAM available when Bloom started.
@@ -68,6 +70,7 @@ class Hardware(pydantic.BaseModel):
     """
 
     platform: str
+    cpu_name: str | None
     cpu_count: int
     ram_total_mb: int
     ram_available_mb: int
@@ -143,6 +146,7 @@ def detect(
     )
     return Hardware(
         platform=f"{system}-{machine}",
+        cpu_name=_cpu_name(system),
         cpu_count=len(os.sched_getaffinity(0))
         if hasattr(os, "sched_getaffinity")
         else os.cpu_count() or 1,
@@ -157,6 +161,33 @@ def detect(
 
 def _with_headroom(free_mb: int) -> int:
     return max(0, int(free_mb * (1 - HEADROOM)))
+
+
+def _cpu_name(
+    system: str, cpuinfo: pathlib.Path = pathlib.Path("/proc/cpuinfo")
+) -> str | None:
+    """Returns the CPU's model name, or None if the OS does not say."""
+    try:
+        if system == "linux":
+            for line in cpuinfo.read_text().splitlines():
+                key, _, value = line.partition(":")
+                if key.strip() == "model name" and value.strip():
+                    return value.strip()
+            return None
+        if system == "darwin":
+            return (
+                subprocess.run(
+                    ["sysctl", "-n", "machdep.cpu.brand_string"],
+                    capture_output=True,
+                    check=True,
+                    text=True,
+                    timeout=2,
+                ).stdout.strip()
+                or None
+            )
+        return platform.processor() or None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 
 def _ram_mb() -> tuple[int, int]:

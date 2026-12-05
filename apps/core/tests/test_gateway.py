@@ -14,6 +14,7 @@ def test_models_endpoints_let_anyone_read(member: httpx.Client) -> None:
 
     assert response.status_code == httpx.codes.OK
     assert response.json()["devices"][0]["kind"] == "cpu"
+    assert response.json()["cpu_name"] == "Fake CPU"
 
 
 def test_models_endpoints_let_only_admins_change(
@@ -31,12 +32,14 @@ def test_models_endpoints_let_only_admins_change(
     ]
 
 
-def test_catalog_says_which_variants_are_downloaded(
+def test_catalog_says_which_variants_are_downloaded_and_fit(
     member: httpx.Client,
 ) -> None:
     catalog = member.get("/api/v1/models/catalog").json()
 
-    assert catalog["models"][0]["variants"][0]["downloaded"] is True
+    variant = catalog["models"][0]["variants"][0]
+    assert variant["downloaded"] is True
+    assert variant["fit"]["kind"] == "cpu"
 
 
 def test_models_endpoints_require_sign_in(client: httpx.Client) -> None:
