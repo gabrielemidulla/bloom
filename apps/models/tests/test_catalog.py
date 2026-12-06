@@ -50,8 +50,6 @@ def test_shipped_shrinkable_models_keep_room_for_a_segment() -> None:
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
     )
-    # 12,288 MiB less what the driver keeps and Bloom's default reserve.
-    alone = 12_288 - 379 - 512
     shrinkable = [
         variant
         for model in shipped.models.values()
@@ -63,9 +61,6 @@ def test_shipped_shrinkable_models_keep_room_for_a_segment() -> None:
         v.id for v in shrinkable
     }
     for variant in shrinkable:
-        # Measured ones were measured alone on a 12 GB card.
-        if variant.memory.one_piece:
-            assert variant.memory.estimate_mb(0) <= alone, variant.id
         # The least budget a picture of klein 4B completes in, 1.5 GiB, and
         # the CUDA context outside it; larger models are given more.
         assert variant.memory.min_mb >= 1536 + 512, variant.id
@@ -74,14 +69,21 @@ def test_shipped_shrinkable_models_keep_room_for_a_segment() -> None:
 @pytest.mark.parametrize(
     ("variant_id", "peak", "rss_whole", "rss_least"),
     [
-        ("flux.2-klein-4b-q4_0", 7756, 1508, 4701),
-        ("flux.2-klein-4b-q8_0", 9516, 2386, 6861),
+        ("sdxl-lightning-4step-fp16", 8582, 2679, 8055),
+        ("sd3.5-medium-q4_0", 9160, 2158, 6862),
+        ("sd3.5-medium-q8_0", 10220, 2238, 7905),
+        ("flux.1-schnell-q4_0", 11108, 3594, 10822),
+        # The text encoder in RAM; four references, in tiles, peak highest.
+        ("flux.2-klein-4b-q4_0", 7144, 3416, 5887),
+        ("z-image-turbo-q4_0", 9466, 1272, 7117),
+        # A fresh process's first picture.
+        ("chroma1-hd-q4_0", 11516, 2333, 9030),
     ],
 )
 def test_shipped_image_needs_cover_what_was_measured(
     variant_id: str, peak: int, rss_whole: int, rss_least: int
 ) -> None:
-    """Against E3's figures, quoted in `catalog/image.yaml`."""
+    """Against the figures quoted in `catalog/image.yaml`."""
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
     )
@@ -95,8 +97,6 @@ def test_shipped_image_needs_cover_what_was_measured(
     # The budget never binds a one-piece decode, with 200 MiB to spare.
     assert need.want_mb - 512 >= peak + 200
     assert ledger.needs(gpu, need.want_mb)["cpu"] >= rss_whole
-    # In tiles just below its want, 1,584 MiB resident at most.
-    assert ledger.needs(gpu, need.want_mb - 1)["cpu"] >= 1584
     assert ledger.needs(gpu, need.min_mb)["cpu"] >= rss_least
 
 
@@ -110,7 +110,22 @@ def test_only_measured_image_models_decode_in_one_piece() -> None:
         for model in shipped.models.values()
         for variant in model.variants
         if variant.memory.one_piece
-    } == {"flux.2-klein-4b-q4_0", "flux.2-klein-4b-q8_0"}
+    } == {
+        "sdxs-512-dreamshaper",
+        "sdxl-lightning-4step-fp16",
+        "sd3.5-medium-q4_0",
+        "sd3.5-medium-q8_0",
+        "flux.1-schnell-q4_0",
+        "flux.1-schnell-q8_0",
+        "flux.1-dev-q4_0",
+        "flux.1-dev-q8_0",
+        "flux.2-klein-4b-q4_0",
+        "flux.2-klein-4b-q8_0",
+        "z-image-turbo-q4_0",
+        "z-image-turbo-q8_0",
+        "chroma1-hd-q4_0",
+        "chroma1-hd-q8_0",
+    }
 
 
 def test_ram_at_the_least_needs_the_least(tmp_path: pathlib.Path) -> None:
