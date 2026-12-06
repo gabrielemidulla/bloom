@@ -673,8 +673,10 @@ engines** — never another model manager, or two things would own the VRAM.
   job, so a load ends with a 64-pixel warm-up job: a load is then measured
   like any other, and a model that cannot run on a device fails there and
   falls back. Its `--max-vram` is its grant less 512 MiB, since the
-  budget leaves out the CUDA context (measured at most 422 MiB over a
-  budget that binds, decoding in tiles with four reference pictures); below its weights and buffers it
+  budget leaves out the CUDA context (measured at most 487 MiB over a
+  budget that binds, decoding in tiles with four reference pictures, and
+  646 for FLUX.2 klein 4B with its encoder in RAM, whose want is set so
+  that its budget does not bind); below its weights and buffers it
   keeps weights in RAM and works more slowly. The engine decides how a
   request decodes: in one piece only when the grant is the whole want and
   the catalog says the want was measured in one piece (`one_piece`), and

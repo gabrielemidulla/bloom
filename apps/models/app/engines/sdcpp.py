@@ -39,14 +39,16 @@ _WARM_UP = {"prompt": "warm-up", "width": 64, "height": 64, "seed": 0}
 _DONE = ("completed", "failed", "cancelled")
 # What sd-server holds beyond its `--max-vram`: the budget covers weights
 # and the buffers it registers, not the CUDA context (docs/guides/backend.md
-# at f036d77). Measured at most 422 MiB over a budget that binds when it
-# decodes in tiles (FLUX.2 klein with four reference pictures), on an RTX
-# 3060; up to 662 MiB over in one piece, which is why a grant below the
-# want decodes in tiles (see `catalog/image.yaml`).
+# at f036d77). Measured on an RTX 3060 at most 487 MiB over a budget that
+# binds when it decodes in tiles (FLUX.2 klein 9B with four reference
+# pictures), but 646 for klein 4B with its encoder in RAM and four, which
+# its want leaves unbound; up to 662 over in one piece, which is why a
+# grant below the want decodes in tiles (see `catalog/image.yaml`).
 _OUTSIDE_BUDGET_MB = 512
 # System RAM an instance on a GPU holds at a full grant, for a model that
-# does not declare its measured `ram_mb`: the catalog's measured models
-# hold 1,076 to 2,679 MiB resident (see `catalog/image.yaml`).
+# does not declare its measured `ram_mb`: in the catalog, SD3.5 and SDXL
+# hold 2,158 to 2,679 MiB resident, larger models and those keeping their
+# encoders in RAM more (see `catalog/image.yaml`).
 _RAM_MB = 2560
 # What a grant below the want adds to the RAM it frees on the GPU, for a
 # model that does not declare its measured `min_ram_mb`.
