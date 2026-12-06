@@ -759,7 +759,8 @@ engines** — never another model manager, or two things would own the VRAM.
   (restarting an idle instance granted less to grow it only where its
   need `regrows`: never llama-server, whose KV cache would be lost), else
   the highest rung of a ladder (free, evict cold, grant less, evict
-  warm) that any device of the fastest kind offers, else wait in a bounded
+  warm, leaving the warm room to come back at their least where both
+  fit) that any device of the fastest kind offers, else wait in a bounded
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
   The `Scheduler` reserves the plan atomically, stops victims, starts the
   engine once its devices are read to fit, and measures it; the reaper

@@ -4,7 +4,10 @@
   reuse the loaded instance; grant its want out of free memory; evict idle
   instances that are cold (unused for `warm_for`), least recently used
   first; grant less than its want, if at least its least, next to warm,
-  busy and pinned instances; evict warm idle ones. It takes the highest
+  busy and pinned instances; evict warm idle ones, granted no more than
+  leaves them room to come back at their least where that fits, so that
+  two models asked in turn share a device rather than evict each other at
+  every turn. It takes the highest
   rung any device of that kind offers, the first device on a tie: a free
   second GPU before shrinking on the first. Where none fits, it waits for
   busy or loading instances rather than use a slower kind (the CPU),
@@ -409,9 +412,11 @@ def _ladder(
             # More on the device also leaves less to keep in RAM.
             short.append(device)
         if not short:
-            warm = any(now - i.last_used < warm_for for i in victims)
-            step = Step.EVICT_WARM if warm else Step.SHRINK
-            return Plan(step, placement, grant, tuple(victims))
+            warm = [i for i in victims if now - i.last_used < warm_for]
+            if not warm:
+                return Plan(Step.SHRINK, placement, grant, tuple(victims))
+            grant = _beside(placement, grant, room, warm)
+            return Plan(Step.EVICT_WARM, placement, grant, tuple(victims))
         victim = next(
             (i for i in left if any(ledger.held(i, d) for d in short)), None
         )
@@ -419,6 +424,36 @@ def _ladder(
             return None
         left.remove(victim)
         victims.append(victim)
+
+
+def _beside(
+    placement: ledger.Placement,
+    grant: int,
+    room: Mapping[str, int],
+    warm: Sequence[ledger.Instance],
+) -> int:
+    """Leaves room for warm instances a load evicts to come back beside it.
+
+    They are likely asked for again soon: taking all they held would evict
+    them back and forth at every turn. Where all fit at their least, on
+    the device and in RAM, the load takes what that leaves, and they come
+    back shrunk next to it.
+
+    Returns:
+        The grant: `grant`, or less down to the placement's least.
+    """
+    need, device = placement.need, placement.device
+    back = [i for i in warm if i.placement.device == device]
+    smaller = room[device] - sum(i.placement.need.min_mb for i in back)
+    if smaller < need.min_mb or smaller >= grant:
+        return grant
+    held = ledger.needs(placement, smaller)
+    for i in back:
+        for d, mb in ledger.needs(i.placement, i.placement.need.min_mb).items():
+            held[d] = held.get(d, 0) + mb
+    if any(mb > room.get(d, 0) for d, mb in held.items()):
+        return grant
+    return smaller
 
 
 @dataclasses.dataclass(frozen=True)

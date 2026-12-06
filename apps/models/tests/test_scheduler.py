@@ -918,6 +918,54 @@ async def test_a_shrunk_instance_regrows_once_its_neighbour_is_cold(
     scheduler.release(instance)
 
 
+@pytest.mark.parametrize(
+    ("chat_least", "ram_mb", "grants", "loaded"),
+    [
+        # Qwen4 32k: both fit at their least, so the picture leaves the
+        # chat room to come back shrunk beside it, and nothing loads again.
+        (8807, 32_768, [11_397, 2590, 8807], [("image", 2590), ("chat", 8807)]),
+        # Qwen4 131k: they never fit together, so each evicts the other.
+        (10_027, 32_768, [11_397, 8488] * 3, [("image", 8488)]),
+        # 32k, but RAM cannot hold the experts and the picture's weights
+        # both leave out of the GPU (15,618 + 5,898 MiB): the picture takes
+        # the whole GPU rather than shrink for nothing.
+        (8807, 15_618 + 5898 + 1023, [11_397, 8488] * 3, [("image", 8488)]),
+    ],
+)
+async def test_a_chat_and_pictures_in_turn_share_the_gpu_where_both_fit(
+    monkeypatch: pytest.MonkeyPatch,
+    chat_least: int,
+    ram_mb: int,
+    grants: list[int],
+    loaded: list[tuple[str, int]],
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    machine = sim.Machine({"cuda:0": 11_397 + 512, "cpu": ram_mb}, per_pid=True)
+    engine = sim.Engine(machine, {"chat": 1.0, "image": 1.0})
+    spawned = []
+    engine.on_spawn = lambda device, grant: spawned.append(grant)
+    clock = FakeClock()
+    scheduler = _sim_scheduler(machine, engine, clock=clock)
+    chat = dataclasses.replace(
+        _sim_spec("chat", 19_727),
+        placements=(
+            ledger.Placement(
+                "cuda:0", ledger.Need(19_727, chat_least, 4698, regrows=False)
+            ),
+        ),
+    )
+    image = _sim_spec("image", 8488, min_mb=2560)
+
+    for spec in [chat, image] * 3:
+        clock.now += 10
+        scheduler.release(await asyncio.wait_for(scheduler.acquire(spec), 1))
+        engine.free()
+
+    assert spawned == grants
+    assert [(i.key, i.reserved_mb) for i in scheduler.instances()] == loaded
+    assert machine.raw_ooms == []
+
+
 async def test_capacity_wavering_less_than_15_percent_restarts_nothing() -> (
     None
 ):
