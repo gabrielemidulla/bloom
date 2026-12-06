@@ -8,7 +8,10 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: 'bg-primary text-primary-foreground hover:bg-primary/88',
+        // Off, it steps back into the page rather than fading to a grey
+        // that still reads as the one filled action.
+        default:
+          'bg-primary text-primary-foreground hover:bg-primary/88 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100',
         secondary:
           'border border-input/70 bg-background shadow-xs hover:bg-accent',
         ghost: 'hover:bg-accent',
