@@ -1,6 +1,7 @@
 import {
   CheckIcon,
   ClockIcon,
+  CopyIcon,
   LinkIcon,
   MailIcon,
   UserPlusIcon,
@@ -23,7 +24,7 @@ import {
   Tooltip,
 } from '@bloom/ui';
 import {EmptyState} from '@bloom/ui/page';
-import {CopyField, IconTile} from '~/components/settings/parts';
+import {copyText, IconTile} from '~/components/settings/parts';
 import {QueryView} from '~/components/states';
 import {
   useCreateInvitation,
@@ -86,10 +87,21 @@ export function InviteDialog({
                 shown again.
               </DialogDescription>
             </DialogHeader>
-            <CopyField value={link} what="Link" />
+            {/* Copy link below copies it; here it can be read or picked. */}
+            <Input
+              readOnly
+              value={link}
+              aria-label="Link"
+              className="font-mono text-caption"
+              onFocus={event => event.currentTarget.select()}
+            />
             <DialogFooter>
               <Button variant="secondary" onClick={() => change(false)}>
                 Done
+              </Button>
+              <Button onClick={() => void copyText(link, 'Link')}>
+                <CopyIcon />
+                Copy link
               </Button>
             </DialogFooter>
           </div>

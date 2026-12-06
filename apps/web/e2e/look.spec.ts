@@ -14,6 +14,14 @@ test('a small filled button shows its label', async ({page}) => {
   expect(paint.color).not.toBe(paint.background);
 });
 
+test('an invitation made offers to copy its link', async ({page}) => {
+  await page.goto('/people');
+  await page.getByRole('button', {name: 'Invite'}).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', {name: 'Create link'}).click();
+  await expect(dialog.getByRole('button', {name: 'Copy link'})).toBeVisible();
+});
+
 test('a view has one filled button at most', async ({page}) => {
   for (const [path, shown] of [
     ['/settings', 'Save'],
