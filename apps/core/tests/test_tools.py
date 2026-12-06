@@ -74,6 +74,7 @@ def _tool(name: str, permission: str, risk: str) -> tools.Tool:
         name=name,
         title=name,
         description="",
+        about="",
         input_schema={"type": "object"},
         permission=permission,
         risk=risk,
@@ -216,6 +217,54 @@ def test_a_write_waits_for_the_users_approval(member: httpx.Client) -> None:
     assert approved.json()["status"] == "ok"
     assert approved.json()["result"] == {"saved": "milk"}
     assert again.json()["code"] == "not_awaiting_approval"
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "target"),
+    [
+        # A module by its name, a model by the catalog's, the rest by the
+        # argument that names it; an id no one knows stays as it is.
+        ("core.disable_module", {"module_id": "probe"}, "Probe"),
+        ("core.disable_module", {"module_id": "gone"}, "gone"),
+        ("core.models_create_download", {"variant": "tiny-q4"}, "Tiny"),
+        (
+            "core.models_delete_stored_variant",
+            {"variant_id": "tiny-q4"},
+            "Tiny",
+        ),
+        ("core.models_put_role", {"role": "x", "variant": "p:gpt-x"}, "gpt-x"),
+        ("probe.remember", {"text": "milk"}, "milk"),
+    ],
+)
+def test_a_call_names_what_it_acts_on(
+    admin: httpx.Client, name: str, args: dict[str, Any], target: str
+) -> None:
+    call = _agent(admin, name, **args)
+
+    shown = admin.get(f"/api/v1/tools/calls/{call['id']}").json()
+    entry = _audit(admin, tool=name)[0]
+    admin.post(f"/api/v1/tools/calls/{call['id']}/deny")
+
+    assert call["status"] == "awaiting_approval"
+    assert shown["target"] == entry["target"] == target
+
+
+def test_a_tool_says_what_it_does_for_people(member: httpx.Client) -> None:
+    listed = {t["name"]: t for t in member.get("/api/v1/tools").json()}
+    call = _agent(member, "probe.remember", text="milk")
+    shown = member.get(f"/api/v1/tools/calls/{call['id']}").json()
+    member.post(f"/api/v1/tools/calls/{call['id']}/deny")
+
+    assert listed["core.list_modules"]["about"] == (
+        "Looks at the installed modules."
+    )
+    assert (
+        listed["core.list_modules"]["description"]
+        != (listed["core.list_modules"]["about"])
+    )
+    assert listed["probe.remember"]["about"] == "Pretends to save text."
+    assert shown["about"] == "Pretends to save text."
+    assert all(tool["about"].endswith(".") for tool in listed.values())
 
 
 def test_only_the_user_approves_their_calls(

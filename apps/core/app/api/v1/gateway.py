@@ -39,7 +39,13 @@ Manager = Annotated[models.User, deps.require("models:manage")]
 Chooser = Annotated[models.User, deps.require("models:choose")]
 
 
-@models_router.get("/catalog", openapi_extra=deps.tool("read"))
+@models_router.get(
+    "/catalog",
+    openapi_extra=deps.tool(
+        "read",
+        "Looks through the models Bloom offers, and which are downloaded.",
+    ),
+)
 async def models_get_catalog(
     _: Reader, client: deps.ModelsClient
 ) -> ms.CatalogOut:
@@ -47,7 +53,12 @@ async def models_get_catalog(
     return await model_manager.call(client, "GET", "/catalog")
 
 
-@models_router.get("/hardware", openapi_extra=deps.tool("read"))
+@models_router.get(
+    "/hardware",
+    openapi_extra=deps.tool(
+        "read", "Looks at this machine's processor, memory and graphics card."
+    ),
+)
 async def models_get_hardware(
     _: Reader, client: deps.ModelsClient
 ) -> ms.Hardware:
@@ -63,7 +74,12 @@ async def models_plan_slots(
     return await model_manager.call(client, "POST", "/plan", body)
 
 
-@models_router.get("/downloads", openapi_extra=deps.tool("read"))
+@models_router.get(
+    "/downloads",
+    openapi_extra=deps.tool(
+        "read", "Looks at the models being downloaded, and those done."
+    ),
+)
 async def models_list_downloads(
     _: Reader, client: deps.ModelsClient
 ) -> list[ms.Download]:
@@ -74,7 +90,7 @@ async def models_list_downloads(
 @models_router.post(
     "/downloads",
     status_code=http.HTTPStatus.ACCEPTED,
-    openapi_extra=deps.tool("write"),
+    openapi_extra=deps.tool("write", "Downloads a model to this machine."),
 )
 async def models_create_download(
     body: ms.DownloadIn, _: Manager, client: deps.ModelsClient
@@ -84,7 +100,8 @@ async def models_create_download(
 
 
 @models_router.delete(
-    "/downloads/{download_id}", openapi_extra=deps.tool("write")
+    "/downloads/{download_id}",
+    openapi_extra=deps.tool("write", "Stops a model's download."),
 )
 async def models_cancel_download(
     download_id: str, _: Manager, client: deps.ModelsClient
@@ -95,7 +112,10 @@ async def models_cancel_download(
     )
 
 
-@models_router.get("/roles", openapi_extra=deps.tool("read"))
+@models_router.get(
+    "/roles",
+    openapi_extra=deps.tool("read", "Looks at which model does each job."),
+)
 async def models_list_roles(
     _: Reader, client: deps.ModelsClient
 ) -> list[ms.RoleOut]:
@@ -103,7 +123,10 @@ async def models_list_roles(
     return await model_manager.call(client, "GET", "/roles")
 
 
-@models_router.put("/roles/{role}", openapi_extra=deps.tool("write"))
+@models_router.put(
+    "/roles/{role}",
+    openapi_extra=deps.tool("write", "Chooses the model that does a job."),
+)
 async def models_put_role(  # noqa: PLR0913 (two permissions to check)
     role: str,
     body: ms.RoleIn,
@@ -195,7 +218,9 @@ def _local_only(module_registry: registry.Registry, role: str) -> str | None:
 @models_router.delete(
     "/roles/{role}",
     status_code=http.HTTPStatus.NO_CONTENT,
-    openapi_extra=deps.tool("write"),
+    openapi_extra=deps.tool(
+        "write", "Lets Bloom choose the model for a job again."
+    ),
 )
 async def models_delete_role(
     role: str, _: Manager, client: deps.ModelsClient
@@ -204,7 +229,10 @@ async def models_delete_role(
     await model_manager.call(client, "DELETE", f"/roles/{role}")
 
 
-@models_router.get("/loaded", openapi_extra=deps.tool("read"))
+@models_router.get(
+    "/loaded",
+    openapi_extra=deps.tool("read", "Looks at which models are in memory."),
+)
 async def models_list_loaded(
     _: Reader, client: deps.ModelsClient
 ) -> list[ms.Loaded]:
@@ -215,7 +243,7 @@ async def models_list_loaded(
 @models_router.post(
     "/loaded/{instance_id}/unload",
     status_code=http.HTTPStatus.NO_CONTENT,
-    openapi_extra=deps.tool("write"),
+    openapi_extra=deps.tool("write", "Takes a model out of memory."),
 )
 async def models_unload_instance(
     instance_id: str, _: Manager, client: deps.ModelsClient
@@ -225,7 +253,10 @@ async def models_unload_instance(
 
 
 @models_router.post(
-    "/loaded/{instance_id}/pin", openapi_extra=deps.tool("write")
+    "/loaded/{instance_id}/pin",
+    openapi_extra=deps.tool(
+        "write", "Keeps a model in memory, or lets it go when idle again."
+    ),
 )
 async def models_pin_instance(
     instance_id: str,
@@ -239,7 +270,12 @@ async def models_pin_instance(
     )
 
 
-@models_router.get("/storage", openapi_extra=deps.tool("read"))
+@models_router.get(
+    "/storage",
+    openapi_extra=deps.tool(
+        "read", "Looks at how much disk space models take."
+    ),
+)
 async def models_get_storage(
     _: Reader, client: deps.ModelsClient
 ) -> ms.StorageOut:
@@ -247,7 +283,12 @@ async def models_get_storage(
     return await model_manager.call(client, "GET", "/storage")
 
 
-@models_router.post("/storage/reclaim", openapi_extra=deps.tool("destructive"))
+@models_router.post(
+    "/storage/reclaim",
+    openapi_extra=deps.tool(
+        "destructive", "Deletes the downloaded models no job uses."
+    ),
+)
 async def models_reclaim_storage(
     _: Manager, client: deps.ModelsClient
 ) -> ms.ReclaimOut:
@@ -256,7 +297,8 @@ async def models_reclaim_storage(
 
 
 @models_router.delete(
-    "/storage/{variant_id}", openapi_extra=deps.tool("destructive")
+    "/storage/{variant_id}",
+    openapi_extra=deps.tool("destructive", "Deletes a downloaded model."),
 )
 async def models_delete_stored_variant(
     variant_id: str, _: Manager, client: deps.ModelsClient
@@ -265,7 +307,12 @@ async def models_delete_stored_variant(
     return await model_manager.call(client, "DELETE", f"/storage/{variant_id}")
 
 
-@models_router.get("/providers", openapi_extra=deps.tool("read"))
+@models_router.get(
+    "/providers",
+    openapi_extra=deps.tool(
+        "read", "Looks at the cloud model providers set up."
+    ),
+)
 async def models_list_providers(
     _: Reader, client: deps.ModelsClient
 ) -> list[ms.ProviderOut]:
@@ -309,7 +356,9 @@ async def models_update_provider(
 @models_router.delete(
     "/providers/{provider_id}",
     status_code=http.HTTPStatus.NO_CONTENT,
-    openapi_extra=deps.tool("destructive"),
+    openapi_extra=deps.tool(
+        "destructive", "Removes a cloud model provider and its key."
+    ),
 )
 async def models_delete_provider(
     provider_id: str,
@@ -365,7 +414,10 @@ async def models_test_provider(
 
 
 @models_router.put(
-    "/providers/{provider_id}/models", openapi_extra=deps.tool("write")
+    "/providers/{provider_id}/models",
+    openapi_extra=deps.tool(
+        "write", "Chooses which of a provider's models Bloom may use."
+    ),
 )
 async def models_set_provider_models(
     provider_id: str,

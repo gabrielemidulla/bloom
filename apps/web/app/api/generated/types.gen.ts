@@ -134,6 +134,7 @@ export type AgentGrants = {
  * actor: `user`, or the module that called for the user.
  * run_id: The agent run it belongs to.
  * tool: The tool's name.
+ * target: What it acts on, in people's words, as `ToolCall.target`.
  * args: Its arguments, with secret-looking values redacted.
  * risk: The tool's risk.
  * decision: `allow`, `ask` or `deny`.
@@ -166,6 +167,10 @@ export type AuditEntry = {
      * Tool
      */
     tool: string;
+    /**
+     * Target
+     */
+    target: string | null;
     /**
      * Args
      */
@@ -2804,7 +2809,8 @@ export type Tier = {
  * name: `core.<operation id>`, `<module>.<tool>` or
  * `mcp.<connector>.<tool>`.
  * title: A short label, for people.
- * description: What it does.
+ * description: What it does and how to call it, for the model.
+ * about: What it lets the assistant do, in one sentence, for people.
  * input_schema: JSON Schema of its arguments, an object.
  * permission: The permission it needs.
  * risk: `read`, `write`, or `destructive` (the assistant always asks
@@ -2824,6 +2830,10 @@ export type Tool = {
      * Description
      */
     description: string;
+    /**
+     * About
+     */
+    about: string;
     /**
      * Input Schema
      */
@@ -2849,14 +2859,18 @@ export type Tool = {
  *
  * A call of a tool, as core recorded it.
  *
- * Title, description and risk come from core's descriptor of the tool,
- * never from what a model wrote: show these when asking for approval.
+ * Title, description, about, target and risk come from core, never from
+ * what a model wrote: show these when asking for approval.
  *
  * Attributes:
  * id: Its id.
  * tool: The tool's name.
  * title: The tool's title.
- * description: The tool's description.
+ * description: The tool's description, for the model, then what makes
+ * this call riskier than the tool, if anything.
+ * about: The tool's `about`, for people, then the same.
+ * target: What it acts on, in people's words: a module's or model's
+ * name, a provider's, or the argument that names it.
  * risk: The tool's risk.
  * args: The arguments, with secret-looking values redacted.
  * status: `awaiting_approval`, `running` (approved, still
@@ -2887,6 +2901,14 @@ export type ToolCall = {
      * Description
      */
     description: string;
+    /**
+     * About
+     */
+    about: string;
+    /**
+     * Target
+     */
+    target: string | null;
     /**
      * Risk
      */

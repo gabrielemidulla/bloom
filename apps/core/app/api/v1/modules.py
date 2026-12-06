@@ -180,7 +180,9 @@ async def _account(
     module_supervisor.set_account(module_id, uid, approved)
 
 
-@router.get("", openapi_extra=deps.tool("read"))
+@router.get(
+    "", openapi_extra=deps.tool("read", "Looks at the installed modules.")
+)
 def list_modules(
     user: Reader,
     module_registry: deps.Registry,
@@ -194,7 +196,12 @@ def list_modules(
     ]
 
 
-@router.get("/{module_id}", openapi_extra=deps.tool("read"))
+@router.get(
+    "/{module_id}",
+    openapi_extra=deps.tool(
+        "read", "Looks at one module: what it does and may reach."
+    ),
+)
 def get_module(
     module_id: str,
     user: Reader,
@@ -208,7 +215,9 @@ def get_module(
 @router.post(
     "",
     status_code=http.HTTPStatus.ACCEPTED,
-    openapi_extra=deps.tool("destructive"),
+    openapi_extra=deps.tool(
+        "destructive", "Installs a module from its address."
+    ),
 )
 async def install_module(
     body: schemas.ModuleInstall,
@@ -256,7 +265,10 @@ def _approved(session: orm.Session, module_id: str) -> dict[str, Any] | None:
     return state.approved_access if state else None
 
 
-@router.post("/{module_id}/enable", openapi_extra=deps.tool("write"))
+@router.post(
+    "/{module_id}/enable",
+    openapi_extra=deps.tool("write", "Turns a module on."),
+)
 async def enable_module(
     module_id: str,
     _: Manager,
@@ -328,7 +340,12 @@ async def enable_module(
     return view(module, module_supervisor)
 
 
-@router.post("/{module_id}/disable", openapi_extra=deps.tool("write"))
+@router.post(
+    "/{module_id}/disable",
+    openapi_extra=deps.tool(
+        "write", "Turns a module off, until someone turns it on again."
+    ),
+)
 async def disable_module(
     module_id: str,
     _: Manager,
@@ -356,7 +373,7 @@ def _forget(session: orm.Session, module_id: str) -> None:
 @router.delete(
     "/{module_id}",
     status_code=http.HTTPStatus.NO_CONTENT,
-    openapi_extra=deps.tool("destructive"),
+    openapi_extra=deps.tool("destructive", "Removes a module and its code."),
 )
 async def uninstall_module(
     module_id: str,
@@ -400,7 +417,12 @@ async def uninstall_module(
     await module_registry.remove(module)
 
 
-@router.get("/{module_id}/plan", openapi_extra=deps.tool("read"))
+@router.get(
+    "/{module_id}/plan",
+    openapi_extra=deps.tool(
+        "read", "Looks at which models a module would use."
+    ),
+)
 async def get_module_plan(
     module_id: str,
     _: Manager,
@@ -452,7 +474,10 @@ def stored_settings(session: orm.Session, module_id: str) -> dict[str, Any]:
     return dict(state.settings) if state else {}
 
 
-@router.get("/{module_id}/settings", openapi_extra=deps.tool("read"))
+@router.get(
+    "/{module_id}/settings",
+    openapi_extra=deps.tool("read", "Looks at a module's settings."),
+)
 async def get_module_settings(
     module_id: str,
     _: Manager,
@@ -481,7 +506,10 @@ def store_settings(
     session.commit()
 
 
-@router.put("/{module_id}/settings", openapi_extra=deps.tool("write"))
+@router.put(
+    "/{module_id}/settings",
+    openapi_extra=deps.tool("write", "Changes a module's settings."),
+)
 async def update_module_settings(
     module_id: str,
     values: Annotated[dict[str, Any], fastapi.Body()],
@@ -513,7 +541,10 @@ async def update_module_settings(
     return schemas.ModuleSettings(schema=schema, values=values)
 
 
-@router.get("/{module_id}/logs", openapi_extra=deps.tool("read"))
+@router.get(
+    "/{module_id}/logs",
+    openapi_extra=deps.tool("read", "Reads a module's logs."),
+)
 def get_module_logs(
     module_id: str,
     _: Manager,

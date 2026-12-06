@@ -17,12 +17,7 @@ import {
   useAdvanced,
 } from '@bloom/ui';
 import {EmptyState, ErrorState} from '@bloom/ui/page';
-import {
-  isWaiting,
-  ResultMark,
-  useTargetOf,
-  Via,
-} from '~/components/activity/describe';
+import {isWaiting, ResultMark, Via} from '~/components/activity/describe';
 import {EntrySheet} from '~/components/activity/entry-sheet';
 import {PendingCalls} from '~/components/activity/pending-calls';
 import {TopBarActions, useCrumbs} from '~/components/shell/crumbs';
@@ -101,7 +96,6 @@ function Row({
   avatar: string;
   onOpen: () => void;
 }) {
-  const target = useTargetOf()(entry.args);
   const when = new Date(entry.at).toLocaleString('en', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -134,7 +128,7 @@ function Row({
           </Advanced>
         </span>
         <span className="truncate text-caption text-muted-foreground max-md:hidden">
-          {target}
+          {entry.target}
         </span>
         <span className="justify-self-end max-md:row-span-2">
           <ResultMark entry={entry} />
@@ -143,7 +137,7 @@ function Row({
           <Via actor={entry.actor} showLabel={false} />
           <span className="truncate">
             {name} · {formatRelative(entry.at)}
-            {target && ` · ${target}`}
+            {entry.target && ` · ${entry.target}`}
           </span>
         </span>
       </button>

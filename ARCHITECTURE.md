@@ -169,8 +169,11 @@ Outside `/api/v1`, `/mcp` is Bloom as an MCP server (below).
 ### Tools
 
 One registry of things Bloom can do, for the assistant and scripts alike. A
-tool has a name, title, description, JSON Schema input, permission and risk
-(`read`, `write`, `destructive`).
+tool has a name, title, description (for the model), `about` (one sentence
+for people, what it lets the assistant do: core's own given in
+`deps.tool(risk, about)`, a module's or connector's the first paragraph of
+its description), JSON Schema input, permission and risk (`read`, `write`,
+`destructive`). People are shown `about`, never the description.
 
 - **Core**: routes opted in with `openapi_extra=deps.tool(risk)`, named
   `core.<operation id>`, needing the route's permission. Never setup, sign-in
@@ -207,7 +210,11 @@ shows after the description. Binding a role to a cloud model
 `destructive`, so it always asks, naming the provider and host; an access
 token cannot do it outside the gateway (`token_not_allowed`). An asked
 call waits as `awaiting_approval` with its arguments frozen for 10 minutes,
-then `expired`; only the user's own session approves or denies it. Arguments
+then `expired`; only the user's own session approves or denies it. Each call
+carries `target`, what it acts on in people's words, resolved by core when
+it is asked and kept in the audit: a module, model or provider by its name,
+anything else by its naming argument; approvals and Activity show it, never
+a name guessed from the arguments. Arguments
 are checked against the schema (422 `invalid_arguments`). Every call,
 refused and invalid ones included, goes to an append-only audit log with
 secret-looking arguments redacted; `audit:read` sees everyone's.

@@ -178,17 +178,18 @@ def _record(session: orm.Session, **fields: Any) -> models.ToolCall:
     return call
 
 
-def _prepare(
+def _prepare(  # noqa: PLR0913 (each is one input of the decision)
     app: fastapi.FastAPI,
     session: orm.Session,
     caller: Caller,
-    name: str,
     body: schemas.ToolCallRequest,
+    record: dict[str, Any],
     raised: tuple[str, str] | None,
 ) -> tuple[tools.Tool, str, Any]:
     """Finds the tool and decides; records refused and invalid calls.
 
-    `raised` is the call's own risk and note, from `tools.CALL_RISKS`.
+    `record` is what every audit entry of the call has; `raised` is the
+    call's own risk and note, from `tools.CALL_RISKS`.
 
     Returns:
         The tool, the decision (`allow` or `ask`) and, for a connector tool,
@@ -197,17 +198,9 @@ def _prepare(
     Raises:
         problems.ApiError: No such tool, refused, or invalid arguments.
     """
-    user = caller.user
+    user, name = caller.user, record["tool"]
     tool = tools.find(app, session, user, name)
     granted = deps.permissions_of(user.role)
-    record = {
-        "user_id": user.id,
-        "actor": caller.actor,
-        "run_id": body.run_id,
-        "tool": name,
-        "args_redacted": tools.redact(body.args),
-        "note": raised[1] if raised else None,
-    }
     if tool is None:
         # A tool the user's role does not reach is listed nowhere, so it is
         # refused like an unknown one; both are audited.
@@ -230,7 +223,7 @@ def _prepare(
         bool(body.run_id) and tools.tainted(session, user.id, body.run_id),
         read_only=not caller.session.allow_write,
     )
-    record["risk"] = tool.risk
+    record = {**record, "risk": tool.risk}
     if decision == "deny":
         details = {
             "permission_denied": deps.forbidden(tool.permission).detail,
@@ -317,19 +310,19 @@ async def submit(
     """
     call_risk = tools.CALL_RISKS.get(name)
     raised = await call_risk(app, body.args) if call_risk else None
-    tool, decision, access = await concurrency.run_in_threadpool(
-        _prepare, app, session, caller, name, body, raised
-    )
     record = {
         "user_id": caller.user.id,
         "actor": caller.actor,
         "run_id": body.run_id,
         "tool": name,
+        "target": await tools.target_of(app, name, body.args),
         "args_redacted": tools.redact(body.args),
         "note": raised[1] if raised else None,
-        "risk": tool.risk,
-        "decision": decision,
     }
+    tool, decision, access = await concurrency.run_in_threadpool(
+        _prepare, app, session, caller, body, record, raised
+    )
+    record |= {"risk": tool.risk, "decision": decision}
     if decision == "ask":
         call = await concurrency.run_in_threadpool(
             _record,

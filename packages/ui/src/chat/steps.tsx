@@ -92,11 +92,11 @@ export function stepTarget(args: Record<string, unknown> = {}): string {
 }
 
 /**
- * "Bloom wants to disable module “hello”": what an approval is for, naming
- * what it changes, so no one approves blind.
+ * "Bloom wants to disable module “Hello”": what an approval is for, naming
+ * what it changes (core's `target` of the call), so no one approves blind.
  */
-export function approvalTitle(title: string, target: string): string {
-  return `Bloom wants to ${stepIntent(title)}${target && ` “${target}”`}`;
+export function approvalTitle(title: string, target?: string | null): string {
+  return `Bloom wants to ${stepIntent(title)}${target ? ` “${target}”` : ''}`;
 }
 
 const ENDED = {
