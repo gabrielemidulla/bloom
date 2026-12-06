@@ -556,8 +556,8 @@ def test_a_result_is_cut_only_past_the_limit(size: int, cut: int) -> None:
         # Unknown, or too small to scale: the floor.
         (None, 4_000),
         (4_096, 4_000),
-        # Half as many characters as the window has tokens.
-        (262_144, 131_072),
+        # Half the window over 8 steps, at 3 characters a token.
+        (262_144, 49_152),
     ],
 )
 async def test_a_larger_window_is_shown_more_of_a_result(
@@ -576,6 +576,27 @@ async def test_a_larger_window_is_shown_more_of_a_result(
     shown = events[1]["content"]
     assert shown.startswith("x" * (shown_chars * 3 // 4) + "\n[")
     assert f"[{200_000 - shown_chars:,} characters" in shown
+
+
+async def test_a_run_of_maximal_results_leaves_half_the_window(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    window, steps = 262_144, 8
+    core.contexts["assistant"] = window
+    core.tool("files.read", "x" * 500_000, description="Reads a file.")
+    bodies = _script(
+        core, *[_calls("files.read", {})] * steps, _says("Read them all.")
+    )
+
+    events = await _run(app, core, tools=["files.read"], max_steps=steps)
+
+    results = [m for m in bodies[-1]["messages"] if m["role"] == "tool"]
+    assert len(results) == steps
+    assert events[-1]["type"] == "done"
+    # Half the window at three characters a token, give or take the lines
+    # saying what was cut.
+    chars = sum(len(result["content"]) for result in results)
+    assert window * 3 // 2 < chars < window * 3 // 2 * 101 // 100
 
 
 async def test_a_window_core_cannot_say_leaves_the_floor(

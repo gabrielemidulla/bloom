@@ -53,9 +53,9 @@ from bloom_sdk import users
 FIND_TOOLS = "find_tools"
 # The least the model is shown of a tool's result, in characters: about a
 # thousand tokens, of which Bloom's default 8,192-token window holds a few.
-# A larger window is shown more: half as many characters as it has tokens,
-# an eighth of it at about four characters a token, so that a few results
-# and the conversation still fit.
+# A larger window is shown more, as much as lets a whole run of maximal
+# results fill half of it at three characters a token (JSON and code are
+# that dense): the other half holds the conversation and the answer.
 RESULT_CHARS = 4_000
 # Said to a model that ended a step with nothing, once per run.
 _EMPTY_ANSWER = (
@@ -502,7 +502,8 @@ class _Run:
             window = await self.app.models.context(self.agent.slot)
         except core_lib.BloomError:
             window = None
-        return max(RESULT_CHARS, (window or 0) // 2)
+        steps = self.agent.max_steps
+        return max(RESULT_CHARS, (window or 0) * 3 // (2 * steps))
 
     async def _ask(
         self, conversation: list[dict[str, Any]], offered: dict[str, Any]
