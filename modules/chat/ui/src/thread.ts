@@ -32,6 +32,8 @@ export interface AssistantTurn {
   error: Problem | null;
   /** The model could not use tools, so it only chatted. */
   noTools: boolean;
+  /** While its model loads before the first word: what to say of it. */
+  loading: string | null;
   /** How the run ended after it, when it stopped or failed. */
   ended: RunState | null;
 }
@@ -99,6 +101,7 @@ export function fold(saved: Entry[], pieces: Entry[]): Folded {
       done: false,
       error: null,
       noTools: false,
+      loading: null,
       ended: null,
     };
     turns.push(turn);
@@ -134,6 +137,14 @@ export function fold(saved: Entry[], pieces: Entry[]): Folded {
         if (event.state === 'stopped' || event.state === 'failed') {
           answering(entry).ended = run;
         }
+        break;
+      }
+      case 'loading': {
+        // Why it loads again, if it does; else only that it loads.
+        const why = event.notes?.find(note =>
+          ['reloaded', 'restarted'].includes(note.code),
+        );
+        answering(entry).loading = why?.message ?? `Loading ${event.model}`;
         break;
       }
       case 'reasoning': {

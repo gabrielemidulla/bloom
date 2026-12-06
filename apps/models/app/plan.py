@@ -17,13 +17,16 @@
   refuses, saying why.
 - What was given up is said in notes: less memory than it wants and what
   it shares the device with, as things are when asked; or the CPU, and
-  why, as things were when it loaded.
+  why, as things were when it loaded. While it loads, a note also says
+  why it loads again: a restart (`restarted`) or, said by the scheduler,
+  an earlier eviction (`reloaded`).
 - An idle instance granted less than its want is restarted at its next
-  request once it could get 15 % more without evicting a warm instance;
-  one put on a slower kind of device for want of memory, once a faster one
-  could hold it again. A restart is planned and run with the instance's
-  own spec; if the larger grant fails to start, it starts again in the
-  grant it had.
+  request once it could get 15 % more of what is free, without unloading
+  any other instance: a restart to grow never undoes a share, which the
+  neighbour's next request would undo in turn. One put on a slower kind of
+  device for want of memory, once a faster one could hold it again. A
+  restart is planned and run with the instance's own spec; if the larger
+  grant fails to start, it starts again in the grant it had.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -79,8 +82,9 @@ class Plan:
         grant_mb: Device memory granted.
         victims: Idle instances to stop first.
         notes: What the instance gives up to run, besides memory on its
-            device (`shared()` says that as things stand).
-        reason: Why, for people (`RESTART`, `REFUSE`).
+            device (`shared()` says that as things stand); for `RESTART`,
+            why it restarts.
+        reason: Why: for the log (`RESTART`), for people (`REFUSE`).
         causes: `REFUSE` only, what stands in the way besides the devices'
             size: `pinned` instances, `others` (other programs), a `stray`
             (an engine Bloom could not stop), an `unreadable` device.
@@ -105,6 +109,7 @@ def plan(
     now: float,
     *,
     warm_for: float,
+    names: Mapping[str, str] | None = None,
 ) -> Plan:
     """Decides how to serve a request for `spec`; changes no state.
 
@@ -119,13 +124,18 @@ def plan(
         now: Clock time.
         warm_for: Seconds an idle instance counts as in use after its last
             request: next to it, others are granted less instead.
+        names: What people call each device (`hardware.called`), for
+            the reasons and notes it gives.
 
     Returns:
         The plan.
     """
+    called = _namer(names)
     existing = next((i for i in instances if i.key == spec.key), None)
     if existing is not None:
-        return _keep_or_restart(existing, instances, readings, now, warm_for)
+        return _keep_or_restart(
+            existing, instances, readings, now, warm_for, called
+        )
     reasons = []
     causes = set()
     wait = False
@@ -136,8 +146,8 @@ def plan(
             unknown = [d for d in devices if readings[d] is None]
             if unknown:
                 reasons.append(
-                    f"Bloom cannot read {unknown[0]} (the driver did not "
-                    "answer)"
+                    f"Bloom cannot read {called(unknown[0])} (the driver did "
+                    "not answer)"
                 )
                 causes.add("unreadable")
                 continue
@@ -147,7 +157,7 @@ def plan(
                 continue
             shortfalls = _never_fits(placement, instances, readings)
             if shortfalls:
-                reasons.append(_refusal(shortfalls))
+                reasons.append(_refusal(shortfalls, called))
                 causes.update(c for s in shortfalls for c in s.held_mb)
             else:
                 wait = True
@@ -170,7 +180,11 @@ def plan(
 
 
 def failed_on(device: str) -> ledger.Note:
-    """Says that an instance runs on the CPU because it failed on `device`."""
+    """Says that an instance runs on the CPU because it failed on `device`.
+
+    Args:
+        device: What people call the device (`hardware.called`).
+    """
     return ledger.Note(
         "cpu",
         f"Runs on the CPU, slowly: it failed on {device}. "
@@ -178,8 +192,23 @@ def failed_on(device: str) -> ledger.Note:
     )
 
 
+def reloaded(by: str | None) -> ledger.Note:
+    """Says that an instance loads again because it was unloaded for `by`.
+
+    Args:
+        by: The name of the model it was unloaded for; None for other
+            programs.
+    """
+    return ledger.Note(
+        "reloaded",
+        f"Loading again, because {by or 'other programs'} needed the memory "
+        "it was using.",
+    )
+
+
 def shared(
     instance: ledger.Instance,
+    device: str,
     neighbours: Sequence[str],
     reading: ledger.Reading | None,
     cap_mb: int | None,
@@ -188,7 +217,8 @@ def shared(
 
     Args:
         instance: The instance.
-        neighbours: The keys of the other instances on its device.
+        device: What people call its device (`hardware.called`).
+        neighbours: The names of the other models on its device.
         reading: Its device's reading now, None if it cannot be read.
         cap_mb: An admin's cap on its device.
 
@@ -196,7 +226,7 @@ def shared(
         Other models, other programs, an admin's cap; or, if nothing is
         there any more, that it was all the device had when it loaded.
     """
-    need, device = instance.placement.need, instance.placement.device
+    need = instance.placement.need
     sharing = list(neighbours)
     if reading is not None and reading.others_mb >= _NOTABLE_MB:
         sharing.append("other programs")
@@ -270,6 +300,7 @@ def _keep_or_restart(
     readings: Mapping[str, ledger.Reading | None],
     now: float,
     warm_for: float,
+    called: Callable[[str], str],
 ) -> Plan:
     """Reuses a ready instance, unless it should restart elsewhere or larger.
 
@@ -277,7 +308,12 @@ def _keep_or_restart(
     when that needs no wait: on a faster kind of device that can hold it,
     as a new load would be (another device of its own kind is no faster),
     or where it is when that grants it at least `_REGROW` times as much
-    without evicting a warm instance, if its need `regrows`.
+    without unloading any other instance, if its need `regrows`.
+
+    A restart to grow never undoes a share: a neighbour it unloaded, cold
+    or warm, would at its next request leave it less again (`_beside`),
+    three loads to end where it started. It grows into memory that other
+    programs, or a neighbour whose keep-alive ended, gave back.
     """
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
     if existing.busy or existing.pinned:
@@ -305,7 +341,11 @@ def _keep_or_restart(
         if found:
             best = min(found, key=_rung)
             return _restart(
-                best, existing, f"{best.placement.device} can hold it"
+                best,
+                existing,
+                f"{best.placement.device} can hold it",
+                f"Restarting on {called(best.placement.device)}, which has "
+                "room for it again, so that it runs faster.",
             )
     if not (existing.short and existing.placement.need.regrows):
         return keep
@@ -319,7 +359,7 @@ def _keep_or_restart(
     )
     if (
         found is None
-        or found.step is Step.EVICT_WARM
+        or found.victims
         or found.grant_mb < _REGROW * existing.reserved_mb
     ):
         return keep
@@ -328,16 +368,27 @@ def _keep_or_restart(
         existing,
         f"it can have {_gb(found.grant_mb)} instead of "
         f"{_gb(existing.reserved_mb)}",
+        "Restarting with more memory, so that it runs faster.",
     )
     return dataclasses.replace(restart, fallback_mb=existing.reserved_mb)
 
 
-def _restart(found: Plan, existing: ledger.Instance, reason: str) -> Plan:
-    """Returns `found` as a restart that stops `existing` first."""
+def _restart(
+    found: Plan, existing: ledger.Instance, reason: str, said: str
+) -> Plan:
+    """Returns `found` as a restart that stops `existing` first.
+
+    Args:
+        found: The rung found for the restart.
+        existing: The instance it replaces.
+        reason: Why, for the log.
+        said: Why, for the people waiting for it: a `restarted` note.
+    """
     return dataclasses.replace(
         found,
         step=Step.RESTART,
         victims=(existing, *found.victims),
+        notes=(*found.notes, ledger.Note("restarted", said)),
         reason=reason,
     )
 
@@ -529,14 +580,18 @@ def _never_fits(
     return shortfalls
 
 
-def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
+def _refusal(
+    shortfalls: Sequence[_Shortfall], called: Callable[[str], str]
+) -> str:
     """Says why devices can never hold a placement, one clause each."""
     clauses = []
     for shortfall in shortfalls:
         need, room = _amounts(shortfall.need_mb, shortfall.room_mb)
         amount = ("at least " if shortfall.least else "") + need
         where = (
-            "of RAM" if shortfall.device == "cpu" else f"on {shortfall.device}"
+            "of RAM"
+            if shortfall.device == "cpu"
+            else f"on {called(shortfall.device)}"
         )
         if shortfall.held_mb:
             by = " and ".join(
@@ -551,6 +606,11 @@ def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
                 f"it needs {amount} {where}, which has {room} for models"
             )
     return "; ".join(clauses)
+
+
+def _namer(names: Mapping[str, str] | None) -> Callable[[str], str]:
+    """Returns what people call a device, as named or as its kind says."""
+    return lambda device: (names or {}).get(device) or hardware.called(device)
 
 
 def _amounts(need_mb: int, room_mb: int) -> tuple[str, str]:

@@ -85,7 +85,7 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
-| `GET` | `/storage` | Bearer token | Reports disk usage per variant and what reclaiming would free. |
+| `GET` | `/storage` | Bearer token | Reports disk use per variant, what deleting it frees, and reclaiming. |
 | `POST` | `/storage/reclaim` | Bearer token | Deletes what no role references (mark and sweep). |
 | `DELETE` | `/storage/{variant_id}` | Bearer token | Deletes one variant's files: a downloaded model, or a partial one. |
 
@@ -156,9 +156,13 @@ A slot has `role` and `capability`, and optionally `features`, `required` and `t
 | --- | --- |
 | `shared` | It runs in less memory than it wants, so it is slower. The message says what it shares the device with as things are when asked: other models, other programs, a model Bloom could not stop, an admin's cap; or, with none of those, that it was all the device had when it loaded. It is started again with more at a later request once it could have 15 % more. |
 | `cpu` | It runs on the CPU, slowly: the GPU can never hold it next to pinned models and other programs, cannot be read, or its engine failed there (then it stays on the CPU until it is unloaded). |
+| `reloaded` | Only while it loads: it loads again because it was unloaded for another model (which the message names) or for other programs, before its keep-alive would have unloaded it anyway. |
+| `restarted` | Only while it loads: it restarts to run faster, with more memory or on a faster device. |
+
+Messages name models by their names and devices as people say them: "the GPU", "GPU 2 (RTX 3060)" where there are several, "RAM".
 
 ```json
-{"code": "shared", "message": "Runs in 5.6 GB of the 8.3 GB it wants on cuda:0, next to qwen3-8b-q4_k_m, so it is slower."}
+{"code": "shared", "message": "Runs in 5.6 GB of the 8.3 GB it wants on the GPU, next to Qwen3 8B, so it is slower."}
 ```
 
 **`POST /loaded/{instance_id}/pin`** takes `{"pinned": true}` or `{"pinned": false}`.
@@ -227,6 +231,8 @@ A local model whose catalog entry declares [`sampling`](/reference/model-catalog
 4. An engine that fails to start answers `503` with `engine_failed`; one that fails to answer answers `502` with `engine_error`. An engine that exited is started again by the next request.
 
 Streaming chat answers pass through as the engine sends them.
+
+A streamed chat completion may ask to be told when it waits for its model to load, with Bloom's own `"stream_options": {"include_loading": true}` (never passed to the engine). If it then waits more than a second, it begins at once with a chunk without choices that says so: `{"object": "chat.completion.chunk", "choices": [], "loading": {"model": "Qwen4 35B-A3B", "notes": [{"code": "reloaded", "message": "Loading again, because FLUX.2 klein needed the memory it was using."}]}}`. If the load then fails, the stream ends with an `error` event carrying the problem's `code` (`engine_failed`, `insufficient_memory`, `queue_full`…), its `message`, `retry_after` in seconds where trying again later may work, and no `data: [DONE]`. Without the option, a stream is what any OpenAI client expects: no chunk without choices, and a load that fails is a problem document with its status, as above. Core sends `X-Bloom-Unnamed` for callers who may not see the models; the chunk's notes then leave out which model needed the memory, and `shared`.
 
 A role bound to a cloud model skips the scheduler: the request goes to its provider with only an allow-listed set of fields, a stream always asks for usage, and reasoning text comes back as `reasoning_content`. The provider's failures are `provider_*` problems; see [Cloud providers](/reference/errors#cloud-providers). A stream that fails midway ends with an `error` event, `{"error": {"code": …, "message": …}}`, and no `data: [DONE]`: only `[DONE]` means the answer is whole. A client that disconnects closes the provider's stream.
 

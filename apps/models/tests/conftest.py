@@ -380,6 +380,8 @@ class FakeEngine:
         generations: Arguments of every `generate`.
         failure: When set, `generate` fails with it.
         gate: When set, `generate` waits for it before finishing.
+        loading: When set, a load lasts until it is set.
+        fail_load: Whether a load fails once `loading` is set.
     """
 
     ram_mb = 0
@@ -391,6 +393,8 @@ class FakeEngine:
         self.generations: list[dict] = []
         self.failure: str | None = None
         self.gate: threading.Event | None = None
+        self.loading: threading.Event | None = None
+        self.fail_load = False
 
     def need(
         self,
@@ -418,6 +422,10 @@ class FakeEngine:
 
     async def health(self, handle: FakeHandle) -> bool:
         del handle
+        while self.loading is not None and not self.loading.is_set():
+            await asyncio.sleep(0.01)
+        if self.fail_load:
+            raise RuntimeError("out of memory")
         return True
 
     async def stop(self, handle: FakeHandle) -> None:

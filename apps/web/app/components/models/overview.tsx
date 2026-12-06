@@ -2,6 +2,7 @@ import {
   CircleCheckIcon,
   CpuIcon,
   DownloadIcon,
+  InfoIcon,
   MemoryStickIcon,
   PinIcon,
   PinOffIcon,
@@ -181,11 +182,18 @@ function HardwareSection() {
   );
 }
 
-/** "Loaded · GPU · 2.1 GB · idle 3 min", or what it is doing instead. */
+/**
+ * "Loaded · GPU · 2.1 GB · idle 3 min", or what it is doing instead; "8.6 GB
+ * of 19.3 GB" when it was granted less than it wants.
+ */
 function loadedText(instance: LoadedModel): string {
-  const memory = `${instance.device === 'cpu' ? 'CPU' : 'GPU'} · ${formatMemory(
-    instance.measured_mb ?? instance.estimate_mb,
-  )}`;
+  const size =
+    instance.reserved_mb < instance.estimate_mb
+      ? `${formatMemory(instance.reserved_mb)} of ${formatMemory(
+          instance.estimate_mb,
+        )}`
+      : formatMemory(instance.measured_mb ?? instance.estimate_mb);
+  const memory = `${instance.device === 'cpu' ? 'CPU' : 'GPU'} · ${size}`;
   if (instance.state === 'loading') return `Loading · ${memory}`;
   if (instance.state === 'stopping') return 'Unloading';
   if (instance.busy > 0) return `Loaded · ${memory} · in use`;
@@ -226,6 +234,24 @@ function LoadedControls({instance}: {instance: LoadedModel}) {
         Unload
       </Button>
     </span>
+  );
+}
+
+/**
+ * What a loaded model gave up to run, and why it loads again while it
+ * does: one quiet line each, in the manager's words.
+ */
+function InstanceNotes({instance}: {instance: LoadedModel}) {
+  if (instance.notes.length === 0) return null;
+  return (
+    <ul className="basis-full space-y-1.5 pl-14 text-caption text-muted-foreground">
+      {instance.notes.map(note => (
+        <li key={note.code} className="flex gap-2">
+          <InfoIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          {note.message}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -285,6 +311,11 @@ function ReadyRow({
               'Loads on first use'
             )}
           </span>
+        </Advanced>
+      )}
+      {instance && (
+        <Advanced>
+          <InstanceNotes instance={instance} />
         </Advanced>
       )}
     </li>

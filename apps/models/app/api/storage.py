@@ -16,12 +16,12 @@ router = fastapi.APIRouter(prefix="/storage", tags=["storage"])
 
 @router.get("")
 def get_storage(rt: deps.Runtime) -> schemas.StorageOut:
-    """Reports disk usage per variant and what reclaiming would free.
+    """Reports disk use per variant, what deleting it frees, and reclaiming.
 
     A variant not fully downloaded is listed with the files only it has: one
     whose files on disk all belong to complete variants takes no space. Each
-    says what deleting it would free, which is nothing where another complete
-    variant uses the same files (the windows of one model).
+    says what deleting it would free (`frees_bytes`), which is nothing where
+    another complete variant uses the same files (the windows of one model).
     """
     sizes = rt.store.sizes()
     keep = _referenced(rt)

@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from bloom_sdk import core as core_lib
+from bloom_sdk import users
 
 Messages = str | list[dict[str, Any]]
 Progress = Callable[[float], Awaitable[None] | None]
@@ -166,6 +167,7 @@ class Models:
         messages: Messages,
         *,
         thinking: bool | None = None,
+        user: users.UserInfo | None = None,
         **options: Any,
     ) -> AsyncIterator[dict[str, Any]]:
         """Asks a chat model and yields each streamed `delta` as it comes.
@@ -178,10 +180,17 @@ class Models:
             messages: OpenAI-style messages, or a single user message.
             thinking: Whether a reasoning model may think first; see
                 `chat`.
+            user: The user it answers, if any: a note names the model that
+                took the memory only if they may see the models.
             **options: Other chat completion parameters, e.g. `tools`.
 
         Yields:
             The `delta` of each chunk's first choice, as the engine sent it.
+            Before them, while the slot's model loads for more than a
+            second, `{"loading": {"model": name, "notes": [...]}}`, which
+            has no content: the model's name, and why it loads again if it
+            does (notes `reloaded`, `restarted`), each a `code` and a
+            `message` for people.
 
         Raises:
             bloom_sdk.BloomError: The call failed. A model without tool
@@ -191,9 +200,21 @@ class Models:
                 else `stream_incomplete`.
         """
         body = {**_chat_body(slot, messages, thinking, options), "stream": True}
+        body["stream_options"] = {
+            **(body.get("stream_options") or {}),
+            "include_loading": True,
+        }
+        headers = (
+            {"X-Bloom-Delegation": user.delegation}
+            if user is not None and user.delegation
+            else None
+        )
         try:
             async with self._core.client().stream(
-                "POST", "/inference/v1/chat/completions", json=body
+                "POST",
+                "/inference/v1/chat/completions",
+                json=body,
+                headers=headers,
             ) as response:
                 if not response.is_success:
                     await response.aread()
@@ -212,6 +233,8 @@ class Models:
                             status=502,
                             code=error.get("code") or "stream_incomplete",
                         )
+                    if "loading" in chunk:
+                        yield {"loading": chunk["loading"]}
                     for choice in chunk.get("choices", [])[:1]:
                         yield choice.get("delta") or {}
         except httpx.TransportError as e:

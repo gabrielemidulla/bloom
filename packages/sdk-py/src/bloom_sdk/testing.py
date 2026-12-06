@@ -338,15 +338,20 @@ def chat_reply(text: str) -> httpx.Response:
 
 
 def chat_stream_reply(
-    pieces: Iterable[str], reasoning: Iterable[str] = ()
+    pieces: Iterable[str],
+    reasoning: Iterable[str] = (),
+    loading: dict[str, Any] | None = None,
 ) -> httpx.Response:
     """Returns a streamed chat completion that writes `pieces` in turn.
 
     Args:
         pieces: The answer, in pieces.
         reasoning: What a reasoning model thinks first, in pieces.
+        loading: What the model manager says first while the model loads
+            (`{"model": ..., "notes": [...]}`), if it does.
     """
-    events = [
+    events = [{"choices": [], "loading": loading}] if loading else []
+    events += [
         {"choices": [{"delta": {"reasoning_content": piece}}]}
         for piece in reasoning
     ] + [{"choices": [{"delta": {"content": piece}}]} for piece in pieces]

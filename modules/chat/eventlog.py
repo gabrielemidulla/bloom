@@ -104,6 +104,7 @@ ThreadEvent = Annotated[
     | Titled
     | agent.Delta
     | agent.Reasoning
+    | agent.Loading
     | agent.ToolCall
     | agent.ApprovalRequired
     | agent.ToolResult

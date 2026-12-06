@@ -750,6 +750,11 @@ export function App() {
                   since={Date.parse(run.since)}
                   label={!turn.content && !turn.reasoning && !turn.tools.length}
                   paused={waits}
+                  status={
+                    turn.content || turn.reasoning || turn.tools.length
+                      ? undefined
+                      : (turn.loading ?? undefined)
+                  }
                 />
               )}
               {turn.noTools && isLast && (

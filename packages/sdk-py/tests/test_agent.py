@@ -104,6 +104,23 @@ async def test_a_read_tool_runs_and_its_result_reaches_the_model(
     assert len(run_ids) == 1
 
 
+async def test_a_model_that_loads_first_says_so(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    loading = {
+        "model": "Qwen4",
+        "notes": [{"code": "reloaded", "message": "Loading again."}],
+    }
+    _script(
+        core, lambda body: testing.chat_stream_reply(["Hi."], loading=loading)
+    )
+
+    events = await _run(app, core)
+
+    assert events[0] == {"type": "loading", **loading}
+    assert [event["type"] for event in events[1:]] == ["delta", "done"]
+
+
 async def test_a_long_list_is_summed_up_by_its_entries_names(
     app: bloom_sdk.Module, core: testing.FakeCore
 ) -> None:

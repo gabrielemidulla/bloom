@@ -1531,7 +1531,7 @@
           "storage"
         ],
         "summary": "Get Storage",
-        "description": "Reports disk usage per variant and what reclaiming would free.\n\nA variant not fully downloaded is listed with the files only it has: one\nwhose files on disk all belong to complete variants takes no space. Each\nsays what deleting it would free, which is nothing where another complete\nvariant uses the same files (the windows of one model).",
+        "description": "Reports disk use per variant, what deleting it frees, and reclaiming.\n\nA variant not fully downloaded is listed with the files only it has: one\nwhose files on disk all belong to complete variants takes no space. Each\nsays what deleting it would free (`frees_bytes`), which is nothing where\nanother complete variant uses the same files (the windows of one model).",
         "operationId": "get_storage",
         "responses": {
           "200": {
@@ -1828,7 +1828,7 @@
           "inference"
         ],
         "summary": "Create Chat Completion",
-        "description": "Creates a chat completion with the role's model.\n\nA request with `tools` is refused with `tools_unsupported` if the\nrole's model lacks the `tools` feature, rather than letting a model\nthat cannot call tools make something up. A provider's model gets only\nthe fields its kind allows, and a stream ends with the usage the\nprovider reports; one that fails midway ends with an `error` event and\nno `[DONE]`. A role named in `X-Bloom-Local-Only` is never answered by\na provider (`slot_local_only`). A catalog model's `sampling` fills\nin what the request does not set: its non-thinking set when `thinking`\nis false, else its thinking set.",
+        "description": "Creates a chat completion with the role's model.\n\nA stream with `stream_options` `{\"include_loading\": true}` (Bloom's\nown option, never passed on) that waits more than a second for its\nmodel to load starts at once with a chunk whose `choices` are empty\nand whose `loading` holds the model's `name` and `notes`, why it loads\nagain among them. A failure after that chunk ends the stream with an\n`error` event (`code`, `message`, and `retry_after` in seconds where\ntrying again later may work) and no `[DONE]`.\n\nA request with `tools` is refused with `tools_unsupported` if the\nrole's model lacks the `tools` feature, rather than letting a model\nthat cannot call tools make something up. A provider's model gets only\nthe fields its kind allows, and a stream ends with the usage the\nprovider reports; one that fails midway ends with an `error` event and\nno `[DONE]`. A role named in `X-Bloom-Local-Only` is never answered by\na provider (`slot_local_only`). A catalog model's `sampling` fills\nin what the request does not set: its non-thinking set when `thinking`\nis false, else its thinking set.",
         "operationId": "create_chat_completion",
         "security": [
           {
@@ -1847,6 +1847,18 @@
               "title": "X-Bloom-Local-Only"
             },
             "description": "Roles whose data stays on this machine, separated by commas; core names the request's role when it is a `local_only` module slot."
+          },
+          {
+            "name": "X-Bloom-Unnamed",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Leave other models' names out of the `loading` chunk: core sets it for callers who may not see the models.",
+              "default": false,
+              "title": "X-Bloom-Unnamed"
+            },
+            "description": "Leave other models' names out of the `loading` chunk: core sets it for callers who may not see the models."
           }
         ],
         "requestBody": {
@@ -3847,7 +3859,7 @@
           "message"
         ],
         "title": "Note",
-        "description": "Something a model gave up to run, said for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles).\n    message: A sentence saying what and why."
+        "description": "Something a model gave up to run, or why it loads, for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles); only while it loads,\n        `reloaded` (it was unloaded for another model or for other\n        programs, which the message names) or `restarted` (to run\n        faster).\n    message: A sentence saying what and why."
       },
       "PinIn": {
         "properties": {

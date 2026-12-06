@@ -93,6 +93,14 @@ By default every model runs on this machine. A [cloud model](/concepts/cloud-mod
 - **The key** is encrypted with AES-GCM under a key derived from `BLOOM_SECRET_KEY`, never returned, never logged, and cut out of provider errors. That protects backups, not a compromised host.
 - **The address** must be `https://`, except on this machine or a private network, which the dashboard marks.
 
+## What a local model keeps
+
+A chat model with a fixed window (Qwen4's) saves what its one slot held when it stops, so that it does not read the whole conversation again when it starts: the last request it served, as tokens and their KV cache. That is the text of a conversation, on disk, outside the database.
+
+- **Where**: `models/<variant>/kv/` in the model manager's data (the `models` volume), one file per model, readable by the manager's user alone.
+- **How long**: until it is replaced by the model's next save, pushed out by others once all of them pass 4 GB, least recently used first, or deleted with the model. Deleting the chat does not delete it.
+- **To remove it**: delete the model's files from **Models**, or delete `models/*/kv/` in the volume while the model is unloaded (`docker compose exec models sh -c 'rm -rf /data/models/*/kv'`). The model then starts afresh.
+
 ## Module UIs are sandboxed
 
 A module's UI is a guest in the dashboard. It runs in an iframe served with `Content-Security-Policy: sandbox allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox`, so it always has an opaque origin. It can never read the dashboard's cookies or storage, and never sends them. It may open a link in a new tab, which is an ordinary tab outside the sandbox, but it cannot navigate the dashboard itself: `bloom.navigate` with `host: true` opens only an allow-listed set of dashboard pages.

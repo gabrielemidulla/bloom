@@ -605,7 +605,14 @@ engines** — never another model manager, or two things would own the VRAM.
 - **Engines** implement `need` (for a variant on a kind of device: the
   memory it wants for full speed, the least it runs in, and the RAM it keeps
   next to a GPU), `spawn` (given its grant), `health` and `stop`:
-  `llamacpp` (one `llama-server` per loaded model: chat, embeddings),
+  `llamacpp` (one `llama-server` per loaded model: chat, embeddings;
+  a variant with a fixed window saves its one conversation's KV cache on
+  stop to `<variant>/kv/` and restores it at its next load, so that a
+  restart or a reload costs no re-reading: keyed by model file, window,
+  KV type and `llama-server` build, mode 0600, within 4 GiB of disk with
+  saves under way, least recently used out, deleted with the variant;
+  half a save never stays; a save or restore that fails only starts it
+  afresh),
   `speech` (Bloom worker: faster-whisper STT, Kokoro TTS),
   `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images).
 - **Providers** (cloud models): `{id, kind, name, base_url}` and a key,
@@ -759,7 +766,9 @@ engines** — never another model manager, or two things would own the VRAM.
   what the grant leaves out. One pure
   `plan()` decides each request from the ledger and live readings: reuse
   (restarting an idle instance granted less to grow it only where its
-  need `regrows`: never llama-server, whose KV cache would be lost), else
+  need `regrows`: llama-server only with a fixed window, whose KV cache
+  is saved across the restart; and only into free memory: a restart to
+  grow never unloads another instance, so it never undoes a share), else
   the highest rung of a ladder (free, evict cold, grant less, evict
   warm, leaving the warm room to come back at their least where all
   fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded
@@ -770,7 +779,11 @@ engines** — never another model manager, or two things would own the VRAM.
   only once they take more than half a device's reserve, then until all
   of it is free: the reserve absorbs small unattributed use, and the gap
   keeps it from flapping. What an instance gave up is a **note** in
-  `GET /loaded`. The rules are in
+  `GET /loaded` and its events; while it loads, a note also says why it
+  loads again (`reloaded`: unloaded for another model, by name, or for
+  other programs; `restarted`), and a streamed chat completion that waits
+  for the load starts with a `loading` chunk carrying them, which the SDK
+  agent hands on as a `loading` event. The rules are in
   [the scheduler](apps/docs/content/docs/concepts/models-and-roles.mdx).
   In `apps/models/app`, `ledger.py` is what is held and what a device may
   hold, `plan.py` the pure ladder and its sentences, and `scheduler.py`

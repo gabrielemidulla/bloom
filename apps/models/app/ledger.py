@@ -76,6 +76,7 @@ class LoadSpec:
         placements: Candidate devices, preferred first.
         keep_alive: Seconds the instance stays loaded when idle.
         config: Engine-specific settings (files, context size, ...).
+        name: What people call it; its key if empty.
     """
 
     key: str
@@ -83,15 +84,18 @@ class LoadSpec:
     placements: tuple[Placement, ...]
     keep_alive: float
     config: Any = None
+    name: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
 class Note:
-    """Something an instance gave up to run, said for people.
+    """Something an instance gave up to run, or why it loads, for people.
 
     Attributes:
         code: Stable identifier: `shared` (less memory than it wants, next
-            to other models or programs) or `cpu` (on the CPU, slowly).
+            to other models or programs) or `cpu` (on the CPU, slowly);
+            while it loads, `reloaded` (unloaded earlier for another model
+            or other programs) or `restarted` (to run faster).
         message: A sentence saying what and why.
     """
 

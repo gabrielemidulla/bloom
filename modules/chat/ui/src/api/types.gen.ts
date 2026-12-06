@@ -173,6 +173,8 @@ export type Entry = {
     } & Delta) | ({
         type: 'reasoning';
     } & Reasoning) | ({
+        type: 'loading';
+    } & Loading) | ({
         type: 'tool_call';
     } & ToolCall) | ({
         type: 'approval_required';
@@ -221,6 +223,30 @@ export type HttpValidationError = {
 };
 
 /**
+ * Loading
+ *
+ * The model loads before it can answer, which takes a while.
+ *
+ * Attributes:
+ * model: Its name.
+ * notes: Why it loads again, if it does.
+ */
+export type Loading = {
+    /**
+     * Type
+     */
+    type?: 'loading';
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Notes
+     */
+    notes?: Array<Note>;
+};
+
+/**
  * MessageIn
  *
  * What the user says.
@@ -246,6 +272,27 @@ export type MessageIn = {
      * Replace Last
      */
     replace_last?: boolean;
+};
+
+/**
+ * Note
+ *
+ * Something people should know about the model, said for them.
+ *
+ * Attributes:
+ * code: Stable, e.g. `reloaded` (it loads again after it was unloaded
+ * for another model) or `restarted` (to run faster).
+ * message: A sentence saying what and why.
+ */
+export type Note = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Message
+     */
+    message: string;
 };
 
 /**

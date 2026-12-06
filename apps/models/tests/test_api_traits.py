@@ -167,7 +167,7 @@ def test_a_window_the_gpu_cannot_hold_now_is_refused_saying_so(
     assert response.status_code == 503
     assert response.json()["detail"].startswith(
         "Seer cannot load with its fixed 2,048-token context window: it "
-        "needs 7.9 GB on cuda:0, where other programs use 7.8 GB"
+        "needs 7.9 GB on the GPU, where other programs use 7.8 GB"
     )
 
 

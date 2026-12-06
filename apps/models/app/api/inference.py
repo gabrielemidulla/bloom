@@ -5,8 +5,18 @@ engine answers, and passes the engine's answer through unchanged, including
 server-sent event streams. A role whose model is not downloaded yields a
 `model_not_downloaded` problem; nothing is downloaded implicitly. A role
 bound to a provider's model is answered by the provider (see `providers`).
+
+A streamed chat completion that asks for it (`stream_options`
+`include_loading`) and waits for its model to load longer than
+`_SAY_LOADING_AFTER` starts its stream then, with a chunk without choices
+whose `loading` names the model and gives the instance's notes, so that
+the person waiting is told. Anything that goes wrong after that ends the
+stream with an `error` event, as a provider's failure midway does. Without
+it, the stream and its status are what any OpenAI client expects: a load
+that fails is a problem document, before the stream begins.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 import contextlib
 import json
@@ -21,6 +31,7 @@ from starlette import background
 
 from app import catalog
 from app import ledger
+from app import plan
 from app import problems
 from app import providers
 from app import runtime
@@ -30,6 +41,11 @@ from app.api import deps
 from app.engines import sdcpp
 
 router = fastapi.APIRouter(prefix="/v1", tags=["inference"])
+# A load shorter than this needs no word; most take seconds.
+_SAY_LOADING_AFTER = 1.0
+_LOADING_POLL = 0.25
+# What a caller who may not see the models is told of why one loads again.
+_RELOADED_UNNAMED = plan.reloaded("something else")
 
 _ERRORS = problems.responses(400, 404, 409, 429, 502, 503)
 _JSON_OR_STREAM = {
@@ -73,8 +89,24 @@ async def create_chat_completion(
             "`local_only` module slot.",
         ),
     ] = "",
+    unnamed: Annotated[
+        bool,
+        fastapi.Header(
+            alias="X-Bloom-Unnamed",
+            description="Leave other models' names out of the `loading` "
+            "chunk: core sets it for callers who may not see the models.",
+        ),
+    ] = False,
 ) -> responses.Response:
     """Creates a chat completion with the role's model.
+
+    A stream with `stream_options` `{"include_loading": true}` (Bloom's
+    own option, never passed on) that waits more than a second for its
+    model to load starts at once with a chunk whose `choices` are empty
+    and whose `loading` holds the model's `name` and `notes`, why it loads
+    again among them. A failure after that chunk ends the stream with an
+    `error` event (`code`, `message`, and `retry_after` in seconds where
+    trying again later may work) and no `[DONE]`.
 
     A request with `tools` is refused with `tools_unsupported` if the
     role's model lacks the `tools` feature, rather than letting a model
@@ -86,6 +118,7 @@ async def create_chat_completion(
     in what the request does not set: its non-thinking set when `thinking`
     is false, else its thinking set.
     """
+    say_loading = _include_loading(body)
     tools = bool((body.model_extra or {}).get("tools"))
     binding = rt.binding(body.model, catalog.Capability.CHAT)
     if binding.remote:
@@ -116,7 +149,25 @@ async def create_chat_completion(
         "/chat/completions",
         payload,
         thinking=body.thinking,
+        say_loading=say_loading,
+        unnamed=unnamed,
     )
+
+
+def _include_loading(body: schemas.ChatIn) -> bool:
+    """Takes Bloom's `include_loading` out of `stream_options`.
+
+    Returns:
+        Whether a streamed answer should say that its model loads.
+    """
+    extra = body.model_extra or {}
+    options = extra.get("stream_options")
+    if not isinstance(options, dict) or "include_loading" not in options:
+        return False
+    wanted = bool(options.pop("include_loading"))
+    if not options:
+        del extra["stream_options"]
+    return wanted and body.stream
 
 
 @router.post(
@@ -349,10 +400,11 @@ def _image_error(
             502,
             "generation_failed",
             "Picture failed",
-            f"{instance.key} could not make the picture: {error}. Try "
+            f"{instance.spec.name or instance.key} could not make the "
+            f"picture: {error}. Try "
             "another prompt or size.",
         )
-    return _engine_error(instance.key, error)
+    return _engine_error(instance.spec.name or instance.key, error)
 
 
 def _ensure_tools(
@@ -488,30 +540,52 @@ async def _forward(
     form: dict[str, str] | None = None,
     files: dict[str, tuple] | None = None,
     thinking: bool | None = None,
+    say_loading: bool = False,
+    unnamed: bool = False,
 ) -> responses.Response:
     """Sends a request to the role's instance and relays the answer.
 
     The instance stays busy until the answer, streamed or not, has been
-    relayed or the client went away.
+    relayed or the client went away. With `say_loading`, a stream that
+    waits for a load starts with a `loading` chunk (see the module);
+    `unnamed` leaves other models' names out of it.
     """
     binding = rt.binding(role, capability)
     spec = rt.spec(binding)
     if thinking is not None and payload is not None:
         _set_thinking(spec.engine, payload, thinking)
     stack = contextlib.AsyncExitStack()
-    instance = await stack.enter_async_context(rt.acquire(spec))
+    acquiring = asyncio.ensure_future(
+        stack.enter_async_context(rt.acquire(spec))
+    )
     try:
-        request = rt.client.build_request(
-            "POST",
-            f"{instance.handle.base_url}{path}",
-            json=payload,
-            data=form,
-            files=files,
-        )
-        reply = await rt.client.send(request, stream=True)
+        if say_loading and await _loads(rt, spec.key, acquiring):
+            return responses.StreamingResponse(
+                _after_load(
+                    rt,
+                    spec.key,
+                    role,
+                    acquiring,
+                    stack,
+                    path,
+                    payload,
+                    unnamed=unnamed,
+                ),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",
+                },
+            )
+        instance = await acquiring
+    except BaseException:
+        await _give_up(acquiring, stack)
+        raise
+    try:
+        reply = await _send(rt, instance, path, payload, form, files)
     except httpx.HTTPError as error:
         await stack.aclose()
-        raise _engine_error(spec.key, error) from None
+        raise _engine_error(rt.name(spec.key), error) from None
     except BaseException:
         await stack.aclose()
         raise
@@ -527,12 +601,147 @@ async def _forward(
     try:
         content = await reply.aread()
     except httpx.HTTPError as error:
-        raise _engine_error(spec.key, error) from None
+        raise _engine_error(rt.name(spec.key), error) from None
     finally:
         await stack.aclose()
     return responses.Response(
         content, status_code=reply.status_code, media_type=media_type
     )
+
+
+async def _send(
+    rt: runtime.Runtime,
+    instance: ledger.Instance,
+    path: str,
+    payload: dict[str, Any] | None,
+    form: dict[str, str] | None = None,
+    files: dict[str, tuple] | None = None,
+) -> httpx.Response:
+    """Sends a request to an instance; its answer is read as it comes."""
+    request = rt.client.build_request(
+        "POST",
+        f"{instance.handle.base_url}{path}",
+        json=payload,
+        data=form,
+        files=files,
+    )
+    return await rt.client.send(request, stream=True)
+
+
+async def _loads(
+    rt: runtime.Runtime, key: str, acquiring: asyncio.Future
+) -> bool:
+    """Waits for an instance; says if it still loads after a while.
+
+    A request that waits for busy instances, in the queue, does not load:
+    it is answered as any other once it has its turn, or refused.
+    """
+    waited = 0.0
+    while not acquiring.done():
+        instance = rt.scheduler.get(key)
+        if (
+            instance is not None
+            and instance.state is ledger.State.LOADING
+            and waited >= _SAY_LOADING_AFTER
+        ):
+            return True
+        await asyncio.wait({acquiring}, timeout=_LOADING_POLL)
+        waited += _LOADING_POLL
+    return False
+
+
+async def _after_load(
+    rt: runtime.Runtime,
+    key: str,
+    role: str,
+    acquiring: asyncio.Future,
+    stack: contextlib.AsyncExitStack,
+    path: str,
+    payload: dict[str, Any] | None,
+    *,
+    unnamed: bool,
+) -> AsyncIterator[bytes]:
+    """Says that the model loads, then streams its answer once it has.
+
+    The stream has begun, so a failure is its last event, an `error`, with
+    no `[DONE]` after it.
+    """
+    try:
+        instance = rt.scheduler.get(key)
+        notes = rt.notes(instance) if instance is not None else []
+        if unnamed:
+            # `shared` names the models next to it, `reloaded` the one it
+            # made room for: who used what is not theirs to know.
+            notes = [
+                schemas.Note(code=n.code, message=_RELOADED_UNNAMED.message)
+                if n.code == "reloaded"
+                else n
+                for n in notes
+                if n.code != "shared"
+            ]
+        yield _sse(
+            {
+                "id": f"loading-{key}",
+                "object": "chat.completion.chunk",
+                "created": int(time.time()),
+                "model": role,
+                "choices": [],
+                "loading": {
+                    "model": rt.name(key),
+                    "notes": [note.model_dump() for note in notes],
+                },
+            }
+        )
+        try:
+            reply = await _send(rt, await acquiring, path, payload)
+        except problems.ProblemError as error:
+            retry = (error.headers or {}).get("Retry-After")
+            yield _error(error.problem.code, error.problem.detail, retry)
+            return
+        except httpx.HTTPError as error:
+            problem = _engine_error(rt.name(key), error).problem
+            yield _error(problem.code, problem.detail)
+            return
+        stack.push_async_callback(reply.aclose)
+        if not reply.is_success:
+            content = (await reply.aread()).decode(errors="replace")
+            yield _error(
+                "engine_error",
+                f"The engine serving {rt.name(key)} refused the request: "
+                f"{content[:500]}",
+            )
+            return
+        try:
+            async for chunk in reply.aiter_bytes():
+                yield chunk
+        except httpx.HTTPError:
+            # The engine's stream ends early, without `[DONE]`.
+            pass
+    finally:
+        await _give_up(acquiring, stack)
+
+
+async def _give_up(
+    acquiring: asyncio.Future, stack: contextlib.AsyncExitStack
+) -> None:
+    """Stops waiting for an instance, and releases it if it came."""
+    acquiring.cancel()
+    await asyncio.wait({acquiring})
+    await stack.aclose()
+
+
+def _error(code: str, message: str, retry_after: str | None = None) -> bytes:
+    """An `error` event, as a provider ends a stream that failed midway.
+
+    Args:
+        code: The problem's code.
+        message: What happened and what to do next.
+        retry_after: The seconds a `Retry-After` header would have said.
+    """
+    error: dict[str, Any] = {"code": code, "message": message}
+    if retry_after is not None:
+        error["retry_after"] = int(retry_after)
+    return _sse({"error": error})
 
 
 def _set_thinking(engine: str, payload: dict[str, Any], thinking: bool) -> None:
@@ -562,11 +771,12 @@ async def _relay(
         await stack.aclose()
 
 
-def _engine_error(key: str, error: Exception) -> problems.ProblemError:
+def _engine_error(name: str, error: Exception) -> problems.ProblemError:
+    """Says that the engine serving the model `name` failed to answer."""
     return problems.ProblemError(
         502,
         "engine_error",
         "Engine error",
-        f"The engine serving {key!r} failed to answer: {error}. It may have "
-        "crashed; see its log in the data directory.",
+        f"The engine serving {name} failed to answer: {error}. It may "
+        "have crashed; see its log in the data directory.",
     )

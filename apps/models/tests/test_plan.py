@@ -399,7 +399,7 @@ def test_the_cpu_only_when_the_gpu_can_never_hold_the_least() -> None:
     assert decided.grant_mb == 6000
     assert [note.code for note in decided.notes] == ["cpu"]
     assert decided.notes[0].message == (
-        "Runs on the CPU, slowly: it needs at least 2.0 GB on cuda:0, where "
+        "Runs on the CPU, slowly: it needs at least 2.0 GB on the GPU, where "
         "pinned models hold 8.8 GB, leaving 1.0 GB."
     )
 
@@ -412,13 +412,32 @@ def test_an_unreadable_gpu_is_passed_over_and_named() -> None:
 
     assert slower.step is plan.Step.SLOWER
     assert slower.notes[0].message == (
-        "Runs on the CPU, slowly: Bloom cannot read cuda:0 (the driver did "
+        "Runs on the CPU, slowly: Bloom cannot read the GPU (the driver did "
         "not answer)."
     )
     assert refused.step is plan.Step.REFUSE
     assert refused.causes == {"unreadable"}
     assert refused.reason == (
-        "Bloom cannot read cuda:0 (the driver did not answer)"
+        "Bloom cannot read the GPU (the driver did not answer)"
+    )
+
+
+def test_a_gpu_among_several_is_named_as_people_tell_it_apart() -> None:
+    readings = {"cuda:0": _reading(4000), "cuda:1": None, "cpu": _reading(0)}
+    names = {"cuda:0": "GPU 1 (RTX 3060)", "cuda:1": "GPU 2 (RTX 4090)"}
+
+    refused = plan.plan(
+        _spec("b", 6000, devices=("cuda:0", "cuda:1")),
+        [],
+        readings,
+        _NOW,
+        warm_for=_WARM_FOR,
+        names=names,
+    )
+
+    assert refused.reason == (
+        "it needs 5.9 GB on GPU 1 (RTX 3060), which has 3.9 GB for models; "
+        "Bloom cannot read GPU 2 (RTX 4090) (the driver did not answer)"
     )
 
 
@@ -430,7 +449,7 @@ def test_refuses_when_no_placement_can_ever_hold_it() -> None:
     assert decided.step is plan.Step.REFUSE
     assert decided.causes == {"pinned"}
     assert decided.reason == (
-        "it needs at least 2.0 GB on cuda:0, where pinned models hold "
+        "it needs at least 2.0 GB on the GPU, where pinned models hold "
         "8.8 GB, leaving 1.0 GB"
     )
 
@@ -443,7 +462,7 @@ def test_a_refusal_names_even_a_small_pinned_model() -> None:
     assert decided.step is plan.Step.REFUSE
     assert decided.causes == {"pinned"}
     assert decided.reason == (
-        "it needs 3.8 GB on cuda:0, where pinned models hold 0.3 GB, "
+        "it needs 3.8 GB on the GPU, where pinned models hold 0.3 GB, "
         "leaving 3.6 GB"
     )
 
@@ -456,7 +475,7 @@ def test_a_refusal_gives_mib_where_gb_would_read_the_same() -> None:
     # Both read 10.7 GB, which would say nothing of the shortfall.
     assert decided.step is plan.Step.REFUSE
     assert decided.reason == (
-        "it needs 11,000 MiB on cuda:0, where pinned models hold 0.4 GB, "
+        "it needs 11,000 MiB on the GPU, where pinned models hold 0.4 GB, "
         "leaving 10,997 MiB"
     )
 
@@ -480,13 +499,23 @@ def test_a_refusal_for_want_of_ram_says_so() -> None:
 def test_regrows_an_instance_that_could_have_15_percent_more() -> None:
     spec = _spec("b", 6000, 2000)
     b = _instance("b", 4000, spec=spec)
+
+    decided = _plan(spec, [b], _readings(gpu=7000))
+
+    assert decided.step is plan.Step.RESTART
+    assert decided.grant_mb == 6000
+    assert decided.victims == (b,)
+
+
+def test_a_regrow_never_unloads_a_neighbour_even_a_cold_one() -> None:
+    spec = _spec("b", 6000, 2000)
+    b = _instance("b", 4000, spec=spec)
     a = _instance("a", 2000)
 
     decided = _plan(spec, [b, a], _readings(gpu=7000))
 
-    assert decided.step is plan.Step.RESTART
-    assert decided.grant_mb == 6000
-    assert decided.victims == (b, a)
+    # Unloading it would undo the share at its next request.
+    assert decided.step is plan.Step.REUSE
 
 
 def test_does_not_regrow_for_less_than_15_percent_more() -> None:
@@ -501,7 +530,7 @@ def test_does_not_regrow_for_less_than_15_percent_more() -> None:
     assert decided.grant_mb == 4000
 
 
-def test_regrows_only_by_evicting_cold_instances() -> None:
+def test_regrows_into_what_is_free_next_to_a_warm_instance() -> None:
     spec = _spec("b", 6000, 2000)
     b = _instance("b", 2000, spec=spec)
     a = _instance("a", 7000, last_used=_WARM)

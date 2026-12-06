@@ -88,7 +88,9 @@ class Runtime:
         ports = process.Ports(settings.engine_port)
         logs = settings.data_dir / "logs"
         self.engines: dict[str, ledger.Engine] = {
-            "llamacpp": llamacpp.LlamaCpp(settings.llama_server, ports, logs),
+            "llamacpp": llamacpp.LlamaCpp(
+                settings.llama_server, ports, logs, self.store.models
+            ),
             "speech": speech.Speech(ports, logs),
             "sdcpp": sdcpp.SdCpp(settings.sd_server, ports, logs, self.client),
             **(engines or {}),
@@ -107,6 +109,10 @@ class Runtime:
                 for device in hw.devices
             },
             cap_mb=caps,
+            names={
+                device.id: hardware.called(device.id, hw.gpus)
+                for device in hw.devices
+            },
             warm_for=settings.warm_for,
             on_event=self._on_instance_event,
             queue_max=settings.queue_max,
@@ -137,6 +143,11 @@ class Runtime:
                 await self.scheduler.reap()
             except Exception:  # Keep reaping whatever one stop did.
                 _LOG.exception("Reaping instances failed")
+
+    def name(self, variant_id: str) -> str:
+        """Returns the name of a variant's model, or the id if unknown."""
+        found = self.catalog.variant(variant_id)
+        return found[0].name if found else variant_id
 
     def facts(self) -> resolve.Facts:
         """Returns what resolution needs, as of now."""
@@ -295,6 +306,7 @@ class Runtime:
             placements=tuple(candidates),
             keep_alive=keep_alive,
             config=engine_config,
+            name=model.name,
         )
 
     @contextlib.asynccontextmanager
@@ -323,7 +335,7 @@ class Runtime:
             ) from None
         except sched.InsufficientMemoryError as error:
             found = self.catalog.variant(spec.key)
-            name = found[0].name if found else spec.key
+            name = self.name(spec.key)
             window = resolve.window(found[1]) if found else ""
             instead = (
                 resolve.instead(self.facts(), *found)
