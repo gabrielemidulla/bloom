@@ -50,6 +50,7 @@ import {
 } from '~/components/module-bits';
 import {CopyButton} from '~/components/settings/parts';
 import {useCrumbs} from '~/components/shell/crumbs';
+import {roleLabel} from '~/components/people/roles';
 import {NotInstalled, QueryView} from '~/components/states';
 import {
   useCan,
@@ -241,9 +242,9 @@ function AccessSection({id}: {id: string}) {
               key={role.id}
               className="flex h-8 items-center gap-2 rounded-full border px-3"
             >
-              {role.name}
+              {roleLabel(role)}
               <span className="text-muted-foreground tabular-nums">
-                {role.users}
+                {role.users === 1 ? '1 person' : `${role.users} people`}
               </span>
             </li>
           ))}
