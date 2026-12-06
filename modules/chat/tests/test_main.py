@@ -1777,6 +1777,7 @@ def test_messages_left_unread_by_a_restart_are_read_on_continue(
     ]
     assert _of(entries, "queued")[0]["thinking"] is True
     assert _of(entries, "message")[-1]["thinking"] is True
+    assert _chats(core)[-1].get("thinking") is True
     # Read after the "Continue." the run starts with, and joined to it.
     assert _chats(core)[-1]["messages"][-1]["content"] == (
         "Continue.\n\nAbout a cat."
@@ -1814,16 +1815,19 @@ def test_an_edit_after_a_stop_keeps_the_messages_sent_meanwhile(
         conversation = _start(client)
         _send(client, conversation, "A story?")
         assert gate.reached.wait(5)
-        _send(client, conversation, "About a cat.")
+        _send(client, conversation, "About a cat.", {"thinking": True})
         client.post(f"/conversations/{conversation}/stop")
         _wait_for(client, conversation)
         gate.opened.set()
-        _send(client, conversation, "A poem?", {"replace_last": True})
+        edit = {"replace_last": True, "thinking": False}
+        _send(client, conversation, "A poem?", edit)
         _wait_for(client, conversation)
         entries = _replay(client, conversation)
 
     visible = [m["text"] for m in _of(entries, "message")]
     assert visible[-2:] == ["A poem?", "About a cat."]
+    # The edit is answered as it asks, though an older message comes after.
+    assert _chats(core)[-1]["thinking"] is False
 
 
 def test_a_run_ends_even_if_recording_its_end_fails(

@@ -267,8 +267,8 @@ export type Preview = {
  * Attributes:
  * id: Its id, as in the `message` event once it is read.
  * text: What they said.
- * thinking: Whether a reasoning model may think first, kept for
- * when it is read in a run of its own (after a stop).
+ * thinking: Whether a reasoning model may think first: a run that
+ * reads it before its first step (Continue) answers with it.
  */
 export type Queued = {
     /**
