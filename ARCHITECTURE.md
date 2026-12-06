@@ -821,10 +821,13 @@ none is given), and the `size`, `steps`, `cfg_scale`, `guidance`,
 `strength`, `sampler`, `scheduler`, `model` and `variant` used, defaults filled in.
 Core's module plan (`GET /module/models`) carries each image slot's
 `image` features, so a module knows what its model can do. The Images
-module keeps with every picture its recipe, a versioned JSON of everything
-that made it (model, variant, prompt, shape, seed and settings, and the
-pictures it was given by input id), which makes it again; see
-`modules/images/README.md`. Its Advanced composer changes the painter's
+module keeps with every picture its recipe, a versioned JSON of what the
+person chose (prompt, shape, the settings they set, the pictures given by
+input id) with the seed drawn and the model and variant that drew it; a
+setting left to the model stays unset, so a recipe used on another model
+takes that model's defaults. What the model used is kept apart (`made`).
+A picture given is deleted with the last picture that uses it, or after a
+day if none does; see `modules/images/README.md`. Its Advanced composer changes the painter's
 model by rebinding the slot (for everyone, with `models:choose`). A
 `size` is kept as asked up to the model's native area and scaled down,
 aspect kept, beyond it; sides are multiples of 16. With `stream: true` the

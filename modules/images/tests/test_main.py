@@ -319,7 +319,8 @@ def test_the_tool_draws_and_returns_a_preview(core: testing.FakeCore) -> None:
     assert len(preview["image"]) < 256 * 1024
     with Image.open(io.BytesIO(base64.b64decode(data))) as picture:
         assert max(picture.size) == _PREVIEW_SIDE
-    assert json.loads(core.requests[0].content)["size"] == "2048x1152"
+    [asked] = [r for r in core.requests if r.url.path.endswith(_GENERATE)]
+    assert json.loads(asked.content)["size"] == "2048x1152"
 
 
 def test_the_tool_fails_with_the_models_problem(

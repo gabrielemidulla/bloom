@@ -5,9 +5,9 @@ draws it while the gallery shows how far it is. Each person sees only their
 own pictures. The Assistant can make one too, through the `generate_image`
 tool, and shows it in the conversation.
 
-Every picture keeps its recipe: everything that made it, so it can be made
+Every picture keeps its recipe: what the person chose, so it can be made
 again. Pictures people give it to start from or take after are inputs, kept
-once and named in recipes by id.
+once and named in recipes by id, and forgotten once nothing uses them.
 """
 
 import asyncio
@@ -19,8 +19,9 @@ import hashlib
 import http
 import io
 import logging
-import math
+import os
 import pathlib
+import tempfile
 import time
 from typing import Annotated, Literal
 import uuid
@@ -45,9 +46,16 @@ _SIZES: dict[str, str] = {
 # the agent's 256 KB.
 _THUMBNAIL_SIDE = 640
 _PREVIEW_SIDE = 384
-# Inputs are kept at most this large; models draw at about half of it.
+# Inputs are kept at most this large, and sent at most `_SENT_SIDE`: the
+# model manager crops and shrinks them to what its model draws, about 1 MP.
 _INPUT_SIDE = 2048
-_INPUT_FORMATS = frozenset({"PNG", "JPEG", "WEBP"})
+_SENT_SIDE = 1536
+# The most pixels a picture given may have: about 120 MB decoded.
+_INPUT_PIXELS = 40_000_000
+_INPUT_FORMATS = ("PNG", "JPEG", "WEBP")
+# How long an input no picture uses is kept, for a composer still holding
+# it; one a picture uses is kept as long as that picture.
+_UNUSED_INPUT = datetime.timedelta(days=1)
 
 _logger = logging.getLogger(__name__)
 
@@ -64,6 +72,7 @@ async def _lifespan(_: fastapi.FastAPI) -> AsyncIterator[None]:
     )
     for row in rows:
         _start(row["id"])
+    await _forget_unused_inputs()
     yield
     for task in _work.values():
         task.cancel()
@@ -97,6 +106,9 @@ Seed = Annotated[int, pydantic.Field(ge=0, lt=2**31)]
 class Settings(pydantic.BaseModel):
     """What to draw, and how; what is left unset is the model's default.
 
+    These mirror the model manager's image request (`ImagesIn`) and the
+    catalog's `image` features: change them together.
+
     Settings other than the prompt, shape and seed work only where the
     painter's model declares them (see `GET /painter`); a generation that
     sets another fails with `feature_unsupported`.
@@ -105,15 +117,16 @@ class Settings(pydantic.BaseModel):
         prompt: What to draw.
         aspect: Its shape.
         seed: The seed, to make a picture again; random when unset.
-        negative_prompt: What to keep out; needs guidance above 1.
+        negative_prompt: What to keep out; needs a CFG scale above 1.
         steps: Sampling steps.
-        cfg_scale: Classifier-free guidance.
-        guidance: Distilled guidance, for models that take it.
+        cfg_scale: Classifier-free guidance (CFG scale).
+        guidance: Guidance, for distilled models that take it.
         sampler: Sampling method, one of the model's.
         scheduler: Sigma scheduler, one of the model's.
         init_image: The input to start from, cropped to the shape.
         strength: How far to move from `init_image`, above 0 up to 1.
-        ref_images: Inputs to take after, such as a face or a style.
+        ref_images: Inputs to take after, such as a face or a style; at
+            most 4.
     """
 
     prompt: Prompt
@@ -133,30 +146,45 @@ class Settings(pydantic.BaseModel):
     ) = None
     init_image: InputId | None = None
     strength: Annotated[float, pydantic.Field(gt=0, le=1)] | None = None
-    ref_images: Annotated[list[InputId], pydantic.Field(max_length=8)] = []
+    ref_images: Annotated[list[InputId], pydantic.Field(max_length=4)] = []
 
 
 class Recipe(Settings):
-    """Everything that made a picture, to make it again.
+    """What a person chose to make a picture: its settings, to use again.
 
-    As asked until the picture is ready, then as made, with the model's
-    defaults filled in. Its settings, sent back as a `GenerationIn`, make
-    the picture again on the same model; `version` says how to read it,
-    and changes only when a field changes meaning.
+    Only what they chose: a setting left to the model is null, and is that
+    model's default when the recipe is used again, on whatever model draws
+    it then. The seed is the one drawn, once the picture is ready, so the
+    same model makes the same picture. `version` says how to read it, and
+    changes only when a field changes meaning.
 
     Attributes:
         version: The format, 1.
         model: The catalog id of the model that made it, once ready.
         variant: The catalog id of its variant, once ready.
-        width: Width in pixels, once ready.
-        height: Height in pixels, once ready.
     """
 
     version: Literal[1] = 1
     model: str | None = None
     variant: str | None = None
-    width: int = 0
-    height: int = 0
+
+
+class Made(pydantic.BaseModel):
+    """What the model drew a picture with, its defaults filled in.
+
+    Attributes:
+        cfg_scale: Classifier-free guidance (CFG scale).
+        guidance: Guidance, for a distilled model that takes it.
+        strength: How far it moved from the picture it started from.
+        sampler: Sampling method; null for the engine's own.
+        scheduler: Sigma scheduler; null for the engine's own.
+    """
+
+    cfg_scale: float
+    guidance: float | None = None
+    strength: float | None = None
+    sampler: str | None = None
+    scheduler: str | None = None
 
 
 class Generation(pydantic.BaseModel):
@@ -176,7 +204,9 @@ class Generation(pydantic.BaseModel):
         model: The catalog id of the model that made it, once ready.
         duration_ms: How long it took, once ready.
         error: Why it failed, when it did.
-        recipe: Everything that made it.
+        recipe: What the person chose, to make it again.
+        made: What the model drew it with, once ready; null for pictures
+            made before Images kept it.
         created_at: When it was asked for.
     """
 
@@ -193,6 +223,7 @@ class Generation(pydantic.BaseModel):
     duration_ms: int
     error: GenerationError | None
     recipe: Recipe
+    made: Made | None
     created_at: datetime.datetime
 
 
@@ -229,7 +260,8 @@ class InputIn(pydantic.BaseModel):
 class Painter(pydantic.BaseModel):
     """What the painter's model can do: the settings worth showing.
 
-    A setting without a range or a list is fixed for this model.
+    A setting without a range or a list is fixed for this model. This
+    mirrors the catalog's `image` features: change them together.
 
     Attributes:
         model: Its catalog id.
@@ -237,16 +269,16 @@ class Painter(pydantic.BaseModel):
         variant: The catalog id of its variant.
         size: The side of its native square, in pixels.
         steps: Its default steps; `max_steps` the most.
-        cfg_scale: Its default guidance; `max_cfg_scale` the most.
-        distilled_guidance: Its default distilled guidance, if it takes
-            one; `max_distilled_guidance` the most.
+        cfg_scale: Its default CFG scale; `max_cfg_scale` the most.
+        guidance: Its default guidance, if it is a distilled model that
+            takes one; `max_guidance` the most.
         negative_prompt: Whether a negative prompt does something.
         samplers: Sampling methods to choose from; `sampler` the default.
         schedulers: Sigma schedulers to choose from; `scheduler` the
             default.
-        init_image: Whether it starts from a picture.
+        init_image: Whether it starts from a picture; `strength` how far
+            it moves from it by default.
         ref_images: How many pictures it takes after; 0 for none.
-        max_count: The most pictures worth asking for at once.
     """
 
     model: str
@@ -257,21 +289,21 @@ class Painter(pydantic.BaseModel):
     max_steps: int | None = None
     cfg_scale: float = 1.0
     max_cfg_scale: float | None = None
-    distilled_guidance: float | None = None
-    max_distilled_guidance: float | None = None
+    guidance: float | None = None
+    max_guidance: float | None = None
     negative_prompt: bool = False
     samplers: list[str] = []
     sampler: str | None = None
     schedulers: list[str] = []
     scheduler: str | None = None
     init_image: bool = False
+    strength: float | None = None
     ref_images: int = 0
-    max_count: int = 4
 
 
 _COLUMNS = (
     "id, status, prompt, aspect, seed, width, height, steps, model, "
-    "duration_ms, error_code, error_detail, recipe, created_at"
+    "duration_ms, error_code, error_detail, recipe, made, created_at"
 )
 
 
@@ -288,6 +320,7 @@ def _generation(row: dict[str, object]) -> Generation:
             "error": error,
             "progress": progress,
             "recipe": Recipe.model_validate_json(row["recipe"]),
+            "made": row["made"] and Made.model_validate_json(row["made"]),
         }
     )
 
@@ -422,8 +455,12 @@ async def get_generation_thumbnail(
 @app.delete(
     "/generations/{generation_id}", status_code=http.HTTPStatus.NO_CONTENT
 )
-async def delete_generation(generation: Owned) -> None:
-    """Deletes a picture, stopping it if it is still being drawn."""
+async def delete_generation(generation: Owned, user: bloom_sdk.User) -> None:
+    """Deletes a picture, stopping it if it is still being drawn.
+
+    The pictures it was given go too, unless another picture of the
+    user's uses them.
+    """
     task = _work.get(generation.id)
     if task is not None:
         task.cancel()
@@ -434,6 +471,9 @@ async def delete_generation(generation: Owned) -> None:
     for suffix in (".png", ".webp"):
         path = _pictures() / f"{generation.id}{suffix}"
         await asyncio.to_thread(path.unlink, missing_ok=True)
+    recipe = generation.recipe
+    for input_id in {recipe.init_image, *recipe.ref_images} - {None}:
+        await _forget_input(user.id, input_id)
 
 
 @app.get("/painter")
@@ -447,8 +487,10 @@ async def get_painter() -> Painter | None:
 async def create_input(body: InputIn, user: bloom_sdk.User) -> Input:
     """Keeps a picture to start from or take after, as PNG.
 
-    The same picture given twice is kept once, with the same id.
+    The same picture given twice is kept once, with the same id. It is
+    kept while a picture of the user's uses it, and a day if none does.
     """
+    await _forget_unused_inputs()
     kept = await asyncio.to_thread(_keep_input, body.data)
     await app.db.execute(
         "INSERT INTO inputs (id, user_id, width, height, created_at) "
@@ -470,7 +512,7 @@ async def create_input(body: InputIn, user: bloom_sdk.User) -> Input:
     responses={http.HTTPStatus.OK: {"content": {"image/png": {}}}},
 )
 async def get_input(
-    input_id: str, user: bloom_sdk.User
+    input_id: InputId, user: bloom_sdk.User
 ) -> fastapi.responses.FileResponse:
     """Returns an input of the user's, as PNG."""
     if not await app.db.fetchone(
@@ -556,11 +598,11 @@ async def _draw(generation_id: str) -> None:
 
     try:
         async with app.busy():
-            size, pictures = await _given(recipe)
+            pictures = await asyncio.to_thread(_given, recipe)
             image = await app.models.generate_image(
                 "painter",
                 recipe.prompt,
-                size=size,
+                size=_SIZES[recipe.aspect],
                 seed=recipe.seed,
                 steps=recipe.steps,
                 cfg_scale=recipe.cfg_scale,
@@ -591,24 +633,24 @@ async def _draw(generation_id: str) -> None:
         code = "generation_failed"
         detail = "The picture could not be made. Try again."
     else:
-        made = recipe.model_copy(
+        chosen = recipe.model_copy(
             update={
                 "model": image.model,
                 "variant": image.variant,
                 "seed": image.seed,
-                "width": image.width,
-                "height": image.height,
-                "steps": image.steps,
-                "cfg_scale": image.cfg_scale,
-                "guidance": image.guidance,
-                "sampler": image.sampler,
-                "scheduler": image.scheduler,
             }
+        )
+        made = Made(
+            cfg_scale=image.cfg_scale,
+            guidance=image.guidance,
+            strength=image.strength,
+            sampler=image.sampler,
+            scheduler=image.scheduler,
         )
         await app.db.execute(
             "UPDATE generations SET status = 'ready', seed = ?, width = ?, "
-            "height = ?, steps = ?, model = ?, duration_ms = ?, recipe = ? "
-            "WHERE id = ?",
+            "height = ?, steps = ?, model = ?, duration_ms = ?, recipe = ?, "
+            "made = ? WHERE id = ?",
             (
                 image.seed,
                 image.width,
@@ -616,6 +658,7 @@ async def _draw(generation_id: str) -> None:
                 image.steps,
                 image.model,
                 int((time.monotonic() - started) * 1000),
+                chosen.model_dump_json(),
                 made.model_dump_json(),
                 generation_id,
             ),
@@ -628,56 +671,46 @@ async def _draw(generation_id: str) -> None:
     )
 
 
-async def _given(recipe: Recipe) -> tuple[str, dict[str, object]]:
-    """The size to ask for, and the inputs a recipe names, ready to send.
+def _given(recipe: Recipe) -> dict[str, object]:
+    """The inputs a recipe names, as PNGs to send.
 
-    Without inputs, a size larger than any model's, which the model manager
-    scales down to its own. A picture to start from must be the size of
-    the picture made, so then the size is the model's area in the shape,
-    and the picture is cropped to it.
+    The model manager crops a picture to start from to the size it draws,
+    and shrinks pictures to take after; they go at most `_SENT_SIDE`.
     """
-    if recipe.init_image is None and not recipe.ref_images:
-        return _SIZES[recipe.aspect], {}
-    found = await app.models.image("painter")
-    native = found["size"] if found else _INPUT_SIDE // 2
-    width, height = (int(side) for side in _SIZES[recipe.aspect].split("x"))
-    scale = math.sqrt(native * native / (width * height))
-    width, height = (
-        int(width * scale) // 16 * 16,
-        int(height * scale) // 16 * 16,
-    )
     pictures: dict[str, object] = {}
     if recipe.init_image is not None:
-        pictures["init_image"] = await asyncio.to_thread(
-            _fitted, recipe.init_image, (width, height), crop=True
-        )
+        pictures["init_image"] = _sent(recipe.init_image)
     if recipe.ref_images:
-        pictures["ref_images"] = [
-            await asyncio.to_thread(_fitted, ref, (native, native), crop=False)
-            for ref in recipe.ref_images
-        ]
-    return f"{width}x{height}", pictures
+        pictures["ref_images"] = [_sent(ref) for ref in recipe.ref_images]
+    return pictures
 
 
-def _fitted(input_id: str, size: tuple[int, int], *, crop: bool) -> bytes:
-    """An input as PNG: cropped to fill `size`, or shrunk to fit inside."""
+def _sent(input_id: str) -> bytes:
     with Image.open(_inputs() / f"{input_id}.png") as kept:
-        picture = ImageOps.fit(kept, size) if crop else kept.copy()
-    picture.thumbnail(size)
-    out = io.BytesIO()
-    picture.save(out, format="PNG")
+        if max(kept.size) <= _SENT_SIDE:
+            return (_inputs() / f"{input_id}.png").read_bytes()
+        kept.thumbnail((_SENT_SIDE, _SENT_SIDE))
+        out = io.BytesIO()
+        kept.save(out, format="PNG")
     return out.getvalue()
 
 
 def _keep_input(data: str) -> Input:
-    """Decodes a picture and keeps it as PNG, under its SHA-256."""
+    """Decodes a picture and keeps it as PNG, under its SHA-256.
+
+    It is decoded only if it has at most `_INPUT_PIXELS`, and a large JPEG
+    already reduced, so a small file cannot claim gigabytes.
+    """
     try:
         raw = base64.b64decode(data.partition(",")[2] or data, validate=True)
-        with Image.open(io.BytesIO(raw)) as picture:
-            if picture.format not in _INPUT_FORMATS:
-                raise ValueError(picture.format)
+        with Image.open(io.BytesIO(raw), formats=_INPUT_FORMATS) as picture:
+            if picture.width * picture.height > _INPUT_PIXELS:
+                raise _too_large()
+            picture.draft("RGB", (_INPUT_SIDE, _INPUT_SIDE))
             # A phone's photo is stored sideways, with a note to turn it.
             upright = ImageOps.exif_transpose(picture).convert("RGB")
+    except (Image.DecompressionBombError, MemoryError) as e:
+        raise _too_large() from e
     except (ValueError, OSError) as e:
         raise bloom_sdk.ProblemError(
             http.HTTPStatus.BAD_REQUEST,
@@ -689,9 +722,57 @@ def _keep_input(data: str) -> Input:
     upright.save(out, format="PNG")
     png = out.getvalue()
     input_id = hashlib.sha256(png).hexdigest()
-    _inputs().mkdir(parents=True, exist_ok=True)
-    (_inputs() / f"{input_id}.png").write_bytes(png)
+    path = _inputs() / f"{input_id}.png"
+    if not path.exists():
+        # Whole or not at all: a picture being drawn may be reading it.
+        _inputs().mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=_inputs(), suffix=".part", delete=False
+        ) as part:
+            part.write(png)
+        os.replace(part.name, path)
     return Input(id=input_id, width=upright.width, height=upright.height)
+
+
+def _too_large() -> bloom_sdk.ProblemError:
+    return bloom_sdk.ProblemError(
+        http.HTTPStatus.BAD_REQUEST,
+        "invalid_image",
+        f"This picture is larger than {_INPUT_PIXELS // 1_000_000} "
+        "megapixels. Use a smaller one.",
+    )
+
+
+async def _forget_input(user_id: str, input_id: str) -> None:
+    """Forgets a user's input no picture of theirs uses any more.
+
+    Its file goes once no one keeps it: the same picture given by two
+    people is kept once.
+    """
+    if await app.db.fetchone(
+        "SELECT 1 FROM generations WHERE user_id = ? AND recipe LIKE ?",
+        (user_id, f"%{input_id}%"),
+    ):
+        return
+    await app.db.execute(
+        "DELETE FROM inputs WHERE user_id = ? AND id = ?", (user_id, input_id)
+    )
+    if not await app.db.fetchone(
+        "SELECT 1 FROM inputs WHERE id = ?", (input_id,)
+    ):
+        path = _inputs() / f"{input_id}.png"
+        await asyncio.to_thread(path.unlink, missing_ok=True)
+
+
+async def _forget_unused_inputs() -> None:
+    """Forgets inputs given over a day ago that no picture uses."""
+    since = datetime.datetime.now(datetime.UTC) - _UNUSED_INPUT
+    rows = await app.db.fetchall(
+        "SELECT user_id, id FROM inputs WHERE created_at < ?",
+        (since.isoformat(),),
+    )
+    for row in rows:
+        await _forget_input(row["user_id"], row["id"])
 
 
 def _save(generation_id: str, png: bytes) -> None:

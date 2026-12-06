@@ -1,11 +1,13 @@
 """Tests of recipes, inputs and what the painter can do."""
 
 import base64
+import datetime
 import http
 import io
 import json
 import pathlib
 import sqlite3
+import zlib
 
 from bloom_sdk import db as db_lib
 from bloom_sdk import testing
@@ -18,8 +20,8 @@ import main
 from tests import test_main
 
 _STEPS = 8
+_ME = testing.USER.id
 _PAINTER = {
-    "family": "flux2-klein-4b",
     "size": 512,
     "steps": 4,
     "max_steps": 12,
@@ -30,10 +32,9 @@ _PAINTER = {
     "sampler": "euler",
     "schedulers": [],
     "init_image": True,
+    "strength": 0.75,
     "mask": True,
     "ref_images": 4,
-    "lora": True,
-    "max_count": 4,
     "model": "flux.2-klein-4b",
     "model_name": "FLUX.2 klein 4B",
     "variant": "flux.2-klein-4b-q4_0",
@@ -57,7 +58,33 @@ def _made(request: httpx.Request) -> httpx.Response:
         variant="flux.2-klein-4b-q4_0",
         cfg_scale=body.get("cfg_scale", 1.0),
         sampler=body.get("sampler", "euler"),
+        strength=body.get("strength", 0.75 if "init_image" in body else None),
     )
+
+
+def _png_of(width: int, height: int, rows: int | None = None) -> str:
+    """An all-black PNG of any size, made without holding it.
+
+    With `rows`, only that many rows of pixels follow its header.
+    """
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(kind + data).to_bytes(4, "big")
+        return len(data).to_bytes(4, "big") + kind + data + crc
+
+    pixels = zlib.compressobj()
+    row = b"\0" * (width + 1)
+    data = b"".join(
+        pixels.compress(row) for _ in range(height if rows is None else rows)
+    )
+    ihdr = width.to_bytes(4, "big") + height.to_bytes(4, "big")
+    png = (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr + b"\x08\x00\0\0\0")
+        + chunk(b"IDAT", data + pixels.flush())
+        + chunk(b"IEND", b"")
+    )
+    return base64.b64encode(png).decode()
 
 
 def _input(client: testclient.TestClient, data: str, **headers: str) -> dict:
@@ -89,7 +116,7 @@ def test_the_painter_says_what_its_model_can_do(
     assert "mask" not in painter
 
 
-def test_a_recipe_records_what_was_asked_then_what_made_it(
+def test_a_recipe_keeps_what_was_chosen_and_the_seed_drawn(
     core: testing.FakeCore,
 ) -> None:
     core.on("POST", test_main._GENERATE, _made)
@@ -106,6 +133,8 @@ def test_a_recipe_records_what_was_asked_then_what_made_it(
 
     assert created["recipe"]["steps"] == _STEPS
     assert created["recipe"]["model"] is None
+    assert created["made"] is None
+    # What was chosen; the sampler, left to the model, stays unset.
     assert made["recipe"] == {
         "version": 1,
         "model": "flux.2-klein-4b",
@@ -113,18 +142,25 @@ def test_a_recipe_records_what_was_asked_then_what_made_it(
         "prompt": "A fox in snow",
         "aspect": "landscape",
         "seed": 7,
-        "width": 512,
-        "height": 384,
         "negative_prompt": "blur",
         "steps": _STEPS,
         "cfg_scale": 2.5,
         "guidance": None,
-        "sampler": "euler",
+        "sampler": None,
         "scheduler": None,
         "init_image": None,
         "strength": None,
         "ref_images": [],
     }
+    # And what the model drew it with, its defaults filled in.
+    assert made["made"] == {
+        "cfg_scale": 2.5,
+        "guidance": None,
+        "strength": None,
+        "sampler": "euler",
+        "scheduler": None,
+    }
+    assert (made["steps"], made["width"], made["height"]) == (_STEPS, 512, 384)
     assert _sent(core) == {
         "model": "painter",
         "prompt": "A fox in snow",
@@ -146,7 +182,7 @@ def test_a_recipe_makes_the_same_request_again(core: testing.FakeCore) -> None:
         settings = {
             name: value
             for name, value in first["recipe"].items()
-            if name not in {"version", "model", "variant", "width", "height"}
+            if name not in {"version", "model", "variant"}
         }
         again = test_main._settled(
             client, test_main._create(client, **settings)["id"]
@@ -157,8 +193,8 @@ def test_a_recipe_makes_the_same_request_again(core: testing.FakeCore) -> None:
         for r in core.requests
         if r.url.path.endswith(test_main._GENERATE)
     ]
-    # The seed and guidance the model chose are asked for this time.
-    assert asked[1] == {**asked[0], "seed": 9, "cfg_scale": 1.0}
+    # The seed drawn is asked for this time; the model's defaults are not.
+    assert asked[1] == {**asked[0], "seed": 9}
     assert again["recipe"] == first["recipe"]
 
 
@@ -198,6 +234,26 @@ def test_a_picture_that_is_not_one_is_refused(
     assert "PNG, JPEG or WebP" in response.json()["detail"]
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        # 13000², 169 MP: a 700 KB file that decodes to 2 GB.
+        _png_of(13000, 13000),
+        # A header that says 20000², with nothing after it.
+        _png_of(20000, 20000, rows=0),
+    ],
+)
+def test_a_picture_too_large_is_refused_before_it_is_decoded(
+    core: testing.FakeCore, data: str
+) -> None:
+    with core.client() as client:
+        response = client.post("/inputs", json={"data": data})
+
+    assert response.status_code == http.HTTPStatus.BAD_REQUEST
+    assert response.json()["code"] == "invalid_image"
+    assert "larger than 40 megapixels" in response.json()["detail"]
+
+
 def test_inputs_are_private_to_their_user(core: testing.FakeCore) -> None:
     with core.client() as client:
         mine = _input(client, _picture(32, 32))
@@ -214,14 +270,14 @@ def test_inputs_are_private_to_their_user(core: testing.FakeCore) -> None:
     assert used.json()["code"] == "input_not_found"
 
 
-def test_a_picture_to_start_from_is_cropped_to_the_size_drawn(
+def test_given_pictures_are_sent_for_the_manager_to_fit(
     core: testing.FakeCore,
 ) -> None:
     core.images["painter"] = _PAINTER
     core.on("POST", test_main._GENERATE, _made)
     with core.client() as client:
         start = _input(client, _picture(1000, 1000))
-        like = _input(client, _picture(1600, 800))
+        like = _input(client, _picture(2000, 1000))
         made = test_main._settled(
             client,
             test_main._create(
@@ -234,16 +290,17 @@ def test_a_picture_to_start_from_is_cropped_to_the_size_drawn(
         )
 
     sent = _sent(core)
-    # 512² in 4:3, in sixteens.
-    assert sent["size"] == "576x432"
+    # The shape asked; the manager crops the picture to what it draws.
+    assert sent["size"] == "2048x1536"
     assert sent["strength"] == pytest.approx(0.6)
     with Image.open(io.BytesIO(base64.b64decode(sent["init_image"]))) as p:
-        assert p.size == (576, 432)
+        assert p.size == (1000, 1000)
     [ref] = sent["ref_images"]
     with Image.open(io.BytesIO(base64.b64decode(ref))) as p:
-        assert p.size == (512, 256)
+        assert p.size == (1536, 768)
     assert made["recipe"]["init_image"] == start["id"]
     assert made["recipe"]["ref_images"] == [like["id"]]
+    assert made["made"]["strength"] == pytest.approx(0.6)
 
 
 def test_a_setting_the_model_refuses_fails_the_picture_with_why(
@@ -274,7 +331,7 @@ def test_a_setting_the_model_refuses_fails_the_picture_with_why(
         {"cfg_scale": 31},
         {"strength": 0},
         {"init_image": "not-an-id"},
-        {"ref_images": ["a" * 64] * 9},
+        {"ref_images": ["a" * 64] * 5},
         {"version": 1},
     ],
 )
@@ -312,5 +369,73 @@ def test_pictures_made_before_recipes_get_one(tmp_path: pathlib.Path) -> None:
 
     recipe = main.Recipe.model_validate_json(row.fetchone()[0])
     assert (recipe.prompt, recipe.aspect, recipe.seed) == ("A fox", "wide", 3)
-    assert (recipe.width, recipe.steps, recipe.model) == (1024, 4, "sdxs-512")
-    assert recipe.variant is None
+    assert (recipe.model, recipe.variant) == ("sdxs-512", None)
+    # Made with the model's defaults: none was chosen.
+    assert recipe.steps is None
+
+
+def _kept(core: testing.FakeCore, input_id: str) -> tuple[list[str], bool]:
+    """Whose rows keep an input, and whether its file is still there."""
+    with sqlite3.connect(core.app.data_dir / "module.sqlite3") as raw:
+        rows = raw.execute(
+            "SELECT user_id FROM inputs WHERE id = ? ORDER BY user_id",
+            (input_id,),
+        ).fetchall()
+    path = core.app.data_dir / "inputs" / f"{input_id}.png"
+    return [row[0] for row in rows], path.exists()
+
+
+def test_a_given_picture_goes_with_the_last_picture_that_used_it(
+    core: testing.FakeCore,
+) -> None:
+    core.images["painter"] = _PAINTER
+    core.on("POST", test_main._GENERATE, _made)
+    with core.client() as client:
+        face = _input(client, _picture(64, 64))["id"]
+        shared = _input(client, _picture(80, 80))["id"]
+        _input(client, _picture(80, 80), **test_main._OTHER)
+        first, second = (
+            test_main._settled(
+                client,
+                test_main._create(client, ref_images=[face, shared])["id"],
+            )["id"]
+            for _ in range(2)
+        )
+        client.delete(f"/generations/{first}")
+        after_one = _kept(core, face), _kept(core, shared)
+        client.delete(f"/generations/{second}")
+
+        assert after_one == (([_ME], True), ([_ME, "u-2"], True))
+        # Gone from the user, and from the disk once no one keeps it.
+        assert _kept(core, face) == ([], False)
+        assert _kept(core, shared) == (["u-2"], True)
+        gone = client.get(f"/inputs/{face}")
+        assert gone.status_code == http.HTTPStatus.NOT_FOUND
+
+
+def test_a_given_picture_nothing_uses_goes_after_a_day(
+    core: testing.FakeCore,
+) -> None:
+    core.images["painter"] = _PAINTER
+    core.on("POST", test_main._GENERATE, _made)
+    with core.client() as client:
+        unused = _input(client, _picture(64, 64))["id"]
+        used = _input(client, _picture(96, 96))["id"]
+        test_main._settled(
+            client, test_main._create(client, init_image=used)["id"]
+        )
+        fresh = _input(client, _picture(48, 48))["id"]
+    old = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=2)
+    with sqlite3.connect(core.app.data_dir / "module.sqlite3") as raw:
+        raw.execute(
+            "UPDATE inputs SET created_at = ? WHERE id != ?",
+            (old.isoformat(), fresh),
+        )
+
+    # Started again, as after idling.
+    with core.client():
+        pass
+
+    assert _kept(core, unused) == ([], False)
+    assert _kept(core, used) == ([_ME], True)
+    assert _kept(core, fresh) == ([_ME], True)

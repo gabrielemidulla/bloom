@@ -28,16 +28,21 @@ only.
 | `GET`    | `/generations/{id}`                | `get_generation`           | One generation: its prompt, size, seed, steps, model, time taken, `recipe` and any `error`. |
 | `GET`    | `/generations/{id}/image`          | `get_generation_image`     | The picture, as PNG, named after its prompt and seed. |
 | `GET`    | `/generations/{id}/thumbnail`      | `get_generation_thumbnail` | A WebP at most 640 pixels on a side, for the gallery. |
-| `DELETE` | `/generations/{id}`                | `delete_generation`        | Deletes it and its files. `204`. |
-| `GET`    | `/painter`                         | `get_painter`              | What the painter's model can do: its `model`, `model_name`, `variant`, native `size`, and each setting's default and range or choices (`max_steps`, `max_cfg_scale`, `samplers`, `init_image`, `ref_images`, `max_count`, …); `null` when no model serves it. |
-| `POST`   | `/inputs`                          | `create_input`             | `{"data"}`, a PNG, JPEG or WebP in base64 or as a `data:` URL: a picture to start from or take after. `201` with its `id`, `width` and `height`; kept as PNG, at most 2048 pixels on a side, once however often it is given. |
+| `DELETE` | `/generations/{id}`                | `delete_generation`        | Deletes it and its files, and the pictures it was given that no other picture of theirs uses. `204`. |
+| `GET`    | `/painter`                         | `get_painter`              | What the painter's model can do: its `model`, `model_name`, `variant`, native `size`, and each setting's default and range or choices (`max_steps`, `max_cfg_scale`, `max_guidance`, `samplers`, `init_image` and `strength`, `ref_images`, …); `null` when no model serves it. |
+| `POST`   | `/inputs`                          | `create_input`             | `{"data"}`, a PNG, JPEG or WebP in base64 or as a `data:` URL: a picture to start from or take after. `201` with its `id`, `width` and `height`; kept as PNG, at most 2048 pixels on a side, once however often it is given. A picture over 40 megapixels is refused before it is decoded. |
 | `GET`    | `/inputs/{id}`                     | `get_input`                | An input of theirs, as PNG. |
 
 Each shape asks for 2048 pixels on its long side, and the model manager
 scales that down to what the model draws well, so a picture is as large as
-the bound model allows. With a picture to start from, the module asks for
-that size itself and crops the picture to it; pictures to take after are
-shrunk to the model's native square.
+the bound model allows. Pictures given are sent at most 1536 pixels on a
+side; the model manager crops a picture to start from to the size it draws
+and shrinks pictures to take after to share about a megapixel.
+
+A picture given is kept while a picture of the person's uses it: deleting
+the last one that does deletes it too, and its file once no one else gave
+the same picture. One that no picture uses is deleted after a day, when the
+module starts or is given another.
 
 Settings other than the prompt, shape and seed work only where the model
 declares them (`GET /painter`); a generation with another fails with the
@@ -46,27 +51,36 @@ model service's `feature_unsupported` or `parameter_out_of_range`, whose
 
 ## Recipes
 
-A recipe is everything that made a picture, as JSON on each generation:
+A recipe is what the person chose to make a picture, as JSON on each
+generation:
 
 ```json
 {"version": 1, "model": "flux.2-klein-4b", "variant": "flux.2-klein-4b-q4_0",
  "prompt": "A fox in snow", "aspect": "landscape", "seed": 7,
- "width": 1184, "height": 880, "negative_prompt": null, "steps": 4,
- "cfg_scale": 1.0, "guidance": null, "sampler": "euler", "scheduler": null,
- "init_image": null, "strength": null, "ref_images": []}
+ "negative_prompt": null, "steps": 8, "cfg_scale": null, "guidance": null,
+ "sampler": null, "scheduler": null, "init_image": null, "strength": null,
+ "ref_images": []}
 ```
 
-Until the picture is ready it holds what was asked; then what made it, with
-the model's defaults filled in. Pictures given are named by input id, never
-copied in. Its settings (all but `version`, `model`, `variant`, `width` and
-`height`) are a `POST /generations` body that makes the same picture again
-on the same model. `version` changes only when a field changes meaning;
-pictures made before recipes have one with what they recorded.
+Only what was chosen: a setting left to the model is `null`, and when the
+recipe is used again it is the default of whatever model draws then, never
+the default of the model that drew it first. Once the picture is ready the
+seed is the one drawn, and `model` and `variant` say what drew it. Pictures
+given are named by input id, never copied in. Its settings (all but
+`version`, `model` and `variant`) are a `POST /generations` body that makes
+the same picture again on the same model. `version` changes only when a
+field changes meaning; pictures made before recipes have one with their
+prompt, shape, seed and model.
+
+What the model drew with, its defaults filled in, is the generation's
+`made`: `cfg_scale`, `guidance`, `strength`, `sampler` and `scheduler`
+(beside its `steps`, `width` and `height`).
 
 Errors are problem documents with a `code`: `generation_not_found` (`404`),
 `generation_not_ready` (`409`, for the image of a picture still developing or
 failed), `input_not_found` (`404`, an input that is not theirs),
-`invalid_image` (`400`, an input that is not a PNG, JPEG or WebP), or the
+`invalid_image` (`400`, an input that is not a PNG, JPEG or WebP, or is
+over 40 megapixels), or the
 model service's own code. A generation that fails keeps its
 error as `{"code", "detail"}`, such as `model_not_downloaded` or
 `insufficient_memory`, or `generation_failed` when anything else went wrong

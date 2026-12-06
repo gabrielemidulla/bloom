@@ -106,7 +106,7 @@
       },
       "delete": {
         "summary": "Delete Generation",
-        "description": "Deletes a picture, stopping it if it is still being drawn.",
+        "description": "Deletes a picture, stopping it if it is still being drawn.\n\nThe pictures it was given go too, unless another picture of the\nuser's uses them.",
         "operationId": "delete_generation",
         "parameters": [
           {
@@ -238,7 +238,7 @@
     "/inputs": {
       "post": {
         "summary": "Create Input",
-        "description": "Keeps a picture to start from or take after, as PNG.\n\nThe same picture given twice is kept once, with the same id.",
+        "description": "Keeps a picture to start from or take after, as PNG.\n\nThe same picture given twice is kept once, with the same id. It is\nkept while a picture of the user's uses it, and a day if none does.",
         "operationId": "create_input",
         "requestBody": {
           "content": {
@@ -286,6 +286,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
               "title": "Input Id"
             }
           }
@@ -391,6 +392,16 @@
           "recipe": {
             "$ref": "#/components/schemas/Recipe"
           },
+          "made": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Made"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -412,10 +423,11 @@
           "duration_ms",
           "error",
           "recipe",
+          "made",
           "created_at"
         ],
         "title": "Generation",
-        "description": "A picture of the signed-in user, made or being made.\n\nAttributes:\n    id: Its id.\n    status: `generating`, then `ready`; or `failed`, with `error`.\n    progress: How far it is, from 0 to 1.\n    prompt: What it shows.\n    aspect: Its shape.\n    seed: The seed that makes it again; until it is ready, the one\n        asked for, if any.\n    width: Width in pixels, once ready.\n    height: Height in pixels, once ready.\n    steps: Sampling steps, once ready.\n    model: The catalog id of the model that made it, once ready.\n    duration_ms: How long it took, once ready.\n    error: Why it failed, when it did.\n    recipe: Everything that made it.\n    created_at: When it was asked for."
+        "description": "A picture of the signed-in user, made or being made.\n\nAttributes:\n    id: Its id.\n    status: `generating`, then `ready`; or `failed`, with `error`.\n    progress: How far it is, from 0 to 1.\n    prompt: What it shows.\n    aspect: Its shape.\n    seed: The seed that makes it again; until it is ready, the one\n        asked for, if any.\n    width: Width in pixels, once ready.\n    height: Height in pixels, once ready.\n    steps: Sampling steps, once ready.\n    model: The catalog id of the model that made it, once ready.\n    duration_ms: How long it took, once ready.\n    error: Why it failed, when it did.\n    recipe: What the person chose, to make it again.\n    made: What the model drew it with, once ready; null for pictures\n        made before Images kept it.\n    created_at: When it was asked for."
       },
       "GenerationError": {
         "properties": {
@@ -575,7 +587,7 @@
               "pattern": "^[0-9a-f]{64}$"
             },
             "type": "array",
-            "maxItems": 8,
+            "maxItems": 4,
             "title": "Ref Images",
             "default": []
           }
@@ -640,6 +652,64 @@
         "title": "InputIn",
         "description": "A picture to keep as an input.\n\nAttributes:\n    data: A PNG, JPEG or WebP, in base64 or as a `data:` URL."
       },
+      "Made": {
+        "properties": {
+          "cfg_scale": {
+            "type": "number",
+            "title": "Cfg Scale"
+          },
+          "guidance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidance"
+          },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cfg_scale"
+        ],
+        "title": "Made",
+        "description": "What the model drew a picture with, its defaults filled in.\n\nAttributes:\n    cfg_scale: Classifier-free guidance (CFG scale).\n    guidance: Guidance, for a distilled model that takes it.\n    strength: How far it moved from the picture it started from.\n    sampler: Sampling method; null for the engine's own.\n    scheduler: Sigma scheduler; null for the engine's own."
+      },
       "Painter": {
         "properties": {
           "model": {
@@ -696,7 +766,7 @@
             ],
             "title": "Max Cfg Scale"
           },
-          "distilled_guidance": {
+          "guidance": {
             "anyOf": [
               {
                 "type": "number"
@@ -705,9 +775,9 @@
                 "type": "null"
               }
             ],
-            "title": "Distilled Guidance"
+            "title": "Guidance"
           },
-          "max_distilled_guidance": {
+          "max_guidance": {
             "anyOf": [
               {
                 "type": "number"
@@ -716,7 +786,7 @@
                 "type": "null"
               }
             ],
-            "title": "Max Distilled Guidance"
+            "title": "Max Guidance"
           },
           "negative_prompt": {
             "type": "boolean",
@@ -766,15 +836,21 @@
             "title": "Init Image",
             "default": false
           },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
+          },
           "ref_images": {
             "type": "integer",
             "title": "Ref Images",
             "default": 0
-          },
-          "max_count": {
-            "type": "integer",
-            "title": "Max Count",
-            "default": 4
           }
         },
         "type": "object",
@@ -786,7 +862,7 @@
           "steps"
         ],
         "title": "Painter",
-        "description": "What the painter's model can do: the settings worth showing.\n\nA setting without a range or a list is fixed for this model.\n\nAttributes:\n    model: Its catalog id.\n    model_name: Its name.\n    variant: The catalog id of its variant.\n    size: The side of its native square, in pixels.\n    steps: Its default steps; `max_steps` the most.\n    cfg_scale: Its default guidance; `max_cfg_scale` the most.\n    distilled_guidance: Its default distilled guidance, if it takes\n        one; `max_distilled_guidance` the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods to choose from; `sampler` the default.\n    schedulers: Sigma schedulers to choose from; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture.\n    ref_images: How many pictures it takes after; 0 for none.\n    max_count: The most pictures worth asking for at once."
+        "description": "What the painter's model can do: the settings worth showing.\n\nA setting without a range or a list is fixed for this model. This\nmirrors the catalog's `image` features: change them together.\n\nAttributes:\n    model: Its catalog id.\n    model_name: Its name.\n    variant: The catalog id of its variant.\n    size: The side of its native square, in pixels.\n    steps: Its default steps; `max_steps` the most.\n    cfg_scale: Its default CFG scale; `max_cfg_scale` the most.\n    guidance: Its default guidance, if it is a distilled model that\n        takes one; `max_guidance` the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods to choose from; `sampler` the default.\n    schedulers: Sigma schedulers to choose from; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture; `strength` how far\n        it moves from it by default.\n    ref_images: How many pictures it takes after; 0 for none."
       },
       "Recipe": {
         "properties": {
@@ -927,7 +1003,7 @@
               "pattern": "^[0-9a-f]{64}$"
             },
             "type": "array",
-            "maxItems": 8,
+            "maxItems": 4,
             "title": "Ref Images",
             "default": []
           },
@@ -958,16 +1034,6 @@
               }
             ],
             "title": "Variant"
-          },
-          "width": {
-            "type": "integer",
-            "title": "Width",
-            "default": 0
-          },
-          "height": {
-            "type": "integer",
-            "title": "Height",
-            "default": 0
           }
         },
         "type": "object",
@@ -975,7 +1041,7 @@
           "prompt"
         ],
         "title": "Recipe",
-        "description": "Everything that made a picture, to make it again.\n\nAs asked until the picture is ready, then as made, with the model's\ndefaults filled in. Its settings, sent back as a `GenerationIn`, make\nthe picture again on the same model; `version` says how to read it,\nand changes only when a field changes meaning.\n\nAttributes:\n    version: The format, 1.\n    model: The catalog id of the model that made it, once ready.\n    variant: The catalog id of its variant, once ready.\n    width: Width in pixels, once ready.\n    height: Height in pixels, once ready."
+        "description": "What a person chose to make a picture: its settings, to use again.\n\nOnly what they chose: a setting left to the model is null, and is that\nmodel's default when the recipe is used again, on whatever model draws\nit then. The seed is the one drawn, once the picture is ready, so the\nsame model makes the same picture. `version` says how to read it, and\nchanges only when a field changes meaning.\n\nAttributes:\n    version: The format, 1.\n    model: The catalog id of the model that made it, once ready.\n    variant: The catalog id of its variant, once ready."
       },
       "ValidationError": {
         "properties": {

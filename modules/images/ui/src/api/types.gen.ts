@@ -23,7 +23,9 @@ export type ClientOptions = {
  * model: The catalog id of the model that made it, once ready.
  * duration_ms: How long it took, once ready.
  * error: Why it failed, when it did.
- * recipe: Everything that made it.
+ * recipe: What the person chose, to make it again.
+ * made: What the model drew it with, once ready; null for pictures
+ * made before Images kept it.
  * created_at: When it was asked for.
  */
 export type Generation = {
@@ -73,6 +75,7 @@ export type Generation = {
     duration_ms: number;
     error: GenerationError | null;
     recipe: Recipe;
+    made: Made | null;
     /**
      * Created At
      */
@@ -206,11 +209,47 @@ export type InputIn = {
 };
 
 /**
+ * Made
+ *
+ * What the model drew a picture with, its defaults filled in.
+ *
+ * Attributes:
+ * cfg_scale: Classifier-free guidance (CFG scale).
+ * guidance: Guidance, for a distilled model that takes it.
+ * strength: How far it moved from the picture it started from.
+ * sampler: Sampling method; null for the engine's own.
+ * scheduler: Sigma scheduler; null for the engine's own.
+ */
+export type Made = {
+    /**
+     * Cfg Scale
+     */
+    cfg_scale: number;
+    /**
+     * Guidance
+     */
+    guidance?: number | null;
+    /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+};
+
+/**
  * Painter
  *
  * What the painter's model can do: the settings worth showing.
  *
- * A setting without a range or a list is fixed for this model.
+ * A setting without a range or a list is fixed for this model. This
+ * mirrors the catalog's `image` features: change them together.
  *
  * Attributes:
  * model: Its catalog id.
@@ -218,16 +257,16 @@ export type InputIn = {
  * variant: The catalog id of its variant.
  * size: The side of its native square, in pixels.
  * steps: Its default steps; `max_steps` the most.
- * cfg_scale: Its default guidance; `max_cfg_scale` the most.
- * distilled_guidance: Its default distilled guidance, if it takes
- * one; `max_distilled_guidance` the most.
+ * cfg_scale: Its default CFG scale; `max_cfg_scale` the most.
+ * guidance: Its default guidance, if it is a distilled model that
+ * takes one; `max_guidance` the most.
  * negative_prompt: Whether a negative prompt does something.
  * samplers: Sampling methods to choose from; `sampler` the default.
  * schedulers: Sigma schedulers to choose from; `scheduler` the
  * default.
- * init_image: Whether it starts from a picture.
+ * init_image: Whether it starts from a picture; `strength` how far
+ * it moves from it by default.
  * ref_images: How many pictures it takes after; 0 for none.
- * max_count: The most pictures worth asking for at once.
  */
 export type Painter = {
     /**
@@ -263,13 +302,13 @@ export type Painter = {
      */
     max_cfg_scale?: number | null;
     /**
-     * Distilled Guidance
+     * Guidance
      */
-    distilled_guidance?: number | null;
+    guidance?: number | null;
     /**
-     * Max Distilled Guidance
+     * Max Guidance
      */
-    max_distilled_guidance?: number | null;
+    max_guidance?: number | null;
     /**
      * Negative Prompt
      */
@@ -295,31 +334,30 @@ export type Painter = {
      */
     init_image?: boolean;
     /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
      * Ref Images
      */
     ref_images?: number;
-    /**
-     * Max Count
-     */
-    max_count?: number;
 };
 
 /**
  * Recipe
  *
- * Everything that made a picture, to make it again.
+ * What a person chose to make a picture: its settings, to use again.
  *
- * As asked until the picture is ready, then as made, with the model's
- * defaults filled in. Its settings, sent back as a `GenerationIn`, make
- * the picture again on the same model; `version` says how to read it,
- * and changes only when a field changes meaning.
+ * Only what they chose: a setting left to the model is null, and is that
+ * model's default when the recipe is used again, on whatever model draws
+ * it then. The seed is the one drawn, once the picture is ready, so the
+ * same model makes the same picture. `version` says how to read it, and
+ * changes only when a field changes meaning.
  *
  * Attributes:
  * version: The format, 1.
  * model: The catalog id of the model that made it, once ready.
  * variant: The catalog id of its variant, once ready.
- * width: Width in pixels, once ready.
- * height: Height in pixels, once ready.
  */
 export type Recipe = {
     /**
@@ -382,14 +420,6 @@ export type Recipe = {
      * Variant
      */
     variant?: string | null;
-    /**
-     * Width
-     */
-    width?: number;
-    /**
-     * Height
-     */
-    height?: number;
 };
 
 /**

@@ -58,6 +58,9 @@ export const createGeneration = <ThrowOnError extends boolean = true>(parameters
  * Delete Generation
  *
  * Deletes a picture, stopping it if it is still being drawn.
+ *
+ * The pictures it was given go too, unless another picture of the
+ * user's uses them.
  */
 export const deleteGeneration = <ThrowOnError extends boolean = true>(parameters: {
     generation_id: string;
@@ -138,7 +141,8 @@ export const getPainter = <ThrowOnError extends boolean = true>(options?: Option
  *
  * Keeps a picture to start from or take after, as PNG.
  *
- * The same picture given twice is kept once, with the same id.
+ * The same picture given twice is kept once, with the same id. It is
+ * kept while a picture of the user's uses it, and a day if none does.
  */
 export const createInput = <ThrowOnError extends boolean = true>(parameters: {
     inputIn: InputIn;
