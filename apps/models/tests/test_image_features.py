@@ -19,6 +19,7 @@ import pytest
 from app import catalog
 from app import config
 from app import problems
+from app import scheduler
 from app import schemas
 from app.api import inference
 from app.engines import sdcpp
@@ -394,6 +395,33 @@ def test_endpoint_refuses_before_anything_loads(
     assert engine.spawned == []
 
 
+def test_endpoint_asks_more_memory_for_each_reference_past_the_first(
+    client: testclient.TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(client)
+    asked = []
+    acquire = scheduler.Scheduler.acquire
+
+    async def spy(self: scheduler.Scheduler, spec: Any) -> Any:  # noqa: ANN401
+        asked.append(spec)
+        return await acquire(self, spec)
+
+    monkeypatch.setattr(scheduler.Scheduler, "acquire", spy)
+
+    for references in (1, 2):
+        response = client.post(
+            "/v1/images/generations",
+            json={
+                "model": "image.default",
+                "prompt": "a fox",
+                "ref_images": [_PNG] * references,
+            },
+        )
+        assert response.status_code == 200, response.text
+
+    assert [spec.placements[0].need.min_mb for spec in asked] == [2000, 3500]
+
+
 def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:
@@ -440,9 +468,9 @@ def test_endpoint_sends_settings_and_says_what_made_the_pictures(
         init_image=sent.init_image,
         strength=0.5,
     )
-    # A PNG made here, of the size drawn; and never decoded in one piece.
+    # A PNG made here, of the size drawn; decoded in one piece.
     assert _size(sent.init_image) == (512, 512)
-    assert engine.generations[0]["tiled"] is True
+    assert engine.generations[0]["tiled"] is False
     assert {
         name: body[name]
         for name in (

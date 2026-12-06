@@ -92,6 +92,42 @@ def test_fit_size(size: str, native: int, expected: tuple[int, int]) -> None:
     assert sdcpp.fit_size(size, native) == expected
 
 
+@pytest.mark.parametrize(
+    ("references", "least"), [(0, 2560), (1, 2560), (2, 3560), (4, 5560)]
+)
+def test_each_reference_past_the_first_raises_the_least_on_a_gpu(
+    references: int, least: int
+) -> None:
+    memory = catalog.Memory(weights_mb=4888, overhead_mb=3600, ref_mb=1000)
+    spec = ledger.LoadSpec(
+        key="klein",
+        engine="sdcpp",
+        placements=(
+            ledger.Placement("cuda:0", ledger.Need(8488, 2560)),
+            ledger.Placement("cpu", ledger.Need(8488, 8488)),
+        ),
+        keep_alive=60,
+    )
+
+    raised = sdcpp.for_references(spec, memory, references)
+
+    assert [p.need.min_mb for p in raised.placements] == [least, 8488]
+
+
+def test_the_least_for_references_is_never_above_the_want() -> None:
+    memory = catalog.Memory(weights_mb=1000, ref_mb=5000)
+    spec = ledger.LoadSpec(
+        key="small",
+        engine="sdcpp",
+        placements=(ledger.Placement("cuda:0", ledger.Need(3000, 2000)),),
+        keep_alive=60,
+    )
+
+    [placement] = sdcpp.for_references(spec, memory, 4).placements
+
+    assert placement.need.min_mb == 3000
+
+
 def test_parts_download_from_their_own_repositories(
     client: testclient.TestClient,
 ) -> None:
@@ -466,8 +502,8 @@ def test_sdcpp_reports_progress_and_returns_pictures_in_order(
         (True, 6000, sdcpp.Inputs(), False),
         (True, 5999, sdcpp.Inputs(), True),
         (False, 6000, sdcpp.Inputs(), True),
-        # Pictures sent with a request: never measured in one piece.
-        (True, 6000, sdcpp.Inputs(init_image="i"), True),
+        # A picture to start from adds little; references add tokens.
+        (True, 6000, sdcpp.Inputs(init_image="i", mask_image="m"), False),
         (True, 6000, sdcpp.Inputs(ref_images=("r",)), True),
     ],
 )

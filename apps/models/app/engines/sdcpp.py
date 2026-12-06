@@ -181,18 +181,47 @@ def fit_size(size: str, native: int) -> tuple[int, int]:
     )
 
 
+def for_references(
+    spec: ledger.LoadSpec, memory: catalog.Memory, references: int
+) -> ledger.LoadSpec:
+    """Returns `spec` with the least a request's reference pictures need.
+
+    Each past the first adds `memory.ref_mb` to the least on a GPU, up to
+    the want; an instance granted less restarts for the request.
+    """
+    extra = memory.ref_mb * max(0, references - 1)
+    if not extra:
+        return spec
+    placements = tuple(
+        placement
+        if placement.device == "cpu"
+        else dataclasses.replace(
+            placement,
+            need=dataclasses.replace(
+                placement.need,
+                min_mb=min(
+                    placement.need.want_mb, placement.need.min_mb + extra
+                ),
+            ),
+        )
+        for placement in spec.placements
+    )
+    return dataclasses.replace(spec, placements=placements)
+
+
 def tiles(instance: ledger.Instance, inputs: Inputs) -> bool:
     """Whether a request's pictures decode in tiles.
 
     In one piece only granted all it wants, and only where that want was
     measured decoding in one piece: such a decode is not bound by
     `--max-vram`, and one that cannot allocate crashes `sd-server` rather
-    than fall back to tiles. Pictures sent with the request add to what
-    sampling needs, and no one-piece run with them has been measured.
+    than fall back to tiles. A picture to start from, and its mask, add
+    little to its peak (FLUX.2 klein 4B: 66 MiB, see `catalog/image.yaml`);
+    reference pictures add their own tokens to sampling, and always decode
+    in tiles.
     """
     config: Config = instance.spec.config
-    pictures = inputs.init_image is not None or bool(inputs.ref_images)
-    return not config.one_piece or instance.short or pictures
+    return not config.one_piece or instance.short or bool(inputs.ref_images)
 
 
 def _progress(job: dict[str, Any], images: int) -> tuple[float, str]:

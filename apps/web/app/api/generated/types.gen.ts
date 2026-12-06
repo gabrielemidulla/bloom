@@ -1247,6 +1247,10 @@ export type Memory = {
      * One Piece
      */
     one_piece?: boolean;
+    /**
+     * Ref Mb
+     */
+    ref_mb?: number;
     experts?: Experts | null;
     /**
      * Ram Mb

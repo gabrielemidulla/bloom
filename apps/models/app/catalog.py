@@ -160,6 +160,9 @@ class Memory(_Strict):
         one_piece: `sdcpp` only: whether `overhead_mb` was measured for a
             picture decoded in one piece. Only then is one granted its want
             decoded in one piece; otherwise always in tiles.
+        ref_mb: `sdcpp` only: what each reference picture past the first
+            adds to `min_mb`, for a request that sends them: each adds its
+            own tokens to what the model attends to.
         experts: `llamacpp` only: expert layers that may run from RAM, so
             that on a GPU it runs, more slowly, in its total less theirs.
         ram_mb: `llamacpp` only: the RAM it holds next to a GPU besides
@@ -173,6 +176,7 @@ class Memory(_Strict):
     overhead_mb: pydantic.NonNegativeInt = 0
     min_mb: pydantic.PositiveInt | None = None
     one_piece: bool = False
+    ref_mb: pydantic.NonNegativeInt = 0
     experts: Experts | None = None
     ram_mb: pydantic.PositiveInt | None = None
 
@@ -220,10 +224,13 @@ class Variant(_Strict):
     @pydantic.model_validator(mode="after")
     def _for_its_engine(self) -> Self:
         if self.engine != "sdcpp" and (
-            self.memory.min_mb is not None or self.memory.one_piece
+            self.memory.min_mb is not None
+            or self.memory.one_piece
+            or self.memory.ref_mb
         ):
             raise ValueError(
-                "only `sdcpp` takes `memory.min_mb` and `memory.one_piece`: "
+                "only `sdcpp` takes `memory.min_mb`, `memory.one_piece` and "
+                "`memory.ref_mb`: "
                 f"`{self.engine}` runs in nothing less than its whole "
                 "estimate"
             )

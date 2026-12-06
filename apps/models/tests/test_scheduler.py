@@ -442,6 +442,29 @@ async def test_too_large_for_every_device_is_refused() -> None:
         await scheduler.acquire(_spec("a", 20_000))
 
 
+async def test_a_request_needing_more_restarts_its_instance_once_idle() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    first = await scheduler.acquire(_spec("a", 6000))
+    small = await scheduler.acquire(_spec("b", 8000, min_mb=2000))
+    assert small.reserved_mb == 4000
+    scheduler.release(first)
+
+    # Its next request (more reference pictures) needs at least 5 GB.
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=5000))
+    )
+    await asyncio.sleep(0)
+    assert not larger.done()
+    scheduler.release(small)
+    grown = await larger
+
+    assert grown.reserved_mb >= 5000
+    assert engine.spawned[-1] == ("b", "cuda:0")
+    assert "b" in engine.stopped
+    scheduler.release(grown)
+
+
 async def test_unload_refuses_busy_instance() -> None:
     scheduler = _scheduler(FakeEngine(), FakeClock())
 

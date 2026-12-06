@@ -677,8 +677,10 @@ engines** — never another model manager, or two things would own the VRAM.
   budget that binds, decoding in tiles); below its weights and buffers it
   keeps weights in RAM and works more slowly. The engine decides how a
   request decodes: in one piece only when the grant is the whole want and
-  the catalog says the want was measured in one piece (`one_piece`), in
-  tiles otherwise: decoding in one piece is not bound by `--max-vram`
+  the catalog says the want was measured in one piece (`one_piece`), and
+  the request sends no reference pictures, in tiles otherwise (a picture
+  to start from adds little to the peak, each reference its own tokens to
+  sampling): decoding in one piece is not bound by `--max-vram`
   (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
   cannot allocate crashes the process. Its RAM need is 2,560 MiB at a full
   grant (1.4–2.4 GB resident measured), and below it the larger of that
@@ -707,7 +709,10 @@ engines** — never another model manager, or two things would own the VRAM.
   MiB) sums to what it wants for full speed; `memory.min_mb`, only where
   the engine can run in less (`sdcpp`), is the least it is granted on a
   GPU; `memory.one_piece` says an image variant's want was measured
-  decoding in one piece (without it, it always decodes in tiles). A
+  decoding in one piece (without it, it always decodes in tiles);
+  `memory.ref_mb` is what each reference picture past the first adds to
+  that least, for the request that sends them: an instance granted less
+  restarts for it once idle, as a new load would be planned. A
   `llamacpp` variant may be split in shards, carry a vision projector
   (`component: mmproj`, run on the CPU), and declare what Bloom computes
   its placement from: a fixed `context` (never shrunk; refused with a
@@ -825,8 +830,8 @@ of `steps`, `cfg_scale`, `guidance` (distilled), `negative_prompt`,
 `sampler`, `scheduler`, `init_image` with `strength`, `mask_image` and
 `ref_images` (pictures as base64 PNG, JPEG or WebP, at most 16 MP; the
 manager decodes them itself and sends the engine PNGs it made, cropped to
-the size drawn or, for references, shrunk to share 1 MP, and such a
-request decodes in tiles). Anything else is
+the size drawn or, for references, shrunk to share 1 MP; a request with
+references decodes in tiles). Anything else is
 refused before the model loads, with a sentence: `feature_unsupported`,
 `parameter_out_of_range`, `negative_prompt_unused` (CFG scale 1),
 `init_image_required`, `invalid_image`. It is answered with `b64_json`

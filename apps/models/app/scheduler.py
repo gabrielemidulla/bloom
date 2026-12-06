@@ -560,10 +560,20 @@ class Scheduler:
             await self._settle(instance, deadline)
             return None
         decided = self._plan(spec)
+        if decided.step is plan.Step.REFUSE:
+            raise InsufficientMemoryError(decided.reason, decided.causes)
+        if decided.step is plan.Step.WAIT:
+            # It serves requests that need less than this one does.
+            await self._wait_for_change(deadline)
+            return None
         if decided.step is plan.Step.RESTART:
             _LOG.info("Restarting %s: %s", instance.key, decided.reason)
-            # With its own spec, which the restart was planned with.
-            restarted = await self._place(instance.spec, decided)
+            # With the spec the restart was planned with: its own, or this
+            # request's where it needs more than the instance was granted.
+            own = decided.placement in instance.spec.placements
+            restarted = await self._place(
+                instance.spec if own else spec, decided
+            )
             if restarted is None:
                 return None
             restarted.keep_alive = max(

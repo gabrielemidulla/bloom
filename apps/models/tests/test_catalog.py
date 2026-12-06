@@ -124,7 +124,9 @@ def test_min_mb_above_the_estimate_is_rejected(tmp_path: pathlib.Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "field", [{"min_mb": 500}, {"one_piece": True}], ids=["min_mb", "one_piece"]
+    "field",
+    [{"min_mb": 500}, {"one_piece": True}, {"ref_mb": 500}],
+    ids=["min_mb", "one_piece", "ref_mb"],
 )
 def test_only_sdcpp_takes_a_least_or_a_one_piece_measurement(
     tmp_path: pathlib.Path, field: dict[str, object]

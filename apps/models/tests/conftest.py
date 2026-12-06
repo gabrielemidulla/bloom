@@ -235,6 +235,7 @@ CATALOG = {
                         "weights_mb": 6500,
                         "min_mb": 2000,
                         "one_piece": True,
+                        "ref_mb": 1500,
                     },
                     "source": {
                         "hf_repo": "org/painter",
