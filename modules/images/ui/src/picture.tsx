@@ -308,7 +308,7 @@ function Detail({label, children}: {label: string; children: React.ReactNode}) {
   );
 }
 
-/** A picture a recipe names: one given to start from or take after. */
+/** A picture a recipe names: a starting or reference picture. */
 function Given({id, label}: {id: string; label: string}) {
   const url = useFile(`/inputs/${id}`);
   return (
@@ -508,7 +508,7 @@ export function Viewer({
                   <Detail label="Avoid">{recipe.negative_prompt}</Detail>
                 )}
                 {recipe?.init_image && (
-                  <Detail label="Started from">
+                  <Detail label="Starting picture">
                     <span className="inline-flex items-center gap-2">
                       {made?.strength !== null &&
                         made?.strength !== undefined &&
@@ -518,7 +518,7 @@ export function Viewer({
                   </Detail>
                 )}
                 {Boolean(recipe?.ref_images?.length) && (
-                  <Detail label="Took after">
+                  <Detail label="Reference pictures">
                     <span className="inline-flex gap-1.5">
                       {recipe?.ref_images?.map(id => (
                         <Given key={id} id={id} label="Reference picture" />

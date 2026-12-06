@@ -81,7 +81,7 @@ void test('Advanced sends each setting; picture i takes seed + i', () => {
   assert.equal(requestOf(draft({}), true, 3).seed, null);
 });
 
-void test('a strength goes only with a picture to start from', () => {
+void test('a strength goes only with a starting picture', () => {
   assert.equal(requestOf(draft({strength: 0.4}), true, 0).strength, null);
   assert.equal(
     requestOf(draft({strength: 0.4, init_image: ID}), true, 0).strength,
@@ -139,11 +139,15 @@ void test('what a model does not take is left out, and said', () => {
     'steps',
     'CFG scale',
     'what to avoid',
-    'sampler',
-    'the picture to start from',
-    'pictures to take after',
+    'the sampler heun',
+    'a starting picture',
+    'reference pictures',
   ]);
-  assert.match(fitNote(fitted, SDXS), /^SDXS 512 cannot take steps, /);
+  assert.match(fitNote(fitted, SDXS), /^SDXS 512 does not use steps, /);
+  assert.equal(
+    fitNote(fitTo(draft({ref_images: [ID]}), SDXS), SDXS),
+    'SDXS 512 does not use reference pictures, so those were left out.',
+  );
 });
 
 void test('a setting beyond a range is lowered to the most it takes', () => {
@@ -151,10 +155,13 @@ void test('a setting beyond a range is lowered to the most it takes', () => {
 
   assert.equal(fitted.draft.steps, 12);
   assert.equal(fitted.draft.cfg_scale, 4);
-  assert.deepEqual(fitted.lowered, ['steps', 'CFG scale']);
+  assert.deepEqual(fitted.lowered, [
+    {name: 'Steps', to: 12},
+    {name: 'CFG scale', to: 4},
+  ]);
   assert.equal(
     fitNote(fitted, KLEIN),
-    'Steps and CFG scale lowered to the most it takes.',
+    'Steps lowered to 12 and CFG scale to 4, the most FLUX.2 klein 4B takes.',
   );
 });
 
@@ -175,8 +182,8 @@ void test('a recipe of another model keeps its choices, not its defaults', () =>
   assert.equal(fitted.draft.seed, 5);
   assert.equal(
     fitNote(fitted, SD35, 'FLUX.2 klein 4B'),
-    'Made with FLUX.2 klein 4B; SD3.5 Medium draws it differently. SD3.5 ' +
-      'Medium cannot take pictures to take after: left out.',
+    'Made with FLUX.2 klein 4B. SD3.5 Medium does not use reference ' +
+      'pictures, so those were left out.',
   );
 });
 

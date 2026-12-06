@@ -206,7 +206,7 @@ path.write_bytes(picture.data)
 
 A picture is one request on the same memory ledger as chat: it may unload idle models, waits in the same queue, and fails with `queue_full` when the queue is long. Keep the `seed` it returns, so people can make it again.
 
-Models differ in what else they take: steps, guidance, a negative prompt, samplers, a picture to start from, reference pictures. `models.image` says what the slot's model [declares](/reference/model-catalog#image-features); show only those controls, as a setting the model does not declare fails with `feature_unsupported`:
+Models differ in what else they take: steps, guidance, a negative prompt, samplers, a starting picture, reference pictures. `models.image` says what the slot's model [declares](/reference/model-catalog#image-features); show only those controls, as a setting the model does not declare fails with `feature_unsupported`:
 
 ```python
 can = await app.models.image("painter")

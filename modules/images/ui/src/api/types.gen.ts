@@ -171,7 +171,7 @@ export type HttpValidationError = {
 /**
  * Input
  *
- * A picture given to start from or take after.
+ * A starting or reference picture someone gave.
  *
  * Attributes:
  * id: Its id, the SHA-256 of the PNG it is kept as.
@@ -216,7 +216,7 @@ export type InputIn = {
  * Attributes:
  * cfg_scale: Classifier-free guidance (CFG scale).
  * guidance: Guidance, for a distilled model that takes it.
- * strength: How far it moved from the picture it started from.
+ * strength: How far it moved from the starting picture.
  * sampler: Sampling method; null for the engine's own.
  * scheduler: Sigma scheduler; null for the engine's own.
  */
@@ -266,7 +266,7 @@ export type Made = {
  * default.
  * init_image: Whether it starts from a picture; `strength` how far
  * it moves from it by default.
- * ref_images: How many pictures it takes after; 0 for none.
+ * ref_images: How many reference pictures it takes; 0 for none.
  */
 export type Painter = {
     /**

@@ -15,7 +15,7 @@ UPDATE generations SET recipe = json_object(
   'ref_images', json('[]')
 );
 
--- Pictures people gave to start from or take after, kept as PNG under
+-- Starting and reference pictures people gave, kept as PNG under
 -- `inputs/<id>.png`; the id is the file's SHA-256, so the same picture is
 -- kept once. A row says whose it is: recipes name inputs by id. A row goes
 -- when no picture of its user's uses it (after a day, if none ever did),

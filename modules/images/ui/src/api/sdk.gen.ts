@@ -139,7 +139,7 @@ export const getPainter = <ThrowOnError extends boolean = true>(options?: Option
 /**
  * Create Input
  *
- * Keeps a picture to start from or take after, as PNG.
+ * Keeps a starting or reference picture, as PNG.
  *
  * The same picture given twice is kept once, with the same id. It is
  * kept while a picture of the user's uses it, and a day if none does.

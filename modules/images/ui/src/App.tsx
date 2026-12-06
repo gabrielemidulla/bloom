@@ -33,6 +33,7 @@ import {explain} from './problems';
 import {
   AddPicture,
   CountChip,
+  FitNotice,
   GivenPicture,
   Parameters,
   ParametersPanel,
@@ -147,6 +148,9 @@ export function App() {
   // so they are asked for only there.
   const [painter, setPainter] = useState<Painter | null>(null);
   const [models, setModels] = useState<SlotModels>();
+  // What a model did to the draft, said until the draft changes again.
+  const [fit, setFit] = useState<{note: string; draft: Draft} | null>(null);
+  const fitShown = fit?.draft === draft ? fit.note : null;
 
   const refresh = useCallback(() => listGenerations().then(setGenerations), []);
 
@@ -178,15 +182,15 @@ export function App() {
   }, [bloom, generations, current, open]);
 
   /**
-   * A draft as the painter's model takes it, saying in one line what it
-   * left out or lowered, and that a recipe was made with another model.
+   * A draft as the painter's model takes it, noting what it left out or
+   * lowered, and that a recipe was made with another model.
    */
   function fitted(next: Draft, to: Painter | null, madeWith?: string): Draft {
     if (!to) return next;
-    const fit = fitTo(next, to);
-    const note = fitNote(fit, to, madeWith);
-    if (note) bloom.toast(note);
-    return fit.draft;
+    const made = fitTo(next, to);
+    const note = fitNote(made, to, madeWith);
+    setFit(note ? {note, draft: made.draft} : null);
+    return made.draft;
   }
 
   /** The name of the model that made a picture, if not the painter's. */
@@ -200,6 +204,7 @@ export function App() {
   }
 
   async function generate() {
+    setFit(null);
     setSending(true);
     const count = advanced ? draft.count : 1;
     try {
@@ -288,9 +293,11 @@ export function App() {
     },
   };
 
-  // Pictures given, above the composer's text: Advanced only.
+  // What a model did and the pictures given, above the composer's text:
+  // Advanced only.
   const given = (
     <>
+      {fitShown && <FitNotice note={fitShown} onDismiss={() => setFit(null)} />}
       {draft.init_image && (
         <GivenPicture
           id={draft.init_image}
@@ -341,7 +348,8 @@ export function App() {
                 label="Describe a picture"
                 disabled={sending}
                 attachments={
-                  advanced && (draft.init_image || draft.ref_images.length)
+                  advanced &&
+                  (fitShown || draft.init_image || draft.ref_images.length)
                     ? given
                     : undefined
                 }

@@ -1,6 +1,6 @@
 /**
- * The composer's toolbar: the shape for everyone; in Advanced, pictures to
- * start from or take after, the count and the Parameters popover, each
+ * The composer's toolbar: the shape for everyone; in Advanced, starting and
+ * reference pictures, the count and the Parameters popover, each
  * only where the painter's model takes it. The popover opens over the
  * whole composer, which `App` makes its anchor.
  */
@@ -138,7 +138,7 @@ export function CountChip({
 export type Use = 'start' | 'reference';
 
 /**
- * `Plus`: a picture to start from or take after, as the model takes them.
+ * `Plus`: a starting or reference picture, as the model takes them.
  * Absent when it takes neither.
  */
 export function AddPicture({
@@ -191,7 +191,7 @@ export function AddPicture({
               onSelect={() => choose('start')}
             >
               <span className="flex flex-col">
-                <span>Start from a picture</span>
+                <span>Add a starting picture</span>
                 <span className="text-caption text-muted-foreground">
                   Changes it, keeping its layout.
                 </span>
@@ -204,7 +204,7 @@ export function AddPicture({
               onSelect={() => choose('reference')}
             >
               <span className="flex flex-col">
-                <span>Take after a picture</span>
+                <span>Add a reference picture</span>
                 <span className="text-caption text-muted-foreground">
                   A face, an object or a style, up to {painter.ref_images}.
                 </span>
@@ -247,6 +247,33 @@ export function GivenPicture({
         <XIcon className="size-4" />
       </button>
     </span>
+  );
+}
+
+/** What a model did to the draft: one quiet line, until dismissed. */
+export function FitNotice({
+  note,
+  onDismiss,
+}: {
+  note: string;
+  onDismiss: () => void;
+}) {
+  return (
+    <p
+      role="status"
+      className="flex basis-full items-start gap-2 text-sm text-muted-foreground"
+    >
+      <span className="min-w-0 flex-1 text-pretty">{note}</span>
+      <button
+        type="button"
+        aria-label="Dismiss"
+        title="Dismiss"
+        onClick={onDismiss}
+        className="-m-1 shrink-0 rounded-full p-1 transition-colors duration-(--duration-fast) hover:text-foreground"
+      >
+        <XIcon className="size-4" />
+      </button>
+    </p>
   );
 }
 
@@ -421,7 +448,7 @@ export function ParametersPanel({
           </button>
         )}
       </div>
-      <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-4">
+      <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-4 pb-8 [mask-image:linear-gradient(to_bottom,black_calc(100%-2rem),transparent)]">
         {painter.max_steps && (
           <Row
             label="Steps"

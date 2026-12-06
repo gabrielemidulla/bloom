@@ -139,7 +139,7 @@ def test_a_model_that_declares_nothing_takes_its_defaults() -> None:
         ({"negative_prompt": "blur"}, "feature_unsupported", "negative"),
         ({"sampler": "euler"}, "feature_unsupported", "sampler to the model"),
         ({"scheduler": "karras"}, "feature_unsupported", "scheduler"),
-        ({"init_image": _PNG}, "feature_unsupported", "picture to start"),
+        ({"init_image": _PNG}, "feature_unsupported", "a starting picture"),
         ({"ref_images": [_PNG]}, "feature_unsupported", "reference"),
     ],
 )

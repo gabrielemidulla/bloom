@@ -6,7 +6,7 @@ own pictures. The Assistant can make one too, through the `generate_image`
 tool, and shows it in the conversation.
 
 Every picture keeps its recipe: what the person chose, so it can be made
-again. Pictures people give it to start from or take after are inputs, kept
+again. Starting and reference pictures people give it are inputs, kept
 once and named in recipes by id, and forgotten once nothing uses them.
 """
 
@@ -123,9 +123,9 @@ class Settings(pydantic.BaseModel):
         guidance: Guidance, for distilled models that take it.
         sampler: Sampling method, one of the model's.
         scheduler: Sigma scheduler, one of the model's.
-        init_image: The input to start from, cropped to the shape.
+        init_image: The starting picture, cropped to the shape.
         strength: How far to move from `init_image`, above 0 up to 1.
-        ref_images: Inputs to take after, such as a face or a style; at
+        ref_images: Reference pictures, such as a face or a style; at
             most 4.
     """
 
@@ -175,7 +175,7 @@ class Made(pydantic.BaseModel):
     Attributes:
         cfg_scale: Classifier-free guidance (CFG scale).
         guidance: Guidance, for a distilled model that takes it.
-        strength: How far it moved from the picture it started from.
+        strength: How far it moved from the starting picture.
         sampler: Sampling method; null for the engine's own.
         scheduler: Sigma scheduler; null for the engine's own.
     """
@@ -234,7 +234,7 @@ class GenerationIn(Settings):
 
 
 class Input(pydantic.BaseModel):
-    """A picture given to start from or take after.
+    """A starting or reference picture someone gave.
 
     Attributes:
         id: Its id, the SHA-256 of the PNG it is kept as.
@@ -278,7 +278,7 @@ class Painter(pydantic.BaseModel):
             default.
         init_image: Whether it starts from a picture; `strength` how far
             it moves from it by default.
-        ref_images: How many pictures it takes after; 0 for none.
+        ref_images: How many reference pictures it takes; 0 for none.
     """
 
     model: str
@@ -485,7 +485,7 @@ async def get_painter() -> Painter | None:
 
 @app.post("/inputs", status_code=http.HTTPStatus.CREATED)
 async def create_input(body: InputIn, user: bloom_sdk.User) -> Input:
-    """Keeps a picture to start from or take after, as PNG.
+    """Keeps a starting or reference picture, as PNG.
 
     The same picture given twice is kept once, with the same id. It is
     kept while a picture of the user's uses it, and a day if none does.
@@ -674,8 +674,8 @@ async def _draw(generation_id: str) -> None:
 def _given(recipe: Recipe) -> dict[str, object]:
     """The inputs a recipe names, as PNGs to send.
 
-    The model manager crops a picture to start from to the size it draws,
-    and shrinks pictures to take after; they go at most `_SENT_SIDE`.
+    The model manager crops a starting picture to the size it draws,
+    and shrinks reference pictures; they go at most `_SENT_SIDE`.
     """
     pictures: dict[str, object] = {}
     if recipe.init_image is not None:

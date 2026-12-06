@@ -47,7 +47,7 @@ const PROBLEMS: Record<string, [string, string]> = {
   ],
   init_image_required: [
     'The starting picture is missing.',
-    'Add a picture to start from, then try again.',
+    'Add a starting picture, then try again.',
   ],
   invalid_image: [
     'That picture cannot be read, or is too large.',

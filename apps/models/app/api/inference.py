@@ -404,17 +404,15 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
                 else f"Leave the {kind} to the model.",
             )
     if body.init_image is not None and not image.init_image:
-        raise unsupported(
-            "a picture to start from", "Describe the picture instead."
-        )
+        raise unsupported("a starting picture", "Describe the picture instead.")
     if body.init_image is None and (
         body.strength is not None or body.mask_image is not None
     ):
         raise problems.ProblemError(
             400,
             "init_image_required",
-            "Picture to start from missing",
-            "A strength or a mask applies to a picture to start from. Add "
+            "Starting picture missing",
+            "A strength or a mask applies to a starting picture. Add "
             "one, or leave them out.",
         )
     if body.mask_image is not None and not image.mask:

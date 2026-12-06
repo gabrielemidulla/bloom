@@ -7,7 +7,7 @@ private to the person who made them.
 In Advanced mode the composer also chooses the painter's model (for
 everyone, with `models:choose`), how many pictures to make, and whatever the
 model declares it can take: steps, guidance, a negative prompt, sampler and
-scheduler, a seed, a picture to start from and pictures to take after. Every
+scheduler, a seed, a starting picture and reference pictures. Every
 picture keeps its recipe, which can be copied or used again.
 
 ## Slots
@@ -30,14 +30,14 @@ only.
 | `GET`    | `/generations/{id}/thumbnail`      | `get_generation_thumbnail` | A WebP at most 640 pixels on a side, for the gallery. |
 | `DELETE` | `/generations/{id}`                | `delete_generation`        | Deletes it and its files, and the pictures it was given that no other picture of theirs uses. `204`. |
 | `GET`    | `/painter`                         | `get_painter`              | What the painter's model can do: its `model`, `model_name`, `variant`, native `size`, and each setting's default and range or choices (`max_steps`, `max_cfg_scale`, `max_guidance`, `samplers`, `init_image` and `strength`, `ref_images`, …); `null` when no model serves it. |
-| `POST`   | `/inputs`                          | `create_input`             | `{"data"}`, a PNG, JPEG or WebP in base64 or as a `data:` URL: a picture to start from or take after. `201` with its `id`, `width` and `height`; kept as PNG, at most 2048 pixels on a side, once however often it is given. A picture over 40 megapixels is refused before it is decoded. |
+| `POST`   | `/inputs`                          | `create_input`             | `{"data"}`, a PNG, JPEG or WebP in base64 or as a `data:` URL: a starting picture or a reference picture. `201` with its `id`, `width` and `height`; kept as PNG, at most 2048 pixels on a side, once however often it is given. A picture over 40 megapixels is refused before it is decoded. |
 | `GET`    | `/inputs/{id}`                     | `get_input`                | An input of theirs, as PNG. |
 
 Each shape asks for 2048 pixels on its long side, and the model manager
 scales that down to what the model draws well, so a picture is as large as
 the bound model allows. Pictures given are sent at most 1536 pixels on a
-side; the model manager crops a picture to start from to the size it draws
-and shrinks pictures to take after to share about a megapixel.
+side; the model manager crops a starting picture to the size it draws
+and shrinks reference pictures to share about a megapixel.
 
 A picture given is kept while a picture of the person's uses it: deleting
 the last one that does deletes it too, and its file once no one else gave

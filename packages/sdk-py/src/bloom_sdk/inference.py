@@ -393,7 +393,7 @@ class Models:
                 the model's own when None.
             mask_image: Over `init_image`, white where to repaint; cropped
                 as it is.
-            ref_images: PNG, JPEG or WebP pictures to take after, at most
+            ref_images: PNG, JPEG or WebP reference pictures, at most
                 4, shrunk to 1 MP between them.
             on_progress: Called with the fraction done, from 0 to 1; may
                 be a coroutine function.

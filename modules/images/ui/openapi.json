@@ -238,7 +238,7 @@
     "/inputs": {
       "post": {
         "summary": "Create Input",
-        "description": "Keeps a picture to start from or take after, as PNG.\n\nThe same picture given twice is kept once, with the same id. It is\nkept while a picture of the user's uses it, and a day if none does.",
+        "description": "Keeps a starting or reference picture, as PNG.\n\nThe same picture given twice is kept once, with the same id. It is\nkept while a picture of the user's uses it, and a day if none does.",
         "operationId": "create_input",
         "requestBody": {
           "content": {
@@ -635,7 +635,7 @@
           "height"
         ],
         "title": "Input",
-        "description": "A picture given to start from or take after.\n\nAttributes:\n    id: Its id, the SHA-256 of the PNG it is kept as.\n    width: Width in pixels.\n    height: Height in pixels."
+        "description": "A starting or reference picture someone gave.\n\nAttributes:\n    id: Its id, the SHA-256 of the PNG it is kept as.\n    width: Width in pixels.\n    height: Height in pixels."
       },
       "InputIn": {
         "properties": {
@@ -708,7 +708,7 @@
           "cfg_scale"
         ],
         "title": "Made",
-        "description": "What the model drew a picture with, its defaults filled in.\n\nAttributes:\n    cfg_scale: Classifier-free guidance (CFG scale).\n    guidance: Guidance, for a distilled model that takes it.\n    strength: How far it moved from the picture it started from.\n    sampler: Sampling method; null for the engine's own.\n    scheduler: Sigma scheduler; null for the engine's own."
+        "description": "What the model drew a picture with, its defaults filled in.\n\nAttributes:\n    cfg_scale: Classifier-free guidance (CFG scale).\n    guidance: Guidance, for a distilled model that takes it.\n    strength: How far it moved from the starting picture.\n    sampler: Sampling method; null for the engine's own.\n    scheduler: Sigma scheduler; null for the engine's own."
       },
       "Painter": {
         "properties": {
@@ -862,7 +862,7 @@
           "steps"
         ],
         "title": "Painter",
-        "description": "What the painter's model can do: the settings worth showing.\n\nA setting without a range or a list is fixed for this model. This\nmirrors the catalog's `image` features: change them together.\n\nAttributes:\n    model: Its catalog id.\n    model_name: Its name.\n    variant: The catalog id of its variant.\n    size: The side of its native square, in pixels.\n    steps: Its default steps; `max_steps` the most.\n    cfg_scale: Its default CFG scale; `max_cfg_scale` the most.\n    guidance: Its default guidance, if it is a distilled model that\n        takes one; `max_guidance` the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods to choose from; `sampler` the default.\n    schedulers: Sigma schedulers to choose from; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture; `strength` how far\n        it moves from it by default.\n    ref_images: How many pictures it takes after; 0 for none."
+        "description": "What the painter's model can do: the settings worth showing.\n\nA setting without a range or a list is fixed for this model. This\nmirrors the catalog's `image` features: change them together.\n\nAttributes:\n    model: Its catalog id.\n    model_name: Its name.\n    variant: The catalog id of its variant.\n    size: The side of its native square, in pixels.\n    steps: Its default steps; `max_steps` the most.\n    cfg_scale: Its default CFG scale; `max_cfg_scale` the most.\n    guidance: Its default guidance, if it is a distilled model that\n        takes one; `max_guidance` the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods to choose from; `sampler` the default.\n    schedulers: Sigma schedulers to choose from; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture; `strength` how far\n        it moves from it by default.\n    ref_images: How many reference pictures it takes; 0 for none."
       },
       "Recipe": {
         "properties": {

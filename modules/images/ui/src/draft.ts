@@ -124,11 +124,19 @@ export function draftOf(recipe: Recipe): Draft {
   };
 }
 
+/** A setting lowered to the most a model takes. */
+export interface Lowered {
+  /** As Parameters labels it, e.g. "Steps". */
+  name: string;
+  to: number;
+}
+
 /** A draft as a model takes it: what was left out, and what lowered. */
 export interface Fitted {
   draft: Draft;
+  /** In the words the composer uses, e.g. "reference pictures". */
   dropped: string[];
-  lowered: string[];
+  lowered: Lowered[];
 }
 
 /**
@@ -139,30 +147,27 @@ export interface Fitted {
 export function fitTo(draft: Draft, painter: Painter): Fitted {
   const fitted = {...draft};
   const dropped: string[] = [];
-  const lowered: string[] = [];
-  const note = (list: string[], name: string) => {
-    if (!list.includes(name)) list.push(name);
-  };
+  const lowered: Lowered[] = [];
 
   const ranges = [
-    ['steps', 'steps', painter.steps, painter.max_steps],
+    ['Steps', 'steps', painter.steps, painter.max_steps],
     ['CFG scale', 'cfg_scale', painter.cfg_scale ?? 1, painter.max_cfg_scale],
-    ['guidance', 'guidance', painter.guidance, painter.max_guidance],
+    ['Guidance', 'guidance', painter.guidance, painter.max_guidance],
   ] as const;
   for (const [name, key, fallback, most] of ranges) {
     const value = fitted[key];
     if (value === null || value === fallback) continue;
     if (!most) {
       fitted[key] = null;
-      note(dropped, name);
+      dropped.push(name === 'CFG scale' ? name : name.toLowerCase());
     } else if (value > most) {
       fitted[key] = most;
-      note(lowered, name);
+      lowered.push({name, to: most});
     }
   }
   if (!painter.negative_prompt && fitted.negative_prompt.trim()) {
     fitted.negative_prompt = '';
-    note(dropped, 'what to avoid');
+    dropped.push('what to avoid');
   }
   const choices = [
     ['sampler', 'sampler', painter.sampler, painter.samplers],
@@ -172,39 +177,33 @@ export function fitTo(draft: Draft, painter: Painter): Fitted {
     const value = fitted[key];
     if (value && value !== fallback && !offered?.includes(value)) {
       fitted[key] = null;
-      note(dropped, name);
+      dropped.push(`the ${name} ${value}`);
     }
   }
   if (!painter.init_image && fitted.init_image) {
     fitted.init_image = null;
     fitted.strength = null;
-    note(dropped, 'the picture to start from');
+    dropped.push('a starting picture');
   }
   const most = painter.ref_images ?? 0;
   if (fitted.ref_images.length > most) {
     fitted.ref_images = fitted.ref_images.slice(0, most);
-    note(
-      dropped,
-      most ? 'some pictures to take after' : 'pictures to take after',
+    dropped.push(
+      most ? `more than ${most} reference pictures` : 'reference pictures',
     );
   }
   return {draft: fitted, dropped, lowered};
 }
 
-function listOf(names: string[]): string {
+function listOf(names: string[], last: 'and' | 'or'): string {
   return names.length < 2
     ? names.join('')
-    : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
-
-/** Its first letter in capitals. */
-function sentence(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
+    : `${names.slice(0, -1).join(', ')} ${last} ${names[names.length - 1]}`;
 }
 
 /**
- * One line on what a model did to a draft, and on a recipe made with
- * another model; empty when nothing is worth saying.
+ * Plain sentences on what a model did to a draft, and on a recipe made
+ * with another model; empty when nothing is worth saying.
  */
 export function fitNote(
   fitted: Fitted,
@@ -212,17 +211,25 @@ export function fitNote(
   madeWith?: string | null,
 ): string {
   const name = painter.model_name ?? painter.model;
-  const parts: string[] = [];
-  if (madeWith && madeWith !== name) {
-    parts.push(`Made with ${madeWith}; ${name} draws it differently`);
+  const sentences: string[] = [];
+  if (madeWith && madeWith !== name) sentences.push(`Made with ${madeWith}.`);
+  const {dropped, lowered} = fitted;
+  if (dropped.length) {
+    const many = dropped.length > 1 || dropped[0].endsWith('s');
+    const them = many ? 'those were' : 'it was';
+    sentences.push(
+      `${name} does not use ${listOf(dropped, 'or')}, so ${them} left out.`,
+    );
   }
-  if (fitted.dropped.length) {
-    parts.push(`${name} cannot take ${listOf(fitted.dropped)}: left out`);
+  if (lowered.length) {
+    const [first, ...rest] = lowered;
+    const changes = [
+      `${first.name} lowered to ${first.to}`,
+      ...rest.map(({name, to}) => `${name} to ${to}`),
+    ];
+    sentences.push(`${listOf(changes, 'and')}, the most ${name} takes.`);
   }
-  if (fitted.lowered.length) {
-    parts.push(`${listOf(fitted.lowered)} lowered to the most it takes`);
-  }
-  return parts.length ? `${sentence(parts.join('. '))}.` : '';
+  return sentences.join(' ');
 }
 
 /** A recipe as people copy it: what was chosen, as JSON. */
