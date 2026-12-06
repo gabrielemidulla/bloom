@@ -41,7 +41,7 @@ Core lists them as `<module id>.<name>`, such as `notes.count_notes`, once the m
 | A `bloom_sdk.User` parameter | Not an argument: the person the call is for. |
 | `risk` | `read`, `write` or `destructive`. Be honest: it decides whether the assistant asks first. |
 
-The return value is sent back as JSON, and the model reads the start of it, so return what answers the question, not everything you have.
+The return value is sent back as JSON. The agent shows a model at most 4,000 characters of it: a longer result is cut in the middle, keeping its start and its last 1,000 characters, and says how much was cut. So return what answers the question, not everything you have, and put how to get the rest (a `next_cursor`, "continue from line 400") at the end, where it is kept.
 
 ### Show a preview
 

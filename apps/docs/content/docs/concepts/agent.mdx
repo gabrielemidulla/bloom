@@ -46,8 +46,9 @@ Calling a tool yourself, signed in, is different: you act as yourself, with no g
 The SDK's [`Agent`](/build/agent) is Bloom's own loop on the OpenAI tool-calling API, made for small local models:
 
 - It offers few tools per turn: those pinned by the module, the best matches of the conversation, and `find_tools`, which looks for more.
-- One call at a time. Core checks the arguments; if they do not fit, the model gets one chance to fix them.
-- Results are cut short before the model reads them, and the number of steps is capped; then it must answer.
+- One call at a time. Core checks the arguments; if they do not fit, the model gets one chance to fix them. A call the model wrote so badly that the engine cannot read it goes back to the model too, twice per run.
+- Long results are cut in the middle before the model reads them, keeping their end, where a tool says how to get the rest; and the number of steps is capped, then it must answer.
+- An empty answer is asked, once, to go on with the task or say what it did.
 - If the bound model cannot call tools ([`tools_unsupported`](/reference/errors#tools_unsupported)), it says so once and answers as plain chat.
 
 ## Not yet

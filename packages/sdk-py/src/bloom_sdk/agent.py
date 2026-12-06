@@ -23,8 +23,10 @@ The loop is Bloom's own, on the OpenAI tool-calling API of the inference
 gateway, and made for small local models: few tools per turn (the pinned
 ones, the best matches of the conversation and `find_tools` to look for
 more), one call at a time, arguments checked by core with one chance to
-repair them, results cut short, and a cap on steps. Every call goes
-through core, which decides, asks the user when it must, and audits.
+repair them, a call the engine could not read written again, an empty
+answer asked to go on once, results cut short, and a cap on steps. Every
+call goes through core, which decides, asks the user when it must, and
+audits.
 
 Its module needs `permissions = ["tools"]`, and its slot a model with the
 `tools` feature; with a model without it, the agent answers as plain chat
@@ -49,8 +51,31 @@ from bloom_sdk import tools as tools_lib
 from bloom_sdk import users
 
 FIND_TOOLS = "find_tools"
-# What the model is shown of a tool's result, in characters.
+# What the model is shown of a tool's result, in characters: about a
+# thousand tokens, of which Bloom's default 8,192-token window holds a few.
+# The agent does not know the window its slot's model has, so this is the
+# same for every model.
 RESULT_CHARS = 4_000
+# Of a longer result the end is kept too, since tools say there how to get
+# the rest (a `next_cursor`, "continue from line N").
+_RESULT_END_CHARS = RESULT_CHARS // 4
+# How many tool calls per run the model may write again after the engine
+# could not read them. A call that breaks is usually a long argument cut
+# short; told so, the model mostly sends it whole or in parts the first
+# time, and a second chance covers parts that break again. Beyond that it
+# has shown it cannot, and each try writes the whole call again, which
+# takes minutes on a slow machine.
+UNREADABLE_CALL_RETRIES = 2
+# llama-server answers 500 when it cannot parse the tool call the model
+# wrote ("Failed to parse tool call arguments as JSON", "missing closing
+# quote"); the model manager passes engines' answers on unchanged.
+_UNREADABLE_CALL = re.compile(r"tool.?call|json|quote", re.IGNORECASE)
+_UNREADABLE_CALL_STATUS = 500
+# Said to a model that ended a step with nothing, once per run.
+_EMPTY_ANSWER = (
+    "You stopped without a word. If the task is not done, go on with it; "
+    "if it is, tell the user what you did or found."
+)
 SUMMARY_CHARS = 200
 # A preview's picture, as a data URL; enough for a 512-pixel WebP.
 PREVIEW_BYTES = 256 * 1024
@@ -174,8 +199,8 @@ class ToolResult(pydantic.BaseModel):
             `stopped`; a module records it for a call its run left when
             it stopped.
         summary: The start of its result or error, for people.
-        content: What the model was told of it: the result, cut to
-            `RESULT_CHARS`, or why there is none.
+        content: What the model was told of it: the result, cut in the
+            middle to `RESULT_CHARS`, or why there is none.
         preview: What the result's `preview` shows, never given to the
             model.
     """
@@ -204,7 +229,8 @@ class Error(pydantic.BaseModel):
 
     Attributes:
         code: Stable, e.g. `tools_unavailable` (the run goes on as plain
-            chat), `invalid_tool_arguments` or a model error's code.
+            chat), `invalid_tool_arguments`, `tool_call_unreadable` or a
+            model error's code.
         detail: What happened, for people.
     """
 
@@ -277,10 +303,17 @@ def _name(entry: Any) -> Any:
 
 
 def _for_model(value: Any) -> str:
+    """A result as the model reads it: cut in the middle when too long."""
     text = value if isinstance(value, str) else json.dumps(value)
     if len(text) <= RESULT_CHARS:
         return text
-    return text[:RESULT_CHARS] + "\n[The rest was cut.]"
+    start = RESULT_CHARS - _RESULT_END_CHARS
+    cut = len(text) - RESULT_CHARS
+    return (
+        f"{text[:start]}\n[{cut:,} characters of this result were cut "
+        "here. To read them, ask the tool for less at a time.]\n"
+        f"{text[-_RESULT_END_CHARS:]}"
+    )
 
 
 def _last_user_text(messages: Sequence[dict[str, Any]]) -> str:
@@ -390,7 +423,7 @@ class _Run:
         # Every tool this run has seen, by the name the model knows.
         self.known: dict[str, tools_lib.Tool] = {}
 
-    async def go(
+    async def go(  # noqa: PLR0912 (one loop, every way a step can end)
         self, messages: Sequence[dict[str, Any]]
     ) -> AsyncIterator[Event]:
         conversation: list[dict[str, Any]] = [
@@ -403,6 +436,8 @@ class _Run:
             if with_tools.code == DELEGATION_INVALID:
                 return
             with_tools = False
+        unreadable = 0
+        nudged = False
         for step in range(self.agent.max_steps + 1):
             await self._read_steering(conversation)
             offered = self._offer(with_tools and step < self.agent.max_steps)
@@ -419,6 +454,24 @@ class _Run:
                     )
                     with_tools = False
                     continue
+                if offered and _unreadable_call(e):
+                    if unreadable == UNREADABLE_CALL_RETRIES:
+                        yield Error(
+                            code="tool_call_unreadable",
+                            detail="The model kept writing tool calls that "
+                            f"could not be read ({e}). Continue to let it try "
+                            "again, or ask for the work in smaller steps.",
+                        )
+                        return
+                    unreadable += 1
+                    _tell(
+                        conversation,
+                        self.text,
+                        f"Your last tool call could not be read ({e}). Send "
+                        "it again as valid JSON. If an argument was long, "
+                        "split the work into smaller calls.",
+                    )
+                    continue
                 yield Error(code=e.code or "model_error", detail=str(e))
                 return
             text, calls = self.text, self.calls
@@ -427,6 +480,13 @@ class _Run:
                 if step < self.agent.max_steps and await self._read_steering(
                     conversation, answer=text
                 ):
+                    continue
+                # Small models sometimes stop halfway through a task with
+                # nothing to say. An empty answer is the one sign of that
+                # read without guessing, so only it is asked to go on.
+                if not (nudged or text.strip()) and step < self.agent.max_steps:
+                    nudged = True
+                    _tell(conversation, "", _EMPTY_ANSWER)
                     continue
                 yield Done(message=text.strip())
                 return
@@ -728,6 +788,28 @@ class _Run:
             )
         self.repaired = True
         return f"Error: {problem} Fix the call and try again."
+
+
+def _unreadable_call(error: core_lib.BloomError) -> bool:
+    """Whether the engine failed to read the tool call the model wrote."""
+    return error.status == _UNREADABLE_CALL_STATUS and bool(
+        _UNREADABLE_CALL.search(str(error))
+    )
+
+
+def _tell(conversation: list[dict[str, Any]], text: str, note: str) -> None:
+    """Tells the model about the step it took, after what it wrote in it.
+
+    Some chat templates refuse two user messages in a row, so a note that
+    would follow one joins it.
+    """
+    if text:
+        conversation.append({"role": "assistant", "content": text})
+    last = conversation[-1]
+    if last["role"] == "user" and isinstance(last.get("content"), str):
+        conversation[-1] = {**last, "content": f"{last['content']}\n\n{note}"}
+    else:
+        conversation.append({"role": "user", "content": note})
 
 
 def _expired() -> Error:

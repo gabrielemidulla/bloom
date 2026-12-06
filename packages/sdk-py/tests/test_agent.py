@@ -370,6 +370,119 @@ async def test_a_model_error_ends_the_run(
     ]
 
 
+_UNREADABLE = "Failed to parse tool call arguments as JSON: column 5016"
+
+
+def _unreadable_call(midway: bool) -> Reply:
+    """llama-server's answer to a tool call it could not parse."""
+    error = {"code": 500, "message": _UNREADABLE, "type": "server_error"}
+    if midway:
+        return lambda body: httpx.Response(
+            200,
+            content=f"data: {json.dumps({'error': error})}\n\n".encode(),
+            headers={"content-type": "text/event-stream"},
+        )
+    return lambda body: httpx.Response(500, json={"error": error})
+
+
+@pytest.mark.parametrize("midway", [False, True])
+async def test_an_unreadable_tool_call_is_written_again(
+    app: bloom_sdk.Module, core: testing.FakeCore, midway: bool
+) -> None:
+    bodies = _script(
+        core,
+        _unreadable_call(midway),
+        _calls("core.list_modules", {}),
+        _says("Only chat."),
+    )
+
+    events = await _run(app, core)
+
+    assert [event["type"] for event in events] == [
+        "tool_call",
+        "tool_result",
+        "delta",
+        "done",
+    ]
+    told = bodies[1]["messages"][-1]
+    assert told["role"] == "user"
+    assert told["content"].startswith(_QUESTION[0]["content"])
+    assert f"could not be read ({_UNREADABLE})" in told["content"]
+
+
+async def test_a_tool_call_unreadable_every_time_ends_the_run(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    bodies = _script(core, _unreadable_call(midway=False))
+
+    events = await _run(app, core)
+
+    assert len(bodies) == agent_lib.UNREADABLE_CALL_RETRIES + 1
+    assert [event["code"] for event in events] == ["tool_call_unreadable"]
+    assert _UNREADABLE in events[0]["detail"]
+    assert "Continue" in events[0]["detail"]
+
+
+async def test_an_engine_failure_without_tools_is_not_repaired(
+    app: bloom_sdk.Module, tmp_path: pathlib.Path
+) -> None:
+    core = testing.FakeCore(app, tmp_path)
+    bodies = _script(core, _unreadable_call(midway=False))
+
+    events = await _run(app, core)
+
+    assert len(bodies) == 1
+    assert [event["code"] for event in events] == ["model_error"]
+
+
+async def test_an_empty_answer_is_asked_to_go_on_once(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    bodies = _script(
+        core, _calls("core.list_modules", {}), _says(""), _says("Only chat.")
+    )
+
+    events = await _run(app, core)
+
+    assert events[-1] == {"type": "done", "message": "Only chat."}
+    assert bodies[2]["messages"][-1] == {
+        "role": "user",
+        "content": agent_lib._EMPTY_ANSWER,
+    }
+
+
+async def test_an_empty_answer_after_asking_ends_the_run(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    bodies = _script(core, _says(""))
+
+    events = await _run(app, core)
+
+    assert len(bodies) == 2  # noqa: PLR2004 (the answer, and once more)
+    assert events[-1] == {"type": "done", "message": ""}
+
+
+async def test_a_long_result_is_cut_in_the_middle_keeping_its_end(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    lines = "\n".join(f"line {n}" for n in range(2_000))
+    core.tool(
+        "files.read",
+        f"{lines}\n[Continue with start=2000.]",
+        description="Reads a file.",
+    )
+    bodies = _script(core, _calls("files.read", {}), _says("Read."))
+
+    events = await _run(app, core, tools=["files.read"])
+
+    told = bodies[1]["messages"][-1]["content"]
+    assert told == events[1]["content"]
+    assert told.startswith("line 0\nline 1\n")
+    assert told.endswith("line 1999\n[Continue with start=2000.]")
+    assert "characters of this result were cut here" in told
+    assert len(told) < agent_lib.RESULT_CHARS + 200  # noqa: PLR2004
+
+
 async def test_reasoning_reaches_people_before_the_answer(
     app: bloom_sdk.Module, core: testing.FakeCore
 ) -> None:

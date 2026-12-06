@@ -108,6 +108,27 @@ async def test_a_stream_that_fails_midway_raises_after_what_came(
     assert str(error.value) == "Cloud stopped answering midway."
 
 
+async def test_an_engine_error_midway_keeps_its_status(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/chat/completions",
+        lambda request: _broken(
+            'data: {"error":{"code":500,"type":"server_error",'
+            '"message":"Failed to parse tool call arguments as JSON"}}'
+        ),
+    )
+
+    with pytest.raises(bloom_sdk.BloomError) as error:
+        async for _ in module.models.chat_stream("writer", "Hi"):
+            pass
+
+    assert error.value.status == httpx.codes.INTERNAL_SERVER_ERROR
+    assert error.value.code == "stream_incomplete"
+    assert str(error.value) == "Failed to parse tool call arguments as JSON"
+
+
 async def test_a_stream_cut_without_done_is_not_an_answer(
     module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
 ) -> None:

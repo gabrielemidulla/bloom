@@ -182,7 +182,8 @@ export type Entry = {
  *
  * Attributes:
  * code: Stable, e.g. `tools_unavailable` (the run goes on as plain
- * chat), `invalid_tool_arguments` or a model error's code.
+ * chat), `invalid_tool_arguments`, `tool_call_unreadable` or a
+ * model error's code.
  * detail: What happened, for people.
  */
 export type Error = {
@@ -464,8 +465,8 @@ export type ToolCall = {
  * `stopped`; a module records it for a call its run left when
  * it stopped.
  * summary: The start of its result or error, for people.
- * content: What the model was told of it: the result, cut to
- * `RESULT_CHARS`, or why there is none.
+ * content: What the model was told of it: the result, cut in the
+ * middle to `RESULT_CHARS`, or why there is none.
  * preview: What the result's `preview` shows, never given to the
  * model.
  */
