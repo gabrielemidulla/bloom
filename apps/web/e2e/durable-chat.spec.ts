@@ -97,6 +97,8 @@ test('a step that needs approval says Needs you', async ({page}) => {
   await expect(
     page.getByRole('status').filter({hasText: 'Needs you'}),
   ).toBeVisible();
+  // The tab counts the chats that need the person.
+  await expect(page).toHaveTitle(/^\(\d+\) /);
   await chat.getByRole('button', {name: /^Review/}).click();
   await approval.getByRole('button', {name: 'Deny'}).click();
   await expect(approval).toHaveCount(0);

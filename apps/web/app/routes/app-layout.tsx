@@ -227,9 +227,7 @@ function Shell() {
   const main = useRef<HTMLElement>(null);
   useServerEvents();
   const recents = useModuleItems(CHAT, {limit: 8});
-  useWaitingCount(
-    recents.data?.items.filter(item => item.state === 'needs_you').length ?? 0,
-  );
+  useWaitingCount(recents.data?.needs_you ?? 0);
 
   useEffect(() => {
     localStorage.setItem(COLLAPSED_KEY, String(collapsed));

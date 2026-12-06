@@ -1476,6 +1476,8 @@ export type ModuleItemIn = {
  * Attributes:
  * items: Newest first; best match first when searching.
  * next_cursor: Pass it as `cursor` for the next page; None at the end.
+ * needs_you: How many of the user's items, on any page and whatever
+ * `q` is, need them (`state` `needs_you`).
  * actions: What people may do to them from the dashboard: `rename`,
  * `delete`.
  */
@@ -1488,6 +1490,10 @@ export type ModuleItems = {
      * Next Cursor
      */
     next_cursor?: string | null;
+    /**
+     * Needs You
+     */
+    needs_you?: number;
     /**
      * Actions
      */

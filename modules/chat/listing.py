@@ -27,6 +27,16 @@ _LINKS = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 # What the assistant said or did: a chat with one its user has not seen is
 # unread. Titles and states are not news.
 _NEWS = "('delta', 'done', 'error', 'tool_call', 'tool_result')"
+# Listed: titled, with something said in it.
+_LISTED = (
+    "c.user_id = ? AND c.title != '' AND "
+    "EXISTS (SELECT 1 FROM events e WHERE e.conversation_id = c.id)"
+)
+# Waits for its user, as `_item_state` says `needs_you`.
+_NEEDS_YOU = (
+    "(c.state = 'waiting' OR "
+    "(c.state = 'stopped' AND c.reason IN ('interrupted', 'authority')))"
+)
 
 
 async def page(
@@ -65,10 +75,8 @@ async def page(
         f"SELECT c.id, c.title, c.updated_at, c.state, c.reason, "
         f"c.read_seq, {snippet} AS snippet, (SELECT max(seq) FROM events "
         f"WHERE conversation_id = c.id AND type IN {_NEWS}) AS news_seq "
-        "FROM conversations c WHERE c.user_id = ? AND c.title != '' AND "
-        f"EXISTS (SELECT 1 FROM events e WHERE e.conversation_id = c.id)"
-        f"{matches} ORDER BY {in_title}c.updated_at DESC, c.id "
-        "LIMIT ? OFFSET ?",
+        f"FROM conversations c WHERE {_LISTED}{matches} "
+        f"ORDER BY {in_title}c.updated_at DESC, c.id LIMIT ? OFFSET ?",
         (
             *patterns[:1],
             user_id,
@@ -78,6 +86,12 @@ async def page(
             offset,
         ),
     )
+    counted = await db.fetchone(
+        f"SELECT count(*) AS n FROM conversations c WHERE {_LISTED} "
+        f"AND {_NEEDS_YOU}",
+        (user_id,),
+    )
+    assert counted is not None  # A count always has its row.
     return items.Page(
         items=[
             items.Item(
@@ -94,6 +108,7 @@ async def page(
             for row in rows[:limit]
         ],
         next_cursor=str(offset + limit) if len(rows) > limit else None,
+        needs_you=counted["n"],
     )
 
 

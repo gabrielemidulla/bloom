@@ -567,8 +567,9 @@ chats, declares `ui.items` (`label`, plural, and `icon`) and serves them
 (`bloom_sdk.items`): a page of the user's items, the most recent first, each
 with `id`, `title`, `path` (its page in the module's UI), `updated_at`, an
 optional `snippet` (a line of it, around what was searched for), `state`
-(`working`, `needs_you`, `unread`, `failed` or none) and `group`, and the `actions`
-the module allows (`rename`, `delete`). Core asks the module as the user and
+(`working`, `needs_you`, `unread`, `failed` or none) and `group`, how many
+of all the user's items are `needs_you` (the tab's title counts them), and
+the `actions` the module allows (`rename`, `delete`). Core asks the module as the user and
 answers at `/modules/{id}/items`, so the dashboard lists them in its
 sidebar, the command palette and an "All …" dialog while the module's UI is
 not open; when they change the module says so and core sends

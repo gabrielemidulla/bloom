@@ -6658,6 +6658,12 @@
             ],
             "title": "Next Cursor"
           },
+          "needs_you": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Needs You",
+            "default": 0
+          },
           "actions": {
             "items": {
               "type": "string",
@@ -6676,7 +6682,7 @@
           "items"
         ],
         "title": "ModuleItems",
-        "description": "A page of a module's items for the signed-in user.\n\nAttributes:\n    items: Newest first; best match first when searching.\n    next_cursor: Pass it as `cursor` for the next page; None at the end.\n    actions: What people may do to them from the dashboard: `rename`,\n        `delete`."
+        "description": "A page of a module's items for the signed-in user.\n\nAttributes:\n    items: Newest first; best match first when searching.\n    next_cursor: Pass it as `cursor` for the next page; None at the end.\n    needs_you: How many of the user's items, on any page and whatever\n        `q` is, need them (`state` `needs_you`).\n    actions: What people may do to them from the dashboard: `rename`,\n        `delete`."
       },
       "ModuleLogs": {
         "properties": {

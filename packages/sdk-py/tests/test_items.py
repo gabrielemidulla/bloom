@@ -33,7 +33,7 @@ def test_lists_items_for_the_user_with_their_actions(
         user: bloom_sdk.UserInfo, q: str, limit: int, cursor: str | None
     ) -> items.Page:
         asked.update(user=user.id, q=q, limit=limit, cursor=cursor)
-        return items.Page(items=[_note(1)], next_cursor="2")
+        return items.Page(items=[_note(1)], next_cursor="2", needs_you=3)
 
     @module.items.delete
     async def delete_note(user: bloom_sdk.UserInfo, item_id: str) -> None:
@@ -59,6 +59,7 @@ def test_lists_items_for_the_user_with_their_actions(
             }
         ],
         "next_cursor": "2",
+        "needs_you": 3,
         "actions": ["delete"],
     }
 

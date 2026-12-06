@@ -1112,6 +1112,25 @@ def test_without_tools_the_assistant_says_so_and_answers(
     assert _text(entries) == "Hello."
 
 
+def test_chats_that_need_the_person_are_counted_whatever_is_listed(
+    core: testing.FakeCore,
+) -> None:
+    core.tool("core.list_modules", None, risk="write", approval="pending")
+    core.on("POST", _CHAT, _agent_model)
+    with core.client() as client:
+        conversation = _start(client)
+        _send(client, conversation, "Disable it.")
+        _wait_for(client, conversation, ("waiting",))
+        searched = client.get("/_bloom/items", params={"q": "tomatoes"})
+        client.post(f"/conversations/{conversation}/stop")
+        _wait_for(client, conversation)
+        stopped = client.get("/_bloom/items")
+
+    assert searched.json()["items"] == []
+    assert searched.json()["needs_you"] == 1
+    assert stopped.json()["needs_you"] == 0
+
+
 def test_search_finds_titles_and_messages_titles_first(
     core: testing.FakeCore,
 ) -> None:

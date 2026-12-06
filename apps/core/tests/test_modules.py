@@ -454,6 +454,7 @@ def test_items_are_listed_for_the_caller(member: httpx.Client) -> None:
     page = listed.json()
     assert page["actions"] == ["rename"]
     assert page["next_cursor"] is None
+    assert page["needs_you"] == 2  # noqa: PLR2004 (as the probe counts)
     [item] = page["items"]
     assert item["title"] == "milk 3 c2"
     assert (item["path"], item["state"]) == ("/p/1", "working")
