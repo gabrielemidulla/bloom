@@ -606,7 +606,7 @@
           "detail"
         ],
         "title": "Error",
-        "description": "Something went wrong; with `tools_unavailable`, only a notice.\n\nAttributes:\n    code: Stable, e.g. `tools_unavailable` (the run goes on as plain\n        chat), `invalid_tool_arguments`, `tool_call_unreadable` or a\n        model error's code.\n    detail: What happened, for people."
+        "description": "Something went wrong; with `tools_unavailable`, only a notice.\n\nAttributes:\n    code: Stable, e.g. `tools_unavailable` (the run goes on as plain\n        chat), `invalid_tool_arguments` or a model error's code.\n    detail: What happened, for people."
       },
       "HTTPValidationError": {
         "properties": {

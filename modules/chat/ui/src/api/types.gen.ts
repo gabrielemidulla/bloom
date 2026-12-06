@@ -182,8 +182,7 @@ export type Entry = {
  *
  * Attributes:
  * code: Stable, e.g. `tools_unavailable` (the run goes on as plain
- * chat), `invalid_tool_arguments`, `tool_call_unreadable` or a
- * model error's code.
+ * chat), `invalid_tool_arguments` or a model error's code.
  * detail: What happened, for people.
  */
 export type Error = {

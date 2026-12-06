@@ -23,8 +23,8 @@ The loop is Bloom's own, on the OpenAI tool-calling API of the inference
 gateway, and made for small local models: few tools per turn (the pinned
 ones, the best matches of the conversation and `find_tools` to look for
 more), one call at a time, arguments checked by core with one chance to
-repair them, a call the engine could not read written again, an empty
-answer asked to go on once, results cut short, and a cap on steps. Every
+repair them (also when they are not JSON at all), an empty answer asked
+to go on once, results cut short, and a cap on steps. Every
 call goes through core, which decides, asks the user when it must, and
 audits.
 
@@ -59,18 +59,6 @@ RESULT_CHARS = 4_000
 # Of a longer result the end is kept too, since tools say there how to get
 # the rest (a `next_cursor`, "continue from line N").
 _RESULT_END_CHARS = RESULT_CHARS // 4
-# How many tool calls per run the model may write again after the engine
-# could not read them. A call that breaks is usually a long argument cut
-# short; told so, the model mostly sends it whole or in parts the first
-# time, and a second chance covers parts that break again. Beyond that it
-# has shown it cannot, and each try writes the whole call again, which
-# takes minutes on a slow machine.
-UNREADABLE_CALL_RETRIES = 2
-# llama-server answers 500 when it cannot parse the tool call the model
-# wrote ("Failed to parse tool call arguments as JSON", "missing closing
-# quote"); the model manager passes engines' answers on unchanged.
-_UNREADABLE_CALL = re.compile(r"tool.?call|json|quote", re.IGNORECASE)
-_UNREADABLE_CALL_STATUS = 500
 # Said to a model that ended a step with nothing, once per run.
 _EMPTY_ANSWER = (
     "You stopped without a word. If the task is not done, go on with it; "
@@ -229,8 +217,7 @@ class Error(pydantic.BaseModel):
 
     Attributes:
         code: Stable, e.g. `tools_unavailable` (the run goes on as plain
-            chat), `invalid_tool_arguments`, `tool_call_unreadable` or a
-            model error's code.
+            chat), `invalid_tool_arguments` or a model error's code.
         detail: What happened, for people.
     """
 
@@ -423,7 +410,7 @@ class _Run:
         # Every tool this run has seen, by the name the model knows.
         self.known: dict[str, tools_lib.Tool] = {}
 
-    async def go(  # noqa: PLR0912 (one loop, every way a step can end)
+    async def go(
         self, messages: Sequence[dict[str, Any]]
     ) -> AsyncIterator[Event]:
         conversation: list[dict[str, Any]] = [
@@ -436,7 +423,6 @@ class _Run:
             if with_tools.code == DELEGATION_INVALID:
                 return
             with_tools = False
-        unreadable = 0
         nudged = False
         for step in range(self.agent.max_steps + 1):
             await self._read_steering(conversation)
@@ -454,24 +440,6 @@ class _Run:
                     )
                     with_tools = False
                     continue
-                if offered and _unreadable_call(e):
-                    if unreadable == UNREADABLE_CALL_RETRIES:
-                        yield Error(
-                            code="tool_call_unreadable",
-                            detail="The model kept writing tool calls that "
-                            f"could not be read ({e}). Continue to let it try "
-                            "again, or ask for the work in smaller steps.",
-                        )
-                        return
-                    unreadable += 1
-                    _tell(
-                        conversation,
-                        self.text,
-                        f"Your last tool call could not be read ({e}). Send "
-                        "it again as valid JSON. If an argument was long, "
-                        "split the work into smaller calls.",
-                    )
-                    continue
                 yield Error(code=e.code or "model_error", detail=str(e))
                 return
             text, calls = self.text, self.calls
@@ -486,7 +454,10 @@ class _Run:
                 # read without guessing, so only it is asked to go on.
                 if not (nudged or text.strip()) and step < self.agent.max_steps:
                     nudged = True
-                    _tell(conversation, "", _EMPTY_ANSWER)
+                    # Said after the empty answer: the model sees it was
+                    # its own, and the person's question stays theirs.
+                    conversation.append({"role": "assistant", "content": ""})
+                    _add_user(conversation, _EMPTY_ANSWER)
                     continue
                 yield Done(message=text.strip())
                 return
@@ -500,7 +471,7 @@ class _Run:
                             "type": "function",
                             "function": {
                                 "name": call["name"],
-                                "arguments": call["arguments"],
+                                "arguments": _readable(call["arguments"]),
                             },
                         }
                         for call in calls
@@ -563,7 +534,11 @@ class _Run:
             return False
         if answer:
             conversation.append({"role": "assistant", "content": answer})
-        conversation.extend(steering.messages)
+        for message in steering.messages:
+            if message.get("role") == "user":
+                _add_user(conversation, message.get("content", ""))
+            else:
+                conversation.append(dict(message))
         return True
 
     async def _first_tools(
@@ -619,7 +594,9 @@ class _Run:
                 raise ValueError("the arguments must be a JSON object")
         except ValueError as e:
             self.reply = self._repair(
-                f"Your arguments are not valid JSON: {e}."
+                f"Your arguments are not valid JSON ({e}), so the call was "
+                "not made. Send it again. If an argument was long, split the "
+                "work into smaller calls."
             )
             return
         if call["name"] == FIND_TOOLS:
@@ -790,26 +767,43 @@ class _Run:
         return f"Error: {problem} Fix the call and try again."
 
 
-def _unreadable_call(error: core_lib.BloomError) -> bool:
-    """Whether the engine failed to read the tool call the model wrote."""
-    return error.status == _UNREADABLE_CALL_STATUS and bool(
-        _UNREADABLE_CALL.search(str(error))
-    )
+def _readable(arguments: str) -> str:
+    """A call's arguments as the engine may be sent them again.
 
-
-def _tell(conversation: list[dict[str, Any]], text: str, note: str) -> None:
-    """Tells the model about the step it took, after what it wrote in it.
-
-    Some chat templates refuse two user messages in a row, so a note that
-    would follow one joins it.
+    Engines parse the arguments of every call in the history (llama-server
+    answers 500 when one is not JSON), so arguments the model broke go back
+    as none; the tool's reply tells the model what was wrong.
     """
-    if text:
-        conversation.append({"role": "assistant", "content": text})
+    try:
+        json.loads(arguments or "{}")
+    except ValueError:
+        return "{}"
+    return arguments
+
+
+def _add_user(conversation: list[dict[str, Any]], content: Any) -> None:
+    """Adds a user message, joined to one it would follow.
+
+    Some chat templates refuse two user messages in a row.
+    """
     last = conversation[-1]
-    if last["role"] == "user" and isinstance(last.get("content"), str):
-        conversation[-1] = {**last, "content": f"{last['content']}\n\n{note}"}
+    if last["role"] != "user":
+        conversation.append({"role": "user", "content": content})
+    elif isinstance(last["content"], str) and isinstance(content, str):
+        conversation[-1] = {
+            **last,
+            "content": f"{last['content']}\n\n{content}",
+        }
     else:
-        conversation.append({"role": "user", "content": note})
+        parts = [*_parts(last["content"]), *_parts(content)]
+        conversation[-1] = {**last, "content": parts}
+
+
+def _parts(content: Any) -> list[Any]:
+    """Message content as a list of parts, OpenAI-style."""
+    if isinstance(content, list):
+        return content
+    return [{"type": "text", "text": content}]
 
 
 def _expired() -> Error:

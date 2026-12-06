@@ -1777,7 +1777,10 @@ def test_messages_left_unread_by_a_restart_are_read_on_continue(
     ]
     assert _of(entries, "queued")[0]["thinking"] is True
     assert _of(entries, "message")[-1]["thinking"] is True
-    assert _chats(core)[-1]["messages"][-1]["content"] == "About a cat."
+    # Read after the "Continue." the run starts with, and joined to it.
+    assert _chats(core)[-1]["messages"][-1]["content"] == (
+        "Continue.\n\nAbout a cat."
+    )
 
 
 def test_an_edit_sent_twice_with_its_key_is_saved_once(

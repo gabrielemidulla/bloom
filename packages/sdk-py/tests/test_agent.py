@@ -370,68 +370,96 @@ async def test_a_model_error_ends_the_run(
     ]
 
 
-_UNREADABLE = "Failed to parse tool call arguments as JSON: column 5016"
+def _like_llama_server(*replies: Reply) -> Reply:
+    """Refuses a history with a call whose arguments are not JSON.
+
+    llama-server parses every call in the history before it answers, and
+    answers 500 when one does not parse.
+    """
+    asked = []
+
+    def model(body: dict) -> httpx.Response:
+        for message in body["messages"]:
+            for call in message.get("tool_calls") or []:
+                try:
+                    json.loads(call["function"]["arguments"])
+                except ValueError as e:
+                    return httpx.Response(
+                        500,
+                        json={
+                            "error": {
+                                "code": 500,
+                                "message": "Failed to parse tool call "
+                                f"arguments as JSON: {e}",
+                                "type": "server_error",
+                            }
+                        },
+                    )
+        asked.append(body)
+        return replies[min(len(asked), len(replies)) - 1](body)
+
+    return model
 
 
-def _unreadable_call(midway: bool) -> Reply:
-    """llama-server's answer to a tool call it could not parse."""
-    error = {"code": 500, "message": _UNREADABLE, "type": "server_error"}
-    if midway:
-        return lambda body: httpx.Response(
-            200,
-            content=f"data: {json.dumps({'error': error})}\n\n".encode(),
-            headers={"content-type": "text/event-stream"},
-        )
-    return lambda body: httpx.Response(500, json={"error": error})
+def _calls_broken(name: str, arguments: str) -> Reply:
+    """A call whose arguments the model cut short."""
+    call = {
+        "index": 0,
+        "id": "call_broken",
+        "type": "function",
+        "function": {"name": name, "arguments": arguments},
+    }
+    chunk = {"choices": [{"delta": {"tool_calls": [call]}}]}
+    return lambda body: httpx.Response(
+        200,
+        content=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode(),
+        headers={"content-type": "text/event-stream"},
+    )
 
 
-@pytest.mark.parametrize("midway", [False, True])
-async def test_an_unreadable_tool_call_is_written_again(
-    app: bloom_sdk.Module, core: testing.FakeCore, midway: bool
+async def test_arguments_that_are_not_json_are_repaired_not_sent_back(
+    app: bloom_sdk.Module, core: testing.FakeCore
 ) -> None:
     bodies = _script(
         core,
-        _unreadable_call(midway),
-        _calls("core.list_modules", {}),
-        _says("Only chat."),
+        _like_llama_server(
+            _calls_broken("core_list_modules", '{"query": "chat'),
+            _says("Only chat."),
+        ),
     )
 
     events = await _run(app, core)
 
-    assert [event["type"] for event in events] == [
-        "tool_call",
-        "tool_result",
-        "delta",
-        "done",
-    ]
-    told = bodies[1]["messages"][-1]
-    assert told["role"] == "user"
-    assert told["content"].startswith(_QUESTION[0]["content"])
-    assert f"could not be read ({_UNREADABLE})" in told["content"]
+    assert events[-1] == {"type": "done", "message": "Only chat."}
+    call, told = bodies[1]["messages"][-2:]
+    assert call["tool_calls"][0]["function"]["arguments"] == "{}"
+    assert told["role"] == "tool"
+    assert "not valid JSON" in told["content"]
+    assert "Send it again" in told["content"]
+    assert "smaller calls" in told["content"]
 
 
-async def test_a_tool_call_unreadable_every_time_ends_the_run(
+async def test_an_engine_failure_with_tools_offered_ends_the_run(
     app: bloom_sdk.Module, core: testing.FakeCore
 ) -> None:
-    bodies = _script(core, _unreadable_call(midway=False))
-
-    events = await _run(app, core)
-
-    assert len(bodies) == agent_lib.UNREADABLE_CALL_RETRIES + 1
-    assert [event["code"] for event in events] == ["tool_call_unreadable"]
-    assert _UNREADABLE in events[0]["detail"]
-    assert "Continue" in events[0]["detail"]
-
-
-async def test_an_engine_failure_without_tools_is_not_repaired(
-    app: bloom_sdk.Module, tmp_path: pathlib.Path
-) -> None:
-    core = testing.FakeCore(app, tmp_path)
-    bodies = _script(core, _unreadable_call(midway=False))
+    bodies = _script(
+        core,
+        lambda body: httpx.Response(
+            500,
+            json={
+                "error": {
+                    "code": 500,
+                    "message": "Failed to parse messages: type must be "
+                    "string, but is null",
+                }
+            },
+        ),
+    )
 
     events = await _run(app, core)
 
     assert len(bodies) == 1
+    assert "tools" in bodies[0]
     assert [event["code"] for event in events] == ["model_error"]
 
 
@@ -445,10 +473,10 @@ async def test_an_empty_answer_is_asked_to_go_on_once(
     events = await _run(app, core)
 
     assert events[-1] == {"type": "done", "message": "Only chat."}
-    assert bodies[2]["messages"][-1] == {
-        "role": "user",
-        "content": agent_lib._EMPTY_ANSWER,
-    }
+    assert bodies[2]["messages"][-2:] == [
+        {"role": "assistant", "content": ""},
+        {"role": "user", "content": agent_lib._EMPTY_ANSWER},
+    ]
 
 
 async def test_an_empty_answer_after_asking_ends_the_run(
@@ -460,6 +488,32 @@ async def test_an_empty_answer_after_asking_ends_the_run(
 
     assert len(bodies) == 2  # noqa: PLR2004 (the answer, and once more)
     assert events[-1] == {"type": "done", "message": ""}
+    # The person's question is left as they asked it.
+    assert bodies[1]["messages"][-3] == _QUESTION[0]
+
+
+async def test_steering_after_a_question_with_parts_joins_it(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    bodies = _script(core, _says("A cat."))
+    steer, _ = _steering("Is it black?")
+    agent = agent_lib.Agent("assistant", "Be brief.", app=app)
+    question = {
+        "role": "user",
+        "content": [{"type": "text", "text": "What is this?"}],
+    }
+
+    with core.client():
+        [_ async for _ in agent.run([question], testing.USER, steer=steer)]
+
+    assert bodies[0]["messages"][-1] == {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "What is this?"},
+            {"type": "text", "text": "Is it black?"},
+        ],
+    }
+    assert question["content"] == [{"type": "text", "text": "What is this?"}]
 
 
 async def test_a_long_result_is_cut_in_the_middle_keeping_its_end(
@@ -480,7 +534,20 @@ async def test_a_long_result_is_cut_in_the_middle_keeping_its_end(
     assert told.startswith("line 0\nline 1\n")
     assert told.endswith("line 1999\n[Continue with start=2000.]")
     assert "characters of this result were cut here" in told
-    assert len(told) < agent_lib.RESULT_CHARS + 200  # noqa: PLR2004
+
+
+@pytest.mark.parametrize(("size", "cut"), [(4_000, 0), (4_001, 1)])
+def test_a_result_is_cut_only_past_the_limit(size: int, cut: int) -> None:
+    text = "".join(str(n % 10) for n in range(size))
+
+    shown = agent_lib._for_model(text)
+
+    if not cut:
+        assert shown == text
+        return
+    start, end = 3_000, 1_000
+    assert shown.startswith(text[:start] + "\n[1 characters")
+    assert shown.endswith("]\n" + text[-end:])
 
 
 async def test_reasoning_reaches_people_before_the_answer(

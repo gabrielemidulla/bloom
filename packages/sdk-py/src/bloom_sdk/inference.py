@@ -186,15 +186,10 @@ class Models:
                     chunk = json.loads(data)
                     if "error" in chunk:
                         error = chunk["error"] or {}
-                        # Providers name the error; llama-server gives the
-                        # HTTP status it would have answered with.
-                        code = error.get("code")
                         raise core_lib.BloomError(
                             error.get("message") or "The model failed midway.",
-                            status=code if isinstance(code, int) else 502,
-                            code=code
-                            if isinstance(code, str) and code
-                            else "stream_incomplete",
+                            status=502,
+                            code=error.get("code") or "stream_incomplete",
                         )
                     for choice in chunk.get("choices", [])[:1]:
                         yield choice.get("delta") or {}
