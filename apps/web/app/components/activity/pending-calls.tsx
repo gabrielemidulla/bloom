@@ -12,7 +12,7 @@ import {
 import type {AuditEntry} from '~/data/types';
 import {formatRelative} from '~/lib/format';
 
-import {expiresAt, useTargetOf, Via} from './describe';
+import {expiresAt, Via} from './describe';
 
 function PendingCard({
   entry,
@@ -30,7 +30,7 @@ function PendingCard({
   const deny = useDenyToolCall();
   const mine = entry.user_id === me.id;
   const destructive = entry.risk === 'destructive';
-  const asks = approvalTitle(title, useTargetOf()(entry.args));
+  const asks = approvalTitle(title, entry.target);
   const busy = approve.isPending || deny.isPending;
 
   function decide(allow: boolean) {

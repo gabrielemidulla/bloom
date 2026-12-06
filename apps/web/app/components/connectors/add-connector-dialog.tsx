@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  Form,
   FormError,
   Input,
   PasswordInput,
@@ -151,7 +152,7 @@ function ConnectStep({
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-6">
+    <Form onSubmit={submit} className="flex flex-col gap-6">
       <DialogHeader>
         <Steps current={1} />
         <DialogTitle className="mt-3">Add a connector</DialogTitle>
@@ -283,7 +284,7 @@ function ConnectStep({
           {pending ? 'Connecting' : 'Connect'}
         </Button>
       </DialogFooter>
-    </form>
+    </Form>
   );
 }
 

@@ -8,7 +8,6 @@ import {
   PlugIcon,
   PlusIcon,
   SearchIcon,
-  ServerIcon,
   WrenchIcon,
 } from 'lucide-react';
 import {useState} from 'react';
@@ -25,9 +24,10 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  Form,
   FormError,
   Input,
-  MakerLogo,
+  ModelMark,
   PasswordInput,
   Skeleton,
   Spinner,
@@ -57,7 +57,7 @@ type Kind = ProviderIn['kind'];
 const KINDS: Array<{kind: Kind; name: string; logo: string; hint: string}> = [
   {kind: 'openai', name: 'OpenAI', logo: 'openai', hint: 'GPT'},
   {kind: 'gemini', name: 'Gemini', logo: 'gemini', hint: 'Google'},
-  {kind: 'anthropic', name: 'Claude', logo: 'cloud', hint: 'Anthropic'},
+  {kind: 'anthropic', name: 'Claude', logo: 'anthropic', hint: 'Anthropic'},
   {
     kind: 'openrouter',
     name: 'OpenRouter',
@@ -67,7 +67,7 @@ const KINDS: Array<{kind: Kind; name: string; logo: string; hint: string}> = [
   {
     kind: 'openai_compatible',
     name: 'Your server',
-    logo: 'server',
+    logo: 'cloud',
     hint: 'Any address',
   },
 ];
@@ -99,32 +99,6 @@ export const modelIn = (model: RemoteModel) => ({
   ) as Array<(typeof REMOTE_FEATURES)[number]['id']>,
   context: model.context,
 });
-
-/** A provider's mark: its own, the neutral cloud, or a server. */
-export function ProviderLogo({
-  provider,
-  size = 40,
-}: {
-  provider: Pick<Provider, 'logo' | 'name'>;
-  size?: 28 | 40 | 48;
-}) {
-  const {logo} = provider;
-  if (logo === 'server') {
-    return (
-      <span
-        role="img"
-        aria-label={provider.name}
-        className={cn(
-          'inline-flex shrink-0 items-center justify-center rounded-(--radius-item) bg-muted text-muted-foreground',
-          {28: 'size-7 p-1.5', 40: 'size-10 p-2.5', 48: 'size-12 p-3'}[size],
-        )}
-      >
-        <ServerIcon className="size-full" />
-      </span>
-    );
-  }
-  return <MakerLogo model={{logo, maker: {name: provider.name}}} size={size} />;
-}
 
 /** Why a provider could not be reached, for people, and which field. */
 export function providerFailure(
@@ -216,7 +190,7 @@ function ConnectStep({
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-6">
+    <Form onSubmit={submit} className="flex flex-col gap-6">
       <DialogHeader>
         <DialogTitle>Add a cloud provider</DialogTitle>
         <DialogDescription>
@@ -245,7 +219,7 @@ function ConnectStep({
                   setProblem(undefined);
                 }}
               />
-              <ProviderLogo provider={option} size={28} />
+              <ModelMark model={option} size={20} />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-medium text-foreground">
                   {option.name}
@@ -329,7 +303,7 @@ function ConnectStep({
           {create.isPending ? 'Connecting' : 'Connect'}
         </Button>
       </DialogFooter>
-    </form>
+    </Form>
   );
 }
 
@@ -387,7 +361,7 @@ export function ChooseModels({
     <div className="flex min-h-0 flex-col gap-5">
       <DialogHeader>
         <div className="flex items-center gap-3.5">
-          <ProviderLogo provider={provider} />
+          <ModelMark model={provider} />
           <div className="min-w-0">
             <DialogTitle className="truncate">{provider.name}</DialogTitle>
             <DialogDescription>
@@ -537,7 +511,7 @@ function ProviderRow({provider}: {provider: Provider}) {
   const used = provider.models.flatMap(model => model.roles);
   return (
     <li className="group relative flex items-center gap-4 py-3.5 motion-enter">
-      <ProviderLogo provider={provider} />
+      <ModelMark model={provider} />
       <div className="min-w-0 flex-1">
         <p className="flex items-center gap-2">
           <Link

@@ -160,9 +160,7 @@ function ToolsSection({id}: {id: string}) {
           <li key={tool.name} className="flex items-center gap-4 py-3">
             <div className="min-w-0 flex-1">
               <p className="font-medium">{tool.title}</p>
-              <p className="truncate text-muted-foreground">
-                {tool.description}
-              </p>
+              <p className="truncate text-muted-foreground">{tool.about}</p>
             </div>
             <Advanced>
               <code className="hidden font-mono text-xs text-muted-foreground sm:block">

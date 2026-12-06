@@ -3,7 +3,7 @@ import {useState} from 'react';
 
 import {Advanced, useAdvanced} from '../mode';
 import {Button} from './button';
-import {Field, FormError, humanise, SubmitButton} from './form';
+import {Field, Form, FormError, humanise, SubmitButton} from './form';
 import {Input} from './input';
 import {Label} from './label';
 import {
@@ -185,7 +185,7 @@ function SchemaForm({
   };
 
   return (
-    <form
+    <Form
       className="flex flex-col gap-7"
       onSubmit={event => {
         event.preventDefault();
@@ -227,7 +227,7 @@ function SchemaForm({
           Save settings
         </SubmitButton>
       )}
-    </form>
+    </Form>
   );
 }
 

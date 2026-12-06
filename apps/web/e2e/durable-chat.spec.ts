@@ -93,6 +93,13 @@ test('a step that needs approval says Needs you', async ({page, mode}) => {
   // Asked at once; closed undecided, the chat waits for you.
   const approval = page.getByRole('dialog').filter({hasText: 'Allow once'});
   await expect(approval).toBeVisible({timeout: 30_000});
+  // Core names the module and says what the tool does, for people.
+  await expect(
+    approval.getByRole('heading', {
+      name: 'Bloom wants to disable module “Hello”',
+    }),
+  ).toBeVisible();
+  await expect(approval).toContainText('Turns a module off, until someone');
   await expect(approval.getByText('core.disable_module')).toHaveCount(
     mode === 'advanced' ? 1 : 0,
   );

@@ -7,6 +7,8 @@ local path; it calls core back for settings, models and events.
 from collections.abc import Callable, Iterator
 import dataclasses
 import json
+import pathlib
+import subprocess
 import time
 
 import httpx
@@ -14,6 +16,7 @@ import pytest
 from websockets.sync import client as ws_client
 
 from app import main
+from app import registry
 from tests import conftest
 from tests import fake_models
 
@@ -56,9 +59,117 @@ def test_install_refuses_duplicate_and_missing_sources(
     )
     missing = admin.post("/api/v1/modules", json={"source": "/nowhere"})
 
-    assert duplicate.json()["code"] == "install_failed"
+    assert duplicate.status_code == httpx.codes.CONFLICT
+    assert duplicate.json()["code"] == "module_exists"
     assert "already installed" in duplicate.json()["detail"]
-    assert missing.json()["code"] == "install_failed"
+    assert missing.json()["code"] == "source_not_found"
+
+
+def _repository(path: pathlib.Path, files: dict[str, str]) -> str:
+    """Makes a repository of one commit; returns its file:// URL."""
+    for name, text in files.items():
+        (path / name).write_text(text)
+    for command in (
+        ["init", "--quiet"],
+        ["add", "."],
+        ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"],
+    ):
+        subprocess.run(["git", *command], cwd=path, check=True)
+    return path.as_uri()
+
+
+@pytest.mark.parametrize(
+    ("source", "ref", "expected"),
+    [
+        ("file:///nowhere", "", (422, "source_not_found")),
+        ("REPO", "no-such-branch", (422, "source_not_found")),
+        ("REPO", "", (422, "not_a_module")),
+        ("https://bloom-test.invalid/a.git", "", (502, "source_unreachable")),
+        (str(conftest.FIXTURES / "probe"), "main", (422, "ref_not_allowed")),
+    ],
+)
+def test_install_says_why_it_failed_and_never_quotes_git(
+    admin: httpx.Client,
+    tmp_path: pathlib.Path,
+    source: str,
+    ref: str,
+    expected: tuple[int, str],
+) -> None:
+    if source == "REPO":
+        source = _repository(tmp_path, {"README.md": "Not a module."})
+
+    response = admin.post(
+        "/api/v1/modules", json={"source": source, "ref": ref}
+    )
+
+    assert (response.status_code, response.json()["code"]) == expected
+    assert "fatal" not in response.json()["detail"]
+    assert response.json()["detail"].endswith(".")
+
+
+@pytest.mark.parametrize(
+    ("output", "code"),
+    [
+        (
+            "fatal: could not read Username for 'https://github.com': "
+            "terminal prompts disabled",
+            "source_forbidden",
+        ),
+        (
+            "fatal: unable to access 'https://h/a.git/': The requested URL "
+            "returned error: 403",
+            "source_forbidden",
+        ),
+        ("remote: Repository not found.", "source_not_found"),
+        (
+            "fatal: repository 'https://h/a.git/' not found",
+            "source_not_found",
+        ),
+        ("sh: 1: git: not found", "install_failed"),
+        (
+            "fatal: unable to access 'https://h/a.git/': Failed to connect "
+            "to h port 443",
+            "source_unreachable",
+        ),
+        ("fatal: something new", "install_failed"),
+    ],
+)
+def test_a_git_failure_is_said_in_bloom_words(output: str, code: str) -> None:
+    error = registry.git_failure("https://h/a.git", "", output)
+
+    assert error.code == code
+    assert "fatal" not in str(error)
+    assert "'https" not in str(error)
+    assert "git:" not in str(error)
+    assert str(error).endswith(".")
+
+
+def test_a_password_in_a_git_address_is_never_repeated(
+    admin: httpx.Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = "https://u:SECRET@bloom-test.invalid/a.git"
+
+    response = admin.post("/api/v1/modules", json={"source": source})
+    call = admin.post(
+        "/api/v1/tools/core.install_module/calls",
+        json={"args": {"source": source}},
+    ).json()
+
+    assert response.json()["code"] == "source_unreachable"
+    assert "bloom-test.invalid" in response.json()["detail"]
+    for said in (response.text, str(call), caplog.text):
+        assert "SECRET" not in said
+    assert call["status"] == "error"
+    assert call["target"] == "bloom-test.invalid/a"
+
+
+def test_public_url_keeps_all_but_the_user_and_password() -> None:
+    assert (
+        registry.public_url("https://u:p@Host.example:8443/o/r.git?x=1")
+        == "https://host.example:8443/o/r.git?x=1"
+    )
+    assert registry.public_url("https://h/o/r.git") == "https://h/o/r.git"
+    assert registry.public_url("/srv/module") == "/srv/module"
 
 
 def test_members_cannot_manage_modules(member: httpx.Client) -> None:

@@ -12,6 +12,7 @@ import {toast} from 'sonner';
 import {
   Avatar,
   Field,
+  Form,
   FormError,
   Input,
   PasswordInput,
@@ -141,7 +142,7 @@ export function ProfileForm() {
           </p>
         </div>
       </div>
-      <form onSubmit={save} className="flex flex-col gap-6">
+      <Form onSubmit={save} className="flex flex-col gap-6">
         <div className="grid gap-6 sm:grid-cols-2">
           <Field label="Name">
             {id => (
@@ -196,7 +197,7 @@ export function ProfileForm() {
         <SubmitButton pending={pending} className="self-start">
           Save
         </SubmitButton>
-      </form>
+      </Form>
       <hr />
       <div className="space-y-3">
         <h3 className="text-xs font-medium text-muted-foreground">Theme</h3>

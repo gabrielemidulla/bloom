@@ -59,7 +59,7 @@ To pin a version, name a tag or commit before the path: `github:gabrielemidulla/
 
 | Import | What it has |
 | --- | --- |
-| `@bloom/ui` | `<Advanced>` and `useAdvanced()` (see [Simple and Advanced](#simple-and-advanced)), and the components: `Button`, `Input`, `Select`, `Switch`, `Card`, `Badge`, `Avatar`, `Dialog`, `DropdownMenu`, `Tabs`, `Tooltip`, `Progress`, `Skeleton`, `Field`, `Spinner`, `StatusDot`, `Art`, `SchemaForm` and the rest of the dashboard's set, and `cn` to merge class names. |
+| `@bloom/ui` | `<Advanced>` and `useAdvanced()` (see [Simple and Advanced](#simple-and-advanced)), and the components: `Button`, `Input`, `Select`, `Switch`, `Card`, `Badge`, `Avatar`, `Dialog`, `DropdownMenu`, `Tabs`, `Tooltip`, `Progress`, `Skeleton`, `Form` and `Field` (see [Forms](#forms)), `Spinner`, `StatusDot`, `Art`, `SchemaForm`, `ModelMark` and `BrandLogo` (see [Model marks](#model-marks)) and the rest of the dashboard's set, and `cn` to merge class names. |
 | `@bloom/ui/page` | Layouts: `Page`, `PageHeader`, `PageSection`, `SectionTitle`, `SectionLabel`, `Toolbar`, `EmptyState`, `ErrorState`, `Notice`, and `SplitView` for a list beside the item it opened. |
 | `@bloom/ui/chat` | A conversation, as the Assistant draws it: `Thread` (the scrolling column with the composer docked under it), `Message`, `Markdown` (with code blocks), `CopyButton`, `Composer` and its `ComposerControl`, `ThinkToggle` and `ComposerDock`, `ThinkingMark` (the breathing Bloom mark), `ReasoningRow`, `StepRow` and `Steps` for an assistant's tool calls, `ApprovalRequest` for a call that waits for the person, `ErrorRow`, `StoppedRow` and `EditMessage`. |
 | `@bloom/ui/react` | `BloomProvider`, which connects the bridge and shows toasts, and the hooks `useBloom`, `useTheme`, `useRoute` and `useApi(client)`. |
@@ -70,6 +70,34 @@ To pin a version, name a tag or commit before the path: `github:gabrielemidulla/
 | `@bloom/ui/eslint` | `mode`, the lint rule that keeps reads of the mode to `<Advanced>` and `useAdvanced()`. |
 
 Style with Tailwind's classes on the theme's tokens, such as `bg-card`, `text-muted-foreground`, `rounded-lg` and `shadow-xs`, never with hard-coded colours, radii or durations. The page background is transparent, so the dashboard's surface shows through.
+
+### Forms
+
+Put fields in a `Form`, not a bare `<form>`. It checks each control's own constraints (`required`, `type="email"`, `minLength`, `pattern`, …) on submit and says what is wrong under the field, in words for people, in place of its hint; the browser's bubble never shows. A `pattern`'s `title` is its message. The sentence describes its control (`aria-describedby`, as the hint did), the control is marked invalid, and the first field with a problem then takes the focus, so a screen reader reads it out; a control outside a `Field` gets its sentence in a list at the top of the form. A problem clears as the person types. What the server finds wrong is `FormError`'s, above the button.
+
+```tsx
+<Form onSubmit={save}>
+  <Field label="Name">{id => <Input id={id} name="name" required />}</Field>
+  <Button type="submit">Save</Button>
+</Form>
+```
+
+### Model marks
+
+Wherever a model is named, `ModelMark` shows its maker's mark beside the name: the family's or maker's logo, in its own colours, on a muted plate. It takes anything with a `logo` and a `maker` or `name`: a [`SlotModel`](#choosing-a-model), a catalog model, a cloud provider.
+
+```tsx
+<ModelMark model={models.current} size={20} />
+<span>{models.current.name}</span>
+```
+
+| Size | Where |
+| --- | --- |
+| `40` (default) | A list's rows: a library, what is loaded, a module's models. |
+| `20` | Inline: a chip, a menu, a select. |
+| `16` | A caption or a detail line. |
+
+The marks are the makers' and cloud providers' (Qwen, Google, Gemini, OpenAI, Anthropic, Black Forest Labs, Nomic, NVIDIA, OpenRouter, Runpod, Modal), and Hugging Face's for an open-weight model whose maker has none (`huggingface`, the catalog's default), drawn inline; a mark published in black and white follows the text colour, so it reads in light and dark. When `logo` names no mark (`cloud`, a cloud provider without one, such as a server of your own), the plate shows the first letter of the maker's name, else of the model's. The mark is decoration: always write the name beside it. `BrandLogo` is the same marks for other products (an app connected to Bloom, a connector's server) in a bordered tile.
 
 ### The Vite plugin
 
@@ -273,7 +301,7 @@ When an assistant calls a tool that needs the person's approval, the page that s
 )}
 ```
 
-The assistant's stream reports the result as usual, so the page needs nothing else from the answer.
+`ApprovalRequest` names what the call acts on from the call's `target`, which the agent's `approval_required` event carries from core: put it on the `ToolCallView`, never a name taken from the arguments. The assistant's stream reports the result as usual, so the page needs nothing else from the answer.
 
 ### Items
 
@@ -317,7 +345,7 @@ useEffect(() => {
 
 The slot is the name in your manifest's `models`, not the role: the host binds `<module>.<slot>`, so the change applies to your module only.
 
-`slotModels` returns `current`, the model that answers now or `null`, and `choices`. Each is a `SlotModel`: its `variant`, `name`, `logo`, `maker` and `features`, and `remote`. For people who may choose, `choices` holds the downloaded models that fit and the [cloud models](/concepts/cloud-models) an admin exposed.
+`slotModels` returns `current`, the model that answers now or `null`, and `choices`. Each is a `SlotModel`: its `variant`, `model` (the id that what the model made records, such as an image's `model`), `name`, `logo`, `maker` and `features`, and `remote`. Show it with [`ModelMark`](#model-marks). For people who may choose, `choices` holds the downloaded models that fit and the [cloud models](/concepts/cloud-models) an admin exposed.
 
 ```ts
 remote: {provider: string; host: string} | null;

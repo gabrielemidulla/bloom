@@ -805,7 +805,8 @@ class Tool(pydantic.BaseModel):
         name: `core.<operation id>`, `<module>.<tool>` or
             `mcp.<connector>.<tool>`.
         title: A short label, for people.
-        description: What it does.
+        description: What it does and how to call it, for the model.
+        about: What it lets the assistant do, in one sentence, for people.
         input_schema: JSON Schema of its arguments, an object.
         permission: The permission it needs.
         risk: `read`, `write`, or `destructive` (the assistant always asks
@@ -816,6 +817,7 @@ class Tool(pydantic.BaseModel):
     name: str
     title: str
     description: str
+    about: str
     input_schema: dict[str, Any]
     permission: str
     risk: Risk
@@ -841,14 +843,18 @@ class ToolCallRequest(pydantic.BaseModel):
 class ToolCall(pydantic.BaseModel):
     """A call of a tool, as core recorded it.
 
-    Title, description and risk come from core's descriptor of the tool,
-    never from what a model wrote: show these when asking for approval.
+    Title, description, about, target and risk come from core, never from
+    what a model wrote: show these when asking for approval.
 
     Attributes:
         id: Its id.
         tool: The tool's name.
         title: The tool's title.
-        description: The tool's description.
+        description: The tool's description, for the model, then what makes
+            this call riskier than the tool, if anything.
+        about: The tool's `about`, for people, then the same.
+        target: What it acts on, in people's words: a module's or model's
+            name, a provider's, or the argument that names it.
         risk: The tool's risk.
         args: The arguments, with secret-looking values redacted.
         status: `awaiting_approval`, `running` (approved, still
@@ -867,6 +873,8 @@ class ToolCall(pydantic.BaseModel):
     tool: str
     title: str
     description: str
+    about: str
+    target: str | None
     risk: Risk
     args: dict[str, Any]
     status: ToolStatus
@@ -888,6 +896,7 @@ class AuditEntry(pydantic.BaseModel):
         actor: `user`, or the module that called for the user.
         run_id: The agent run it belongs to.
         tool: The tool's name.
+        target: What it acts on, in people's words, as `ToolCall.target`.
         args: Its arguments, with secret-looking values redacted.
         risk: The tool's risk.
         decision: `allow`, `ask` or `deny`.
@@ -904,6 +913,7 @@ class AuditEntry(pydantic.BaseModel):
     actor: str
     run_id: str | None
     tool: str
+    target: str | None
     args: dict[str, Any] = pydantic.Field(validation_alias="args_redacted")
     risk: Risk
     decision: GrantMode

@@ -275,7 +275,7 @@ def require(permission: str) -> Any:
     return fastapi.Depends(Require(permission))
 
 
-def tool(risk: str) -> dict[str, Any]:
+def tool(risk: str, about: str) -> dict[str, Any]:
     """Offers a route as a tool, `core.<operation id>`: its `openapi_extra`.
 
     Never offer routes that sign in or out, handle passwords, tokens,
@@ -284,12 +284,15 @@ def tool(risk: str) -> dict[str, Any]:
     Args:
         risk: `read`, `write` or `destructive`; destructive tools always
             ask the user before the assistant may run them.
+        about: What it lets the assistant do, in one sentence, for people
+            (the route's docstring is for the model).
 
     Returns:
         The OpenAPI extension that marks the route.
     """
     assert risk in ("read", "write", "destructive"), risk
-    return {"x-bloom-tool": {"risk": risk}}
+    assert about.endswith("."), about
+    return {"x-bloom-tool": {"risk": risk, "about": about}}
 
 
 def calling_module(

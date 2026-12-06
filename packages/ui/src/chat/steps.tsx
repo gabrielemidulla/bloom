@@ -47,6 +47,8 @@ export interface ToolCallView {
   preview?: {image?: string | null; href?: string | null} | null;
   /** When an approval it waits for runs out, ISO 8601. */
   expiresAt?: string | null;
+  /** What it acts on in people's words: core's, never the model's. */
+  target?: string | null;
 }
 
 const RISK_ICONS = {read: EyeIcon, write: PencilIcon, destructive: Trash2Icon};
@@ -72,31 +74,12 @@ export function stepIntent(title: string): string {
   return [verb.toLowerCase(), ...rest].join(' ');
 }
 
-// Arguments arrive sorted by key, so the first one is rarely the object.
-const NAMING_KEYS = ['title', 'name', 'path', 'query', 'repo', 'id'];
-
-/** A call's object in a few words: its naming argument, else the first. */
-export function stepTarget(args: Record<string, unknown> = {}): string {
-  const keys = [
-    ...NAMING_KEYS.filter(key => key in args),
-    ...Object.keys(args),
-  ];
-  for (const key of keys) {
-    const value = args[key];
-    if (typeof value === 'string' && value && value !== '[redacted]') {
-      return value.length > 48 ? `${value.slice(0, 47)}…` : value;
-    }
-    if (typeof value === 'number') return String(value);
-  }
-  return '';
-}
-
 /**
- * "Bloom wants to disable module “hello”": what an approval is for, naming
- * what it changes, so no one approves blind.
+ * "Bloom wants to disable module “Hello”": what an approval is for, naming
+ * what it changes (core's `target` of the call), so no one approves blind.
  */
-export function approvalTitle(title: string, target: string): string {
-  return `Bloom wants to ${stepIntent(title)}${target && ` “${target}”`}`;
+export function approvalTitle(title: string, target?: string | null): string {
+  return `Bloom wants to ${stepIntent(title)}${target ? ` “${target}”` : ''}`;
 }
 
 const ENDED = {
@@ -504,7 +487,7 @@ export function ApprovalRequest({
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-body font-medium break-words">
-          {approvalTitle(call.title, stepTarget(call.args))}
+          {approvalTitle(call.title, call.target)}
         </p>
         <p className="text-caption text-muted-foreground">
           Waiting for you{expiry && ` · ${expiry}`}

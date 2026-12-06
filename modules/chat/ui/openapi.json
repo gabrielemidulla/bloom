@@ -366,6 +366,22 @@
               }
             ],
             "title": "Expires At"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "about": {
+            "type": "string",
+            "title": "About",
+            "default": ""
           }
         },
         "type": "object",
@@ -374,7 +390,7 @@
           "expires_at"
         ],
         "title": "ApprovalRequired",
-        "description": "The last tool call waits for the user's approval.\n\nApprove or deny it with `POST /api/v1/tools/calls/{id}/approve` or\n`/deny`, signed in as the user, and show it with\n`GET /api/v1/tools/calls/{id}`: never with what the model wrote.\n\nAttributes:\n    id: The call's id.\n    expires_at: When it expires if nobody answers."
+        "description": "The last tool call waits for the user's approval.\n\nApprove or deny it with `POST /api/v1/tools/calls/{id}/approve` or\n`/deny`, signed in as the user, and show it with\n`GET /api/v1/tools/calls/{id}`: never with what the model wrote.\n\nAttributes:\n    id: The call's id.\n    expires_at: When it expires if nobody answers.\n    target: What it acts on, in people's words, from core.\n    about: What the tool does, one sentence for people, from core."
       },
       "Conversation": {
         "properties": {

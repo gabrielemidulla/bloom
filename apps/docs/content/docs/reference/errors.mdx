@@ -70,7 +70,14 @@ Core.
 | --- | --- | --- |
 | <span id="module_not_found" />`module_not_found` | 404 | No usable module has this id: it is not installed, or its manifest is invalid. |
 | <span id="invalid_manifest" />`invalid_manifest` | 409 | The module is installed but its manifest is invalid. `detail` says which field. Fix it and install again. See [The manifest](/build/manifest). |
-| <span id="install_failed" />`install_failed` | 422 | Core could not fetch the module, or the source has no valid manifest. `detail` says why. See [Build your first module](/build/first-module#4-install-it-in-bloom). |
+| <span id="source_not_found" />`source_not_found` | 422 | Nothing to install at that address: no such repository, branch, tag or commit, or no such folder on the server. Check the address. |
+| <span id="source_forbidden" />`source_forbidden` | 422 | The git host did not let Bloom read the repository. Bloom installs from public repositories; check the address, and that the repository is public. Some hosts answer this way for a repository that does not exist. |
+| <span id="source_unreachable" />`source_unreachable` | 502 | Bloom could not reach the git host. Check the machine's internet connection and try again. |
+| <span id="not_a_module" />`not_a_module` | 422 | The source has no `pyproject.toml`, or its manifest is invalid. `detail` says which field. See [The manifest](/build/manifest). |
+| <span id="module_exists" />`module_exists` | 409 | A module with the same id is installed. Uninstall it first. |
+| <span id="https_only" />`https_only` | 422 | In a sandbox, modules are fetched over HTTPS only. Use the repository's `https://` address. |
+| <span id="ref_not_allowed" />`ref_not_allowed` | 422 | A branch, tag or commit was given with a folder on the server. Leave it empty. |
+| <span id="install_failed" />`install_failed` | 422 | git failed in a way Bloom does not recognise. What git wrote is in core's log, never in `detail`. See [Build your first module](/build/first-module#4-install-it-in-bloom). |
 | <span id="builtin_module" />`builtin_module` | 409 | The module ships with Bloom and cannot be uninstalled. Disable it instead. |
 | <span id="module_start_failed" />`module_start_failed` | 409 | The module did not start when enabled. It is left disabled. Read its logs, fix it and enable it again. |
 | <span id="module_not_enabled" />`module_not_enabled` | 409 | The module is disabled, blocked or still installing. Ask an admin to enable it. |

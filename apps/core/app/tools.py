@@ -1,7 +1,8 @@
 """Tools: what the assistant (or a person) may call, and who may call what.
 
-Every tool has a descriptor: `name`, `title`, `description`, `input_schema`,
-`permission`, `risk` and `source`. Tools come from three places:
+Every tool has a descriptor: `name`, `title`, `description` (for the
+model), `about` (for people), `input_schema`, `permission`, `risk` and
+`source`. Tools come from three places:
 
 - core's own routes that opt in with `deps.tool(risk)`, named
   `core.<operation id>`. Their schema is the operation's and their
@@ -23,11 +24,13 @@ never calls more than reading tools.
 """
 
 from collections.abc import Awaitable, Callable, Iterable
+import contextlib
 import dataclasses
 import http
 import re
 import time
 from typing import Any
+import unicodedata
 import urllib.parse
 import uuid
 
@@ -40,6 +43,8 @@ from sqlalchemy import orm
 from app import config
 from app import connectors
 from app import deps
+from app import manager_schemas
+from app import model_manager
 from app import models
 from app import problems
 from app import registry
@@ -61,6 +66,15 @@ _SECRET = re.compile(
 )
 _MAX_REF_DEPTH = 8
 _SEARCH_WORD = re.compile(r"[a-z0-9]+")
+# The arguments that name what a call acts on, best first: they arrive
+# sorted by key, so the first one is rarely the object.
+_NAMING_ARGS = ("title", "name", "path", "query", "repo", "source", "url", "id")
+_MAX_TARGET = 48
+_MAX_ABOUT = 160
+# Characters that would hide, reorder or break text shown as Bloom's:
+# controls, bidi and other format marks, line and paragraph breaks.
+_HIDDEN = frozenset({"Cc", "Cf", "Zl", "Zp"})
+_PARAGRAPH = re.compile(r"\n[ \t\r]*\n")
 _UNAVAILABLE = frozenset(
     {
         schemas.ModuleStatus.INSTALLING,
@@ -80,7 +94,8 @@ class Tool:
         name: `core.<operation id>`, `<module>.<tool>` or
             `mcp.<connector>.<tool>`.
         title: A short label, for people.
-        description: What it does, for the model and for people.
+        description: What it does and how to call it, for the model.
+        about: What it lets the assistant do, in one sentence, for people.
         input_schema: JSON Schema of its arguments, an object.
         permission: The permission it needs.
         risk: `read`, `write` or `destructive`.
@@ -94,6 +109,7 @@ class Tool:
     name: str
     title: str
     description: str
+    about: str
     input_schema: dict[str, Any]
     permission: str
     risk: str
@@ -108,6 +124,7 @@ class Tool:
             name=self.name,
             title=self.title,
             description=self.description,
+            about=self.about,
             input_schema=self.input_schema,
             permission=self.permission,
             risk=self.risk,
@@ -246,6 +263,7 @@ def _core_tools(
             name=name,
             title=operation.get("summary", route.name),
             description=operation.get("description", ""),
+            about=extra["about"],
             input_schema=_inline(
                 {
                     "type": "object",
@@ -305,11 +323,13 @@ def available(
                 continue
             if not _MODULE_TOOL.match(str(tool_name)) or risk not in RISKS:
                 continue
+            description = str(spec.get("description") or "")
             tools.append(
                 Tool(
                     name=f"{module.id}.{tool_name}",
                     title=str(spec.get("title") or tool_name),
-                    description=str(spec.get("description") or ""),
+                    description=description,
+                    about=_first_paragraph(description),
                     input_schema=spec.get("input_schema")
                     or {"type": "object", "properties": {}},
                     permission="modules:use",
@@ -330,11 +350,13 @@ def available(
             )
         ):
             for spec in connector.tools:
+                description = spec.get("description") or ""
                 tools.append(
                     Tool(
                         name=f"mcp.{connector.name}.{spec['name']}",
                         title=spec.get("title") or spec["name"],
-                        description=spec.get("description") or "",
+                        description=description,
+                        about=_first_paragraph(description),
                         input_schema=spec.get("input_schema")
                         or {"type": "object", "properties": {}},
                         permission="connectors:use",
@@ -347,6 +369,30 @@ def available(
                     )
                 )
     return tools
+
+
+def plain(text: str, limit: int) -> str:
+    """Returns text from outside Bloom as one line people can trust.
+
+    Whitespace becomes single spaces; control, bidi and other invisible
+    characters go; longer than `limit`, it ends in "…".
+    """
+    text = " ".join(
+        "".join(
+            " " if c.isspace() else c
+            for c in text
+            if c.isspace() or unicodedata.category(c) not in _HIDDEN
+        ).split()
+    )
+    return text if len(text) <= limit else f"{text[: limit - 1]}…"
+
+
+def _first_paragraph(description: str) -> str:
+    """Returns what a tool does: its description's opening paragraph."""
+    return plain(
+        _PARAGRAPH.split(description.replace("\r\n", "\n").strip(), 1)[0],
+        _MAX_ABOUT,
+    )
 
 
 def search(tools: Iterable[Tool], query: str, limit: int) -> list[Tool]:
@@ -444,7 +490,10 @@ def decide(  # noqa: PLR0913 (each is one input of the decision)
 
 
 def redact(value: Any) -> Any:
-    """Returns arguments with the values of secret-looking fields hidden."""
+    """Returns arguments with the values of secret-looking fields hidden.
+
+    An address keeps its place but not the user and password it carries.
+    """
     if isinstance(value, dict):
         return {
             key: "[redacted]" if _SECRET.search(str(key)) else redact(item)
@@ -452,6 +501,9 @@ def redact(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [redact(item) for item in value]
+    if isinstance(value, str) and "@" in value and "://" in value:
+        with contextlib.suppress(ValueError):
+            return registry.public_url(value)
     return value
 
 
@@ -635,14 +687,17 @@ def deny_waiting(session: orm.Session, module_id: str) -> list[models.ToolCall]:
 
 def view(call: models.ToolCall, tool: Tool | None) -> schemas.ToolCall:
     """Describes a tool call; title, description and risk are core's."""
-    description = tool.description if tool else ""
+    description, about = (tool.description, tool.about) if tool else ("", "")
+    if call.note:
+        description = f"{description}\n\n{call.note}"
+        about = f"{about} {call.note}".strip()
     return schemas.ToolCall(
         id=call.id,
         tool=call.tool,
         title=tool.title if tool else call.tool,
-        description=f"{description}\n\n{call.note}"
-        if call.note
-        else description,
+        description=description,
+        about=about,
+        target=call.target,
         risk=call.risk,
         args=call.args_redacted,
         status=call.outcome,
@@ -672,3 +727,141 @@ def not_found(name: str) -> problems.ApiError:
         "tool_not_found",
         f"There is no tool {name!r} you may call. List them with GET /tools.",
     )
+
+
+async def _model_name(app: fastapi.FastAPI, **find: str) -> str | None:
+    """Returns a model's name, found by `variant`, `instance` or `download`.
+
+    A cloud model (`<provider>:<model>`) is named by its id at the
+    provider; None if the model manager does not know it.
+    """
+    client = app.state.models_client
+    variant = find.get("variant")
+    if variant and ":" in variant:
+        return variant.partition(":")[2]
+    if "instance" in find:
+        loaded = await model_manager.call(client, "GET", "/loaded")
+        found = next((i for i in loaded if i["id"] == find["instance"]), {})
+        variant = found.get("variant") or found.get("model")
+    elif "download" in find:
+        downloads = await model_manager.call(client, "GET", "/downloads")
+        found = next((d for d in downloads if d["id"] == find["download"]), {})
+        variant = found.get("variant")
+    if not variant:
+        return None
+    catalog = manager_schemas.CatalogOut.model_validate(
+        await model_manager.call(client, "GET", "/catalog")
+    )
+    return next(
+        (
+            model.name
+            for model in catalog.models
+            if model.id == variant
+            or any(v.id == variant for v in model.variants)
+        ),
+        None,
+    )
+
+
+async def _named(app: fastapi.FastAPI, args: dict[str, Any]) -> str | None:
+    """Names what a call of a core tool acts on, from the ids it is given."""
+    module_id = args.get("module_id")
+    if isinstance(module_id, str):
+        module = app.state.registry.get(module_id)
+        return (
+            module.manifest.bloom.name if module and module.manifest else None
+        )
+    finders = {
+        "variant": "variant",
+        "variant_id": "variant",
+        "instance_id": "instance",
+        "download_id": "download",
+    }
+    for arg, finder in finders.items():
+        if isinstance(args.get(arg), str):
+            return await _model_name(app, **{finder: args[arg]})
+    provider_id = args.get("provider_id")
+    if isinstance(provider_id, str):
+        provider = await model_manager.call(
+            app.state.models_client,
+            "GET",
+            f"/providers/{urllib.parse.quote(provider_id, safe='')}",
+        )
+        name = provider.get("name") if isinstance(provider, dict) else None
+        return name if isinstance(name, str) else None
+    source = args.get("source")
+    if isinstance(source, str):
+        return _place(registry.public_url(source))
+    return None
+
+
+def _place(source: str) -> str:
+    """Names a module's source by where it points: host and path's end.
+
+    A long address keeps its host and last segment, so a cut never hides
+    where it points.
+    """
+    parts = urllib.parse.urlsplit(source)
+    if not parts.hostname:
+        return source if len(source) <= _MAX_TARGET else f"…{source[-47:]}"
+    path = parts.path.strip("/").removesuffix(".git")
+    place = f"{parts.hostname}/{path}".rstrip("/")
+    if len(place) > _MAX_TARGET:
+        place = f"{parts.hostname}/…/{path.rsplit('/', 1)[-1]}"
+    return place
+
+
+def naming_arg(args: dict[str, Any]) -> str | None:
+    """Returns the argument that names what a call acts on, if one does.
+
+    What a call is refused or found invalid with is named by this alone:
+    core looks nothing up for a call it does not run.
+    """
+    for key in [key for key in _NAMING_ARGS if key in args] + list(args):
+        value = args[key]
+        if _SECRET.search(key) or isinstance(value, bool):
+            continue
+        if (isinstance(value, str) and value) or isinstance(value, int):
+            return str(value)
+    return None
+
+
+def as_target(text: str | None) -> str | None:
+    """Returns what names a call as the approval dialog quotes it.
+
+    Args:
+        text: The name, often from outside Bloom.
+
+    Returns:
+        One line of at most `_MAX_TARGET` characters, or None if empty.
+    """
+    # The dialog quotes it with “ ”: its own would end the quote early.
+    text = (text or "").replace("“", '"').replace("”", '"')
+    return plain(text, _MAX_TARGET) or None
+
+
+async def target_of(
+    app: fastapi.FastAPI, name: str, args: dict[str, Any]
+) -> str | None:
+    """Names what a call acts on, in people's words.
+
+    Core's tools name a module, a model or a provider by its name, looked
+    up from the id they are given; any other call by its naming argument
+    (a title, name, path, …), else its first short one. Only for a call
+    whose tool was found and permitted: the lookups use core's access.
+
+    Args:
+        app: Core, whose state holds the registry and the model manager.
+        name: The tool's name.
+        args: The call's arguments.
+
+    Returns:
+        The name, as `as_target` gives it.
+    """
+    found = None
+    if name.startswith("core."):
+        # A label never fails a call: if the lookup does, the call is named
+        # by its arguments below.
+        with contextlib.suppress(Exception):
+            found = await _named(app, args)
+    return as_target(found or naming_arg(args))

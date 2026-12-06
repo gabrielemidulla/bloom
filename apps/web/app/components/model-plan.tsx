@@ -5,7 +5,7 @@ import {
   Badge,
   cn,
   LeavesMachine,
-  MakerLogo,
+  ModelMark,
   Tooltip,
   useAdvanced,
 } from '@bloom/ui';
@@ -92,13 +92,13 @@ function SlotRow({slot}: {slot: PlanSlot}) {
   return (
     <li className="flex items-center gap-4 py-3.5">
       <Tooltip label={label}>
-        {advanced && satisfied && model ? (
+        {satisfied && model ? (
           <span
             role="img"
             aria-label={label}
             className="flex rounded-(--radius-item)"
           >
-            <MakerLogo model={model} />
+            <ModelMark model={model} />
           </span>
         ) : (
           <span

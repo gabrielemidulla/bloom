@@ -1,6 +1,13 @@
 import {Navigate, useNavigate} from 'react-router';
 
-import {Field, FormError, Input, PasswordInput, SubmitButton} from '@bloom/ui';
+import {
+  Field,
+  Form,
+  FormError,
+  Input,
+  PasswordInput,
+  SubmitButton,
+} from '@bloom/ui';
 import {useLogin, useSetupStatus} from '~/data/queries';
 
 export default function Login() {
@@ -23,7 +30,7 @@ export default function Login() {
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-6">
+    <Form onSubmit={submit} className="flex flex-col gap-6">
       <title>Sign in · Bloom</title>
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">Welcome back</h1>
@@ -59,6 +66,6 @@ export default function Login() {
       <p className="text-center text-caption text-muted-foreground">
         No account? Ask whoever runs this Bloom for an invitation.
       </p>
-    </form>
+    </Form>
   );
 }
