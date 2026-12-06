@@ -55,14 +55,13 @@ export const test = base.extend<
         data: {mode: projectMode},
       });
       expect(set.ok()).toBe(true);
-      // A new Bloom starts with the Assistant off.
-      const chat = await (await person.get('/api/v1/modules/chat')).json();
-      if (chat.status === 'disabled') {
-        const enabled = await person.post('/api/v1/modules/chat/enable', {
-          timeout: 120_000,
-        });
-        expect(enabled.ok()).toBe(true);
-      }
+      // A new Bloom starts with the Assistant off. A database from an earlier
+      // run says it is on, but the stack's data directory is new each run,
+      // so its dependencies are gone: enabling installs them again.
+      const enabled = await person.post('/api/v1/modules/chat/enable', {
+        timeout: 120_000,
+      });
+      expect(enabled.ok()).toBe(true);
       await person.dispose();
       await use({email, password: PASSWORD});
     },
