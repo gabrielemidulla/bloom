@@ -46,6 +46,8 @@ test('the arrow keys move the mode picker', async ({page, mode}) => {
   await expect(shown(page)).toHaveAttribute('data-mode', OTHER[mode]);
   // The choice keeps the focus: it is the group's one tab stop.
   await expect(picker.getByRole('radio', {checked: true})).toBeFocused();
+  // Saved before the test ends, so putting the mode back comes after it.
+  await expect(page.getByText('Saved')).toBeVisible();
 });
 
 test('the user menu switches the mode', async ({page, mode}) => {
