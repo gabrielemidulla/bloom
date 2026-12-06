@@ -770,7 +770,11 @@ engines** — never another model manager, or two things would own the VRAM.
   only once they take more than half a device's reserve, then until all
   of it is free: the reserve absorbs small unattributed use, and the gap
   keeps it from flapping. What an instance gave up is a **note** in
-  `GET /loaded`. The rules are in
+  `GET /loaded` and its events; while it loads, a note also says why it
+  loads again (`reloaded`: unloaded for another model, by name, or for
+  other programs; `restarted`), and a streamed chat completion that waits
+  for the load starts with a `loading` chunk carrying them, which the SDK
+  agent hands on as a `loading` event. The rules are in
   [the scheduler](apps/docs/content/docs/concepts/models-and-roles.mdx).
   In `apps/models/app`, `ledger.py` is what is held and what a device may
   hold, `plan.py` the pure ladder and its sentences, and `scheduler.py`

@@ -98,6 +98,32 @@ class Delta(pydantic.BaseModel):
     text: str
 
 
+class Note(pydantic.BaseModel):
+    """Something people should know about the model, said for them.
+
+    Attributes:
+        code: Stable, e.g. `reloaded` (it loads again after it was unloaded
+            for another model) or `restarted` (to run faster).
+        message: A sentence saying what and why.
+    """
+
+    code: str
+    message: str
+
+
+class Loading(pydantic.BaseModel):
+    """The model loads before it can answer, which takes a while.
+
+    Attributes:
+        model: Its name.
+        notes: Why it loads again, if it does.
+    """
+
+    type: Literal["loading"] = "loading"
+    model: str
+    notes: list[Note] = []
+
+
 class Reasoning(pydantic.BaseModel):
     """A piece of a reasoning model's thinking, before or between answers.
 
@@ -230,7 +256,14 @@ class Error(pydantic.BaseModel):
 
 
 Event = Annotated[
-    Delta | Reasoning | ToolCall | ApprovalRequired | ToolResult | Done | Error,
+    Delta
+    | Reasoning
+    | Loading
+    | ToolCall
+    | ApprovalRequired
+    | ToolResult
+    | Done
+    | Error,
     pydantic.Field(discriminator="type"),
 ]
 
@@ -525,6 +558,8 @@ class _Run:
             thinking=self.agent.thinking,
             **offered,
         ):
+            if delta.get("loading"):
+                yield Loading.model_validate(delta["loading"])
             if delta.get("reasoning_content"):
                 yield Reasoning(text=delta["reasoning_content"])
             if delta.get("content"):

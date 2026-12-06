@@ -555,6 +555,9 @@
                 "$ref": "#/components/schemas/Reasoning"
               },
               {
+                "$ref": "#/components/schemas/Loading"
+              },
+              {
                 "$ref": "#/components/schemas/ToolCall"
               },
               {
@@ -578,6 +581,7 @@
                 "delta": "#/components/schemas/Delta",
                 "done": "#/components/schemas/Done",
                 "error": "#/components/schemas/Error",
+                "loading": "#/components/schemas/Loading",
                 "message": "#/components/schemas/UserMessage",
                 "queued": "#/components/schemas/Queued",
                 "reasoning": "#/components/schemas/Reasoning",
@@ -637,6 +641,34 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "Loading": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "loading",
+            "title": "Type",
+            "default": "loading"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array",
+            "title": "Notes",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "title": "Loading",
+        "description": "The model loads before it can answer, which takes a while.\n\nAttributes:\n    model: Its name.\n    notes: Why it loads again, if it does."
+      },
       "MessageIn": {
         "properties": {
           "content": {
@@ -668,6 +700,25 @@
         ],
         "title": "MessageIn",
         "description": "What the user says.\n\nAttributes:\n    content: The message.\n    thinking: Whether a reasoning model may think first; the admin's\n        setting if omitted.\n    replace_last: Ask this instead of the last question, which goes\n        with everything after it. Editing the last question and asking\n        it again both do this; not while the assistant works."
+      },
+      "Note": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Note",
+        "description": "Something people should know about the model, said for them.\n\nAttributes:\n    code: Stable, e.g. `reloaded` (it loads again after it was unloaded\n        for another model) or `restarted` (to run faster).\n    message: A sentence saying what and why."
       },
       "Preview": {
         "properties": {

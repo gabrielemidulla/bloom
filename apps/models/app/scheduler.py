@@ -25,6 +25,9 @@ demand:
   ledger holds both the old and the new by design. An engine that does
   not stop when asked is asked again at every reaper tick; meanwhile its
   memory is named as such, not as other programs'.
+- An instance unloaded for another model, or for other programs, says so
+  in a `reloaded` note while it loads again, if that is before its
+  keep-alive would have unloaded it anyway.
 - Events per key: `loading`, then `loaded` or `failed`; `unloaded` when it
   goes. A restart is `loading` then `loaded` (or `failed`) for a key that
   was loaded, with no `unloaded` for the instance it replaces; a load
@@ -63,6 +66,8 @@ _ROOM_TIMEOUT = 30
 _STALE = 10
 # Seconds a caller turned away for a full queue should wait.
 _RETRY_AFTER = 5
+# Notes that say why an instance loads: said while it does, not after.
+_WHILE_LOADING = frozenset({"reloaded", "restarted"})
 
 
 class SchedulerError(Exception):
@@ -188,6 +193,9 @@ class Scheduler:
         self._strays: list[ledger.Instance] = []
         self._leaving: list[ledger.Instance] = []
         self._last_usage: dict[str, tuple[float, hardware.Usage]] = {}
+        # Instances unloaded for another (by its name; None for other
+        # programs), until their keep-alive would have ended.
+        self._evicted: dict[str, tuple[str | None, float]] = {}
 
     def instances(self) -> list[ledger.Instance]:
         """Returns the instances, loaded or loading, oldest first."""
@@ -219,13 +227,17 @@ class Scheduler:
     def notes(self, instance: ledger.Instance) -> tuple[ledger.Note, ...]:
         """Returns what an instance gives up to run, as things are now.
 
-        Its notes from the load, and, if it was granted less than it
-        wants, what it shares its device with now: other models, other
-        programs, an admin's cap; or, if nothing is there any more, that
-        it was all the device had when it loaded.
+        Its notes from the load (why it loads, only while it does), and,
+        if it was granted less than it wants, what it shares its device
+        with now: other models, other programs, an admin's cap; or, if
+        nothing is there any more, that it was all the device had when it
+        loaded.
         """
+        notes = instance.notes
+        if instance.state is not ledger.State.LOADING:
+            notes = tuple(n for n in notes if n.code not in _WHILE_LOADING)
         if not instance.short:
-            return instance.notes
+            return notes
         device = instance.placement.device
         neighbours = [
             other.key
@@ -237,7 +249,7 @@ class Scheduler:
         note = plan.shared(
             instance, neighbours, self._read(device), self._cap_mb.get(device)
         )
-        return (*instance.notes, note)
+        return (*notes, note)
 
     def _read(self, device: str) -> ledger.Reading | None:
         """Reads a device and works out what the ledger may hold there."""
@@ -503,6 +515,7 @@ class Scheduler:
                 victim.key,
                 device,
             )
+            self._evict(victim, None)
         await self._stop_all(victims)
 
     async def shutdown(self) -> None:
@@ -622,17 +635,27 @@ class Scheduler:
         """
         for victim in decided.victims:
             victim.state = ledger.State.STOPPING
+            if victim.key != spec.key:
+                self._evict(victim, spec.name or spec.key)
+        notes = decided.notes
+        by, until = self._evicted.pop(spec.key, (None, 0))
+        if self._clock() < until:
+            notes = (*notes, plan.reloaded(by))
         instance = ledger.Instance(
             spec=spec,
             placement=decided.placement,
             reserved_mb=decided.grant_mb,
-            notes=decided.notes,
+            notes=notes,
             keep_alive=spec.keep_alive,
             last_used=self._clock(),
         )
         self._instances[spec.key] = instance
         self._on_event("loading", instance)
         return instance
+
+    def _evict(self, victim: ledger.Instance, by: str | None) -> None:
+        """Remembers that `victim` goes for `by` (None: other programs)."""
+        self._evicted[victim.key] = (by, victim.last_used + victim.keep_alive)
 
     async def _load(
         self,

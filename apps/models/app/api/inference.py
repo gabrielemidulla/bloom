@@ -5,8 +5,15 @@ engine answers, and passes the engine's answer through unchanged, including
 server-sent event streams. A role whose model is not downloaded yields a
 `model_not_downloaded` problem; nothing is downloaded implicitly. A role
 bound to a provider's model is answered by the provider (see `providers`).
+
+A streamed chat completion that waits for its model to load longer than
+`_SAY_LOADING_AFTER` starts its stream then, with a chunk without choices
+whose `loading` names the model and gives the instance's notes, so that
+the person waiting is told. Anything that goes wrong after that ends the
+stream with an `error` event, as a provider's failure midway does.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 import contextlib
 import json
@@ -30,6 +37,9 @@ from app.api import deps
 from app.engines import sdcpp
 
 router = fastapi.APIRouter(prefix="/v1", tags=["inference"])
+# A load shorter than this needs no word; most take seconds.
+_SAY_LOADING_AFTER = 1.0
+_LOADING_POLL = 0.25
 
 _ERRORS = problems.responses(400, 404, 409, 429, 502, 503)
 _JSON_OR_STREAM = {
@@ -116,6 +126,7 @@ async def create_chat_completion(
         "/chat/completions",
         payload,
         thinking=body.thinking,
+        say_loading=bool(payload.get("stream")),
     )
 
 
@@ -488,27 +499,40 @@ async def _forward(
     form: dict[str, str] | None = None,
     files: dict[str, tuple] | None = None,
     thinking: bool | None = None,
+    say_loading: bool = False,
 ) -> responses.Response:
     """Sends a request to the role's instance and relays the answer.
 
     The instance stays busy until the answer, streamed or not, has been
-    relayed or the client went away.
+    relayed or the client went away. With `say_loading`, a stream that
+    waits for a load starts with a `loading` chunk (see the module).
     """
     binding = rt.binding(role, capability)
     spec = rt.spec(binding)
     if thinking is not None and payload is not None:
         _set_thinking(spec.engine, payload, thinking)
     stack = contextlib.AsyncExitStack()
-    instance = await stack.enter_async_context(rt.acquire(spec))
+    acquiring = asyncio.ensure_future(
+        stack.enter_async_context(rt.acquire(spec))
+    )
     try:
-        request = rt.client.build_request(
-            "POST",
-            f"{instance.handle.base_url}{path}",
-            json=payload,
-            data=form,
-            files=files,
-        )
-        reply = await rt.client.send(request, stream=True)
+        if say_loading and await _loads(rt, spec.key, acquiring):
+            return responses.StreamingResponse(
+                _after_load(
+                    rt, spec.key, role, acquiring, stack, path, payload
+                ),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",
+                },
+            )
+        instance = await acquiring
+    except BaseException:
+        await _give_up(acquiring, stack)
+        raise
+    try:
+        reply = await _send(rt, instance, path, payload, form, files)
     except httpx.HTTPError as error:
         await stack.aclose()
         raise _engine_error(spec.key, error) from None
@@ -533,6 +557,119 @@ async def _forward(
     return responses.Response(
         content, status_code=reply.status_code, media_type=media_type
     )
+
+
+async def _send(
+    rt: runtime.Runtime,
+    instance: ledger.Instance,
+    path: str,
+    payload: dict[str, Any] | None,
+    form: dict[str, str] | None = None,
+    files: dict[str, tuple] | None = None,
+) -> httpx.Response:
+    """Sends a request to an instance; its answer is read as it comes."""
+    request = rt.client.build_request(
+        "POST",
+        f"{instance.handle.base_url}{path}",
+        json=payload,
+        data=form,
+        files=files,
+    )
+    return await rt.client.send(request, stream=True)
+
+
+async def _loads(
+    rt: runtime.Runtime, key: str, acquiring: asyncio.Future
+) -> bool:
+    """Waits for an instance; says if it still loads after a while.
+
+    A request that waits for busy instances, in the queue, does not load:
+    it is answered as any other once it has its turn, or refused.
+    """
+    waited = 0.0
+    while not acquiring.done():
+        instance = rt.scheduler.get(key)
+        if (
+            instance is not None
+            and instance.state is ledger.State.LOADING
+            and waited >= _SAY_LOADING_AFTER
+        ):
+            return True
+        await asyncio.wait({acquiring}, timeout=_LOADING_POLL)
+        waited += _LOADING_POLL
+    return False
+
+
+async def _after_load(
+    rt: runtime.Runtime,
+    key: str,
+    role: str,
+    acquiring: asyncio.Future,
+    stack: contextlib.AsyncExitStack,
+    path: str,
+    payload: dict[str, Any] | None,
+) -> AsyncIterator[bytes]:
+    """Says that the model loads, then streams its answer once it has.
+
+    The stream has begun, so a failure is its last event, an `error`, with
+    no `[DONE]` after it.
+    """
+    try:
+        instance = rt.scheduler.get(key)
+        notes = rt.notes(instance) if instance is not None else []
+        yield _sse(
+            {
+                "id": f"loading-{key}",
+                "object": "chat.completion.chunk",
+                "created": int(time.time()),
+                "model": role,
+                "choices": [],
+                "loading": {
+                    "model": rt.name(key),
+                    "notes": [note.model_dump() for note in notes],
+                },
+            }
+        )
+        try:
+            reply = await _send(rt, await acquiring, path, payload)
+        except problems.ProblemError as error:
+            yield _error(error.problem.code, error.problem.detail)
+            return
+        except httpx.HTTPError as error:
+            problem = _engine_error(key, error).problem
+            yield _error(problem.code, problem.detail)
+            return
+        stack.push_async_callback(reply.aclose)
+        if not reply.is_success:
+            content = (await reply.aread()).decode(errors="replace")
+            yield _error(
+                "engine_error",
+                f"The engine serving {key!r} refused the request: "
+                f"{content[:500]}",
+            )
+            return
+        try:
+            async for chunk in reply.aiter_bytes():
+                yield chunk
+        except httpx.HTTPError:
+            # The engine's stream ends early, without `[DONE]`.
+            pass
+    finally:
+        await _give_up(acquiring, stack)
+
+
+async def _give_up(
+    acquiring: asyncio.Future, stack: contextlib.AsyncExitStack
+) -> None:
+    """Stops waiting for an instance, and releases it if it came."""
+    acquiring.cancel()
+    await asyncio.wait({acquiring})
+    await stack.aclose()
+
+
+def _error(code: str, message: str) -> bytes:
+    """An `error` event, as a provider ends a stream that failed midway."""
+    return _sse({"error": {"code": code, "message": message}})
 
 
 def _set_thinking(engine: str, payload: dict[str, Any], thinking: bool) -> None:

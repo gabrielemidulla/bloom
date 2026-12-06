@@ -17,7 +17,9 @@
   refuses, saying why.
 - What was given up is said in notes: less memory than it wants and what
   it shares the device with, as things are when asked; or the CPU, and
-  why, as things were when it loaded.
+  why, as things were when it loaded. While it loads, a note also says
+  why it loads again: a restart (`restarted`) or, said by the scheduler,
+  an earlier eviction (`reloaded`).
 - An idle instance granted less than its want is restarted at its next
   request once it could get 15 % more without evicting a warm instance;
   one put on a slower kind of device for want of memory, once a faster one
@@ -79,8 +81,9 @@ class Plan:
         grant_mb: Device memory granted.
         victims: Idle instances to stop first.
         notes: What the instance gives up to run, besides memory on its
-            device (`shared()` says that as things stand).
-        reason: Why, for people (`RESTART`, `REFUSE`).
+            device (`shared()` says that as things stand); for `RESTART`,
+            why it restarts.
+        reason: Why: for the log (`RESTART`), for people (`REFUSE`).
         causes: `REFUSE` only, what stands in the way besides the devices'
             size: `pinned` instances, `others` (other programs), a `stray`
             (an engine Bloom could not stop), an `unreadable` device.
@@ -175,6 +178,20 @@ def failed_on(device: str) -> ledger.Note:
         "cpu",
         f"Runs on the CPU, slowly: it failed on {device}. "
         "Unload it to try the GPU again.",
+    )
+
+
+def reloaded(by: str | None) -> ledger.Note:
+    """Says that an instance loads again because it was unloaded for `by`.
+
+    Args:
+        by: The name of the model it was unloaded for; None for other
+            programs.
+    """
+    return ledger.Note(
+        "reloaded",
+        f"Loading again, because {by or 'other programs'} needed the memory "
+        "it was using.",
     )
 
 
@@ -305,7 +322,11 @@ def _keep_or_restart(
         if found:
             best = min(found, key=_rung)
             return _restart(
-                best, existing, f"{best.placement.device} can hold it"
+                best,
+                existing,
+                f"{best.placement.device} can hold it",
+                f"Restarting on {best.placement.device}, which has room for "
+                "it again, so that it runs faster.",
             )
     if not (existing.short and existing.placement.need.regrows):
         return keep
@@ -328,16 +349,27 @@ def _keep_or_restart(
         existing,
         f"it can have {_gb(found.grant_mb)} instead of "
         f"{_gb(existing.reserved_mb)}",
+        "Restarting with more memory, so that it runs faster.",
     )
     return dataclasses.replace(restart, fallback_mb=existing.reserved_mb)
 
 
-def _restart(found: Plan, existing: ledger.Instance, reason: str) -> Plan:
-    """Returns `found` as a restart that stops `existing` first."""
+def _restart(
+    found: Plan, existing: ledger.Instance, reason: str, said: str
+) -> Plan:
+    """Returns `found` as a restart that stops `existing` first.
+
+    Args:
+        found: The rung found for the restart.
+        existing: The instance it replaces.
+        reason: Why, for the log.
+        said: Why, for the people waiting for it: a `restarted` note.
+    """
     return dataclasses.replace(
         found,
         step=Step.RESTART,
         victims=(existing, *found.victims),
+        notes=(*found.notes, ledger.Note("restarted", said)),
         reason=reason,
     )
 

@@ -138,6 +138,11 @@ class Runtime:
             except Exception:  # Keep reaping whatever one stop did.
                 _LOG.exception("Reaping instances failed")
 
+    def name(self, variant_id: str) -> str:
+        """Returns the name of a variant's model, or the id if unknown."""
+        found = self.catalog.variant(variant_id)
+        return found[0].name if found else variant_id
+
     def facts(self) -> resolve.Facts:
         """Returns what resolution needs, as of now."""
         return resolve.Facts(
@@ -295,6 +300,7 @@ class Runtime:
             placements=tuple(candidates),
             keep_alive=keep_alive,
             config=engine_config,
+            name=model.name,
         )
 
     @contextlib.asynccontextmanager
@@ -323,7 +329,7 @@ class Runtime:
             ) from None
         except sched.InsufficientMemoryError as error:
             found = self.catalog.variant(spec.key)
-            name = found[0].name if found else spec.key
+            name = self.name(spec.key)
             window = resolve.window(found[1]) if found else ""
             instead = (
                 resolve.instead(self.facts(), *found)

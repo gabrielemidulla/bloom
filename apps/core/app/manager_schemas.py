@@ -420,7 +420,13 @@ class RoleOut(pydantic.BaseModel):
 
 
 class Note(pydantic.BaseModel):
-    """Something a model gave up to run, said for people."""
+    """Something a model gave up to run, or why it loads, for people.
+
+    Attributes:
+        code: `shared`, `cpu`, `tiled`; while it loads, `reloaded` or
+            `restarted` (see the model manager's `Note`).
+        message: A sentence saying what and why.
+    """
 
     code: str
     message: str

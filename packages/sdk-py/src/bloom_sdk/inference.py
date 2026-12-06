@@ -182,6 +182,11 @@ class Models:
 
         Yields:
             The `delta` of each chunk's first choice, as the engine sent it.
+            Before them, while the slot's model loads for more than a
+            moment, `{"loading": {"model": name, "notes": [...]}}`, which
+            has no content: the model's name, and why it loads again if it
+            does (notes `reloaded`, `restarted`), each a `code` and a
+            `message` for people.
 
         Raises:
             bloom_sdk.BloomError: The call failed. A model without tool
@@ -212,6 +217,8 @@ class Models:
                             status=502,
                             code=error.get("code") or "stream_incomplete",
                         )
+                    if "loading" in chunk:
+                        yield {"loading": chunk["loading"]}
                     for choice in chunk.get("choices", [])[:1]:
                         yield choice.get("delta") or {}
         except httpx.TransportError as e:

@@ -1532,3 +1532,109 @@ async def test_unpinning_lets_a_waiting_load_evict_the_model() -> None:
     assert engine.stopped == ["p"]
     scheduler.release(r)
     scheduler.release(busy)
+
+
+async def test_a_model_unloaded_for_another_says_so_while_it_loads_again() -> (
+    None
+):
+    engine = FakeEngine()
+    clock = FakeClock()
+    scheduler = _scheduler(engine, clock)
+    async with scheduler.use(_spec("a", 6000)):
+        pass
+    clock.now += 1
+    async with scheduler.use(dataclasses.replace(_spec("b", 6000), name="B")):
+        pass
+    assert engine.stopped == ["a"]
+
+    engine.gate = asyncio.Event()
+    again = asyncio.create_task(scheduler.acquire(_spec("a", 6000)))
+    await _turns()
+    loading = scheduler.get("a")
+    assert loading.state is ledger.State.LOADING
+    assert [note.message for note in scheduler.notes(loading)] == [
+        "Loading again, because B needed the memory it was using."
+    ]
+    engine.gate.set()
+    instance = await asyncio.wait_for(again, 1)
+
+    # Said while it loads, not of what it does once loaded.
+    assert scheduler.notes(instance) == ()
+    assert instance.notes[0].code == "reloaded"
+    scheduler.release(instance)
+
+
+async def test_no_reloaded_note_once_its_keep_alive_would_have_ended() -> None:
+    engine = FakeEngine()
+    clock = FakeClock()
+    scheduler = _scheduler(engine, clock)
+    async with scheduler.use(_spec("a", 6000, keep_alive=60)):
+        pass
+    async with scheduler.use(_spec("b", 6000)):
+        pass
+
+    clock.now += 60
+    async with scheduler.use(_spec("a", 6000, keep_alive=60)) as instance:
+        assert instance.notes == ()
+
+
+async def test_no_reloaded_note_after_an_unload_by_hand_or_keep_alive() -> None:
+    clock = FakeClock()
+    scheduler = _scheduler(FakeEngine(), clock)
+    async with scheduler.use(_spec("a", 6000, keep_alive=60)):
+        pass
+    await scheduler.unload("a")
+    async with scheduler.use(_spec("a", 6000, keep_alive=60)) as instance:
+        assert instance.notes == ()
+    clock.now += 60
+    await scheduler.reap()
+    async with scheduler.use(_spec("a", 6000, keep_alive=60)) as instance:
+        assert instance.notes == ()
+
+
+async def test_a_model_unloaded_for_other_programs_says_so() -> None:
+    devices = FakeDevices({"cuda:0": 10_000})
+    scheduler = sched.Scheduler(
+        {"fake": FakeEngine()}, devices, reserve_mb={"cuda:0": 512}
+    )
+    async with scheduler.use(_spec("a", 6000)):
+        pass
+    devices.foreign["cuda:0"] = 4000
+    await scheduler.reap()
+    assert scheduler.get("a") is None
+
+    devices.foreign["cuda:0"] = 0
+    async with scheduler.use(_spec("a", 6000)) as instance:
+        assert [note.message for note in instance.notes] == [
+            "Loading again, because other programs needed the memory it "
+            "was using."
+        ]
+
+
+async def test_a_restart_says_why_while_it_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0})
+    clock = FakeClock()
+    scheduler = _sim_scheduler(machine, engine, clock=clock)
+    scheduler.release(await scheduler.acquire(_sim_spec("a", 6000)))
+    scheduler.release(
+        await scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
+    )
+
+    clock.now += 61
+    engine.free_late = True
+    regrown = asyncio.create_task(
+        scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
+    )
+    await _turns()
+    restarting = scheduler.get("b")
+    assert [note.message for note in scheduler.notes(restarting)] == [
+        "Restarting with more memory, so that it runs faster."
+    ]
+    engine.free()
+    instance = await asyncio.wait_for(regrown, 1)
+    assert scheduler.notes(instance) == ()
+    scheduler.release(instance)

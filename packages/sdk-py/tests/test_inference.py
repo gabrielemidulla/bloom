@@ -58,6 +58,26 @@ async def test_chat_stream_yields_text(
     assert pieces == ["Hel", "lo"]
 
 
+async def test_chat_deltas_say_first_that_the_model_loads(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    loading = {
+        "model": "Qwen4",
+        "notes": [{"code": "reloaded", "message": "Loading again."}],
+    }
+    core.on(
+        "POST",
+        "/inference/v1/chat/completions",
+        lambda request: testing.chat_stream_reply(["Hi"], loading=loading),
+    )
+
+    deltas = [d async for d in module.models.chat_deltas("writer", "Hi")]
+    pieces = [p async for p in module.models.chat_stream("writer", "Hi")]
+
+    assert deltas == [{"loading": loading}, {"content": "Hi"}]
+    assert pieces == ["Hi"]
+
+
 async def test_chat_stream_raises_on_error(
     module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
 ) -> None:

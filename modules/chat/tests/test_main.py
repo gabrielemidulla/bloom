@@ -388,6 +388,43 @@ def test_a_reply_is_logged_and_names_the_conversation(
     assert title["thinking"] is False
 
 
+def test_a_model_that_loads_again_says_why_in_the_log(
+    core: testing.FakeCore,
+) -> None:
+    loading = {
+        "model": "Qwen4",
+        "notes": [
+            {
+                "code": "reloaded",
+                "message": "Loading again, because FLUX.2 klein needed the "
+                "memory it was using.",
+            }
+        ],
+    }
+
+    def model(request: httpx.Request) -> httpx.Response:
+        if json.loads(request.content).get("stream"):
+            return testing.chat_stream_reply(["Hi."], loading=loading)
+        return testing.chat_reply("Hello")
+
+    core.on("POST", _CHAT, model)
+    with core.client() as client:
+        conversation = _start(client)
+        _ask(client, conversation)
+        _ask(client, conversation, "Again?")
+        entries = _stream(
+            client, conversation, lambda e: _of(e, "done")[1:] != []
+        )
+
+    assert _of(entries, "loading") == [{"type": "loading", **loading}] * 2
+    # What the model is told of the conversation leaves it out.
+    assert [m["content"] for m in _chats(core)[-1]["messages"][1:]] == [
+        "Hi",
+        "Hi.",
+        "Again?",
+    ]
+
+
 def test_later_messages_carry_the_conversation(
     core: testing.FakeCore,
 ) -> None:

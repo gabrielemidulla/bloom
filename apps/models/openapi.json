@@ -3847,7 +3847,7 @@
           "message"
         ],
         "title": "Note",
-        "description": "Something a model gave up to run, said for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles).\n    message: A sentence saying what and why."
+        "description": "Something a model gave up to run, or why it loads, for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles); only while it loads,\n        `reloaded` (it was unloaded for another model or for other\n        programs, which the message names) or `restarted` (to run\n        faster).\n    message: A sentence saying what and why."
       },
       "PinIn": {
         "properties": {

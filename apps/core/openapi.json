@@ -7177,7 +7177,7 @@
           "message"
         ],
         "title": "Note",
-        "description": "Something a model gave up to run, said for people."
+        "description": "Something a model gave up to run, or why it loads, for people.\n\nAttributes:\n    code: `shared`, `cpu`, `tiled`; while it loads, `reloaded` or\n        `restarted` (see the model manager's `Note`).\n    message: A sentence saying what and why."
       },
       "PairRequest": {
         "properties": {

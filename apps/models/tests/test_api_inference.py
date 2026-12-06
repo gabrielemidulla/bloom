@@ -2,10 +2,12 @@
 
 import json
 import pathlib
+import threading
 
 from fastapi import testclient
 import pytest
 
+from app.api import inference
 from tests import conftest
 
 _TOOLS = [{"type": "function", "function": {"name": "f"}}]
@@ -56,6 +58,111 @@ def test_chat_completion_streams_server_sent_events(
     ]
     assert words == ["Hel", "lo"]
     assert client.get("/loaded").json()[0]["busy"] == 0
+
+
+def _stream_while_loading(
+    client: testclient.TestClient, engine: conftest.FakeEngine, role: str
+) -> tuple[dict, list[str], list[dict]]:
+    """Streams a chat whose model loads.
+
+    Returns:
+        Its first event, the rest of its lines, and `GET /loaded` while it
+        loaded.
+    """
+    engine.loading = threading.Event()
+    with client.stream(
+        "POST",
+        "/v1/chat/completions",
+        json={**_CHAT, "model": role, "stream": True},
+    ) as response:
+        assert response.status_code == 200
+        lines = (line for line in response.iter_lines() if line)
+        first = json.loads(next(lines).removeprefix("data: "))
+        loading = client.get("/loaded").json()
+        assert [i["state"] for i in loading] == ["loading"]
+        engine.loading.set()
+        return first, list(lines), loading
+
+
+def test_a_stream_that_waits_for_a_load_says_so_first(
+    client: testclient.TestClient,
+    engine: conftest.FakeEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(inference, "_SAY_LOADING_AFTER", 0)
+    _bind(client, "chat.default", "tiny-q4")
+
+    first, rest, _ = _stream_while_loading(client, engine, "chat.default")
+
+    assert first["choices"] == []
+    assert first["loading"] == {"model": "Tiny Chat", "notes": []}
+    assert rest[-1] == "data: [DONE]"
+    assert [
+        json.loads(line.removeprefix("data: "))["choices"][0]["delta"]
+        for line in rest[:-1]
+    ] == [{"content": "Hel"}, {"content": "lo"}]
+    assert client.get("/loaded").json()[0]["busy"] == 0
+
+
+def test_a_short_load_is_not_said(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client, "chat.default", "tiny-q4")
+
+    with client.stream(
+        "POST", "/v1/chat/completions", json={**_CHAT, "stream": True}
+    ) as response:
+        first = next(line for line in response.iter_lines() if line)
+
+    assert json.loads(first.removeprefix("data: "))["choices"]
+
+
+def test_a_reloaded_model_says_what_it_was_unloaded_for(
+    client: testclient.TestClient,
+    engine: conftest.FakeEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(inference, "_SAY_LOADING_AFTER", 0)
+    # Cold at once: a picture evicts the chat rather than shrink beside it.
+    rt = client.app.state.runtime
+    monkeypatch.setattr(rt.scheduler, "_warm_for", 0)
+    _bind(client, "chat.default", "seer-q4")
+    _bind(client, "image.default", "painter-q4")
+    client.post("/v1/chat/completions", json=_CHAT)
+    client.post(
+        "/v1/images/generations", json={"model": "image.default", "prompt": "x"}
+    )
+    assert [i["id"] for i in client.get("/loaded").json()] == ["painter-q4"]
+
+    first, _, loading = _stream_while_loading(client, engine, "chat.default")
+
+    reloaded = {
+        "code": "reloaded",
+        "message": "Loading again, because Painter needed the memory it "
+        "was using.",
+    }
+    assert first["loading"]["notes"] == [reloaded]
+    assert loading[0]["notes"] == [reloaded]
+    loaded = client.get("/loaded").json()
+    assert [(i["id"], i["notes"]) for i in loaded] == [("seer-q4", [])]
+
+
+def test_a_load_that_fails_after_the_stream_began_ends_it_with_an_error(
+    client: testclient.TestClient,
+    engine: conftest.FakeEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(inference, "_SAY_LOADING_AFTER", 0)
+    _bind(client, "chat.default", "tiny-q4")
+    engine.fail_load = True
+
+    first, rest, _ = _stream_while_loading(client, engine, "chat.default")
+
+    assert first["choices"] == []
+    error = json.loads(rest[-1].removeprefix("data: "))["error"]
+    assert error["code"] == "engine_failed"
+    assert "out of memory" in error["message"]
+    assert "data: [DONE]" not in rest
 
 
 def test_extra_fields_reach_the_engine(
