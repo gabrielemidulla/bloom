@@ -7,7 +7,7 @@ MODULES := modules/chat modules/hello modules/images modules/voice
 
 .PHONY: ci install lint lint-python lint-node test sandbox-test web e2e docs api api-client compose workflows images db
 
-ci: lint test sandbox-test web e2e api-client compose workflows
+ci: lint test sandbox-test web e2e api-client docs compose workflows
 
 install:
 	for p in $(PYTHON_PROJECTS); do (cd $$p && uv sync --locked) || exit 1; done
