@@ -181,6 +181,7 @@ export function Composer({
   lines = 1,
   disabled = false,
   notice,
+  attachments,
   tools,
   note,
   autoFocus,
@@ -202,6 +203,8 @@ export function Composer({
   disabled?: boolean;
   /** Said in place of the placeholder, why it cannot be used now. */
   notice?: React.ReactNode;
+  /** What is sent with the text, such as pictures, above it. */
+  attachments?: React.ReactNode;
   /** The toolbar's controls, left of the send button. */
   tools?: React.ReactNode;
   /**
@@ -256,6 +259,9 @@ export function Composer({
         className,
       )}
     >
+      {attachments && (
+        <div className="flex flex-wrap gap-2 px-3.5 pt-3.5">{attachments}</div>
+      )}
       {notice ? (
         <div
           className={cn(

@@ -4,6 +4,8 @@ import {cn} from '../cn';
 
 const Popover = PopoverPrimitive.Root;
 const PopoverTrigger = PopoverPrimitive.Trigger;
+/** What the panel is placed beside, when not its trigger. */
+const PopoverAnchor = PopoverPrimitive.Anchor;
 
 /**
  * A panel beside what opened it, for settings tuned while what they change
@@ -29,4 +31,4 @@ function PopoverContent({
   );
 }
 
-export {Popover, PopoverContent, PopoverTrigger};
+export {Popover, PopoverAnchor, PopoverContent, PopoverTrigger};
