@@ -637,10 +637,9 @@ first-party module with no private doors: its model nodes use its own slots
   and, for a model node, the variant serving its slot; `Generate image`
   without a seed is never cached. Other Lab ops cost less than a lookup.
   A node that fails skips the nodes it feeds; the others go on and the run
-  ends `failed`. Cancelling stops the run at
-  once, and the model manager drops the job its stream carried. A run the
-  module's stop cut short is `interrupted`, never resumed: running again
-  reuses the cache.
+  ends `failed`. Cancelling stops the run at once, and the model manager
+  drops the job its stream carried. A run the module's stop cut short is
+  `interrupted`, never resumed: running again reuses the cache.
 - **A run is an event log** of its own, `run_events(run_id, seq, type,
   data, at)`: `run` (`queued`, `running`, `done`, `failed`, `cancelled`,
   `interrupted`) and `node` (`running`, `cached`, `done`, `failed` with a
