@@ -253,12 +253,15 @@ def fit(facts: Facts, model: catalog.Model, variant: catalog.Variant) -> Fit:
     ram = _ram_short(facts, closest, found)
     if ram and found.min_mb <= closest.budget_mb:
         total = _round_gb(facts.hardware.ram_total_mb / 1024)
+        need, may = _amounts(
+            ram, facts.hardware.ram_total_mb - hardware.RAM_RESERVE_MB
+        )
         return Fit(
             kind="none",
             device=None,
             memory_mb=found.min_mb,
-            reason=f"Needs {_round_gb(ram / 1024)} GB of RAM beside the GPU "
-            f"to keep its weights at hand; this machine has {total} GB.",
+            reason=f"Needs {need} of RAM beside the GPU to keep its weights "
+            f"at hand; Bloom may use {may} of this machine's {total} GB.",
         )
     need_mb = found.min_mb
     memory = "RAM" if closest.kind == catalog.DeviceKind.CPU else "VRAM"
@@ -603,9 +606,12 @@ def _too_big(
     ram = _ram_short(facts, device, need)
     if ram and need.min_mb <= device.budget_mb:
         total = _round_gb(facts.hardware.ram_total_mb / 1024)
+        least, may = _amounts(
+            ram, facts.hardware.ram_total_mb - hardware.RAM_RESERVE_MB
+        )
         return (
-            f"{model.name} needs {_round_gb(ram / 1024)} GB of RAM beside "
-            f"the GPU to keep its weights at hand; this machine has {total} "
+            f"{model.name} needs {least} of RAM beside the GPU to keep its "
+            f"weights at hand; Bloom may use {may} of this machine's {total} "
             "GB."
         )
     least, free = _amounts(need.min_mb, device.budget_mb)

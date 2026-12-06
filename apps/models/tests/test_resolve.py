@@ -567,10 +567,29 @@ def test_qwen4_is_refused_where_ram_cannot_hold_its_experts(
     assert fit.kind == "none"
     assert fit.reason == (
         "Needs 12.7 GB of RAM beside the GPU to keep its weights at hand; "
-        "this machine has 12 GB."
+        "Bloom may use 11 GB of this machine's 12 GB."
     )
     assert plan.status == "unsatisfied"
-    assert plan.reason.startswith("Qwen4 35B-A3B needs 12.7 GB of RAM")
+    assert plan.reason == (
+        "Qwen4 35B-A3B needs 12.7 GB of RAM beside the GPU to keep its "
+        "weights at hand; Bloom may use 11 GB of this machine's 12 GB."
+    )
+
+
+def test_a_ram_refusal_gives_mib_where_gb_would_read_the_same(
+    tmp_path: pathlib.Path,
+) -> None:
+    # 131k keeps 15,784 MiB beside the GPU; Bloom may use one MiB less.
+    facts = _shipped_facts(
+        tmp_path, 12_288, 15_784 + hardware.RAM_RESERVE_MB - 1
+    )
+
+    fit = _qwen4(facts, "-131k")
+
+    assert fit.reason == (
+        "Needs 15,784 MiB of RAM beside the GPU to keep its weights at hand; "
+        "Bloom may use 15,783 MiB of this machine's 16.4 GB."
+    )
 
 
 def test_a_refusal_gives_mib_where_gb_would_read_the_same(
