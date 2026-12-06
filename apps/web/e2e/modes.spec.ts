@@ -188,7 +188,7 @@ test('Home shows the machine at a glance in Advanced only', async ({
   await page.goto('/');
   await expect(page.getByRole('textbox', {name: 'Ask Bloom'})).toBeVisible();
   // Healthy here, so Simple has nothing to say about the machine.
-  await expect(page.getByText(/\d+ modules on/)).toHaveCount(
+  await expect(page.getByText(/\d+ modules? on/)).toHaveCount(
     mode === 'advanced' ? 1 : 0,
   );
 });

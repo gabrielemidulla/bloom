@@ -410,6 +410,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
   }
   const gpu = hardware.data?.gpus[0];
   const failed = modules?.filter(module => module.status === 'failed') ?? [];
+  const on = modules?.filter(isEnabled).length ?? 0;
   const diskTight =
     storage && storage.disk_free_bytes < storage.disk_total_bytes * 0.05;
   const chips: {
@@ -472,7 +473,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
           {
             to: '/modules',
             icon: LayoutGridIcon,
-            label: `${modules.filter(isEnabled).length} modules on`,
+            label: `${on} ${on === 1 ? 'module' : 'modules'} on`,
             advanced: true,
           },
         ]
