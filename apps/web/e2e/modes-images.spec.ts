@@ -31,6 +31,12 @@ async function recipes(page: Page, prompt: string): Promise<Recipe[]> {
     .filter(recipe => recipe.prompt === prompt);
 }
 
+// "The parameters follow the model chosen" binds Images' painter, for
+// everyone: Bloom chooses it again after each test, failed or not.
+test.afterEach(async ({page}) => {
+  await page.request.delete('/api/v1/models/roles/images.painter');
+});
+
 async function draw(images: FrameLocator, prompt: string) {
   const box = images.getByRole('textbox', {name: 'Describe a picture'});
   await box.fill(prompt);
@@ -89,8 +95,13 @@ test('a picture keeps its recipe; Advanced makes it again', async ({
       viewer.getByRole('button', {name: 'Use these settings'}),
     ).toHaveCount(0);
     await expect(viewer.getByText('Seed')).toHaveCount(0);
+    await expect(viewer.getByRole('button', {name: 'Copy recipe'})).toHaveCount(
+      0,
+    );
+    // Only the prompt and shape were chosen: the model's steps are not
+    // in the recipe.
     const [made] = await recipes(page, prompt);
-    expect(made.steps).toBe(4);
+    expect(made.steps).toBeNull();
     expect(made.model).toBe('flux.2-klein-4b');
     return;
   }
@@ -108,7 +119,8 @@ test('a picture keeps its recipe; Advanced makes it again', async ({
   ).toHaveCount(2);
 
   const [again, first] = await recipes(page, prompt);
-  expect(first).toMatchObject({seed: 1234, steps: 8, sampler: 'euler'});
+  // What was chosen, and nothing the model chose for itself.
+  expect(first).toMatchObject({seed: 1234, steps: 8, sampler: null});
   expect(again).toEqual(first);
 });
 
@@ -132,6 +144,7 @@ test('the parameters follow the model chosen', async ({page, mode}) => {
   // SDXS takes a seed and nothing else to tune.
   await expect(images.getByLabel('Seed', {exact: true})).toBeVisible();
   await expect(images.getByLabel('Steps', {exact: true})).toHaveCount(0);
+  await expect(images.getByLabel('CFG scale', {exact: true})).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(images.getByRole('button', {name: 'Add a picture'})).toHaveCount(
     0,

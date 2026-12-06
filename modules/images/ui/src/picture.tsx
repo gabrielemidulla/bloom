@@ -368,6 +368,9 @@ export function Viewer({
   const copy = useCopy();
   const download = useDownload();
   const recipe = ready?.recipe;
+  // What the model drew with, defaults included; pictures made before
+  // Images kept it say only their steps.
+  const made = ready?.made;
   return (
     <Dialog open={Boolean(ready)} onOpenChange={open => !open && onClose()}>
       {ready && (
@@ -478,22 +481,21 @@ export function Viewer({
                   {ready.width} × {ready.height}
                 </Detail>
                 <Detail label="Steps">{ready.steps}</Detail>
-                {recipe?.cfg_scale !== null &&
-                  recipe?.cfg_scale !== undefined && (
-                    <Detail label="Guidance">
-                      {number(recipe.cfg_scale, bloom.locale)}
-                    </Detail>
-                  )}
-                {recipe?.guidance !== null &&
-                  recipe?.guidance !== undefined && (
-                    <Detail label="Distilled guidance">
-                      {number(recipe.guidance, bloom.locale)}
-                    </Detail>
-                  )}
-                {(recipe?.sampler || recipe?.scheduler) && (
+                {made?.guidance !== null && made?.guidance !== undefined && (
+                  <Detail label="Guidance">
+                    {number(made.guidance, bloom.locale)}
+                  </Detail>
+                )}
+                {/* 1 is none: distilled models are drawn without it. */}
+                {made && made.cfg_scale !== 1 && (
+                  <Detail label="CFG scale">
+                    {number(made.cfg_scale, bloom.locale)}
+                  </Detail>
+                )}
+                {(made?.sampler || made?.scheduler) && (
                   <Detail label="Sampler">
                     <span className="font-mono">
-                      {[recipe.sampler, recipe.scheduler]
+                      {[made.sampler, made.scheduler]
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
@@ -508,9 +510,9 @@ export function Viewer({
                 {recipe?.init_image && (
                   <Detail label="Started from">
                     <span className="inline-flex items-center gap-2">
-                      {recipe.strength !== null &&
-                        recipe.strength !== undefined &&
-                        `changed ${number(recipe.strength, bloom.locale)}`}
+                      {made?.strength !== null &&
+                        made?.strength !== undefined &&
+                        `changed ${number(made.strength, bloom.locale)}`}
                       <Given id={recipe.init_image} label="Starting picture" />
                     </span>
                   </Detail>

@@ -1,7 +1,8 @@
 /**
  * The composer's toolbar: the shape for everyone; in Advanced, pictures to
  * start from or take after, the count and the Parameters popover, each
- * only where the painter's model takes it.
+ * only where the painter's model takes it. The popover opens over the
+ * whole composer, which `App` makes its anchor.
  */
 
 import {
@@ -15,7 +16,6 @@ import {
   DropdownMenuTrigger,
   Input,
   Label,
-  Popover,
   PopoverContent,
   PopoverTrigger,
   Select,
@@ -38,7 +38,14 @@ import {
 import {useId, useRef} from 'react';
 
 import type {Painter} from './api';
-import {type Aspect, type Draft, EMPTY, guidanceOf, tuned} from './draft';
+import {
+  type Aspect,
+  cfgScaleOf,
+  type Draft,
+  MOST,
+  tuned,
+  UNTUNED,
+} from './draft';
 import {ASPECTS, useFile} from './picture';
 
 const SHAPES = Object.keys(ASPECTS) as Aspect[];
@@ -96,11 +103,9 @@ export function ShapeChip({
 /** How many pictures one prompt makes: "×2". */
 export function CountChip({
   count,
-  most,
   onChange,
 }: {
   count: number;
-  most: number;
   onChange: (count: number) => void;
 }) {
   return (
@@ -118,7 +123,7 @@ export function CountChip({
           value={String(count)}
           onValueChange={value => onChange(Number(value))}
         >
-          {Array.from({length: most}, (_, index) => index + 1).map(value => (
+          {Array.from({length: MOST}, (_, index) => index + 1).map(value => (
             <DropdownMenuRadioItem key={value} value={String(value)}>
               ×{value}
             </DropdownMenuRadioItem>
@@ -212,7 +217,7 @@ export function AddPicture({
   );
 }
 
-/** A picture given to the composer, small, with a way to take it back. */
+/** A picture given to the composer, above its text, to take back. */
 export function GivenPicture({
   id,
   use,
@@ -225,10 +230,10 @@ export function GivenPicture({
   const url = useFile(`/inputs/${id}`);
   const name = use === 'start' ? 'Starting picture' : 'Reference picture';
   return (
-    <span className="group relative size-9 shrink-0 overflow-hidden rounded-(--radius-chip) border bg-muted">
+    <span className="group relative size-14 shrink-0 overflow-hidden rounded-(--radius-chip) border bg-muted">
       {url && <img src={url} alt={name} className="size-full object-cover" />}
       {use === 'start' && (
-        <span className="absolute inset-x-0 bottom-0 bg-(--overlay) text-center text-[0.5625rem] leading-3 font-medium text-(--on-art)">
+        <span className="absolute inset-x-0 bottom-0 bg-(--overlay) py-0.5 text-center text-tiny font-medium text-(--on-art)">
           Start
         </span>
       )}
@@ -361,10 +366,29 @@ function ChoiceField({
 }
 
 /**
- * `SlidersHorizontal`: the settings the painter's model declares, in a
- * popover over the gallery. A dot says something is not its default.
+ * `SlidersHorizontal`: opens the Parameters popover. A dot says something
+ * is not its default.
  */
-export function Parameters({
+export function Parameters({draft}: {draft: Draft}) {
+  return (
+    <Tooltip label="Parameters">
+      <PopoverTrigger asChild>
+        <ComposerControl aria-label="Parameters" className="relative">
+          <SlidersHorizontalIcon />
+          {tuned(draft) && (
+            <span
+              aria-hidden
+              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground"
+            />
+          )}
+        </ComposerControl>
+      </PopoverTrigger>
+    </Tooltip>
+  );
+}
+
+/** The settings the painter's model declares, over the composer. */
+export function ParametersPanel({
   painter,
   draft,
   onChange,
@@ -374,241 +398,216 @@ export function Parameters({
   onChange: (draft: Draft) => void;
 }) {
   const set = (change: Partial<Draft>) => onChange({...draft, ...change});
-  const changed = tuned(draft) || draft.strength !== null;
-  const low = guidanceOf(draft, painter) <= 1;
+  const low = cfgScaleOf(draft, painter) <= 1;
   const samplers = painter.samplers ?? [];
   const schedulers = painter.schedulers ?? [];
   return (
-    <Popover>
-      <Tooltip label="Parameters">
-        <PopoverTrigger asChild>
-          <ComposerControl aria-label="Parameters" className="relative">
-            <SlidersHorizontalIcon />
-            {changed && (
-              <span
-                aria-hidden
-                className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-foreground"
-              />
-            )}
-          </ComposerControl>
-        </PopoverTrigger>
-      </Tooltip>
-      <PopoverContent side="top" align="start" aria-label="Parameters">
-        <div className="flex flex-col gap-5">
-          {painter.max_steps && (
-            <Row
-              label="Steps"
-              hint="More steps, more detail, more time."
-              onReset={
-                draft.steps === null ? undefined : () => set({steps: null})
-              }
-            >
-              {id => (
-                <NumberField
-                  id={id}
-                  value={draft.steps}
-                  fallback={`Default (${painter.steps})`}
-                  min={1}
-                  max={painter.max_steps ?? painter.steps}
-                  step={1}
-                  onChange={steps => set({steps})}
-                />
-              )}
-            </Row>
-          )}
-          {painter.max_cfg_scale && (
-            <Row
-              label="Guidance"
-              hint="How strictly it follows your words."
-              onReset={
-                draft.cfg_scale === null
-                  ? undefined
-                  : () => set({cfg_scale: null})
-              }
-            >
-              {id => (
-                <NumberField
-                  id={id}
-                  value={draft.cfg_scale}
-                  fallback={`Default (${painter.cfg_scale ?? 1})`}
-                  min={1}
-                  max={painter.max_cfg_scale ?? 1}
-                  step={0.5}
-                  onChange={cfg_scale => set({cfg_scale})}
-                />
-              )}
-            </Row>
-          )}
-          {painter.max_distilled_guidance && (
-            <Row
-              label="Distilled guidance"
-              hint="How strictly it follows your words, as this model learned it."
-              onReset={
-                draft.guidance === null
-                  ? undefined
-                  : () => set({guidance: null})
-              }
-            >
-              {id => (
-                <NumberField
-                  id={id}
-                  value={draft.guidance}
-                  fallback={`Default (${painter.distilled_guidance})`}
-                  min={0}
-                  max={painter.max_distilled_guidance ?? 0}
-                  step={0.5}
-                  onChange={guidance => set({guidance})}
-                />
-              )}
-            </Row>
-          )}
-          {samplers.length > 1 && (
-            <Row
-              label="Sampler"
-              hint="The method used to form the picture."
-              onReset={
-                draft.sampler === null ? undefined : () => set({sampler: null})
-              }
-            >
-              {id => (
-                <ChoiceField
-                  id={id}
-                  value={draft.sampler}
-                  choices={samplers}
-                  fallback={painter.sampler}
-                  onChange={sampler => set({sampler})}
-                />
-              )}
-            </Row>
-          )}
-          {schedulers.length > 1 && (
-            <Row
-              label="Scheduler"
-              hint="How the noise is taken away, step by step."
-              onReset={
-                draft.scheduler === null
-                  ? undefined
-                  : () => set({scheduler: null})
-              }
-            >
-              {id => (
-                <ChoiceField
-                  id={id}
-                  value={draft.scheduler}
-                  choices={schedulers}
-                  fallback={painter.scheduler}
-                  onChange={scheduler => set({scheduler})}
-                />
-              )}
-            </Row>
-          )}
+    <PopoverContent
+      side="top"
+      align="start"
+      aria-label="Parameters"
+      className="flex flex-col overflow-hidden p-0"
+    >
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b px-4">
+        <h2 className="text-label font-medium">Parameters</h2>
+        {tuned(draft) && (
+          <button
+            type="button"
+            onClick={() => set(UNTUNED)}
+            className="inline-flex items-center gap-1.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground"
+          >
+            <RotateCcwIcon className="size-3.5" />
+            Reset all
+          </button>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-col gap-5 overflow-y-auto p-4">
+        {painter.max_steps && (
           <Row
-            label="Seed"
-            hint={
-              draft.seed !== null && draft.count > 1
-                ? `×${draft.count} uses this seed and the next ${draft.count - 1}.`
-                : 'Same seed and prompt, same picture.'
+            label="Steps"
+            hint="More steps, more detail, more time."
+            onReset={
+              draft.steps === null ? undefined : () => set({steps: null})
             }
-            onReset={draft.seed === null ? undefined : () => set({seed: null})}
           >
             {id => (
-              <div className="flex gap-2">
-                <NumberField
-                  id={id}
-                  value={draft.seed}
-                  fallback="Random"
-                  min={0}
-                  max={2 ** 31 - 1}
-                  step={1}
-                  onChange={seed => set({seed})}
-                  className="font-mono"
-                />
-                <ComposerControl
-                  label="A random seed"
-                  className="size-10 rounded-lg border"
-                  onClick={() =>
-                    set({seed: Math.floor(Math.random() * 2 ** 31)})
-                  }
-                >
-                  <DicesIcon />
-                </ComposerControl>
-              </div>
+              <NumberField
+                id={id}
+                value={draft.steps}
+                fallback={`Default (${painter.steps})`}
+                min={1}
+                max={painter.max_steps ?? painter.steps}
+                step={1}
+                onChange={steps => set({steps})}
+              />
             )}
           </Row>
-          {painter.negative_prompt && (
-            <Row
-              label="Avoid"
-              hint={
-                low && draft.negative_prompt.trim()
-                  ? 'Works only with guidance above 1: raise it above.'
-                  : 'What you don’t want to see.'
-              }
-              onReset={
-                draft.negative_prompt
-                  ? () => set({negative_prompt: ''})
-                  : undefined
-              }
-            >
-              {id => (
-                <Textarea
-                  id={id}
-                  rows={2}
-                  maxLength={2000}
-                  value={draft.negative_prompt}
-                  placeholder="Blur, text, extra fingers"
-                  aria-invalid={low && Boolean(draft.negative_prompt.trim())}
-                  onChange={event => set({negative_prompt: event.target.value})}
-                  className="min-h-16"
-                />
-              )}
-            </Row>
+        )}
+        {painter.max_guidance && (
+          <Row
+            label="Guidance"
+            hint="How strictly it follows your words."
+            onReset={
+              draft.guidance === null ? undefined : () => set({guidance: null})
+            }
+          >
+            {id => (
+              <NumberField
+                id={id}
+                value={draft.guidance}
+                fallback={`Default (${painter.guidance})`}
+                min={0}
+                max={painter.max_guidance ?? 0}
+                step={0.5}
+                onChange={guidance => set({guidance})}
+              />
+            )}
+          </Row>
+        )}
+        {painter.max_cfg_scale && (
+          <Row
+            label="CFG scale"
+            hint="How strictly it follows your words, and what to avoid."
+            onReset={
+              draft.cfg_scale === null
+                ? undefined
+                : () => set({cfg_scale: null})
+            }
+          >
+            {id => (
+              <NumberField
+                id={id}
+                value={draft.cfg_scale}
+                fallback={`Default (${painter.cfg_scale ?? 1})`}
+                min={1}
+                max={painter.max_cfg_scale ?? 1}
+                step={0.5}
+                onChange={cfg_scale => set({cfg_scale})}
+              />
+            )}
+          </Row>
+        )}
+        {samplers.length > 1 && (
+          <Row
+            label="Sampler"
+            hint="The method used to form the picture."
+            onReset={
+              draft.sampler === null ? undefined : () => set({sampler: null})
+            }
+          >
+            {id => (
+              <ChoiceField
+                id={id}
+                value={draft.sampler}
+                choices={samplers}
+                fallback={painter.sampler}
+                onChange={sampler => set({sampler})}
+              />
+            )}
+          </Row>
+        )}
+        {schedulers.length > 1 && (
+          <Row
+            label="Scheduler"
+            hint="How the noise is taken away, step by step."
+            onReset={
+              draft.scheduler === null
+                ? undefined
+                : () => set({scheduler: null})
+            }
+          >
+            {id => (
+              <ChoiceField
+                id={id}
+                value={draft.scheduler}
+                choices={schedulers}
+                fallback={painter.scheduler}
+                onChange={scheduler => set({scheduler})}
+              />
+            )}
+          </Row>
+        )}
+        <Row
+          label="Seed"
+          hint={
+            draft.seed !== null && draft.count > 1
+              ? `×${draft.count} uses this seed and the next ${draft.count - 1}.`
+              : 'Same seed and prompt, same picture.'
+          }
+          onReset={draft.seed === null ? undefined : () => set({seed: null})}
+        >
+          {id => (
+            <div className="flex gap-2">
+              <NumberField
+                id={id}
+                value={draft.seed}
+                fallback="Random"
+                min={0}
+                max={2 ** 31 - 1}
+                step={1}
+                onChange={seed => set({seed})}
+                className={draft.seed === null ? undefined : 'font-mono'}
+              />
+              <ComposerControl
+                label="A random seed"
+                className="size-10 border"
+                onClick={() => set({seed: Math.floor(Math.random() * 2 ** 31)})}
+              >
+                <DicesIcon />
+              </ComposerControl>
+            </div>
           )}
-          {draft.init_image && (
-            <Row
-              label="Change"
-              hint="How far to move from the starting picture."
-              onReset={
-                draft.strength === null
-                  ? undefined
-                  : () => set({strength: null})
-              }
-            >
-              {id => (
-                <NumberField
-                  id={id}
-                  value={draft.strength}
-                  fallback="Default (0.75)"
-                  min={0.05}
-                  max={1}
-                  step={0.05}
-                  onChange={strength => set({strength})}
-                />
-              )}
-            </Row>
-          )}
-          {changed && (
-            <button
-              type="button"
-              onClick={() =>
-                set({
-                  seed: EMPTY.seed,
-                  steps: EMPTY.steps,
-                  cfg_scale: EMPTY.cfg_scale,
-                  guidance: EMPTY.guidance,
-                  negative_prompt: EMPTY.negative_prompt,
-                  sampler: EMPTY.sampler,
-                  scheduler: EMPTY.scheduler,
-                  strength: EMPTY.strength,
-                })
-              }
-              className="inline-flex items-center gap-1.5 self-start text-caption text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground"
-            >
-              <RotateCcwIcon className="size-3.5" />
-              Reset all
-            </button>
-          )}
-        </div>
-      </PopoverContent>
-    </Popover>
+        </Row>
+        {painter.negative_prompt && (
+          <Row
+            label="Avoid"
+            hint={
+              low && draft.negative_prompt.trim()
+                ? 'Works only with a CFG scale above 1: raise it above.'
+                : 'What you don’t want to see.'
+            }
+            onReset={
+              draft.negative_prompt
+                ? () => set({negative_prompt: ''})
+                : undefined
+            }
+          >
+            {id => (
+              <Textarea
+                id={id}
+                rows={2}
+                maxLength={2000}
+                value={draft.negative_prompt}
+                placeholder="Blur, text, extra fingers"
+                aria-invalid={low && Boolean(draft.negative_prompt.trim())}
+                onChange={event => set({negative_prompt: event.target.value})}
+                className="min-h-16"
+              />
+            )}
+          </Row>
+        )}
+        {painter.init_image && draft.init_image && (
+          <Row
+            label="Change"
+            hint="How far to move from the starting picture."
+            onReset={
+              draft.strength === null ? undefined : () => set({strength: null})
+            }
+          >
+            {id => (
+              <NumberField
+                id={id}
+                value={draft.strength}
+                fallback={`Default (${painter.strength ?? 0.75})`}
+                min={0.05}
+                max={1}
+                step={0.05}
+                onChange={strength => set({strength})}
+              />
+            )}
+          </Row>
+        )}
+      </div>
+    </PopoverContent>
   );
 }

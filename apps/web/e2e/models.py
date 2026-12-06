@@ -109,7 +109,6 @@ async def chat(body: dict[str, Any]) -> Any:
 
 _AT = "2026-01-01T00:00:00Z"
 _KLEIN = {
-    "family": "flux2-klein-4b",
     "size": 512,
     "steps": 4,
     "max_steps": 12,
@@ -119,16 +118,13 @@ _KLEIN = {
     "samplers": ["euler", "heun", "dpm++2m"],
     "sampler": "euler",
     "init_image": True,
+    "strength": 0.75,
     "mask": True,
     "ref_images": 4,
-    "lora": True,
-    "max_count": 4,
 }
 _SDXS = {
-    "family": "sdxs",
     "size": 512,
     "steps": 1,
-    "max_count": 2,
 }
 # Catalog model id: name, maker, logo, variant, image features.
 _PAINTERS = {
@@ -263,6 +259,14 @@ async def put_role(role: str, request: fastapi.Request) -> Any:
     return _image_role(role)
 
 
+@app.delete("/roles/{role}")
+async def delete_role(role: str, request: fastapi.Request) -> Any:
+    """Unbinds an image role here; anything else upstream."""
+    if _bound.pop(role, None) is None:
+        return await forward(f"roles/{role}", request)
+    return fastapi.Response(status_code=204)
+
+
 @app.post("/plan")
 async def plan(request: fastapi.Request) -> Any:
     """Plans image slots here, and the rest upstream."""
@@ -330,6 +334,9 @@ async def images(body: dict[str, Any]) -> Any:
         "steps": body.get("steps") or image["steps"],
         "cfg_scale": body.get("cfg_scale") or image.get("cfg_scale", 1.0),
         "guidance": None,
+        "strength": (body.get("strength") or image.get("strength"))
+        if "init_image" in body
+        else None,
         "sampler": body.get("sampler") or image.get("sampler"),
         "scheduler": body.get("scheduler"),
         "model": _VARIANTS[variant],

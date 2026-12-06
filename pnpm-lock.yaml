@@ -170,6 +170,9 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
+      '@types/node':
+        specifier: ^24
+        version: 24.19.4
       '@types/react':
         specifier: ^19.3.3
         version: 19.3.3

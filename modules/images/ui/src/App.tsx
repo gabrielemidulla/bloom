@@ -3,7 +3,7 @@
  * bottom. A picture opens large at the route `/g/<id>`.
  */
 
-import {Advanced, Art, useAdvanced} from '@bloom/ui';
+import {Advanced, Art, Popover, PopoverAnchor, useAdvanced} from '@bloom/ui';
 import {BloomBridgeError} from '@bloom/ui/bridge';
 import {Composer, ComposerDock, ModelChip, usePhoneWidth} from '@bloom/ui/chat';
 import type {SlotModels} from '@bloom/ui/protocol';
@@ -20,7 +20,7 @@ import {
   type Painter,
 } from './api';
 import {client} from './api/client.gen';
-import {type Draft, draftOf, EMPTY, fitTo, requestOf} from './draft';
+import {type Draft, draftOf, EMPTY, fitNote, fitTo, requestOf} from './draft';
 import {
   ASPECTS,
   DevelopingTile,
@@ -35,6 +35,7 @@ import {
   CountChip,
   GivenPicture,
   Parameters,
+  ParametersPanel,
   ShapeChip,
   type Use,
 } from './tools';
@@ -176,15 +177,26 @@ export function App() {
     bloom.setTitle(open ? open.prompt : '');
   }, [bloom, generations, current, open]);
 
-  /** A draft as the painter's model takes it, saying what it left out. */
-  function fitted(next: Draft, to: Painter | null = painter): Draft {
+  /**
+   * A draft as the painter's model takes it, saying in one line what it
+   * left out or lowered, and that a recipe was made with another model.
+   */
+  function fitted(next: Draft, to: Painter | null, madeWith?: string): Draft {
     if (!to) return next;
-    const [kept, cut] = fitTo(next, to);
-    if (cut.length) {
-      const name = to.model_name ?? to.model;
-      bloom.toast(`${name} cannot take the ${cut.join(', ')}: left out.`);
-    }
-    return kept;
+    const fit = fitTo(next, to);
+    const note = fitNote(fit, to, madeWith);
+    if (note) bloom.toast(note);
+    return fit.draft;
+  }
+
+  /** The name of the model that made a picture, if not the painter's. */
+  function otherModel(generation: Generation): string | undefined {
+    const {model, variant} = generation.recipe;
+    if (!painter || !variant || variant === painter.variant) return undefined;
+    const known = [models?.current, ...(models?.choices ?? [])].find(
+      choice => choice?.variant === variant,
+    );
+    return known?.name ?? model ?? undefined;
   }
 
   async function generate() {
@@ -224,7 +236,7 @@ export function App() {
       setModels(await bloom.setSlotModel?.(SLOT, variant));
       const next = await getPainter();
       setPainter(next);
-      setDraft(now => fitted(now, next));
+      setDraft(fitted(draft, next));
     } catch (error) {
       // Kept the model it had: nothing to say.
       if (error instanceof BloomBridgeError && error.code === 'cancelled') {
@@ -250,7 +262,8 @@ export function App() {
       backToComposer();
     },
     onUseSettings: generation => {
-      setDraft(fitted(draftOf(generation.recipe)));
+      const draftFor = draftOf(generation.recipe);
+      setDraft(fitted(draftFor, painter, otherModel(generation)));
       backToComposer();
     },
     onDelete: async generation => {
@@ -275,6 +288,34 @@ export function App() {
     },
   };
 
+  // Pictures given, above the composer's text: Advanced only.
+  const given = (
+    <>
+      {draft.init_image && (
+        <GivenPicture
+          id={draft.init_image}
+          use="start"
+          onRemove={() =>
+            setDraft(now => ({...now, init_image: null, strength: null}))
+          }
+        />
+      )}
+      {draft.ref_images.map(id => (
+        <GivenPicture
+          key={id}
+          id={id}
+          use="reference"
+          onRemove={() =>
+            setDraft(now => ({
+              ...now,
+              ref_images: now.ref_images.filter(ref => ref !== id),
+            }))
+          }
+        />
+      ))}
+    </>
+  );
+
   if (!generations) return null;
   return (
     <div className="relative h-dvh bg-background">
@@ -288,80 +329,69 @@ export function App() {
         </div>
       </main>
       <ComposerDock phone={phone}>
-        <Composer
-          value={draft.prompt}
-          onValueChange={prompt => setDraft(now => ({...now, prompt}))}
-          onSend={() => void generate()}
-          placeholder="Describe a picture"
-          label="Describe a picture"
-          disabled={sending}
-          tools={
-            <>
-              <Advanced>
-                {painter && (
-                  <AddPicture
-                    painter={painter}
-                    draft={draft}
-                    onPick={(file, use) => void give(file, use)}
-                  />
-                )}
-                {models && (
-                  <ModelChip
-                    models={models}
-                    onChange={variant => void changeModel(variant)}
-                    onManage={() => bloom.navigate('/models', {host: true})}
-                  />
-                )}
-              </Advanced>
-              <ShapeChip
-                aspect={draft.aspect}
-                onChange={aspect => setDraft(now => ({...now, aspect}))}
+        <Popover>
+          {/* Parameters open over the whole composer, never on its text. */}
+          <PopoverAnchor asChild>
+            <div>
+              <Composer
+                value={draft.prompt}
+                onValueChange={prompt => setDraft(now => ({...now, prompt}))}
+                onSend={() => void generate()}
+                placeholder="Describe a picture"
+                label="Describe a picture"
+                disabled={sending}
+                attachments={
+                  advanced && (draft.init_image || draft.ref_images.length)
+                    ? given
+                    : undefined
+                }
+                tools={
+                  <>
+                    <Advanced>
+                      {painter && (
+                        <AddPicture
+                          painter={painter}
+                          draft={draft}
+                          onPick={(file, use) => void give(file, use)}
+                        />
+                      )}
+                      {models && (
+                        <ModelChip
+                          models={models}
+                          compact={phone}
+                          onChange={variant => void changeModel(variant)}
+                          onManage={() =>
+                            bloom.navigate('/models', {host: true})
+                          }
+                        />
+                      )}
+                    </Advanced>
+                    <ShapeChip
+                      aspect={draft.aspect}
+                      onChange={aspect => setDraft(now => ({...now, aspect}))}
+                    />
+                    <Advanced>
+                      {painter && (
+                        <CountChip
+                          count={draft.count}
+                          onChange={count => setDraft(now => ({...now, count}))}
+                        />
+                      )}
+                      {painter && <Parameters draft={draft} />}
+                    </Advanced>
+                  </>
+                }
               />
-              <Advanced>
-                {painter && (painter.max_count ?? 4) > 1 && (
-                  <CountChip
-                    count={draft.count}
-                    most={painter.max_count ?? 4}
-                    onChange={count => setDraft(now => ({...now, count}))}
-                  />
-                )}
-                {painter && (
-                  <Parameters
-                    painter={painter}
-                    draft={draft}
-                    onChange={setDraft}
-                  />
-                )}
-                {draft.init_image && (
-                  <GivenPicture
-                    id={draft.init_image}
-                    use="start"
-                    onRemove={() =>
-                      setDraft(now => ({
-                        ...now,
-                        init_image: null,
-                        strength: null,
-                      }))
-                    }
-                  />
-                )}
-                {draft.ref_images.map(id => (
-                  <GivenPicture
-                    key={id}
-                    id={id}
-                    use="reference"
-                    onRemove={() =>
-                      setDraft(now => ({
-                        ...now,
-                        ref_images: now.ref_images.filter(ref => ref !== id),
-                      }))
-                    }
-                  />
-                ))}
-              </Advanced>
-            </>
-          }
-        />
+            </div>
+          </PopoverAnchor>
+          {advanced && painter && (
+            <ParametersPanel
+              painter={painter}
+              draft={draft}
+              onChange={setDraft}
+            />
+          )}
+        </Popover>
       </ComposerDock>
       <Viewer
         generation={open}
