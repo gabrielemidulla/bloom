@@ -11,9 +11,11 @@ import {
   Dialog,
   DialogPanel,
   DialogTitle,
+  ModelMark,
   Progress,
   Spinner,
 } from '@bloom/ui';
+import type {SlotModel} from '@bloom/ui/protocol';
 import {useBloom} from '@bloom/ui/react';
 import {
   CopyIcon,
@@ -303,6 +305,26 @@ function Detail({label, children}: {label: string; children: React.ReactNode}) {
   );
 }
 
+/**
+ * The painter's models as the host names them, to name what made a
+ * picture; none on a host that cannot say.
+ */
+function usePainterModels(): SlotModel[] {
+  const bloom = useBloom();
+  const [models, setModels] = useState<SlotModel[]>([]);
+  useEffect(() => {
+    bloom.slotModels?.('painter').then(
+      found =>
+        setModels([
+          ...(found.current ? [found.current] : []),
+          ...found.choices,
+        ]),
+      () => {},
+    );
+  }, [bloom]);
+  return models;
+}
+
 /** The large view: the whole picture, and everything that made it. */
 export function Viewer({
   generation,
@@ -318,6 +340,7 @@ export function Viewer({
   const url = useFile(ready ? `/generations/${ready.id}/image` : null);
   const copy = useCopyPrompt();
   const download = useDownload();
+  const made = usePainterModels().find(model => model.model === ready?.model);
   return (
     <Dialog open={Boolean(ready)} onOpenChange={open => !open && onClose()}>
       {ready && (
@@ -395,7 +418,16 @@ export function Viewer({
                 })}
               </Detail>
               <Advanced>
-                <Detail label="Model">{ready.model}</Detail>
+                <Detail label="Model">
+                  {made ? (
+                    <span className="inline-flex items-center gap-2">
+                      <ModelMark model={made} size={16} />
+                      {made.name}
+                    </span>
+                  ) : (
+                    ready.model
+                  )}
+                </Detail>
                 <Detail label="Size">
                   {ready.width} × {ready.height}
                 </Detail>
