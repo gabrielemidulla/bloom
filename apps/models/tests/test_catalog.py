@@ -73,9 +73,11 @@ def test_shipped_shrinkable_models_keep_room_for_a_segment() -> None:
         ("sd3.5-medium-q4_0", 9160, 2158, 6862),
         ("sd3.5-medium-q8_0", 10220, 2238, 7905),
         ("flux.1-schnell-q4_0", 11108, 3594, 10822),
-        # The text encoder in RAM; four references, in tiles, peak highest.
+        # The text encoder in RAM (klein: four references, in tiles, peak
+        # highest).
         ("flux.2-klein-4b-q4_0", 7144, 3416, 5887),
-        ("z-image-turbo-q4_0", 9466, 1272, 7117),
+        ("flux.2-klein-9b-q4_0", 9568, 6066, 10034),
+        ("z-image-turbo-q4_0", 7148, 3460, 7117),
         # A fresh process's first picture.
         ("chroma1-hd-q4_0", 11516, 2333, 9030),
     ],
@@ -121,6 +123,8 @@ def test_only_measured_image_models_decode_in_one_piece() -> None:
         "flux.1-dev-q8_0",
         "flux.2-klein-4b-q4_0",
         "flux.2-klein-4b-q8_0",
+        "flux.2-klein-9b-q4_0",
+        "flux.2-klein-9b-q8_0",
         "z-image-turbo-q4_0",
         "z-image-turbo-q8_0",
         "chroma1-hd-q4_0",

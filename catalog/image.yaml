@@ -46,7 +46,7 @@
 # - ram_mb = peak RSS at a full grant + 256; min_ram_mb = peak RSS at
 #   min_mb + 256, where most weights wait in RAM; both rounded up to 64.
 # - min_mb = 2,560 (a 2.0 GiB budget) where a picture completed there,
-#   3,072 for FLUX.1 (12B).
+#   3,072 for FLUX.1 (12B) and for FLUX.2 klein 9B with a reference.
 # Each variant's comment gives its numbers. A variant "DERIVED, NOT
 # LOADED" takes its loaded sibling's overhead and adds the difference in
 # file size to its weights and to the RAM it holds at its least.
@@ -586,7 +586,22 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        memory: {weights_mb: 10312, overhead_mb: 1085, min_mb: 3072}
+        # Measured with the text encoder in RAM at the card's 11,397: one
+        # piece 9,502, 9,568 with a starting picture, 11.1 s (12.8); four
+        # references, in tiles, 11,372, 92.5 s; RSS 6,066. On the GPU the
+        # encoder would put one piece past the card. At a 2.0 GiB budget
+        # 2,276, 21.0 s, RSS 10,034, but a reference picture needs a
+        # 2,321 MB segment there, hence min_mb 3,072; each further one
+        # about 900 more.
+        memory:
+          weights_mb: 5517
+          overhead_mb: 5880
+          min_mb: 3072
+          ref_mb: 1000
+          ram_mb: 6336
+          min_ram_mb: 10304
+          one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal]
         quality: 1
       - id: flux.2-klein-9b-q8_0
@@ -611,7 +626,17 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        memory: {weights_mb: 14472, overhead_mb: 1536, min_mb: 3072}
+        # DERIVED, NOT LOADED: q4_0's overhead and RAM, plus 4,160 MiB of
+        # file.
+        memory:
+          weights_mb: 9677
+          overhead_mb: 5880
+          min_mb: 3072
+          ref_mb: 1000
+          ram_mb: 6336
+          min_ram_mb: 14464
+          one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal]
         quality: 2
 
@@ -657,16 +682,19 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        # Measured unbounded: one piece 9,400, 9,466 with a starting picture,
-        # 16.2 s (15.9); RSS 1,272. At min_mb 2,262, 29.5 s (31.8), RSS 7,117.
-        # dpm++2m and res_multistep speckle the picture at 512 and 1024.
+        # Measured unbounded with the text encoder in RAM: one piece 7,082,
+        # 7,148 with a starting picture, 16.2 s (15.9), 16.4 s with a new
+        # prompt; RSS 3,460. With it on the GPU 9,466, as fast, RSS 1,272.
+        # At min_mb 2,262, 29.5 s (31.8), RSS 7,117. dpm++2m and
+        # res_multistep speckle the picture at 512 and 1024.
         memory:
-          weights_mb: 6215
-          overhead_mb: 3970
+          weights_mb: 3833
+          overhead_mb: 4027
           min_mb: 2560
-          ram_mb: 1536
+          ram_mb: 3776
           min_ram_mb: 7424
           one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal]
         quality: 1
       - id: z-image-turbo-q8_0
@@ -691,14 +719,16 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        # DERIVED, NOT LOADED: q4_0's overhead, plus 2,761 MiB of file.
+        # DERIVED, NOT LOADED: q4_0's overhead and RAM, plus 2,761 MiB of
+        # file.
         memory:
-          weights_mb: 8975
-          overhead_mb: 3970
+          weights_mb: 6593
+          overhead_mb: 4027
           min_mb: 2560
-          ram_mb: 1600
+          ram_mb: 3840
           min_ram_mb: 10240
           one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal]
         quality: 2
 
