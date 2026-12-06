@@ -39,6 +39,7 @@
     "reference/core-api",
     "reference/model-manager-api",
     "reference/model-catalog",
+    "reference/lab-workflows",
     "reference/cli",
     "reference/errors",
     "---Project---",

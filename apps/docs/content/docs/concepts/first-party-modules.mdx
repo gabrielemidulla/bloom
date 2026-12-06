@@ -1,9 +1,9 @@
 ---
 title: First-party modules
-description: Hello, the Assistant and Voice, the modules that ship with Bloom.
+description: Hello, the Assistant, Voice, Images and the Lab, the modules that ship with Bloom.
 ---
 
-Three modules ship with Bloom, in the repository's `modules/` directory. They use the same contract and the same `bloom-sdk` as any other module, with no private doors, so they are also worked examples. They are installed from the start and disabled until an admin enables them; they cannot be uninstalled, only disabled. See [Modules](/concepts/modules).
+Five modules ship with Bloom, in the repository's `modules/` directory. They use the same contract and the same `bloom-sdk` as any other module, with no private doors, so they are also worked examples. They are installed from the start and disabled until an admin enables them; they cannot be uninstalled, only disabled. See [Modules](/concepts/modules).
 
 None of their model slots has tiers: each uses this machine's default model for its capability. The Assistant and Voice's summarizer share `chat.default`, and so one download and one loaded instance. See [Models and roles](/concepts/models-and-roles).
 
@@ -90,8 +90,32 @@ In [Advanced](/concepts/modes) the composer also offers what the painter's model
 
 The assistant can draw too, with the `generate_image` tool (`risk = write`, so it asks first): it answers with the picture's id and seed, and a [preview](/build/tools#show-a-preview) the chat shows under the call, which opens the picture in Images. Its API is in `modules/images/README.md`.
 
+## Lab
+
+Module id `lab`, for people in [Advanced](/concepts/modes) only (`advanced = true`): it is not listed in Simple, and its address there says it is part of Advanced. Wire models and small steps into workflows and run them. A workflow is a graph of nodes on a canvas: each node's outputs feed other nodes' inputs, through typed sockets, `text`, `number` and `image`. A `number` also feeds a `text` input; anything else connects only to its own type, and a connection that would make a loop is refused. The format is in [Lab workflows](/reference/lab-workflows).
+
+| Node | What it does |
+| --- | --- |
+| Text, Template | Text you write; a template's `{name}` fields become inputs, filled in when it runs. |
+| Number, Seed | A number; a seed left empty is a new one each run. |
+| Picture, Resize, Save to gallery | A picture you upload; one made a given size (fill and crop, fit inside, or stretch); one kept in the Lab's gallery. |
+| Chat | Asks the `writer` slot's model, without thinking first. |
+| Generate image | Draws with the `painter` slot's model. It offers what that model [declares](/reference/model-catalog#image-features), as Images does, and keeps any setting already set. |
+
+The canvas works from the keyboard and on a phone as well as with a pointer: **Add a node** searches the node types, each input's **Connect** menu lists the outputs that fit it, and undo and redo cover every change. A workflow saves itself as it changes, and **Run** runs it whole; a node's menu runs it up to that node. Each node shows how it is doing, what it made (text as it is written, a picture as it develops) and, if it failed, why, in plain words. A run goes on when the page is closed, and opening the workflow again shows it, live or finished. The empty page offers workflows to start from.
+
+A run runs a saved snapshot of the workflow, one node at a time in order. One run per person works and up to three more wait; a fourth is refused with `too_many_waiting`. A Chat, Generate image or Resize node given the same inputs as in an earlier run of the person's, within a day, and on the same model, reuses its result and says **Reused**; Generate image without a seed draws again each time. A node that fails stops only the nodes it feeds, which say they were skipped, and the run ends failed. **Stop** stops a run at once. A run the module's own restart cut short ends interrupted and is not resumed.
+
+| Slot | Capability | Used for |
+| --- | --- | --- |
+| `writer` | `chat` | The Chat node. |
+| `painter` | `image` | The Generate image node. |
+
+Workflows, runs and pictures are private to their person. Uploads are checked as Images checks them: refused over 40 megapixels before they are decoded, turned upright and kept at most 2048 pixels on a side. Pictures stay in the Lab: none reaches Images or a chat. Workflows are the module's [items](/build/module-ui#items), with rename and delete in the sidebar. Its API, run events and problem codes are in `modules/lab/README.md`.
+
 ## Next
 
+- [Lab workflows](/reference/lab-workflows)
 - [Your first module](/build/first-module)
 - [Using models](/build/using-models)
 - [The manifest](/build/manifest)

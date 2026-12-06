@@ -1,0 +1,88 @@
+---
+title: Lab workflows
+description: The JSON a Lab workflow is saved as, its node types, how it is checked, and the events of a run.
+---
+
+The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own versioned JSON. It is what `GET /api/modules/lab/workflows/{id}` returns and `PUT` takes whole, so a workflow can be read, written by hand, or made by a script.
+
+```json
+{
+  "bloom_workflow": 1,
+  "name": "Chat writes the prompt",
+  "nodes": {
+    "idea": {"type": "lab.text", "version": 1,
+             "inputs": {"text": "a lighthouse on a quiet winter sea"},
+             "ui": {"x": 0, "y": 40}},
+    "writer": {"type": "model.chat", "version": 1,
+               "inputs": {"prompt": {"from": "idea", "output": "text"}},
+               "ui": {"x": 340, "y": 0}},
+    "draw": {"type": "model.generate_image", "version": 1,
+             "inputs": {"prompt": {"from": "writer", "output": "text"},
+                        "seed": 7},
+             "ui": {"x": 700, "y": 0}}
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `bloom_workflow` | The format's version, `1`. |
+| `name` | 1 to 200 characters. |
+| `nodes` | At most 200, by id. An id is a stable name: up to 40 lowercase letters, digits and `_`, starting with a letter. |
+| `type`, `version` | The node type and the version of it the node was made with. |
+| `inputs` | By name, never by position. Each is a value set on the node, or a link `{"from": <node id>, "output": <output name>}`. An input left out takes its default, or none. |
+| `ui` | Where the node is on the canvas. |
+
+## Node types
+
+`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node, or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it.
+
+| Type | Inputs | Outputs |
+| --- | --- | --- |
+| `lab.text` | `text` | `text` |
+| `lab.template` | `template`; each `{name}` in it becomes a `text` input | `text` |
+| `lab.number` | `value` | `number` |
+| `lab.seed` | `seed`; empty draws a new one each run | `seed` |
+| `lab.picture` | `picture`, the id of an upload | `image` |
+| `lab.resize` | `image`, `width`, `height`, `mode` (`fill`, `fit` or `stretch`) | `image` |
+| `lab.save_image` | `image` | |
+| `model.chat` | `prompt`, `instructions` | `text` |
+| `model.generate_image` | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1` to `reference_4` | `image`, `seed` |
+
+Generate image takes one side alone as a square, and neither as the model's own size. `sampler` and `scheduler` are set on the node only, from what the model offers (`GET /api/modules/lab/painter`).
+
+## Checks
+
+Saving checks the shape and answers `422` with code `invalid_workflow`, a `detail` that says the first problem, and every problem in `errors`, each `{node, input, code, detail}`:
+
+| Code | What is wrong |
+| --- | --- |
+| `invalid_node_id` | A node's id is not a name as above. |
+| `unknown_node_type` | No such node type, or a newer version of one than this Lab has. |
+| `unknown_input` | The node type has no such input. |
+| `unknown_output` | A link names an output its node does not have. |
+| `missing_node` | A link names a node the workflow does not have. |
+| `invalid_value` | A value does not fit its field (a number out of range, text over 20,000 characters, a choice not offered), or an input that cannot be connected is linked. |
+| `type_mismatch` | A link joins sockets of different types, other than a `number` into `text`. |
+| `cycle` | Nodes take from each other in a loop. |
+| `too_large` | More than 200 nodes. |
+
+Inputs may be missing while a workflow is built. Running it, or running it up to a node, also needs every required input of the nodes that run (`missing_input`), with the same document.
+
+## Runs
+
+`POST /api/modules/lab/workflows/{id}/runs` with `{}` runs the whole workflow, and with `{"to": <node id>}` that node and what it takes from (`node_not_found` if there is none). It answers `202` with the run; a fourth waiting run answers `429 too_many_waiting`. `POST /api/modules/lab/runs/{id}/cancel` stops one.
+
+`GET /api/modules/lab/runs/{id}/events` sends the run's events as server-sent events, each `{seq, at, live, event}`, after `after` or `Last-Event-ID`, then live until the run ends. Its first events are the saved ones, so a page opened later shows the same run.
+
+| Event | Fields | When |
+| --- | --- | --- |
+| `run` | `state`, `error` | The run is `queued`, `running`, `done`, `failed`, `cancelled` or `interrupted`. |
+| `node` | `node`, `state`, `outputs`, `error` | A node is `running`, `cached` (its result reused), `done`, `failed`, `skipped` or `cancelled`. `outputs` are by name: `{"type": "text", "value"}`, `{"type": "number", "value"}` or `{"type": "image", "id", "width", "height"}`. `error` is `{code, detail}`, with a `detail` for people. |
+
+Progress comes as `node` events with `live: true`: `progress` from 0 to 1 while a picture develops, and `text`, a chat's answer so far. They are not kept, carry the last saved event's `seq`, and the next saved event of their node replaces them.
+
+## Next
+
+- [First-party modules](/concepts/first-party-modules#lab)
+- [Model catalog format](/reference/model-catalog)
