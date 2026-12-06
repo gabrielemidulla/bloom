@@ -295,6 +295,18 @@ async def test_the_step_cap_makes_the_model_answer_without_tools(
     assert "tools" not in bodies[2]
 
 
+async def test_an_agent_without_steps_answers_without_tools(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    core.contexts["assistant"] = 32_768
+    bodies = _script(core, _says("Straight away."))
+
+    events = await _run(app, core, max_steps=0)
+
+    assert events[-1] == {"type": "done", "message": "Straight away."}
+    assert "tools" not in bodies[0]
+
+
 async def test_find_tools_offers_more_tools_next_turn(
     app: bloom_sdk.Module, core: testing.FakeCore
 ) -> None:

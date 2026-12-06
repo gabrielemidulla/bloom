@@ -506,7 +506,8 @@ class _Run:
             window = await self.app.models.context(self.agent.slot)
         except core_lib.BloomError:
             window = None
-        steps = self.agent.max_steps
+        # An agent without steps reads no results; it must still start.
+        steps = max(1, self.agent.max_steps)
         return max(RESULT_CHARS, (window or 0) * 3 // (2 * steps))
 
     async def _ask(
