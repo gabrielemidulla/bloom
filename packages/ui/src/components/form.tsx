@@ -1,7 +1,8 @@
 import {EyeIcon, EyeOffIcon, LoaderCircleIcon} from 'lucide-react';
-import {useId, useState} from 'react';
+import {createContext, useContext, useEffect, useId, useState} from 'react';
 
 import {Button} from './button';
+import {fieldProblem} from './field-problem';
 import {Input} from './input';
 import {Label} from './label';
 import {cn} from '../cn';
@@ -16,7 +17,63 @@ function Spinner({className}: {className?: string}) {
   return <LoaderCircleIcon className={cn('size-4 animate-spin', className)} />;
 }
 
-/** A labelled control. `children` receives the id that ties them together. */
+// What `Form` found wrong with its fields, by the control's id.
+const FieldProblems = createContext<Record<string, string>>({});
+
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/**
+ * A form that checks its own fields: the browser's bubbles never show.
+ * On submit, a control that fails its `required`, `type`, `minLength`,
+ * `pattern` or range gets a sentence under it, in its `Field`, and the
+ * first takes the focus; `onSubmit` runs only when none does. A sentence
+ * goes as soon as the person types in its field.
+ */
+function Form({onSubmit, onInput, ...props}: React.ComponentProps<'form'>) {
+  const [problems, setProblems] = useState<Record<string, string>>({});
+  return (
+    <FieldProblems.Provider value={problems}>
+      <form
+        noValidate
+        {...props}
+        onInput={event => {
+          const {id} = event.target as Element;
+          if (problems[id]) {
+            setProblems(found => {
+              const rest = {...found};
+              delete rest[id];
+              return rest;
+            });
+          }
+          onInput?.(event);
+        }}
+        onSubmit={event => {
+          const found: Record<string, string> = {};
+          let first: Control | undefined;
+          for (const element of event.currentTarget.elements) {
+            const control = element as Control;
+            if (!('validity' in control) || control.validity.valid) continue;
+            found[control.id] = fieldProblem(control) ?? '';
+            first ??= control;
+          }
+          setProblems(found);
+          if (first) {
+            event.preventDefault();
+            first.focus();
+            return;
+          }
+          onSubmit?.(event);
+        }}
+      />
+    </FieldProblems.Provider>
+  );
+}
+
+/**
+ * A labelled control. `children` receives the id that ties them together;
+ * inside a `Form`, what is wrong with the control shows in place of the
+ * hint.
+ */
 function Field({
   label,
   hint,
@@ -29,11 +86,32 @@ function Field({
   className?: string;
 }) {
   const id = useId();
+  const problem = useContext(FieldProblems)[id];
+  // The control is the caller's: it learns it is invalid from here.
+  useEffect(() => {
+    const control = document.getElementById(id);
+    if (!problem || !control) return;
+    control.setAttribute('aria-invalid', 'true');
+    control.setAttribute('aria-errormessage', `${id}-problem`);
+    return () => {
+      control.removeAttribute('aria-invalid');
+      control.removeAttribute('aria-errormessage');
+    };
+  }, [id, problem]);
   return (
     <div className={cn('flex flex-col gap-2', className)}>
       <Label htmlFor={id}>{label}</Label>
       {children(id)}
-      {hint && <p className="text-caption text-muted-foreground">{hint}</p>}
+      {problem ? (
+        <p
+          id={`${id}-problem`}
+          className="text-caption text-destructive motion-enter"
+        >
+          {problem}
+        </p>
+      ) : (
+        hint && <p className="text-caption text-muted-foreground">{hint}</p>
+      )}
     </div>
   );
 }
@@ -102,4 +180,4 @@ function SubmitButton({
   );
 }
 
-export {Field, FormError, humanise, PasswordInput, Spinner, SubmitButton};
+export {Field, Form, FormError, humanise, PasswordInput, Spinner, SubmitButton};

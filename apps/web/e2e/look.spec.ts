@@ -134,3 +134,16 @@ test('a dialog over Home keeps the focus when the window resizes', async ({
   await page.keyboard.type('mode');
   await expect(search).toHaveValue('mode');
 });
+
+test('a field says what is wrong in words, under itself', async ({page}) => {
+  await page.goto('/settings');
+  const password = page.getByLabel('New password', {exact: true});
+  await password.fill('short');
+  await page.getByRole('button', {name: 'Save'}).click();
+  const problem = page.getByText('Use at least 8 characters. This has 5.');
+  await expect(problem).toBeVisible();
+  await expect(password).toBeFocused();
+  await expect(password).toHaveAttribute('aria-invalid', 'true');
+  await password.fill('long enough now');
+  await expect(problem).toHaveCount(0);
+});
