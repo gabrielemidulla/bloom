@@ -260,8 +260,8 @@ function ModelRow({
         className={cn(
           'grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-2',
           advanced
-            ? 'sm:grid-cols-[2.5rem_minmax(0,1fr)_10.5rem_15rem_2rem]'
-            : 'sm:grid-cols-[2.5rem_minmax(0,1fr)_10.5rem_15rem]',
+            ? 'sm:grid-cols-[2.5rem_minmax(0,1fr)_12rem_15rem_2rem]'
+            : 'sm:grid-cols-[2.5rem_minmax(0,1fr)_12rem_15rem]',
         )}
       >
         <MakerLogo model={model} />
@@ -290,8 +290,13 @@ function ModelRow({
           </div>
         </div>
         <div className="col-start-2 flex min-w-0 items-center justify-between gap-3 sm:contents">
-          <FitText fit={fitOf(model, shown)} reason={shown.fit.reason} />
-          <div className="flex min-w-0 justify-end">
+          {/* On a phone the progress takes the line while it runs. */}
+          <FitText
+            fit={fitOf(model, shown)}
+            reason={shown.fit.reason}
+            className={cn(state.kind === 'downloading' && 'max-sm:hidden')}
+          />
+          <div className="flex min-w-0 flex-1 justify-end sm:flex-none">
             <span className="max-sm:hidden">{action(false)}</span>
             <span className="sm:hidden">{action(true)}</span>
           </div>
