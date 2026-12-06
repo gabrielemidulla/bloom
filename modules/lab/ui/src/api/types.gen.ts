@@ -322,9 +322,10 @@ export type Node = {
  *
  * Attributes:
  * node: The node's id.
- * state: `running`; then `done`, `cached` (an earlier result, the
- * same inputs), `failed`, `cancelled`, or `skipped` (a node it
- * needs failed).
+ * state: `running`, or `waiting` while its model is busy with other
+ * work; then `done`, `cached` (an earlier result, the same
+ * inputs), `failed`, `cancelled`, or `skipped` (a node it needs
+ * failed).
  * progress: How far it is, from 0 to 1, when it says.
  * text: The text it has written so far, while a model writes.
  * outputs: What it made, once `done` or `cached`.
@@ -342,7 +343,7 @@ export type NodeEvent = {
     /**
      * State
      */
-    state: 'running' | 'cached' | 'done' | 'failed' | 'skipped' | 'cancelled';
+    state: 'running' | 'waiting' | 'cached' | 'done' | 'failed' | 'skipped' | 'cancelled';
     /**
      * Progress
      */
@@ -697,7 +698,7 @@ export type Run = {
  *
  * Attributes:
  * state: Where it is now.
- * error: Why it failed, when it failed before any node ran.
+ * error: Why it failed, when no node's failure says why.
  */
 export type RunEvent = {
     /**
@@ -717,9 +718,16 @@ export type RunEvent = {
  * What to run.
  *
  * Attributes:
+ * revision: The revision on the page; a newer one saved meanwhile
+ * refuses the run (`workflow_changed`), so what runs is what
+ * the person sees.
  * to: Run only this node and the nodes it needs; all when null.
  */
 export type RunIn = {
+    /**
+     * Revision
+     */
+    revision: number;
     /**
      * To
      */
@@ -799,6 +807,7 @@ export type ValidationError = {
  *
  * Attributes:
  * id: Its id.
+ * revision: Its revision: each save makes a new one.
  * created_at: When it was made.
  * updated_at: When it was last saved.
  * last_run: Its latest run, whose events show its results.
@@ -822,6 +831,10 @@ export type Workflow = {
      * Id
      */
     id: string;
+    /**
+     * Revision
+     */
+    revision: number;
     /**
      * Created At
      */
@@ -888,6 +901,36 @@ export type WorkflowSummary = {
      * State
      */
     state: 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted' | null;
+};
+
+/**
+ * WorkflowUpdate
+ *
+ * A workflow to save over the one saved.
+ *
+ * Attributes:
+ * revision: The revision it was made from; a newer one saved
+ * meanwhile refuses it (`workflow_changed`).
+ */
+export type WorkflowUpdate = {
+    /**
+     * Bloom Workflow
+     */
+    bloom_workflow?: 1;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Nodes
+     */
+    nodes?: {
+        [key: string]: Node;
+    };
+    /**
+     * Revision
+     */
+    revision: number;
 };
 
 export type ListNodeTypesData = {
@@ -1048,7 +1091,7 @@ export type GetWorkflowResponses = {
 export type GetWorkflowResponse = GetWorkflowResponses[keyof GetWorkflowResponses];
 
 export type UpdateWorkflowData = {
-    body: WorkflowIn;
+    body: WorkflowUpdate;
     path: {
         /**
          * Workflow Id

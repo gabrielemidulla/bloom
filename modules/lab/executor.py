@@ -23,6 +23,13 @@ import workflow
 
 # How long a node's result is kept for its person.
 KEPT = datetime.timedelta(days=1)
+# A model too busy for a node is asked again after a wait that doubles
+# from the first to the longest, until the node has waited the most.
+WAIT_FIRST = 2.0
+WAIT_LONGEST = 30.0
+WAIT_MOST = 600.0
+# Nodes asked again only with a seed: without one, each run should differ.
+_SEEDED = frozenset({"model.chat", "model.generate_image"})
 
 _logger = logging.getLogger(__name__)
 
@@ -85,7 +92,8 @@ def _key(
     material = {
         "user": user_id,
         "type": node.type,
-        "version": node.version,
+        # The code's version, not the saved node's: what runs is the code.
+        "version": workflow.TYPES[node.type].version,
         "variant": variant,
         "inputs": signature,
     }
@@ -137,7 +145,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             values["seed"] = signature["seed"] = nodes.draw_seed()
         key = None
         if node.type in nodes.CACHED and not (
-            node.type == "model.generate_image" and values["seed"] is None
+            node.type in _SEEDED and values["seed"] is None
         ):
             key = _key(user_id, node, signature, variants.get(spec.slot or ""))
             found = await _cached(app, user_id, key)
@@ -160,7 +168,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
 
         context = nodes.Context(app, user_id, job.workflow_id, tell)
         try:
-            outputs = await nodes.RUNS[node.type](context, values)
+            outputs = await _run(context, log, node_id, node, values)
         except asyncio.CancelledError:
             await log.append(runlog.NodeEvent(node=node_id, state="cancelled"))
             raise
@@ -188,6 +196,40 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             runlog.NodeEvent(node=node_id, state="done", outputs=outputs)
         )
     return len(made) == len(workflow.order(document, job.target))
+
+
+async def _run(
+    context: nodes.Context,
+    log: runlog.Log,
+    node_id: str,
+    node: workflow.Node,
+    values: dict[str, Any],
+) -> dict[str, runlog.Output]:
+    """Runs a node, waiting while its model is busy, within the limits.
+
+    Bloom slows down rather than fails: a model with too much work is
+    asked again, its node `waiting` meanwhile, for up to `WAIT_MOST`.
+    """
+    waited, wait = 0.0, WAIT_FIRST
+    while True:
+        try:
+            outputs = await nodes.RUNS[node.type](context, values)
+            break
+        except bloom_sdk.BloomError as e:
+            if not nodes.busy(e) or waited >= WAIT_MOST:
+                raise
+        await log.append(runlog.NodeEvent(node=node_id, state="waiting"))
+        await asyncio.sleep(wait)
+        waited += wait
+        wait = min(wait * 2, WAIT_LONGEST)
+        await log.append(runlog.NodeEvent(node=node_id, state="running"))
+    if any(
+        isinstance(output, runlog.TextOutput)
+        and len(output.value) > workflow.MAX_MADE_TEXT
+        for output in outputs.values()
+    ):
+        raise nodes.too_long()
+    return outputs
 
 
 _OUTPUTS = pydantic.TypeAdapter(dict[str, runlog.Output])

@@ -16,6 +16,7 @@ import dataclasses
 import datetime
 import http
 import logging
+import time
 from typing import Annotated, Any
 import uuid
 
@@ -36,6 +37,11 @@ _WAITING_PER_USER = 3
 # How long a picture nothing uses is kept: its workflow may not be saved
 # yet.
 _UNUSED_PICTURE = datetime.timedelta(days=1)
+# How often runs tidy what is past its time, in seconds: tidying reads
+# every picture.
+_TIDY_EVERY = 3600.0
+# Uploads decoded at once: each may take about 150 MB while it is.
+_UPLOADS_AT_ONCE = 2
 
 _logger = logging.getLogger(__name__)
 
@@ -58,6 +64,7 @@ class _Run(executor.Job):
 _runs: dict[str, _Run] = {}
 # A person's one working run holds their lock; the rest wait on it.
 _turns: dict[str, asyncio.Lock] = {}
+_uploads = asyncio.Semaphore(_UPLOADS_AT_ONCE)
 
 
 @contextlib.asynccontextmanager
@@ -65,11 +72,12 @@ async def _lifespan(_: fastapi.FastAPI) -> AsyncIterator[None]:
     """Settles runs the module left when it stopped; stops its own at exit."""
     _runs.clear()
     _turns.clear()
+    _logs.clear()
     rows = await app.db.fetchall(
         "SELECT id, user_id FROM runs WHERE state IN ('queued', 'running')"
     )
     for row in rows:
-        log = await _log(row["id"])
+        log = await _new_log(row["id"])
         await _end(log, row["user_id"], "interrupted")
     await _tidy()
     yield
@@ -164,15 +172,28 @@ class Workflow(workflow.WorkflowIn):
 
     Attributes:
         id: Its id.
+        revision: Its revision: each save makes a new one.
         created_at: When it was made.
         updated_at: When it was last saved.
         last_run: Its latest run, whose events show its results.
     """
 
     id: str
+    revision: int
     created_at: datetime.datetime
     updated_at: datetime.datetime
     last_run: Run | None
+
+
+class WorkflowUpdate(workflow.WorkflowIn):
+    """A workflow to save over the one saved.
+
+    Attributes:
+        revision: The revision it was made from; a newer one saved
+            meanwhile refuses it (`workflow_changed`).
+    """
+
+    revision: int
 
 
 class WorkflowSummary(pydantic.BaseModel):
@@ -195,11 +216,15 @@ class RunIn(pydantic.BaseModel):
     """What to run.
 
     Attributes:
+        revision: The revision on the page; a newer one saved meanwhile
+            refuses the run (`workflow_changed`), so what runs is what
+            the person sees.
         to: Run only this node and the nodes it needs; all when null.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
+    revision: int
     to: workflow.NodeId | None = None
 
 
@@ -291,6 +316,15 @@ def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat()
 
 
+def _changed_elsewhere() -> bloom_sdk.ProblemError:
+    return bloom_sdk.ProblemError(
+        http.HTTPStatus.CONFLICT,
+        "workflow_changed",
+        "This workflow was changed elsewhere, in another tab or on the list "
+        "of workflows. Load the newer one, then make your change again.",
+    )
+
+
 def _not_found(what: str) -> bloom_sdk.ProblemError:
     return bloom_sdk.ProblemError(
         http.HTTPStatus.NOT_FOUND,
@@ -318,8 +352,8 @@ async def _last_run(workflow_id: str) -> Run | None:
 async def _owned(workflow_id: str, user: bloom_sdk.User) -> Workflow:
     """The workflow in the path, if it is the user's."""
     row = await app.db.fetchone(
-        "SELECT id, document, created_at, updated_at FROM workflows "
-        "WHERE id = ? AND user_id = ?",
+        "SELECT id, revision, document, created_at, updated_at "
+        "FROM workflows WHERE id = ? AND user_id = ?",
         (workflow_id, user.id),
     )
     if row is None:
@@ -328,6 +362,7 @@ async def _owned(workflow_id: str, user: bloom_sdk.User) -> Workflow:
     return Workflow(
         **saved.model_dump(),
         id=row["id"],
+        revision=row["revision"],
         created_at=row["created_at"],
         updated_at=row["updated_at"],
         last_run=await _last_run(row["id"]),
@@ -430,15 +465,22 @@ async def get_workflow(found: Owned) -> Workflow:
 
 @app.put("/workflows/{workflow_id}", responses=_INVALID)
 async def update_workflow(
-    found: Owned, body: workflow.WorkflowIn, user: bloom_sdk.User
+    found: Owned, body: WorkflowUpdate, user: bloom_sdk.User
 ) -> Workflow:
-    """Saves a workflow as given, whole; its shape is checked."""
-    document = _checked(body)
-    await app.db.execute(
-        "UPDATE workflows SET name = ?, document = ?, updated_at = ? "
-        "WHERE id = ?",
-        (body.name, document, _now(), found.id),
+    """Saves a workflow as given, whole, as its next revision.
+
+    Its shape is checked (`invalid_workflow`). It must be made from the
+    revision saved: one saved meanwhile, by another tab or a rename,
+    refuses it (`workflow_changed`) rather than be overwritten unseen.
+    """
+    document = _checked(workflow.WorkflowIn(name=body.name, nodes=body.nodes))
+    saved = await app.db.execute(
+        "UPDATE workflows SET name = ?, document = ?, updated_at = ?, "
+        "revision = revision + 1 WHERE id = ? AND revision = ?",
+        (body.name, document, _now(), found.id, body.revision),
     )
+    if not saved:
+        raise _changed_elsewhere()
     if body.name != found.name:
         await _changed(user.id)
     return await _owned(found.id, user)
@@ -477,10 +519,15 @@ async def delete_workflow(found: Owned, user: bloom_sdk.User) -> None:
 async def start_run(found: Owned, body: RunIn, user: bloom_sdk.User) -> Run:
     """Runs a workflow as saved, whole or up to one node.
 
-    It runs in the background: follow it with `stream_run_events`. Every
-    input it needs must be set (`invalid_workflow`). One run works per
-    person; up to three more wait (`too_many_waiting`).
+    It runs in the background: follow it with `stream_run_events`. It
+    runs the revision named, if it is still the one saved
+    (`workflow_changed`). Every input it needs must be set
+    (`invalid_workflow`), and it may ask the models at most 16 times
+    (`too_large`). One run works per person; up to three more wait
+    (`too_many_waiting`).
     """
+    if body.revision != found.revision:
+        raise _changed_elsewhere()
     document = workflow.WorkflowIn(name=found.name, nodes=found.nodes)
     if body.to is not None and body.to not in document.nodes:
         raise bloom_sdk.ProblemError(
@@ -496,6 +543,17 @@ async def start_run(found: Owned, body: RunIn, user: bloom_sdk.User) -> Run:
     ]
     if problems:
         raise _InvalidError(problems, running=True)
+    asked = sum(
+        1 for node_id in shown if workflow.TYPES[found.nodes[node_id].type].slot
+    )
+    if asked > workflow.MAX_MODEL_NODES:
+        raise bloom_sdk.ProblemError(
+            http.HTTPStatus.UNPROCESSABLE_CONTENT,
+            "too_large",
+            f"A run may ask the models at most {workflow.MAX_MODEL_NODES} "
+            f"times, and this one would ask them {asked} times. Run part of "
+            "it with Run to here, or split it in two.",
+        )
     waiting = sum(
         1
         for run in _runs.values()
@@ -521,7 +579,7 @@ async def start_run(found: Owned, body: RunIn, user: bloom_sdk.User) -> Run:
             _now(),
         ),
     )
-    log = await _log(run_id)
+    log = await _new_log(run_id)
     await log.append(runlog.RunEvent(state="queued"))
     run = _Run(run_id, user.id, found.id, document, body.to, log)
     _runs[run_id] = run
@@ -552,14 +610,20 @@ async def stream_run_events(
     """
     if after is None:
         after = int(last_event_id) if (last_event_id or "").isdigit() else 0
-    log = await _log(run.id)
-    reader = log.reader()
+    # Joined before the replay, so nothing said meanwhile is missed. A run
+    # without a log has ended, or ends as this reads.
+    log = _logs.get(run.id)
+    reader = None if log is None else log.reader()
     try:
-        last = after
+        last, ended = after, run.state in runlog.ENDED
         for entry in await runlog.entries(app.db, run.id, after):
             last = entry.seq
+            ended = ended or (
+                isinstance(entry.event, runlog.RunEvent)
+                and entry.event.state in runlog.ENDED
+            )
             yield _sent(entry)
-        if log.ended or run.state in runlog.ENDED:
+        if log is None or reader is None or ended or log.ended:
             return
         told = [*log.progress.values()]
         for entry in told:
@@ -572,7 +636,8 @@ async def stream_run_events(
                 last = max(last, entry.seq)
                 yield _sent(entry)
     finally:
-        log.readers.discard(reader)
+        if log is not None and reader is not None:
+            log.readers.discard(reader)
 
 
 def _sent(entry: runlog.Entry) -> sse.ServerSentEvent:
@@ -600,8 +665,9 @@ async def upload_picture(body: PictureIn, user: bloom_sdk.User) -> Picture:
     (`invalid_image`). It is forgotten a day after no workflow, run or
     gallery of the user's names it.
     """
-    picture = await asyncio.to_thread(media.decode_upload, body.data)
-    kept = await asyncio.to_thread(media.keep, app.data_dir, picture)
+    async with _uploads:
+        picture = await asyncio.to_thread(media.decode_upload, body.data)
+        kept = await asyncio.to_thread(media.keep, app.data_dir, picture)
     await media.hold(app.db, user.id, kept)
     return Picture(id=kept.id, width=kept.width, height=kept.height)
 
@@ -731,12 +797,12 @@ def _escape(word: str) -> str:
 async def rename_workflow_item(
     user: bloom_sdk.UserInfo, item_id: str, title: str
 ) -> None:
-    """Renames one of the user's workflows."""
+    """Renames one of the user's workflows, as its next revision."""
     found = await _owned(item_id, user)
     renamed = workflow.WorkflowIn(name=title, nodes=found.nodes)
     await app.db.execute(
-        "UPDATE workflows SET name = ?, document = ?, updated_at = ? "
-        "WHERE id = ?",
+        "UPDATE workflows SET name = ?, document = ?, updated_at = ?, "
+        "revision = revision + 1 WHERE id = ?",
         (renamed.name, renamed.model_dump_json(), _now(), found.id),
     )
 
@@ -752,29 +818,33 @@ async def delete_workflow_item(user: bloom_sdk.UserInfo, item_id: str) -> None:
     await app.db.execute("DELETE FROM workflows WHERE id = ?", (found.id,))
 
 
+# The logs of runs that have not ended: made when a run starts, or at
+# startup to end the runs left; gone once the run ends.
 _logs: dict[str, runlog.Log] = {}
 
 
-async def _log(run_id: str) -> runlog.Log:
-    """The log of a run, shared by everything that writes or reads it."""
-    log = _logs.get(run_id)
-    if log is None:
-        row = await app.db.fetchone(
-            "SELECT coalesce(max(seq), 0) AS seq FROM run_events "
-            "WHERE run_id = ?",
-            (run_id,),
-        )
-        assert row is not None
-        log = _logs.setdefault(run_id, runlog.Log(app.db, run_id, row["seq"]))
+async def _new_log(run_id: str) -> runlog.Log:
+    """The log of a run that has not ended, for all that write or read it."""
+    row = await app.db.fetchone(
+        "SELECT coalesce(max(seq), 0) AS seq FROM run_events WHERE run_id = ?",
+        (run_id,),
+    )
+    assert row is not None
+    log = _logs[run_id] = runlog.Log(app.db, run_id, row["seq"])
     return log
 
 
-async def _end(log: runlog.Log, user_id: str, state: runlog.RunState) -> None:
+async def _end(
+    log: runlog.Log,
+    user_id: str,
+    state: runlog.RunState,
+    error: runlog.Failure | None = None,
+) -> None:
     await app.db.execute(
         "UPDATE runs SET state = ?, ended_at = ? WHERE id = ?",
         (state, _now(), log.run_id),
     )
-    await log.append(runlog.RunEvent(state=state))
+    await log.append(runlog.RunEvent(state=state, error=error))
     _logs.pop(log.run_id, None)
     await _changed(user_id)
 
@@ -782,6 +852,7 @@ async def _end(log: runlog.Log, user_id: str, state: runlog.RunState) -> None:
 async def _work(run: _Run) -> None:
     """Runs a run once its person's earlier run has ended."""
     state: runlog.RunState = "failed"
+    error = None
     try:
         async with _turns.setdefault(run.user_id, asyncio.Lock()):
             run.started = True
@@ -797,17 +868,29 @@ async def _work(run: _Run) -> None:
         state = run.stop_reason
     except Exception:
         _logger.exception("Run %s failed.", run.id)
+        error = runlog.Failure(
+            code="run_failed",
+            detail="The run stopped unexpectedly. Run it again; if it fails "
+            "again, an admin can read why in the Lab’s logs.",
+        )
     finally:
         _runs.pop(run.id, None)
+        turn = _turns.get(run.user_id)
+        if not (
+            (turn and turn.locked())
+            or any(each.user_id == run.user_id for each in _runs.values())
+        ):
+            _turns.pop(run.user_id, None)
         try:
             if await app.db.fetchone(
                 "SELECT 1 FROM runs WHERE id = ?", (run.id,)
             ):
-                await _end(run.log, run.user_id, state)
+                await _end(run.log, run.user_id, state, error)
             else:
                 run.log.close()
                 _logs.pop(run.id, None)
-            await _tidy()
+            if time.monotonic() - app.state.tidied >= _TIDY_EVERY:
+                await _tidy()
         except Exception:
             _logger.exception("Could not settle run %s.", run.id)
 
@@ -817,7 +900,10 @@ async def _tidy() -> None:
 
     A day after it was made a result goes, and so does a run that is not
     its workflow's latest; then the pictures nothing names any more.
+    Runs call it at most every `_TIDY_EVERY`; `app.state.tidied` says
+    when it last did.
     """
+    app.state.tidied = time.monotonic()
     since = datetime.datetime.now(datetime.UTC) - executor.KEPT
     await app.db.execute(
         "DELETE FROM results WHERE created_at < ?", (since.isoformat(),)

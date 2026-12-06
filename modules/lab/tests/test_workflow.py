@@ -1,5 +1,6 @@
 """Tests of the workflow format, the validator and the order of a run."""
 
+import pydantic
 import pytest
 
 import starters
@@ -125,7 +126,7 @@ def test_a_link_to_a_missing_node_or_output_is_named() -> None:
 @pytest.mark.parametrize(
     ("inputs", "detail"),
     [
-        ({"prompt": "x", "steps": 0}, "Steps must be from 1 to 100."),
+        ({"prompt": "x", "seed": -1}, "Seed must be from 0 to 2,147,483,647."),
         ({"prompt": "x", "steps": 2.5}, "Steps must be a whole number."),
         ({"prompt": "x", "seed": "seven"}, "Seed must be a number."),
         ({"prompt": 3}, "Prompt must be text."),
@@ -202,6 +203,37 @@ def test_a_templates_fields_are_its_inputs() -> None:
     assert _codes(found) == [("say", "style", "missing_input")]
 
 
+def test_a_templates_field_may_not_be_named_as_an_input() -> None:
+    found = _workflow(
+        say={"type": "lab.template", "inputs": {"template": "{template}"}},
+    )
+
+    assert _codes(found) == [("say", "template", "invalid_value")]
+
+
+def test_model_settings_are_the_model_managers_to_check() -> None:
+    found = _workflow(
+        draw={
+            "type": "model.generate_image",
+            "inputs": {
+                "prompt": "x",
+                "steps": 500,
+                "cfg_scale": 99,
+                "width": 8192,
+            },
+        },
+    )
+
+    assert _codes(found) == []
+
+
+def test_a_node_keeps_no_unknown_layout() -> None:
+    with pytest.raises(pydantic.ValidationError):
+        workflow.Node.model_validate(
+            {"type": "lab.text", "ui": {"x": 1, "width": 300}}
+        )
+
+
 def test_node_ids_are_names() -> None:
     found = _workflow(**{"Big Node": {"type": "lab.text"}})
 
@@ -220,6 +252,18 @@ def test_a_loop_is_refused() -> None:
 
 def test_too_many_nodes_are_refused() -> None:
     found = _workflow(**{f"n{i}": {"type": "lab.number"} for i in range(201)})
+
+    assert _codes(found) == [("", None, "too_large")]
+
+
+def test_a_document_too_long_is_refused() -> None:
+    long_text = "x" * workflow.MAX_TEXT
+    found = _workflow(
+        **{
+            f"n{i}": {"type": "lab.text", "inputs": {"text": long_text}}
+            for i in range(51)
+        }
+    )
 
     assert _codes(found) == [("", None, "too_large")]
 

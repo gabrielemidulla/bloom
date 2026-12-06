@@ -17,7 +17,7 @@ RunState = Literal[
     "queued", "running", "done", "failed", "cancelled", "interrupted"
 ]
 NodeState = Literal[
-    "running", "cached", "done", "failed", "skipped", "cancelled"
+    "running", "waiting", "cached", "done", "failed", "skipped", "cancelled"
 ]
 # Run states after which nothing more happens.
 ENDED = ("done", "failed", "cancelled", "interrupted")
@@ -78,7 +78,7 @@ class RunEvent(pydantic.BaseModel):
 
     Attributes:
         state: Where it is now.
-        error: Why it failed, when it failed before any node ran.
+        error: Why it failed, when no node's failure says why.
     """
 
     type: Literal["run"] = "run"
@@ -91,9 +91,10 @@ class NodeEvent(pydantic.BaseModel):
 
     Attributes:
         node: The node's id.
-        state: `running`; then `done`, `cached` (an earlier result, the
-            same inputs), `failed`, `cancelled`, or `skipped` (a node it
-            needs failed).
+        state: `running`, or `waiting` while its model is busy with other
+            work; then `done`, `cached` (an earlier result, the same
+            inputs), `failed`, `cancelled`, or `skipped` (a node it needs
+            failed).
         progress: How far it is, from 0 to 1, when it says.
         text: The text it has written so far, while a model writes.
         outputs: What it made, once `done` or `cached`.

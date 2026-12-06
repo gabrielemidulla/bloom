@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { CancelRunErrors, CancelRunResponses, CreateWorkflowErrors, CreateWorkflowResponses, DeleteGalleryPictureErrors, DeleteGalleryPictureResponses, DeleteWorkflowErrors, DeleteWorkflowResponses, DuplicateWorkflowErrors, DuplicateWorkflowResponses, GetPainterResponses, GetPictureErrors, GetPictureResponses, GetPictureThumbnailErrors, GetPictureThumbnailResponses, GetRunErrors, GetRunResponses, GetWorkflowErrors, GetWorkflowResponses, ListGalleryResponses, ListNodeTypesResponses, ListStartersResponses, ListWorkflowsResponses, PictureIn, RunIn, StartRunErrors, StartRunResponses, StreamRunEventsErrors, StreamRunEventsResponses, UpdateWorkflowErrors, UpdateWorkflowResponses, UploadPictureErrors, UploadPictureResponses, WorkflowIn } from './types.gen';
+import type { CancelRunErrors, CancelRunResponses, CreateWorkflowErrors, CreateWorkflowResponses, DeleteGalleryPictureErrors, DeleteGalleryPictureResponses, DeleteWorkflowErrors, DeleteWorkflowResponses, DuplicateWorkflowErrors, DuplicateWorkflowResponses, GetPainterResponses, GetPictureErrors, GetPictureResponses, GetPictureThumbnailErrors, GetPictureThumbnailResponses, GetRunErrors, GetRunResponses, GetWorkflowErrors, GetWorkflowResponses, ListGalleryResponses, ListNodeTypesResponses, ListStartersResponses, ListWorkflowsResponses, PictureIn, RunIn, StartRunErrors, StartRunResponses, StreamRunEventsErrors, StreamRunEventsResponses, UpdateWorkflowErrors, UpdateWorkflowResponses, UploadPictureErrors, UploadPictureResponses, WorkflowIn, WorkflowUpdate } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -126,13 +126,17 @@ export const getWorkflow = <ThrowOnError extends boolean = true>(parameters: {
 /**
  * Update Workflow
  *
- * Saves a workflow as given, whole; its shape is checked.
+ * Saves a workflow as given, whole, as its next revision.
+ *
+ * Its shape is checked (`invalid_workflow`). It must be made from the
+ * revision saved: one saved meanwhile, by another tab or a rename,
+ * refuses it (`workflow_changed`) rather than be overwritten unseen.
  */
 export const updateWorkflow = <ThrowOnError extends boolean = true>(parameters: {
     workflow_id: string;
-    workflowIn: WorkflowIn;
+    workflowUpdate: WorkflowUpdate;
 }, options?: Options<never, ThrowOnError>): RequestResult<UpdateWorkflowResponses, UpdateWorkflowErrors, ThrowOnError, 'data'> => {
-    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'workflow_id' }, { key: 'workflowIn', map: 'body' }] }]);
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'workflow_id' }, { key: 'workflowUpdate', map: 'body' }] }]);
     return (options?.client ?? client).put<UpdateWorkflowResponses, UpdateWorkflowErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
         url: '/workflows/{workflow_id}',
@@ -168,9 +172,12 @@ export const duplicateWorkflow = <ThrowOnError extends boolean = true>(parameter
  *
  * Runs a workflow as saved, whole or up to one node.
  *
- * It runs in the background: follow it with `stream_run_events`. Every
- * input it needs must be set (`invalid_workflow`). One run works per
- * person; up to three more wait (`too_many_waiting`).
+ * It runs in the background: follow it with `stream_run_events`. It
+ * runs the revision named, if it is still the one saved
+ * (`workflow_changed`). Every input it needs must be set
+ * (`invalid_workflow`), and it may ask the models at most 16 times
+ * (`too_large`). One run works per person; up to three more wait
+ * (`too_many_waiting`).
  */
 export const startRun = <ThrowOnError extends boolean = true>(parameters: {
     workflow_id: string;

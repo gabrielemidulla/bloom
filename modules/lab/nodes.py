@@ -62,6 +62,16 @@ class Context:
 Run = Callable[[Context, Values], Awaitable[Outputs]]
 
 
+def too_long() -> NodeError:
+    """The failure of a node whose text is over `MAX_MADE_TEXT`."""
+    return NodeError(
+        "text_too_long",
+        f"This step’s text would be longer than "
+        f"{workflow.MAX_MADE_TEXT:,} characters. Shorten what feeds it, "
+        "or use fewer fields.",
+    )
+
+
 def _text(value: str) -> runlog.TextOutput:
     return runlog.TextOutput(value=value)
 
@@ -86,9 +96,19 @@ async def _text_node(_: Context, values: Values) -> Outputs:
 
 async def _template(_: Context, values: Values) -> Outputs:
     template: str = values["template"]
-    filled = workflow.FIELD.sub(
-        lambda found: str(values.get(found[1]) or ""), template
+
+    def value(name: str) -> str:
+        return str(values.get(name) or "")
+
+    # Measured first: a short template repeating a long field could
+    # otherwise make gigabytes before any check.
+    length = len(template) + sum(
+        len(value(found[1])) - len(found[0])
+        for found in workflow.FIELD.finditer(template)
     )
+    if length > workflow.MAX_MADE_TEXT:
+        raise too_long()
+    filled = workflow.FIELD.sub(lambda found: value(found[1]), template)
     return {"text": _text(filled)}
 
 
@@ -161,12 +181,17 @@ async def _chat(context: Context, values: Values) -> Outputs:
     if values["instructions"]:
         messages.append({"role": "system", "content": values["instructions"]})
     messages.append({"role": "user", "content": values["prompt"]})
+    options: dict[str, Any] = {}
+    if values["seed"] is not None:
+        options["seed"] = int(values["seed"])
     answer = ""
     told = 0.0
     async for piece in context.app.models.chat_stream(
-        "writer", messages, thinking=False
+        "writer", messages, thinking=False, **options
     ):
         answer += piece
+        if len(answer) > workflow.MAX_MADE_TEXT:
+            raise too_long()
         if time.monotonic() - told >= _TELL_SECONDS:
             told = time.monotonic()
             context.tell(None, answer)
@@ -256,18 +281,27 @@ def draw_seed() -> int:
     return random.randrange(workflow.MAX_SEED + 1)
 
 
+def busy(error: Exception) -> bool:
+    """Whether a model refused work only because it has too much."""
+    return (
+        isinstance(error, bloom_sdk.BloomError)
+        and error.status == http.HTTPStatus.TOO_MANY_REQUESTS
+    )
+
+
 def failure(error: Exception) -> NodeError:
     """A node's failure, from what its work raised."""
     if isinstance(error, NodeError):
         return error
     if isinstance(error, bloom_sdk.ProblemError):
         return NodeError(error.code, error.detail)
+    if busy(error):
+        return NodeError(
+            "queue_full",
+            "The model stayed busy with other work for too long. Run it "
+            "again later.",
+        )
     if isinstance(error, bloom_sdk.BloomError):
-        if error.status == http.HTTPStatus.TOO_MANY_REQUESTS:
-            return NodeError(
-                error.code or "queue_full",
-                "The model is busy with other work. Run it again in a moment.",
-            )
         return NodeError(error.code or "model_error", str(error))
     return NodeError(
         "node_failed",

@@ -698,6 +698,9 @@ def _sent(input_id: str) -> bytes:
 def _keep_input(data: str) -> Input:
     """Decodes a picture and keeps it as PNG, under its SHA-256.
 
+    Kept in step with the Lab's `media.decode_upload`: it guards the same
+    door.
+
     It is decoded only if it has at most `_INPUT_PIXELS`, and a large JPEG
     already reduced, so a small file cannot claim gigabytes.
     """

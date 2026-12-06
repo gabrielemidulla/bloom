@@ -179,7 +179,7 @@
       },
       "put": {
         "summary": "Update Workflow",
-        "description": "Saves a workflow as given, whole; its shape is checked.",
+        "description": "Saves a workflow as given, whole, as its next revision.\n\nIts shape is checked (`invalid_workflow`). It must be made from the\nrevision saved: one saved meanwhile, by another tab or a rename,\nrefuses it (`workflow_changed`) rather than be overwritten unseen.",
         "operationId": "update_workflow",
         "parameters": [
           {
@@ -197,7 +197,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/WorkflowIn"
+                "$ref": "#/components/schemas/WorkflowUpdate"
               }
             }
           }
@@ -300,7 +300,7 @@
     "/workflows/{workflow_id}/runs": {
       "post": {
         "summary": "Start Run",
-        "description": "Runs a workflow as saved, whole or up to one node.\n\nIt runs in the background: follow it with `stream_run_events`. Every\ninput it needs must be set (`invalid_workflow`). One run works per\nperson; up to three more wait (`too_many_waiting`).",
+        "description": "Runs a workflow as saved, whole or up to one node.\n\nIt runs in the background: follow it with `stream_run_events`. It\nruns the revision named, if it is still the one saved\n(`workflow_changed`). Every input it needs must be set\n(`invalid_workflow`), and it may ask the models at most 16 times\n(`too_large`). One run works per person; up to three more wait\n(`too_many_waiting`).",
         "operationId": "start_run",
         "parameters": [
           {
@@ -1125,6 +1125,7 @@
             "type": "string",
             "enum": [
               "running",
+              "waiting",
               "cached",
               "done",
               "failed",
@@ -1204,7 +1205,7 @@
           "state"
         ],
         "title": "NodeEvent",
-        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`; then `done`, `cached` (an earlier result, the\n        same inputs), `failed`, `cancelled`, or `skipped` (a node it\n        needs failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes.\n    outputs: What it made, once `done` or `cached`.\n    error: Why it failed."
+        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes.\n    outputs: What it made, once `done` or `cached`.\n    error: Why it failed."
       },
       "NodeType": {
         "properties": {
@@ -1533,6 +1534,7 @@
             "default": 0
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "title": "Position",
         "description": "Where a node sits on the canvas, in canvas pixels."
@@ -1676,10 +1678,14 @@
           "state"
         ],
         "title": "RunEvent",
-        "description": "The run moved on.\n\nAttributes:\n    state: Where it is now.\n    error: Why it failed, when it failed before any node ran."
+        "description": "The run moved on.\n\nAttributes:\n    state: Where it is now.\n    error: Why it failed, when no node's failure says why."
       },
       "RunIn": {
         "properties": {
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
           "to": {
             "anyOf": [
               {
@@ -1695,8 +1701,11 @@
         },
         "additionalProperties": false,
         "type": "object",
+        "required": [
+          "revision"
+        ],
         "title": "RunIn",
-        "description": "What to run.\n\nAttributes:\n    to: Run only this node and the nodes it needs; all when null."
+        "description": "What to run.\n\nAttributes:\n    revision: The revision on the page; a newer one saved meanwhile\n        refuses the run (`workflow_changed`), so what runs is what\n        the person sees.\n    to: Run only this node and the nodes it needs; all when null."
       },
       "Starter": {
         "properties": {
@@ -1807,6 +1816,10 @@
             "type": "string",
             "title": "Id"
           },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -1833,12 +1846,13 @@
         "required": [
           "name",
           "id",
+          "revision",
           "created_at",
           "updated_at",
           "last_run"
         ],
         "title": "Workflow",
-        "description": "One of the person's workflows.\n\nAttributes:\n    id: Its id.\n    created_at: When it was made.\n    updated_at: When it was last saved.\n    last_run: Its latest run, whose events show its results."
+        "description": "One of the person's workflows.\n\nAttributes:\n    id: Its id.\n    revision: Its revision: each save makes a new one.\n    created_at: When it was made.\n    updated_at: When it was last saved.\n    last_run: Its latest run, whose events show its results."
       },
       "WorkflowIn": {
         "properties": {
@@ -1915,6 +1929,42 @@
         ],
         "title": "WorkflowSummary",
         "description": "A workflow, as listed.\n\nAttributes:\n    id: Its id.\n    name: Its name.\n    updated_at: When it was last saved.\n    state: Its latest run's state, if it ran."
+      },
+      "WorkflowUpdate": {
+        "properties": {
+          "bloom_workflow": {
+            "type": "integer",
+            "const": 1,
+            "title": "Bloom Workflow",
+            "default": 1
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "nodes": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Node"
+            },
+            "type": "object",
+            "title": "Nodes",
+            "default": {}
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "revision"
+        ],
+        "title": "WorkflowUpdate",
+        "description": "A workflow to save over the one saved.\n\nAttributes:\n    revision: The revision it was made from; a newer one saved\n        meanwhile refuses it (`workflow_changed`)."
       }
     }
   }

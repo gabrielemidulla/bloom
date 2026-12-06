@@ -18,12 +18,20 @@ from bloom_sdk import testing
 from fastapi import testclient
 import httpx
 from PIL import Image
+import pytest
+
+import executor
+import main
+import workflow
 
 _CHAT = "/inference/v1/chat/completions"
 _GENERATE = "/inference/v1/images/generations"
 _ENDED = ("done", "failed", "cancelled", "interrupted")
 _PART = 0.4
 _STRENGTH = 0.5
+_GRACE = testing.headers(
+    bloom_sdk.UserInfo("u-2", "Grace Hopper", "grace@example.com", "member")
+)
 
 
 def _link(node: str, output: str) -> dict[str, str]:
@@ -63,6 +71,7 @@ _PROMPT_WRITER = {
             "inputs": {
                 "prompt": _link("idea", "text"),
                 "instructions": "Write an image prompt.",
+                "seed": 3,
             },
         },
         "draw": {
@@ -77,21 +86,49 @@ _PROMPT_WRITER = {
 }
 
 
-def _save(client: testclient.TestClient, document: dict) -> str:
-    made = client.post("/workflows", json=document)
+def _save(
+    client: testclient.TestClient,
+    document: dict,
+    headers: dict[str, str] | None = None,
+) -> str:
+    made = client.post("/workflows", json=document, headers=headers)
     assert made.status_code == http.HTTPStatus.CREATED, made.text
     return made.json()["id"]
 
 
-def _start(client: testclient.TestClient, workflow_id: str, **body: Any) -> str:
-    started = client.post(f"/workflows/{workflow_id}/runs", json=body)
+def _post_run(
+    client: testclient.TestClient,
+    workflow_id: str,
+    headers: dict[str, str] | None = None,
+    **body: Any,
+) -> httpx.Response:
+    """Asks for a run of the workflow's revision saved now."""
+    found = client.get(f"/workflows/{workflow_id}", headers=headers).json()
+    return client.post(
+        f"/workflows/{workflow_id}/runs",
+        json={"revision": found["revision"], **body},
+        headers=headers,
+    )
+
+
+def _start(
+    client: testclient.TestClient,
+    workflow_id: str,
+    headers: dict[str, str] | None = None,
+    **body: Any,
+) -> str:
+    started = _post_run(client, workflow_id, headers, **body)
     assert started.status_code == http.HTTPStatus.ACCEPTED, started.text
     return started.json()["id"]
 
 
-def _settled(client: testclient.TestClient, run_id: str) -> dict:
+def _settled(
+    client: testclient.TestClient,
+    run_id: str,
+    headers: dict[str, str] | None = None,
+) -> dict:
     for _ in range(500):
-        run = client.get(f"/runs/{run_id}").json()
+        run = client.get(f"/runs/{run_id}", headers=headers).json()
         if run["state"] in _ENDED:
             return run
         time.sleep(0.01)
@@ -112,9 +149,16 @@ def _entries(lines: Any) -> list[dict]:
     return found
 
 
-def _events(client: testclient.TestClient, run_id: str, after: int = 0) -> list:
+def _events(
+    client: testclient.TestClient,
+    run_id: str,
+    after: int = 0,
+    headers: dict[str, str] | None = None,
+) -> list:
     """A run's events, once it has ended (the stream then ends)."""
-    response = client.get(f"/runs/{run_id}/events", params={"after": after})
+    response = client.get(
+        f"/runs/{run_id}/events", params={"after": after}, headers=headers
+    )
     assert response.headers["content-type"].startswith("text/event-stream")
     return _entries(response.text.splitlines())
 
@@ -137,10 +181,16 @@ def _done(entries: list[dict]) -> dict[str, dict]:
 
 
 def _run(
-    client: testclient.TestClient, workflow_id: str, **body: Any
+    client: testclient.TestClient,
+    workflow_id: str,
+    headers: dict[str, str] | None = None,
+    **body: Any,
 ) -> tuple[dict, list[dict]]:
-    run_id = _start(client, workflow_id, **body)
-    return _settled(client, run_id), _events(client, run_id)
+    run_id = _start(client, workflow_id, headers, **body)
+    return (
+        _settled(client, run_id, headers),
+        _events(client, run_id, headers=headers),
+    )
 
 
 def test_a_workflow_runs_in_order(core: testing.FakeCore) -> None:
@@ -203,7 +253,7 @@ def test_a_run_again_reuses_what_did_not_change(core: testing.FakeCore) -> None:
         _, again = _run(client, workflow_id)
         changed = json.loads(json.dumps(_PROMPT_WRITER))
         changed["nodes"]["draw"]["inputs"]["seed"] = 8
-        client.put(f"/workflows/{workflow_id}", json=changed)
+        client.put(f"/workflows/{workflow_id}", json=changed | {"revision": 1})
         _, reseeded = _run(client, workflow_id)
 
     assert _nodes(again) == [
@@ -305,9 +355,7 @@ def test_run_to_here_runs_only_what_it_needs(core: testing.FakeCore) -> None:
     with core.client() as client:
         workflow_id = _save(client, _PROMPT_WRITER)
         run, entries = _run(client, workflow_id, to="writer")
-        unknown = client.post(
-            f"/workflows/{workflow_id}/runs", json={"to": "nope"}
-        )
+        unknown = _post_run(client, workflow_id, to="nope")
 
     assert run["target"] == "writer"
     assert run["state"] == "done"
@@ -332,11 +380,9 @@ def test_a_run_needs_every_input(core: testing.FakeCore) -> None:
     }
     with core.client() as client:
         workflow_id = _save(client, document)
-        refused = client.post(f"/workflows/{workflow_id}/runs", json={})
+        refused = _post_run(client, workflow_id)
         # The node that misses one is not needed to get here.
-        to_idea = client.post(
-            f"/workflows/{workflow_id}/runs", json={"to": "idea"}
-        )
+        to_idea = _post_run(client, workflow_id, to="idea")
 
     assert refused.status_code == http.HTTPStatus.UNPROCESSABLE_CONTENT
     assert refused.json()["detail"] == (
@@ -542,7 +588,7 @@ def test_one_run_works_per_person(core: testing.FakeCore) -> None:
     with core.client() as client:
         workflow_id = _save(client, document)
         runs = [_start(client, workflow_id) for _ in range(4)]
-        refused = client.post(f"/workflows/{workflow_id}/runs", json={})
+        refused = _post_run(client, workflow_id)
         states = [client.get(f"/runs/{r}").json()["state"] for r in runs]
         release.set()
         ended = [_settled(client, r)["state"] for r in runs]
@@ -778,3 +824,318 @@ def test_old_results_and_unused_pictures_are_forgotten(
     # The last run of a workflow keeps what it made; the cache is gone.
     assert kept.status_code == http.HTTPStatus.OK
     assert ("draw", "done") in _nodes(again)
+
+
+def _draw(seed: int | None = 7, **more: dict) -> dict:
+    inputs: dict[str, Any] = {"prompt": "x"}
+    if seed is not None:
+        inputs["seed"] = seed
+    return {
+        "name": "Draw",
+        "nodes": {"draw": {"type": "model.generate_image", "inputs": inputs}}
+        | more,
+    }
+
+
+def _event_states(core: testing.FakeCore, run_id: str) -> list[tuple]:
+    """A run's saved node events, read from the database as it works."""
+    with sqlite3.connect(core.app.data_dir / "module.sqlite3") as db:
+        rows = db.execute(
+            "SELECT data FROM run_events WHERE run_id = ? ORDER BY seq",
+            (run_id,),
+        ).fetchall()
+    events = [json.loads(row[0]) for row in rows]
+    return [(e["node"], e["state"]) for e in events if e["type"] == "node"]
+
+
+def test_a_template_may_not_multiply_text(core: testing.FakeCore) -> None:
+    document = {
+        "name": "Amplifier",
+        "nodes": {
+            "long": {"type": "lab.text", "inputs": {"text": "x" * 20_000}},
+            "say": {
+                "type": "lab.template",
+                "inputs": {
+                    "template": "{a}" * 6_666,
+                    "a": _link("long", "text"),
+                },
+            },
+            "ask": {
+                "type": "model.chat",
+                "inputs": {"prompt": _link("say", "text")},
+            },
+        },
+    }
+    with core.client() as client:
+        run, entries = _run(client, _save(client, document))
+
+    assert run["state"] == "failed"
+    assert _nodes(entries)[-2:] == [("say", "failed"), ("ask", "skipped")]
+    failed = next(
+        e["event"] for e in entries if e["event"].get("state") == "failed"
+    )
+    assert failed["error"]["code"] == "text_too_long"
+    assert "100,000 characters" in failed["error"]["detail"]
+    assert _calls(core, _CHAT) == []
+
+
+def test_a_chat_may_not_write_without_end(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workflow, "MAX_MADE_TEXT", 10)
+    core.on("POST", _CHAT, _writer)
+    document = {
+        "name": "Chatty",
+        "nodes": {"ask": {"type": "model.chat", "inputs": {"prompt": "x"}}},
+    }
+    with core.client() as client:
+        run, entries = _run(client, _save(client, document))
+
+    assert run["state"] == "failed"
+    assert entries[-2]["event"]["error"]["code"] == "text_too_long"
+
+
+def test_chat_is_asked_again_unless_it_has_a_seed(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _CHAT, _writer)
+
+    def ask(seed: int | None) -> dict:
+        inputs: dict[str, Any] = {"prompt": "x"}
+        if seed is not None:
+            inputs["seed"] = seed
+        return {
+            "name": "Ask",
+            "nodes": {"ask": {"type": "model.chat", "inputs": inputs}},
+        }
+
+    with core.client() as client:
+        fresh = _save(client, ask(None))
+        _run(client, fresh)
+        _, again = _run(client, fresh)
+        pinned = _save(client, ask(5))
+        _run(client, pinned)
+        _, reused = _run(client, pinned)
+
+    assert _nodes(again) == [("ask", "running"), ("ask", "done")]
+    assert _nodes(reused) == [("ask", "cached")]
+    assert [c.get("seed") for c in _calls(core, _CHAT)] == [None, None, 5]
+
+
+def test_a_run_that_breaks_says_so(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(*_: Any) -> bool:
+        raise RuntimeError("A bug.")
+
+    monkeypatch.setattr(executor, "execute", broken)
+    with core.client() as client:
+        run, entries = _run(client, _save(client, _draw()))
+
+    assert run["state"] == "failed"
+    assert entries[-1]["event"]["error"] == {
+        "code": "run_failed",
+        "detail": "The run stopped unexpectedly. Run it again; if it fails "
+        "again, an admin can read why in the Lab’s logs.",
+    }
+    assert main._logs == {}
+
+
+def test_an_ended_run_streams_and_keeps_no_log(core: testing.FakeCore) -> None:
+    with core.client() as client:
+        document = {
+            "name": "Short",
+            "nodes": {"t": {"type": "lab.text", "inputs": {"text": "x"}}},
+        }
+        run_id = _start(client, _save(client, document))
+        _settled(client, run_id)
+        first = _events(client, run_id)
+        after = _events(client, run_id, after=first[-1]["seq"])
+        logs = dict(main._logs)
+
+    assert first[-1]["event"]["state"] == "done"
+    assert after == []
+    assert logs == {}
+
+
+def test_a_busy_model_is_waited_for(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executor, "WAIT_FIRST", 0.01)
+    answers = iter([http.HTTPStatus.TOO_MANY_REQUESTS] * 2)
+
+    def busy_then_free(request: httpx.Request) -> httpx.Response:
+        status = next(answers, None)
+        if status is not None:
+            return testing.problem(status, "queue_full", "Busy.")
+        return _painter(request)
+
+    core.on("POST", _GENERATE, busy_then_free)
+    with core.client() as client:
+        run, entries = _run(client, _save(client, _draw()))
+
+    assert run["state"] == "done"
+    assert _nodes(entries) == [
+        ("draw", "running"),
+        ("draw", "waiting"),
+        ("draw", "running"),
+        ("draw", "waiting"),
+        ("draw", "running"),
+        ("draw", "done"),
+    ]
+
+
+def test_a_model_busy_too_long_fails_its_node(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executor, "WAIT_FIRST", 0.01)
+    monkeypatch.setattr(executor, "WAIT_MOST", 0.05)
+    core.on(
+        "POST",
+        _GENERATE,
+        lambda _: testing.problem(
+            http.HTTPStatus.TOO_MANY_REQUESTS, "queue_full", "Busy."
+        ),
+    )
+    with core.client() as client:
+        run, entries = _run(client, _save(client, _draw()))
+
+    assert run["state"] == "failed"
+    assert entries[-2]["event"]["error"]["code"] == "queue_full"
+    assert len(_calls(core, _GENERATE)) > 1
+
+
+def test_a_run_waiting_for_its_model_is_cancelled(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executor, "WAIT_FIRST", 60.0)
+    core.on(
+        "POST",
+        _GENERATE,
+        lambda _: testing.problem(
+            http.HTTPStatus.TOO_MANY_REQUESTS, "queue_full", "Busy."
+        ),
+    )
+    with core.client() as client:
+        run_id = _start(client, _save(client, _draw()))
+        for _ in range(500):
+            if ("draw", "waiting") in _event_states(core, run_id):
+                break
+            time.sleep(0.01)
+        else:
+            raise AssertionError("The node never waited.")
+        cancelled = client.post(f"/runs/{run_id}/cancel").json()
+
+    assert cancelled["state"] == "cancelled"
+    assert _event_states(core, run_id)[-1] == ("draw", "cancelled")
+
+
+def test_a_run_may_ask_the_models_only_so_often(
+    core: testing.FakeCore,
+) -> None:
+    document = {
+        "name": "Many",
+        "nodes": {
+            f"draw_{i}": {
+                "type": "model.generate_image",
+                "inputs": {"prompt": "x"},
+            }
+            for i in range(17)
+        },
+    }
+    with core.client() as client:
+        workflow_id = _save(client, document)
+        refused = _post_run(client, workflow_id)
+        one = _post_run(client, workflow_id, to="draw_0")
+
+    assert refused.status_code == http.HTTPStatus.UNPROCESSABLE_CONTENT
+    assert refused.json()["code"] == "too_large"
+    assert "at most 16 times" in refused.json()["detail"]
+    assert one.status_code == http.HTTPStatus.ACCEPTED
+
+
+def test_the_cache_is_each_persons_own(core: testing.FakeCore) -> None:
+    core.on("POST", _GENERATE, _painter)
+    with core.client() as client:
+        _run(client, _save(client, _draw()))
+        _, theirs = _run(client, _save(client, _draw(), _GRACE), _GRACE)
+
+    assert _nodes(theirs) == [("draw", "running"), ("draw", "done")]
+    assert [c["seed"] for c in _calls(core, _GENERATE)] == [7, 7]
+
+
+def test_the_gallery_is_each_persons_own(core: testing.FakeCore) -> None:
+    core.on("POST", _GENERATE, _painter)
+    keep = {
+        "type": "lab.save_image",
+        "inputs": {"image": _link("draw", "image")},
+    }
+    with core.client() as client:
+        _run(client, _save(client, _draw(keep=keep)))
+        [mine] = client.get("/gallery").json()
+        theirs = client.get("/gallery", headers=_GRACE).json()
+        deleted = client.delete(f"/gallery/{mine['id']}", headers=_GRACE)
+        still = client.get("/gallery").json()
+
+    assert theirs == []
+    assert deleted.status_code == http.HTTPStatus.NOT_FOUND
+    assert [g["id"] for g in still] == [mine["id"]]
+
+
+def test_a_cached_picture_forgotten_is_drawn_again(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GENERATE, _painter)
+    with core.client() as client:
+        workflow_id = _save(client, _draw())
+        _run(client, workflow_id)
+    with sqlite3.connect(core.app.data_dir / "module.sqlite3") as db:
+        db.execute("DELETE FROM pictures")
+    with core.client() as client:
+        _, again = _run(client, workflow_id)
+
+    assert _nodes(again) == [("draw", "running"), ("draw", "done")]
+
+
+def test_a_run_waiting_its_turn_is_cancelled(core: testing.FakeCore) -> None:
+    release = threading.Event()
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        await asyncio.to_thread(release.wait, 5)
+        return _painter(request)
+
+    core.on("POST", _GENERATE, slow)
+    with core.client() as client:
+        workflow_id = _save(client, _draw(seed=None))
+        working = _start(client, workflow_id)
+        waiting = _start(client, workflow_id)
+        cancelled = client.post(f"/runs/{waiting}/cancel").json()
+        release.set()
+        ended = _settled(client, working)
+        entries = _events(client, waiting)
+
+    assert cancelled["state"] == "cancelled"
+    assert ended["state"] == "done"
+    assert [e["event"]["state"] for e in entries] == ["queued", "cancelled"]
+
+
+def test_deleting_a_workflow_stops_its_run(core: testing.FakeCore) -> None:
+    drawing = threading.Event()
+
+    async def endless(_: httpx.Request) -> httpx.Response:
+        drawing.set()
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    core.on("POST", _GENERATE, endless)
+    with core.client() as client:
+        workflow_id = _save(client, _draw())
+        run_id = _start(client, workflow_id)
+        assert drawing.wait(5), "The picture was never drawn."
+        deleted = client.delete(f"/workflows/{workflow_id}")
+        gone = client.get(f"/runs/{run_id}")
+        left = (dict(main._runs), dict(main._logs), dict(main._turns))
+
+    assert deleted.status_code == http.HTTPStatus.NO_CONTENT
+    assert gone.status_code == http.HTTPStatus.NOT_FOUND
+    assert left == ({}, {}, {})

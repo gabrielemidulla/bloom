@@ -56,7 +56,8 @@ def decode_upload(data: str) -> Image.Image:
     """Decodes a person's picture, upright, at most `UPLOAD_SIDE` a side.
 
     It is decoded only if it has at most `UPLOAD_PIXELS`, and a large JPEG
-    already reduced, so a small file cannot claim gigabytes.
+    already reduced, so a small file cannot claim gigabytes. Kept in step
+    with Images' `_keep_input`: it guards the same door.
 
     Raises:
         bloom_sdk.ProblemError: `invalid_image`, it is no PNG, JPEG or
@@ -104,7 +105,11 @@ def keep(data_dir: pathlib.Path, picture: Image.Image) -> Kept:
     picture_id = hashlib.sha256(png).hexdigest()
     folder = directory(data_dir)
     path = folder / f"{picture_id}.png"
-    if not path.exists():
+    if path.exists():
+        # Newer than a sweep's cutoff, so a sweep under way leaves it.
+        for each in (path, folder / f"{picture_id}.webp"):
+            each.touch()
+    else:
         folder.mkdir(parents=True, exist_ok=True)
         thumbnail = picture.copy()
         thumbnail.thumbnail((THUMBNAIL_SIDE, THUMBNAIL_SIDE))
@@ -157,14 +162,14 @@ async def held(
     return None if row is None else Kept(**row)
 
 
-# What may name a picture of a person's: a workflow (a Picture node), a
-# run's events, a cached result, the gallery.
+# What may name a picture of a person's: the gallery, a workflow (a
+# Picture node), a run's events, a cached result. The cheapest first.
 _USES = (
+    "SELECT 1 FROM gallery WHERE user_id = :user AND picture_id = :id",
     "SELECT 1 FROM workflows WHERE user_id = :user AND document LIKE :like",
     "SELECT 1 FROM run_events e JOIN runs r ON r.id = e.run_id "
     "WHERE r.user_id = :user AND e.data LIKE :like",
     "SELECT 1 FROM results WHERE user_id = :user AND outputs LIKE :like",
-    "SELECT 1 FROM gallery WHERE user_id = :user AND picture_id = :id",
 )
 
 

@@ -153,18 +153,42 @@ def test_a_workflow_being_built_may_miss_inputs(core: testing.FakeCore) -> None:
 def test_saving_replaces_the_workflow(core: testing.FakeCore) -> None:
     with core.client() as client:
         made = client.post("/workflows", json=_DRAW).json()
-        changed = {**_DRAW, "name": "Draw a cat", "nodes": {}}
+        changed = {**_DRAW, "name": "Draw a cat", "nodes": {}, "revision": 1}
         saved = client.put(f"/workflows/{made['id']}", json=changed)
         found = client.get(f"/workflows/{made['id']}").json()
         refused = client.put(
             f"/workflows/{made['id']}",
-            json={**_DRAW, "nodes": {"x": {"type": "lab.x"}}},
+            json={**_DRAW, "nodes": {"x": {"type": "lab.x"}}, "revision": 2},
         )
 
     assert saved.status_code == http.HTTPStatus.OK
-    assert (found["name"], found["nodes"]) == ("Draw a cat", {})
+    assert made["revision"] == 1
+    assert (found["name"], found["nodes"], found["revision"]) == (
+        "Draw a cat",
+        {},
+        2,
+    )
     assert found["updated_at"] >= made["updated_at"]
     assert refused.json()["code"] == "invalid_workflow"
+
+
+def test_a_save_from_an_older_revision_is_refused(
+    core: testing.FakeCore,
+) -> None:
+    with core.client() as client:
+        made = client.post("/workflows", json=_DRAW).json()
+        path = f"/workflows/{made['id']}"
+        # Another tab saves first.
+        client.put(path, json={**_DRAW, "name": "Theirs", "revision": 1})
+        mine = client.put(path, json={**_DRAW, "name": "Mine", "revision": 1})
+        run = client.post(f"{path}/runs", json={"revision": 1})
+        kept = client.get(path).json()
+
+    for refused in (mine, run):
+        assert refused.status_code == http.HTTPStatus.CONFLICT
+        assert refused.json()["code"] == "workflow_changed"
+    assert mine.json()["detail"].startswith("This workflow was changed")
+    assert (kept["name"], kept["revision"]) == ("Theirs", 2)
 
 
 def test_a_workflow_is_duplicated(core: testing.FakeCore) -> None:
@@ -196,9 +220,9 @@ def test_workflows_are_private_to_their_user(core: testing.FakeCore) -> None:
         theirs = client.get("/workflows", headers=_OTHER).json()
         answers = [
             client.get(path, headers=_OTHER),
-            client.put(path, json=_DRAW, headers=_OTHER),
+            client.put(path, json={**_DRAW, "revision": 1}, headers=_OTHER),
             client.post(f"{path}/duplicate", headers=_OTHER),
-            client.post(f"{path}/runs", json={}, headers=_OTHER),
+            client.post(f"{path}/runs", json={"revision": 1}, headers=_OTHER),
             client.delete(path, headers=_OTHER),
         ]
         still = client.get(path)
@@ -282,7 +306,8 @@ def test_workflows_are_items(core: testing.FakeCore) -> None:
         ("Draw a fox", f"/w/{made['id']}")
     ]
     assert renamed.status_code == http.HTTPStatus.NO_CONTENT
-    assert named["name"] == "Draw a wolf"
+    # A page open on it may no longer save over the new name.
+    assert (named["name"], named["revision"]) == ("Draw a wolf", 2)
     assert deleted.status_code == http.HTTPStatus.NO_CONTENT
     assert [i["title"] for i in left["items"]] == ["Sketch a cat"]
 

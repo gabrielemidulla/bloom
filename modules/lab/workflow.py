@@ -23,9 +23,19 @@ from typing import Annotated, Literal
 import pydantic
 
 FORMAT = 1
-MAX_NODES = 200
-MAX_TEXT = 20_000
 MAX_SEED = 2**31 - 1
+# The Lab's own limits. A model's settings are the model manager's to
+# check: the Lab passes its refusal on.
+MAX_NODES = 200
+# The most characters a literal may have.
+MAX_TEXT = 20_000
+# The most characters a saved workflow may have, every literal included.
+MAX_DOCUMENT = 1_000_000
+# The most characters a node's text output may have.
+MAX_MADE_TEXT = 100_000
+# The most model nodes one run may ask: each holds the one GPU for up to
+# about a minute, so 16 keep a person's run to a quarter of an hour.
+MAX_MODEL_NODES = 16
 
 Name = Annotated[
     str, pydantic.StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")
@@ -64,6 +74,8 @@ Value = Link | str | float | None
 
 class Position(pydantic.BaseModel):
     """Where a node sits on the canvas, in canvas pixels."""
+
+    model_config = pydantic.ConfigDict(extra="forbid")
 
     x: float = 0
     y: float = 0
@@ -218,7 +230,8 @@ def _text(placeholder: str | None = None) -> Field:
     return Field(kind="long_text", placeholder=placeholder)
 
 
-_SIDE = _number(64, 2048, integer=True, placeholder="Model’s own")
+_MODELS_OWN = "Model’s own"
+_SIDE = _number(integer=True, placeholder=_MODELS_OWN)
 _REFERENCES = [
     InputSpec(
         name=f"reference_{index}",
@@ -372,7 +385,8 @@ NODE_TYPES: list[NodeType] = [
         category="Models",
         description=(
             "Asks the Lab’s chat model and gives its answer, without "
-            "thinking first."
+            "thinking first. With a seed, the same question gets the same "
+            "answer."
         ),
         inputs=[
             InputSpec(
@@ -387,6 +401,12 @@ NODE_TYPES: list[NodeType] = [
                 label="Instructions",
                 type="text",
                 field=_text("How to answer, e.g. in one short paragraph"),
+            ),
+            InputSpec(
+                name="seed",
+                label="Seed",
+                type="number",
+                field=_number(0, MAX_SEED, integer=True, placeholder="Random"),
             ),
         ],
         outputs=[OutputSpec(name="text", label="Answer", type="text")],
@@ -429,21 +449,21 @@ NODE_TYPES: list[NodeType] = [
                 name="steps",
                 label="Steps",
                 type="number",
-                field=_number(1, 100, integer=True, placeholder="Model’s own"),
+                field=_number(integer=True, placeholder=_MODELS_OWN),
                 feature="steps",
             ),
             InputSpec(
                 name="cfg_scale",
                 label="CFG scale",
                 type="number",
-                field=_number(1, 30, placeholder="Model’s own"),
+                field=_number(placeholder=_MODELS_OWN),
                 feature="cfg_scale",
             ),
             InputSpec(
                 name="guidance",
                 label="Guidance",
                 type="number",
-                field=_number(0, 30, placeholder="Model’s own"),
+                field=_number(placeholder=_MODELS_OWN),
                 feature="guidance",
             ),
             InputSpec(
@@ -468,7 +488,7 @@ NODE_TYPES: list[NodeType] = [
                 name="strength",
                 label="Strength",
                 type="number",
-                field=_number(0.01, 1, placeholder="Model’s own"),
+                field=_number(placeholder=_MODELS_OWN),
                 feature="init_image",
             ),
             *_REFERENCES,
@@ -491,7 +511,10 @@ def template_fields(template: object) -> list[str]:
 
 
 def inputs_of(node: Node) -> dict[str, InputSpec]:
-    """A node's inputs by name, its template's fields included."""
+    """A node's inputs by name, its template's fields included.
+
+    A field named as a declared input is not one: `validate` says so.
+    """
     spec = TYPES[node.type]
     found = {each.name: each for each in spec.inputs}
     if spec.template_fields:
@@ -554,6 +577,14 @@ def validate(workflow: WorkflowIn, *, complete: bool) -> list[Problem]:
             f"A workflow may have at most {MAX_NODES} nodes. Split it in two.",
         )
         return check.problems
+    if len(workflow.model_dump_json()) > MAX_DOCUMENT:
+        check.add(
+            "",
+            "too_large",
+            f"A workflow may have at most {MAX_DOCUMENT:,} characters, "
+            "every text in it included. Shorten its longest texts.",
+        )
+        return check.problems
     for node_id, node in workflow.nodes.items():
         if _NODE_ID.match(node_id):
             _check_node(check, node_id, node)
@@ -587,6 +618,17 @@ def _check_node(check: _Check, node_id: str, node: Node) -> None:
         )
         return
     inputs = inputs_of(node)
+    if spec.template_fields:
+        declared = {each.name for each in spec.inputs}
+        for name in template_fields(node.inputs.get("template")):
+            if name in declared:
+                check.add(
+                    node_id,
+                    "invalid_value",
+                    f"A template’s field may not be called {{{name}}}. "
+                    "Rename it.",
+                    name,
+                )
     for name, value in node.inputs.items():
         each = inputs.get(name)
         if each is None:
@@ -699,7 +741,7 @@ def _check_literal(
 
 def _range(field: Field) -> str:
     def shown(number: float | None) -> str:
-        return f"{number:g}"
+        return f"{number:,.0f}" if number == int(number) else f"{number:g}"
 
     if field.maximum is None:
         return f"at least {shown(field.minimum)}"
