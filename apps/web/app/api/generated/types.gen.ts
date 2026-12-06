@@ -1164,7 +1164,8 @@ export type Memory = {
  *
  * Attributes:
  * maker: Who made it; unknown when unset.
- * logo: The `BrandLogo` of `@bloom/ui` shown beside it.
+ * logo: The mark `ModelMark` shows beside it; `huggingface`
+ * for an open-weight model whose maker has none.
  * description: One clause for people choosing a model.
  * details: The longer description.
  */
@@ -2029,7 +2030,7 @@ export type ProviderModelsIn = {
  * name: Its name for people.
  * base_url: Where requests go.
  * host: The base URL's host.
- * logo: A `BrandLogo` name, or `cloud` for a neutral mark.
+ * logo: A maker mark of `ModelMark`, or `cloud` for a letter.
  * has_key: Whether it has an API key.
  * private: Whether the URL is on this machine or a private network.
  * status: `ok`, `key_rejected` or `unreachable`, as last learnt.
@@ -2141,7 +2142,7 @@ export type ReclaimOut = {
  * model: The provider's id for the model.
  * name: The model's name for people.
  * host: Where requests go.
- * logo: A `BrandLogo` name, or `cloud` for a neutral mark.
+ * logo: A maker mark of `ModelMark`, or `cloud` for a letter.
  * features: Its declared abilities.
  */
 export type Remote = {

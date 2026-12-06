@@ -6334,7 +6334,7 @@
           "variants"
         ],
         "title": "Model",
-        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The `BrandLogo` of `@bloom/ui` shown beside it.\n    description: One clause for people choosing a model.\n    details: The longer description."
+        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The mark `ModelMark` shows beside it; `huggingface`\n        for an open-weight model whose maker has none.\n    description: One clause for people choosing a model.\n    details: The longer description."
       },
       "ModelSlot": {
         "properties": {
@@ -7534,7 +7534,7 @@
           "models"
         ],
         "title": "ProviderOut",
-        "description": "A cloud provider, without its key.\n\nAttributes:\n    id: Stable id; the prefix of its models' variant ids.\n    kind: What kind of API it is.\n    name: Its name for people.\n    base_url: Where requests go.\n    host: The base URL's host.\n    logo: A `BrandLogo` name, or `cloud` for a neutral mark.\n    has_key: Whether it has an API key.\n    private: Whether the URL is on this machine or a private network.\n    status: `ok`, `key_rejected` or `unreachable`, as last learnt.\n    status_detail: The provider's own words for a failure.\n    checked_at: When the status was learnt.\n    models: The models it offers to roles."
+        "description": "A cloud provider, without its key.\n\nAttributes:\n    id: Stable id; the prefix of its models' variant ids.\n    kind: What kind of API it is.\n    name: Its name for people.\n    base_url: Where requests go.\n    host: The base URL's host.\n    logo: A maker mark of `ModelMark`, or `cloud` for a letter.\n    has_key: Whether it has an API key.\n    private: Whether the URL is on this machine or a private network.\n    status: `ok`, `key_rejected` or `unreachable`, as last learnt.\n    status_detail: The provider's own words for a failure.\n    checked_at: When the status was learnt.\n    models: The models it offers to roles."
       },
       "ProviderUpdate": {
         "properties": {
@@ -7653,7 +7653,7 @@
           "features"
         ],
         "title": "Remote",
-        "description": "A cloud provider's model: what it is sent leaves this machine.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go.\n    logo: A `BrandLogo` name, or `cloud` for a neutral mark.\n    features: Its declared abilities."
+        "description": "A cloud provider's model: what it is sent leaves this machine.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go.\n    logo: A maker mark of `ModelMark`, or `cloud` for a letter.\n    features: Its declared abilities."
       },
       "RemoteModelIn": {
         "properties": {
