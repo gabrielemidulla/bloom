@@ -441,10 +441,14 @@ function patchModule(client: QueryClient, data: ServerEvent['data']) {
 }
 
 function patchDownload(client: QueryClient, download: Download) {
-  client.setQueryData<Download[]>(['models', 'downloads'], (list = []) =>
-    list.some(item => item.id === download.id)
-      ? list.map(item => (item.id === download.id ? download : item))
-      : [...list, download],
+  // Without the list, one download is not the list: it would hide that the
+  // list could not be read, and every other download.
+  client.setQueryData<Download[]>(['models', 'downloads'], list =>
+    !list
+      ? list
+      : list.some(item => item.id === download.id)
+        ? list.map(item => (item.id === download.id ? download : item))
+        : [...list, download],
   );
 }
 
