@@ -137,7 +137,12 @@ async def _check(url: str, user: models.User) -> None:
         ) from e
 
 
-@router.get("", openapi_extra=deps.tool("read"))
+@router.get(
+    "",
+    openapi_extra=deps.tool(
+        "read", "Looks at the apps and services connected to Bloom."
+    ),
+)
 def list_connectors(
     user: User, session: deps.DbSession
 ) -> list[schemas.Connector]:

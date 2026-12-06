@@ -169,8 +169,12 @@ Outside `/api/v1`, `/mcp` is Bloom as an MCP server (below).
 ### Tools
 
 One registry of things Bloom can do, for the assistant and scripts alike. A
-tool has a name, title, description, JSON Schema input, permission and risk
-(`read`, `write`, `destructive`).
+tool has a name, title, description (for the model), `about` (one sentence
+for people, what it lets the assistant do: core's own given in
+`deps.tool(risk, about)`, a module's or connector's the first paragraph of
+its description, at most 160 characters), JSON Schema input, permission
+and risk (`read`, `write`, `destructive`). People are shown `about`, never
+the description; a module's or connector's as its words, not Bloom's.
 
 - **Core**: routes opted in with `openapi_extra=deps.tool(risk)`, named
   `core.<operation id>`, needing the route's permission. Never setup, sign-in
@@ -207,7 +211,17 @@ shows after the description. Binding a role to a cloud model
 `destructive`, so it always asks, naming the provider and host; an access
 token cannot do it outside the gateway (`token_not_allowed`). An asked
 call waits as `awaiting_approval` with its arguments frozen for 10 minutes,
-then `expired`; only the user's own session approves or denies it. Arguments
+then `expired`; only the user's own session approves or denies it. Each call
+carries `target`, what it acts on in people's words, resolved by core when
+it is asked and kept in the audit: a module, model or provider by its name,
+a module's source by host and path, anything else by its naming argument;
+approvals and Activity show it, never a name guessed from the arguments.
+Core looks names up only for a call it found and permitted, so a refused
+call is named by its arguments alone, and a failed lookup never fails a
+call. `target` and a module's or connector's `about` are text from outside
+Bloom: one line, without control, bidi or other invisible characters, at
+most 48 and 160 characters. A git address's user and password reach git
+only, never a message, the log, the audit or `target`. Arguments
 are checked against the schema (422 `invalid_arguments`). Every call,
 refused and invalid ones included, goes to an append-only audit log with
 secret-looking arguments redacted; `audit:read` sees everyone's.
@@ -806,7 +820,11 @@ modes say "Leaves this machine" with the provider: consent is never
 Advanced-only. Binding a role to a cloud model first confirms which
 modules will start sending data to which provider. The bridge's
 `slotModels` gives each `SlotModel` its `remote` (provider name and host)
-for the module to say so. A module with `ui.advanced`
+for the module to say so, and its `model` id, so a module can name what
+made something. Wherever a model or cloud provider is named, `ModelMark`
+(`@bloom/ui`) shows its maker's mark from the data's `logo`, never from
+its id, or the maker's first letter when `logo` names no maker's mark;
+other products' marks are `BrandLogo`. A module with `ui.advanced`
 is listed in the sidebar, ⌘K and "Jump back in" in Advanced only; its page
 opened in Simple says it is part of Advanced, with the way to turn it on.
 The switch is in Settings › Profile, the user menu and ⌘K, and takes effect

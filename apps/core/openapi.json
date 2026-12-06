@@ -369,7 +369,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at who uses this Bloom."
         },
         "x-bloom-permission": "users:manage"
       }
@@ -1375,7 +1376,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at the installed modules."
         },
         "x-bloom-permission": "modules:read"
       },
@@ -1429,7 +1431,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "destructive"
+          "risk": "destructive",
+          "about": "Installs a module from its address."
         },
         "x-bloom-permission": "modules:manage"
       }
@@ -1486,7 +1489,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at one module: what it does and may reach."
         },
         "x-bloom-permission": "modules:read"
       },
@@ -1544,7 +1548,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "destructive"
+          "risk": "destructive",
+          "about": "Removes a module and its code."
         },
         "x-bloom-permission": "modules:manage"
       }
@@ -1601,7 +1606,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Turns a module on."
         },
         "x-bloom-permission": "modules:manage"
       }
@@ -1658,7 +1664,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Turns a module off, until someone turns it on again."
         },
         "x-bloom-permission": "modules:manage"
       }
@@ -1715,7 +1722,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at which models a module would use."
         },
         "x-bloom-permission": "modules:manage"
       }
@@ -1772,7 +1780,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at a module's settings."
         },
         "x-bloom-permission": "modules:manage"
       },
@@ -1839,7 +1848,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Changes a module's settings."
         },
         "x-bloom-permission": "modules:manage"
       }
@@ -1908,7 +1918,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Reads a module's logs."
         },
         "x-bloom-permission": "modules:manage"
       }
@@ -2443,7 +2454,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks through the models Bloom offers, and which are downloaded."
         },
         "x-bloom-permission": "models:read"
       }
@@ -2489,7 +2501,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at this machine's processor, memory and graphics card."
         },
         "x-bloom-permission": "models:read"
       }
@@ -2592,7 +2605,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at the models being downloaded, and those done."
         },
         "x-bloom-permission": "models:read"
       },
@@ -2646,7 +2660,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Downloads a model to this machine."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -2703,7 +2718,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Stops a model's download."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -2753,7 +2769,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at which model does each job."
         },
         "x-bloom-permission": "models:read"
       }
@@ -2820,7 +2837,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Chooses the model that does a job."
         },
         "x-bloom-permission": "models:choose"
       },
@@ -2868,7 +2886,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Lets Bloom choose the model for a job again."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -2918,7 +2937,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at which models are in memory."
         },
         "x-bloom-permission": "models:read"
       }
@@ -2968,7 +2988,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Takes a model out of memory."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -3035,7 +3056,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Keeps a model in memory, or lets it go when idle again."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -3081,7 +3103,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at how much disk space models take."
         },
         "x-bloom-permission": "models:read"
       }
@@ -3127,7 +3150,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "destructive"
+          "risk": "destructive",
+          "about": "Deletes the downloaded models no job uses."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -3184,7 +3208,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "destructive"
+          "risk": "destructive",
+          "about": "Deletes a downloaded model."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -3234,7 +3259,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at the cloud model providers set up."
         },
         "x-bloom-permission": "models:read"
       },
@@ -3449,7 +3475,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "destructive"
+          "risk": "destructive",
+          "about": "Removes a cloud model provider and its key."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -3570,7 +3597,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "write"
+          "risk": "write",
+          "about": "Chooses which of a provider's models Bloom may use."
         },
         "x-bloom-permission": "models:manage"
       }
@@ -4237,7 +4265,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at the apps and services connected to Bloom."
         },
         "x-bloom-permission": "connectors:use"
       },
@@ -4500,7 +4529,8 @@
           }
         },
         "x-bloom-tool": {
-          "risk": "read"
+          "risk": "read",
+          "about": "Looks at this Bloom's version and how it keeps modules apart."
         },
         "x-bloom-permission": "settings:read"
       }
@@ -4793,6 +4823,17 @@
             "type": "string",
             "title": "Tool"
           },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
           "args": {
             "additionalProperties": true,
             "type": "object",
@@ -4861,6 +4902,7 @@
           "actor",
           "run_id",
           "tool",
+          "target",
           "args",
           "risk",
           "decision",
@@ -4869,7 +4911,7 @@
           "ms"
         ],
         "title": "AuditEntry",
-        "description": "One tool call in the audit log.\n\nAttributes:\n    id: The call's id.\n    at: When it was requested.\n    user_id: Whose authority it used; None if they were deleted.\n    actor: `user`, or the module that called for the user.\n    run_id: The agent run it belongs to.\n    tool: The tool's name.\n    args: Its arguments, with secret-looking values redacted.\n    risk: The tool's risk.\n    decision: `allow`, `ask` or `deny`.\n    approved_by: Who approved it, if it asked.\n    outcome: How it ended, as `ToolCall.status`.\n    ms: How long it ran, in milliseconds."
+        "description": "One tool call in the audit log.\n\nAttributes:\n    id: The call's id.\n    at: When it was requested.\n    user_id: Whose authority it used; None if they were deleted.\n    actor: `user`, or the module that called for the user.\n    run_id: The agent run it belongs to.\n    tool: The tool's name.\n    target: What it acts on, in people's words, as `ToolCall.target`.\n    args: Its arguments, with secret-looking values redacted.\n    risk: The tool's risk.\n    decision: `allow`, `ask` or `deny`.\n    approved_by: Who approved it, if it asked.\n    outcome: How it ended, as `ToolCall.status`.\n    ms: How long it ran, in milliseconds."
       },
       "AuditPage": {
         "properties": {
@@ -6292,7 +6334,7 @@
           "variants"
         ],
         "title": "Model",
-        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The `BrandLogo` of `@bloom/ui` shown beside it.\n    description: One clause for people choosing a model.\n    details: The longer description."
+        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The mark `ModelMark` shows beside it; `huggingface`\n        for an open-weight model whose maker has none.\n    description: One clause for people choosing a model.\n    details: The longer description."
       },
       "ModelSlot": {
         "properties": {
@@ -7492,7 +7534,7 @@
           "models"
         ],
         "title": "ProviderOut",
-        "description": "A cloud provider, without its key.\n\nAttributes:\n    id: Stable id; the prefix of its models' variant ids.\n    kind: What kind of API it is.\n    name: Its name for people.\n    base_url: Where requests go.\n    host: The base URL's host.\n    logo: A `BrandLogo` name, or `cloud` for a neutral mark.\n    has_key: Whether it has an API key.\n    private: Whether the URL is on this machine or a private network.\n    status: `ok`, `key_rejected` or `unreachable`, as last learnt.\n    status_detail: The provider's own words for a failure.\n    checked_at: When the status was learnt.\n    models: The models it offers to roles."
+        "description": "A cloud provider, without its key.\n\nAttributes:\n    id: Stable id; the prefix of its models' variant ids.\n    kind: What kind of API it is.\n    name: Its name for people.\n    base_url: Where requests go.\n    host: The base URL's host.\n    logo: A maker mark of `ModelMark`, or `cloud` for a letter.\n    has_key: Whether it has an API key.\n    private: Whether the URL is on this machine or a private network.\n    status: `ok`, `key_rejected` or `unreachable`, as last learnt.\n    status_detail: The provider's own words for a failure.\n    checked_at: When the status was learnt.\n    models: The models it offers to roles."
       },
       "ProviderUpdate": {
         "properties": {
@@ -7611,7 +7653,7 @@
           "features"
         ],
         "title": "Remote",
-        "description": "A cloud provider's model: what it is sent leaves this machine.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go.\n    logo: A `BrandLogo` name, or `cloud` for a neutral mark.\n    features: Its declared abilities."
+        "description": "A cloud provider's model: what it is sent leaves this machine.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go.\n    logo: A maker mark of `ModelMark`, or `cloud` for a letter.\n    features: Its declared abilities."
       },
       "RemoteModelIn": {
         "properties": {
@@ -8621,6 +8663,10 @@
             "type": "string",
             "title": "Description"
           },
+          "about": {
+            "type": "string",
+            "title": "About"
+          },
           "input_schema": {
             "additionalProperties": true,
             "type": "object",
@@ -8654,13 +8700,14 @@
           "name",
           "title",
           "description",
+          "about",
           "input_schema",
           "permission",
           "risk",
           "source"
         ],
         "title": "Tool",
-        "description": "A tool: something the assistant, or you, may call.\n\nAttributes:\n    name: `core.<operation id>`, `<module>.<tool>` or\n        `mcp.<connector>.<tool>`.\n    title: A short label, for people.\n    description: What it does.\n    input_schema: JSON Schema of its arguments, an object.\n    permission: The permission it needs.\n    risk: `read`, `write`, or `destructive` (the assistant always asks\n        before running those).\n    source: `core`, `module` or `connector`."
+        "description": "A tool: something the assistant, or you, may call.\n\nAttributes:\n    name: `core.<operation id>`, `<module>.<tool>` or\n        `mcp.<connector>.<tool>`.\n    title: A short label, for people.\n    description: What it does and how to call it, for the model.\n    about: What it lets the assistant do, in one sentence, for people.\n    input_schema: JSON Schema of its arguments, an object.\n    permission: The permission it needs.\n    risk: `read`, `write`, or `destructive` (the assistant always asks\n        before running those).\n    source: `core`, `module` or `connector`."
       },
       "ToolCall": {
         "properties": {
@@ -8680,6 +8727,21 @@
           "description": {
             "type": "string",
             "title": "Description"
+          },
+          "about": {
+            "type": "string",
+            "title": "About"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
           },
           "risk": {
             "type": "string",
@@ -8761,6 +8823,8 @@
           "tool",
           "title",
           "description",
+          "about",
+          "target",
           "risk",
           "args",
           "status",
@@ -8771,7 +8835,7 @@
           "expires_at"
         ],
         "title": "ToolCall",
-        "description": "A call of a tool, as core recorded it.\n\nTitle, description and risk come from core's descriptor of the tool,\nnever from what a model wrote: show these when asking for approval.\n\nAttributes:\n    id: Its id.\n    tool: The tool's name.\n    title: The tool's title.\n    description: The tool's description.\n    risk: The tool's risk.\n    args: The arguments, with secret-looking values redacted.\n    status: `awaiting_approval`, `running` (approved, still\n        running), `ok`, `error`, `denied` (refused,\n        or the user denied it), `expired` (nobody approved it in\n        time) or `invalid` (the arguments did not fit the schema).\n    result: What the tool returned, when `ok`.\n    error: What went wrong, for people.\n    run_id: The agent run it belongs to.\n    actor: `user`, or the module that called for the user.\n    at: When it was requested.\n    expires_at: Until when it may be approved, while it waits."
+        "description": "A call of a tool, as core recorded it.\n\nTitle, description, about, target and risk come from core, never from\nwhat a model wrote: show these when asking for approval.\n\nAttributes:\n    id: Its id.\n    tool: The tool's name.\n    title: The tool's title.\n    description: The tool's description, for the model, then what makes\n        this call riskier than the tool, if anything.\n    about: The tool's `about`, for people, then the same.\n    target: What it acts on, in people's words: a module's or model's\n        name, a provider's, or the argument that names it.\n    risk: The tool's risk.\n    args: The arguments, with secret-looking values redacted.\n    status: `awaiting_approval`, `running` (approved, still\n        running), `ok`, `error`, `denied` (refused,\n        or the user denied it), `expired` (nobody approved it in\n        time) or `invalid` (the arguments did not fit the schema).\n    result: What the tool returned, when `ok`.\n    error: What went wrong, for people.\n    run_id: The agent run it belongs to.\n    actor: `user`, or the module that called for the user.\n    at: When it was requested.\n    expires_at: Until when it may be approved, while it waits."
       },
       "ToolCallRequest": {
         "properties": {

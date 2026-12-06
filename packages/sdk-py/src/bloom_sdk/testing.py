@@ -174,6 +174,11 @@ class FakeCore:
                 "tool": name,
                 "title": title or name,
                 "description": description,
+                "about": description,
+                # Core names it from ids; a fake, by its first text.
+                "target": next(
+                    (v for v in args.values() if isinstance(v, str)), None
+                ),
                 "risk": risk,
                 "args": args,
                 "run_id": body.get("run_id"),

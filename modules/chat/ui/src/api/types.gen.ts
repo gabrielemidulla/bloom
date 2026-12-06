@@ -16,6 +16,8 @@ export type ClientOptions = {
  * Attributes:
  * id: The call's id.
  * expires_at: When it expires if nobody answers.
+ * target: What it acts on, in people's words, from core.
+ * about: What the tool does, one sentence for people, from core.
  */
 export type ApprovalRequired = {
     /**
@@ -30,6 +32,14 @@ export type ApprovalRequired = {
      * Expires At
      */
     expires_at: string | null;
+    /**
+     * Target
+     */
+    target?: string | null;
+    /**
+     * About
+     */
+    about?: string;
 };
 
 /**

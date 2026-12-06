@@ -11,6 +11,7 @@ import {byFit} from './recommend.ts';
 
 const asSlotModel = (model: CatalogModel, variant: string): SlotModel => ({
   variant,
+  model: model.id,
   name: model.name,
   logo: model.logo ?? 'huggingface',
   maker: model.maker ?? null,
@@ -20,6 +21,7 @@ const asSlotModel = (model: CatalogModel, variant: string): SlotModel => ({
 
 const remoteSlotModel = (remote: Remote, variant: string): SlotModel => ({
   variant,
+  model: remote.model,
   name: remote.name,
   logo: remote.logo,
   maker: {name: remote.provider_name},

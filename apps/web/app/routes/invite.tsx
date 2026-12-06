@@ -5,6 +5,7 @@ import {
   Avatar,
   Button,
   Field,
+  Form,
   FormError,
   Input,
   PasswordInput,
@@ -76,7 +77,7 @@ export default function Invite() {
     instance_name: instance,
   } = lookup.data;
   return (
-    <form onSubmit={submit} className="flex flex-col gap-6">
+    <Form onSubmit={submit} className="flex flex-col gap-6">
       <title>Join · Bloom</title>
       <div className="space-y-3">
         {invitedBy && <Avatar name={invitedBy} className="size-10 text-sm" />}
@@ -128,6 +129,6 @@ export default function Invite() {
       <SubmitButton size="lg" pending={accept.isPending}>
         Create account
       </SubmitButton>
-    </form>
+    </Form>
   );
 }

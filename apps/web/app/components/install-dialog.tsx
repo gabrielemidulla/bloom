@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  Form,
   FormError,
   Input,
   Spinner,
@@ -50,7 +51,7 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-6">
+    <Form onSubmit={submit} className="flex flex-col gap-6">
       <DialogHeader>
         <DialogTitle>Install from Git</DialogTitle>
         <DialogDescription>
@@ -81,7 +82,7 @@ function SourceStep({onInstalled}: {onInstalled: (module: Module) => void}) {
           {install.isPending ? 'Fetching the code' : 'Continue'}
         </SubmitButton>
       </DialogFooter>
-    </form>
+    </Form>
   );
 }
 

@@ -38,7 +38,7 @@ import {
   Field,
   FormError,
   Input,
-  MakerLogo,
+  ModelMark,
   PasswordInput,
   Progress,
   Select,
@@ -161,7 +161,9 @@ const SEEDS = [
   'tutor',
 ];
 
-// Every mark a catalog model may name, as `MakerLogo` shows it.
+// Every mark a model or a cloud provider may name, as `ModelMark` shows
+// it, Hugging Face's for an open-weight model whose maker has none, and
+// the letter for a provider without a mark.
 const MAKERS = [
   {name: 'Qwen3.5 4B', logo: 'qwen', maker: {name: 'Alibaba'}},
   {name: 'Gemma 4 12B', logo: 'google', maker: {name: 'Google'}},
@@ -169,14 +171,18 @@ const MAKERS = [
   {name: 'Whisper small', logo: 'openai', maker: {name: 'OpenAI'}},
   {name: 'Kokoro 82M', logo: 'huggingface', maker: {name: 'hexgrad'}},
   {name: 'FLUX.2 klein', logo: 'bfl', maker: {name: 'Black Forest Labs'}},
-  {name: 'Stable Diffusion', logo: 'stability', maker: {name: 'Stability AI'}},
-  {name: 'Llama', logo: 'meta', maker: {name: 'Meta'}},
-  {name: 'Mistral', logo: 'mistral', maker: {name: 'Mistral AI'}},
-  {name: 'Gemma (40 px up)', logo: 'gemma', maker: {name: 'Google'}},
   {name: 'Gemini (external)', logo: 'gemini', maker: {name: 'Google'}},
+  {name: 'GPT-5', logo: 'openai', maker: {name: 'OpenAI'}},
+  {name: 'OpenRouter', logo: 'openrouter', maker: {name: 'OpenRouter'}},
+  {name: 'Runpod server', logo: 'runpod', maker: {name: 'Runpod'}},
+  {name: 'Modal server', logo: 'modal', maker: {name: 'Modal'}},
+  {name: 'Claude Opus', logo: 'anthropic', maker: {name: 'Anthropic'}},
+  {name: 'Lab server', logo: 'cloud', maker: {name: 'Lab server'}},
+  {name: 'SDXS 512', logo: 'huggingface', maker: {name: 'IDKiro'}},
+  {name: 'RTX 3060', logo: 'nvidia', maker: {name: 'NVIDIA'}},
 ];
 
-function MakerLogos() {
+function ModelMarks() {
   const [chosen, setChosen] = useState('qwen');
   const choices = MAKERS.slice(0, 4).map(model => ({
     ...model,
@@ -187,11 +193,10 @@ function MakerLogos() {
     <div className="space-y-6">
       <ul className="grid gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
         {MAKERS.map(model => (
-          <li key={model.logo} className="flex items-center gap-3">
-            <MakerLogo model={model} size={48} />
-            <MakerLogo model={model} />
-            <MakerLogo model={model} size={28} />
-            <MakerLogo model={model} variant="bare" />
+          <li key={model.name} className="flex items-center gap-3">
+            <ModelMark model={model} />
+            <ModelMark model={model} size={20} />
+            <ModelMark model={model} size={16} />
             <span className="min-w-0 text-caption">
               <span className="block truncate">{model.name}</span>
               <span className="block truncate font-mono text-xs text-muted-foreground">
@@ -599,7 +604,7 @@ export default function Design() {
         </Section>
 
         <Section title="Model logos">
-          <MakerLogos />
+          <ModelMarks />
         </Section>
 
         <Section title="Model plan">

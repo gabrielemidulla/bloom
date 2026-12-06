@@ -11,9 +11,11 @@ import {
   Dialog,
   DialogPanel,
   DialogTitle,
+  ModelMark,
   Progress,
   Spinner,
 } from '@bloom/ui';
+import type {SlotModel} from '@bloom/ui/protocol';
 import {useBloom} from '@bloom/ui/react';
 import {
   CopyIcon,
@@ -303,6 +305,35 @@ function Detail({label, children}: {label: string; children: React.ReactNode}) {
   );
 }
 
+/**
+ * The model that made a picture, by the name and mark the host gives the
+ * painter's models; its id on a host that cannot say. Advanced only, so
+ * it asks the host only there.
+ */
+function MadeBy({model}: {model: string}) {
+  const bloom = useBloom();
+  const [models, setModels] = useState<SlotModel[]>([]);
+  useEffect(() => {
+    bloom.slotModels?.('painter').then(
+      found =>
+        setModels([
+          ...(found.current ? [found.current] : []),
+          ...found.choices,
+        ]),
+      () => {},
+    );
+  }, [bloom]);
+  const made = models.find(item => item.model === model);
+  return made ? (
+    <span className="inline-flex items-center gap-2">
+      <ModelMark model={made} size={16} />
+      {made.name}
+    </span>
+  ) : (
+    model
+  );
+}
+
 /** The large view: the whole picture, and everything that made it. */
 export function Viewer({
   generation,
@@ -395,7 +426,9 @@ export function Viewer({
                 })}
               </Detail>
               <Advanced>
-                <Detail label="Model">{ready.model}</Detail>
+                <Detail label="Model">
+                  <MadeBy model={ready.model} />
+                </Detail>
                 <Detail label="Size">
                   {ready.width} × {ready.height}
                 </Detail>

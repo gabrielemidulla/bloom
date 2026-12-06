@@ -261,6 +261,9 @@ class ToolCall(db.Base):
         sqlalchemy.String(64), index=True
     )
     tool: orm.Mapped[str] = orm.mapped_column(sqlalchemy.String(255))
+    # What it acts on, in people's words, as named when it was asked: the
+    # audit keeps the name a module or model had then.
+    target: orm.Mapped[str | None] = orm.mapped_column(sqlalchemy.String(255))
     args_redacted: orm.Mapped[dict[str, Any]] = orm.mapped_column(
         postgresql.JSONB
     )

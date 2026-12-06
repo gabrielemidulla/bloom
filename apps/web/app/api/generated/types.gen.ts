@@ -134,6 +134,7 @@ export type AgentGrants = {
  * actor: `user`, or the module that called for the user.
  * run_id: The agent run it belongs to.
  * tool: The tool's name.
+ * target: What it acts on, in people's words, as `ToolCall.target`.
  * args: Its arguments, with secret-looking values redacted.
  * risk: The tool's risk.
  * decision: `allow`, `ask` or `deny`.
@@ -166,6 +167,10 @@ export type AuditEntry = {
      * Tool
      */
     tool: string;
+    /**
+     * Target
+     */
+    target: string | null;
     /**
      * Args
      */
@@ -1159,7 +1164,8 @@ export type Memory = {
  *
  * Attributes:
  * maker: Who made it; unknown when unset.
- * logo: The `BrandLogo` of `@bloom/ui` shown beside it.
+ * logo: The mark `ModelMark` shows beside it; `huggingface`
+ * for an open-weight model whose maker has none.
  * description: One clause for people choosing a model.
  * details: The longer description.
  */
@@ -2024,7 +2030,7 @@ export type ProviderModelsIn = {
  * name: Its name for people.
  * base_url: Where requests go.
  * host: The base URL's host.
- * logo: A `BrandLogo` name, or `cloud` for a neutral mark.
+ * logo: A maker mark of `ModelMark`, or `cloud` for a letter.
  * has_key: Whether it has an API key.
  * private: Whether the URL is on this machine or a private network.
  * status: `ok`, `key_rejected` or `unreachable`, as last learnt.
@@ -2136,7 +2142,7 @@ export type ReclaimOut = {
  * model: The provider's id for the model.
  * name: The model's name for people.
  * host: Where requests go.
- * logo: A `BrandLogo` name, or `cloud` for a neutral mark.
+ * logo: A maker mark of `ModelMark`, or `cloud` for a letter.
  * features: Its declared abilities.
  */
 export type Remote = {
@@ -2804,7 +2810,8 @@ export type Tier = {
  * name: `core.<operation id>`, `<module>.<tool>` or
  * `mcp.<connector>.<tool>`.
  * title: A short label, for people.
- * description: What it does.
+ * description: What it does and how to call it, for the model.
+ * about: What it lets the assistant do, in one sentence, for people.
  * input_schema: JSON Schema of its arguments, an object.
  * permission: The permission it needs.
  * risk: `read`, `write`, or `destructive` (the assistant always asks
@@ -2824,6 +2831,10 @@ export type Tool = {
      * Description
      */
     description: string;
+    /**
+     * About
+     */
+    about: string;
     /**
      * Input Schema
      */
@@ -2849,14 +2860,18 @@ export type Tool = {
  *
  * A call of a tool, as core recorded it.
  *
- * Title, description and risk come from core's descriptor of the tool,
- * never from what a model wrote: show these when asking for approval.
+ * Title, description, about, target and risk come from core, never from
+ * what a model wrote: show these when asking for approval.
  *
  * Attributes:
  * id: Its id.
  * tool: The tool's name.
  * title: The tool's title.
- * description: The tool's description.
+ * description: The tool's description, for the model, then what makes
+ * this call riskier than the tool, if anything.
+ * about: The tool's `about`, for people, then the same.
+ * target: What it acts on, in people's words: a module's or model's
+ * name, a provider's, or the argument that names it.
  * risk: The tool's risk.
  * args: The arguments, with secret-looking values redacted.
  * status: `awaiting_approval`, `running` (approved, still
@@ -2887,6 +2902,14 @@ export type ToolCall = {
      * Description
      */
     description: string;
+    /**
+     * About
+     */
+    about: string;
+    /**
+     * Target
+     */
+    target: string | null;
     /**
      * Risk
      */

@@ -15,7 +15,12 @@ from app import schemas
 router = fastapi.APIRouter(tags=["system"])
 
 
-@router.get("/system/info", openapi_extra=deps.tool("read"))
+@router.get(
+    "/system/info",
+    openapi_extra=deps.tool(
+        "read", "Looks at this Bloom's version and how it keeps modules apart."
+    ),
+)
 async def get_system_info(
     request: fastapi.Request,
     _: Annotated[models.User, deps.require("settings:read")],

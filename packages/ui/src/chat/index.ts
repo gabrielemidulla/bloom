@@ -14,7 +14,6 @@ export {
   ApprovalRequest,
   approvalTitle,
   stepIntent,
-  stepTarget,
   Steps,
   useExpiry,
   type ToolCallView,

@@ -107,6 +107,8 @@ class Call(pydantic.BaseModel):
         tool: The tool's name.
         title: The tool's title, from core.
         description: The tool's description, from core.
+        about: What the tool does, one sentence for people, from core.
+        target: What the call acts on, in people's words, from core.
         risk: The tool's risk.
         args: The arguments, with secret-looking values redacted.
         status: `awaiting_approval`, `running`, `ok`, `error`, `denied`,
@@ -121,6 +123,8 @@ class Call(pydantic.BaseModel):
     tool: str
     title: str
     description: str
+    about: str = ""
+    target: str | None = None
     risk: Risk
     args: dict[str, Any]
     status: Status

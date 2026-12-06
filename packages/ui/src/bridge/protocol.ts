@@ -42,8 +42,14 @@ export interface PageStatus {
 export interface SlotModel {
   /** The catalog variant, which `setSlotModel` takes. */
   variant: string;
+  /**
+   * The model's id, as what it made records it (a catalog model's, or the
+   * provider's for a cloud one). Absent from hosts older than this field.
+   */
+  model?: string;
   name: string;
-  /** A `BrandName` of `@bloom/ui`: the family's or maker's mark. */
+  /** The mark `ModelMark` shows: the family's or maker's, `huggingface`
+   * for an open-weight model whose maker has none, else a letter. */
   logo: string;
   maker: {name: string} | null;
   /** E.g. `tools`, `reasoning`. */

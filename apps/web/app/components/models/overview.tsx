@@ -12,7 +12,7 @@ import {
   Advanced,
   Button,
   LeavesMachine,
-  MakerLogo,
+  ModelMark,
   Progress,
   Skeleton,
   Spinner,
@@ -146,7 +146,7 @@ function HardwareSection() {
               key={gpu.index}
               icon={
                 /nvidia/i.test(gpu.name) ? (
-                  <MakerLogo model={{logo: 'nvidia'}} />
+                  <ModelMark model={{logo: 'nvidia'}} />
                 ) : (
                   <span className={TILE}>
                     <CpuIcon />
@@ -232,14 +232,12 @@ function LoadedControls({instance}: {instance: LoadedModel}) {
 /** A row of "Ready": what a role runs and whether it is loaded. */
 function ReadyRow({
   label,
-  icon: Icon,
   model,
   build,
   instance,
   remote,
 }: {
   label: string;
-  icon: React.ComponentType;
   model: {name: string; logo?: string; maker?: {name: string} | null};
   /** The build it runs, when it has more than one: "Sharper · 8-bit". */
   build?: string;
@@ -250,17 +248,12 @@ function ReadyRow({
   const manage = useCan('models:manage');
   return (
     <li className="flex min-h-17 flex-wrap items-center gap-x-4 gap-y-2 py-3.5">
-      <span className={TILE}>
-        <Icon />
-      </span>
+      <ModelMark model={model} />
       <div className="min-w-0 flex-1 basis-48">
         <p className="font-medium">{label}</p>
-        <p className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
-          <MakerLogo model={model} variant="bare" />
-          <span className="truncate">
-            {model.name}
-            {build && <Advanced> · {build}</Advanced>}
-          </span>
+        <p className="truncate text-caption text-muted-foreground">
+          {model.name}
+          {build && <Advanced> · {build}</Advanced>}
         </p>
       </div>
       {remote ? (
@@ -383,7 +376,6 @@ function ReadySection() {
                 <ReadyRow
                   key={row.key}
                   label={row.label}
-                  icon={row.icon}
                   model={row.model}
                   build={row.build}
                   instance={row.instance}
@@ -434,7 +426,7 @@ function DownloadingSection() {
             key={variant.id}
             className="flex min-h-17 flex-wrap items-center gap-x-4 gap-y-2 py-3.5"
           >
-            <MakerLogo model={model} />
+            <ModelMark model={model} />
             <div className="min-w-0 flex-1 basis-40">
               <p className="truncate font-medium">
                 {advanced ? variantName(model, variant) : model.name}

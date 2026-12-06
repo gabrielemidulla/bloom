@@ -60,7 +60,11 @@ def _base_urls(request: fastapi.Request, settings: deps.Settings) -> list[str]:
 # Users.
 
 
-@router.get("/users", tags=["users"], openapi_extra=deps.tool("read"))
+@router.get(
+    "/users",
+    tags=["users"],
+    openapi_extra=deps.tool("read", "Looks at who uses this Bloom."),
+)
 def list_users(_: PeopleManager, session: deps.DbSession) -> list[schemas.User]:
     """Lists every user, oldest first."""
     users = session.scalars(
