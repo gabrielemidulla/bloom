@@ -274,15 +274,16 @@ models:
               component: t5xxl
               hf_repo: city96/t5-v1_1-xxl-encoder-gguf
               revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
-            # FLUX.1's VAE, in the same bytes as Chroma's: Black Forest
-            # Labs' own copy needs a signed agreement to download.
-            - path: vae/diffusion_pytorch_model.safetensors
-              bytes: 167666902
-              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+            # FLUX.1's VAE (`ae.safetensors`, as stable-diffusion.cpp's
+            # docs use it), shared with Chroma and Z-Image: Black Forest
+            # Labs' own copy asks people to accept terms first.
+            - path: split_files/vae/ae.safetensors
+              bytes: 335304388
+              sha256: afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
               component: vae
-              hf_repo: Tongyi-MAI/Z-Image-Turbo
-              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
-        memory: {weights_mb: 9614, overhead_mb: 1536, min_mb: 3072}
+              hf_repo: Comfy-Org/Z-Image-Turbo
+              revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
+        memory: {weights_mb: 9774, overhead_mb: 1536, min_mb: 3072}
         devices: [cuda, metal]
         quality: 1
       - id: flux.1-schnell-q8_0
@@ -307,13 +308,13 @@ models:
               component: t5xxl
               hf_repo: city96/t5-v1_1-xxl-encoder-gguf
               revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
-            - path: vae/diffusion_pytorch_model.safetensors
-              bytes: 167666902
-              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+            - path: split_files/vae/ae.safetensors
+              bytes: 335304388
+              sha256: afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
               component: vae
-              hf_repo: Tongyi-MAI/Z-Image-Turbo
-              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
-        memory: {weights_mb: 15257, overhead_mb: 1536, min_mb: 3072}
+              hf_repo: Comfy-Org/Z-Image-Turbo
+              revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
+        memory: {weights_mb: 15417, overhead_mb: 1536, min_mb: 3072}
         devices: [cuda, metal]
         quality: 2
 
@@ -362,13 +363,13 @@ models:
               component: t5xxl
               hf_repo: city96/t5-v1_1-xxl-encoder-gguf
               revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
-            - path: vae/diffusion_pytorch_model.safetensors
-              bytes: 167666902
-              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+            - path: split_files/vae/ae.safetensors
+              bytes: 335304388
+              sha256: afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
               component: vae
-              hf_repo: Tongyi-MAI/Z-Image-Turbo
-              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
-        memory: {weights_mb: 9634, overhead_mb: 1536, min_mb: 3072}
+              hf_repo: Comfy-Org/Z-Image-Turbo
+              revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
+        memory: {weights_mb: 9794, overhead_mb: 1536, min_mb: 3072}
         devices: [cuda, metal]
         quality: 1
       - id: flux.1-dev-q8_0
@@ -393,13 +394,13 @@ models:
               component: t5xxl
               hf_repo: city96/t5-v1_1-xxl-encoder-gguf
               revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
-            - path: vae/diffusion_pytorch_model.safetensors
-              bytes: 167666902
-              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+            - path: split_files/vae/ae.safetensors
+              bytes: 335304388
+              sha256: afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
               component: vae
-              hf_repo: Tongyi-MAI/Z-Image-Turbo
-              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
-        memory: {weights_mb: 15277, overhead_mb: 1536, min_mb: 3072}
+              hf_repo: Comfy-Org/Z-Image-Turbo
+              revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
+        memory: {weights_mb: 15437, overhead_mb: 1536, min_mb: 3072}
         devices: [cuda, metal]
         quality: 2
 
@@ -601,13 +602,13 @@ models:
               component: llm
               hf_repo: unsloth/Qwen3-4B-GGUF
               revision: 22c9fc8a8c7700b76a1789366280a6a5a1ad1120
-            - path: vae/diffusion_pytorch_model.safetensors
-              bytes: 167666902
-              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+            - path: split_files/vae/ae.safetensors
+              bytes: 335304388
+              sha256: afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
               component: vae
-              hf_repo: Tongyi-MAI/Z-Image-Turbo
-              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
-        memory: {weights_mb: 6055, overhead_mb: 1536, min_mb: 2560}
+              hf_repo: Comfy-Org/Z-Image-Turbo
+              revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
+        memory: {weights_mb: 6215, overhead_mb: 1536, min_mb: 2560}
         devices: [cuda, metal]
         quality: 1
       - id: z-image-turbo-q8_0
@@ -626,13 +627,13 @@ models:
               component: llm
               hf_repo: unsloth/Qwen3-4B-GGUF
               revision: 22c9fc8a8c7700b76a1789366280a6a5a1ad1120
-            - path: vae/diffusion_pytorch_model.safetensors
-              bytes: 167666902
-              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+            - path: split_files/vae/ae.safetensors
+              bytes: 335304388
+              sha256: afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
               component: vae
-              hf_repo: Tongyi-MAI/Z-Image-Turbo
-              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
-        memory: {weights_mb: 8815, overhead_mb: 1536, min_mb: 3072}
+              hf_repo: Comfy-Org/Z-Image-Turbo
+              revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
+        memory: {weights_mb: 8975, overhead_mb: 1536, min_mb: 3072}
         devices: [cuda, metal]
         quality: 2
 
@@ -675,13 +676,13 @@ models:
               component: t5xxl
               hf_repo: city96/t5-v1_1-xxl-encoder-gguf
               revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
-            - path: vae/diffusion_pytorch_model.safetensors
-              bytes: 167666902
-              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+            - path: split_files/vae/ae.safetensors
+              bytes: 335304388
+              sha256: afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
               component: vae
-              hf_repo: Tongyi-MAI/Z-Image-Turbo
-              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
-        memory: {weights_mb: 8103, overhead_mb: 1536, min_mb: 3072}
+              hf_repo: Comfy-Org/Z-Image-Turbo
+              revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
+        memory: {weights_mb: 8263, overhead_mb: 1536, min_mb: 3072}
         devices: [cuda, metal]
         quality: 1
       - id: chroma1-hd-q8_0
@@ -700,13 +701,13 @@ models:
               component: t5xxl
               hf_repo: city96/t5-v1_1-xxl-encoder-gguf
               revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
-            - path: vae/diffusion_pytorch_model.safetensors
-              bytes: 167666902
-              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+            - path: split_files/vae/ae.safetensors
+              bytes: 335304388
+              sha256: afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38
               component: vae
-              hf_repo: Tongyi-MAI/Z-Image-Turbo
-              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
-        memory: {weights_mb: 12207, overhead_mb: 1536, min_mb: 3072}
+              hf_repo: Comfy-Org/Z-Image-Turbo
+              revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
+        memory: {weights_mb: 12367, overhead_mb: 1536, min_mb: 3072}
         devices: [cuda, metal]
         quality: 2
 
