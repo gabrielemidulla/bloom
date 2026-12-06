@@ -57,7 +57,7 @@ type Kind = ProviderIn['kind'];
 const KINDS: Array<{kind: Kind; name: string; logo: string; hint: string}> = [
   {kind: 'openai', name: 'OpenAI', logo: 'openai', hint: 'GPT'},
   {kind: 'gemini', name: 'Gemini', logo: 'gemini', hint: 'Google'},
-  {kind: 'anthropic', name: 'Claude', logo: 'cloud', hint: 'Anthropic'},
+  {kind: 'anthropic', name: 'Claude', logo: 'anthropic', hint: 'Anthropic'},
   {
     kind: 'openrouter',
     name: 'OpenRouter',

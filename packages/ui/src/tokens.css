@@ -41,6 +41,9 @@
   --radius-control: 0.875rem;
   --radius-card: 1.25rem;
   --radius-dialog: 1.5rem;
+  /* A model's mark: the plate's corners in proportion at every size, a
+     list item's at 40 px. */
+  --radius-mark: 30%;
   /* The send button's radius plus its inset, so the corners run parallel. */
   --radius-composer: 1.75rem;
 

@@ -12,15 +12,19 @@ void test("a maker's mark is shown as the data names it", () => {
   });
 });
 
-void test("a model without a maker's mark gets its maker's letter", () => {
-  // The catalog's default, a neutral cloud provider and a product's mark.
+void test("an open-weight model without a maker's mark is Hugging Face's", () => {
+  // The catalog's default `logo`.
   assert.deepEqual(markOf({logo: 'huggingface', maker: {name: 'hexgrad'}}), {
-    letter: 'H',
+    mark: 'huggingface',
   });
-  assert.deepEqual(markOf({logo: 'cloud', maker: {name: 'Anthropic'}}), {
-    letter: 'A',
+});
+
+void test("a provider without a mark gets its maker's letter", () => {
+  // A cloud provider without a mark, and a product's mark.
+  assert.deepEqual(markOf({logo: 'cloud', maker: {name: 'Together'}}), {
+    letter: 'T',
   });
-  assert.deepEqual(markOf({logo: 'docker', maker: {name: 'IDKiro'}}), {
+  assert.deepEqual(markOf({logo: 'github', maker: {name: 'IDKiro'}}), {
     letter: 'I',
   });
 });

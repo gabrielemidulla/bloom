@@ -2,12 +2,11 @@ import {cn} from '../cn';
 import {markOf, type MarkModel} from './mark-of';
 import {MARKS} from './marks';
 
-// The plate is the list item's shape at every size (12 px corners at 40),
-// and the mark about 55% of its side.
+// The mark about 55 to 60% of its plate's side.
 const SIZES = {
-  40: 'size-10 p-[0.5625rem] text-body',
+  40: 'size-10 p-2.25 text-body',
   20: 'size-5 p-1 text-tiny',
-  16: 'size-4 p-[0.1875rem] text-tiny',
+  16: 'size-4 p-0.75 text-tiny',
 };
 
 /**
@@ -28,10 +27,11 @@ function ModelMark({
 }) {
   const face = markOf(model);
   const plate = cn(
-    'inline-flex shrink-0 items-center justify-center rounded-[30%] bg-muted leading-none select-none',
+    'inline-flex shrink-0 items-center justify-center rounded-(--radius-mark) bg-muted leading-none select-none',
     SIZES[size],
     className,
   );
+  // Decoration: the name is always beside it, so it is never read out.
   if ('letter' in face) {
     return (
       <span
@@ -43,16 +43,10 @@ function ModelMark({
       </span>
     );
   }
-  const {label, Mark} = MARKS[face.mark];
-  const maker = model.maker?.name;
+  const {Mark} = MARKS[face.mark];
   return (
-    <span
-      role="img"
-      aria-label={!maker || maker === label ? label : `${label}, by ${maker}`}
-      data-mark={face.mark}
-      className={plate}
-    >
-      <Mark aria-hidden className="size-full" />
+    <span aria-hidden data-mark={face.mark} className={plate}>
+      <Mark className="size-full" />
     </span>
   );
 }

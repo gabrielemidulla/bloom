@@ -162,7 +162,8 @@ const SEEDS = [
 ];
 
 // Every mark a model or a cloud provider may name, as `ModelMark` shows
-// it, and the letter for one that names none.
+// it, Hugging Face's for an open-weight model whose maker has none, and
+// the letter for a provider without a mark.
 const MAKERS = [
   {name: 'Qwen3.5 4B', logo: 'qwen', maker: {name: 'Alibaba'}},
   {name: 'Gemma 4 12B', logo: 'google', maker: {name: 'Google'}},
@@ -170,15 +171,13 @@ const MAKERS = [
   {name: 'Whisper small', logo: 'openai', maker: {name: 'OpenAI'}},
   {name: 'Kokoro 82M', logo: 'huggingface', maker: {name: 'hexgrad'}},
   {name: 'FLUX.2 klein', logo: 'bfl', maker: {name: 'Black Forest Labs'}},
-  {name: 'Stable Diffusion', logo: 'stability', maker: {name: 'Stability AI'}},
-  {name: 'Llama', logo: 'meta', maker: {name: 'Meta'}},
-  {name: 'Mistral', logo: 'mistral', maker: {name: 'Mistral AI'}},
   {name: 'Gemini (external)', logo: 'gemini', maker: {name: 'Google'}},
   {name: 'GPT-5', logo: 'openai', maker: {name: 'OpenAI'}},
   {name: 'OpenRouter', logo: 'openrouter', maker: {name: 'OpenRouter'}},
   {name: 'Runpod server', logo: 'runpod', maker: {name: 'Runpod'}},
   {name: 'Modal server', logo: 'modal', maker: {name: 'Modal'}},
-  {name: 'Claude (cloud)', logo: 'cloud', maker: {name: 'Anthropic'}},
+  {name: 'Claude Opus', logo: 'anthropic', maker: {name: 'Anthropic'}},
+  {name: 'Lab server', logo: 'cloud', maker: {name: 'Lab server'}},
   {name: 'SDXS 512', logo: 'huggingface', maker: {name: 'IDKiro'}},
   {name: 'RTX 3060', logo: 'nvidia', maker: {name: 'NVIDIA'}},
 ];

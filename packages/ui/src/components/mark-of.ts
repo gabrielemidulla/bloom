@@ -1,14 +1,16 @@
 /**
  * The marks a model, or the cloud provider that serves it, may be shown
- * with: a family's or a maker's (NVIDIA makes models too). Hugging Face's
- * (the catalog's default) and other products' marks name no maker.
+ * with: a family's or a maker's (NVIDIA makes models too), and Hugging
+ * Face's for an open-weight model whose maker has none, which the catalog
+ * names as its default `logo`. Any other `logo`, such as `cloud` for a
+ * provider without a mark, shows a letter.
  */
 export const MAKER_MARKS = [
+  'anthropic',
   'bfl',
   'gemini',
   'google',
-  'meta',
-  'mistral',
+  'huggingface',
   'modal',
   'nomic',
   'nvidia',
@@ -16,7 +18,6 @@ export const MAKER_MARKS = [
   'openrouter',
   'qwen',
   'runpod',
-  'stability',
 ] as const;
 
 export type MakerMark = (typeof MAKER_MARKS)[number];
