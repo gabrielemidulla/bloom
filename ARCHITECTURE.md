@@ -613,10 +613,10 @@ first-party module with no private doors: its model nodes use its own slots
   "inputs": {<name>: <literal> | {"from": <node>, "output": <name>}},
   "ui": {"x", "y"}}}}`. Inputs go by name, never by position; node ids are
   stable names. Saving checks the shape and answers `invalid_workflow` with
-  `errors[{node, input, code, detail}]` (`unknown_node_type`,
-  `unknown_input`, `unknown_output`, `missing_node`, `invalid_value`,
-  `type_mismatch`, `cycle`, `too_large`); running also needs every
-  required input (`missing_input`).
+  `errors[{node, input, code, detail}]` (`invalid_node_id`,
+  `unknown_node_type`, `unknown_input`, `unknown_output`, `missing_node`,
+  `invalid_value`, `type_mismatch`, `cycle`, `too_large`); running also
+  needs every required input (`missing_input`).
 - **Nodes are model slots or Lab ops**, nothing else. Sockets are `text`,
   `number` and `image`; a `number` also feeds a `text` input, anything else
   connects only to its own type. Model nodes: `Chat` (text in, text out)

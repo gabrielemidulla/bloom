@@ -3,7 +3,7 @@
 # starts one on port 54329.
 
 PYTHON_PROJECTS := apps/core apps/models packages/sdk-py
-MODULES := modules/chat modules/hello modules/images modules/voice
+MODULES := modules/chat modules/hello modules/images modules/lab modules/voice
 
 .PHONY: ci install lint lint-python lint-node test sandbox-test web e2e docs api api-client compose workflows images db
 

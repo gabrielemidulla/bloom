@@ -202,6 +202,12 @@ def test_a_templates_fields_are_its_inputs() -> None:
     assert _codes(found) == [("say", "style", "missing_input")]
 
 
+def test_node_ids_are_names() -> None:
+    found = _workflow(**{"Big Node": {"type": "lab.text"}})
+
+    assert _codes(found) == [("Big Node", None, "invalid_node_id")]
+
+
 def test_a_loop_is_refused() -> None:
     found = _workflow(
         a={"type": "model.chat", "inputs": {"prompt": _link("b", "text")}},

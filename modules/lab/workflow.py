@@ -40,6 +40,7 @@ Socket = Literal["text", "number", "image"]
 # A placeholder of a template: `{subject}`.
 FIELD = re.compile(r"\{([a-z][a-z0-9_]{0,31})\}")
 _PICTURE = re.compile(r"^[0-9a-f]{64}$")
+_NODE_ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 
 
 class Link(pydantic.BaseModel):
@@ -82,7 +83,7 @@ class Node(pydantic.BaseModel):
 
     type: Annotated[str, pydantic.StringConstraints(max_length=80)]
     version: Annotated[int, pydantic.Field(ge=1)] = 1
-    inputs: dict[Name, Value] = {}
+    inputs: dict[str, Value] = {}
     ui: Position = Position()
 
 
@@ -104,7 +105,7 @@ class WorkflowIn(pydantic.BaseModel):
             strip_whitespace=True, min_length=1, max_length=200
         ),
     ]
-    nodes: dict[NodeId, Node] = {}
+    nodes: dict[str, Node] = {}
 
 
 class Choice(pydantic.BaseModel):
@@ -554,7 +555,15 @@ def validate(workflow: WorkflowIn, *, complete: bool) -> list[Problem]:
         )
         return check.problems
     for node_id, node in workflow.nodes.items():
-        _check_node(check, node_id, node)
+        if _NODE_ID.match(node_id):
+            _check_node(check, node_id, node)
+        else:
+            check.add(
+                node_id[:40],
+                "invalid_node_id",
+                "A node’s id is up to 40 lowercase letters, digits and _, "
+                "starting with a letter. Rename it.",
+            )
     if not check.problems:
         for node_id in _cycle(workflow):
             check.add(
