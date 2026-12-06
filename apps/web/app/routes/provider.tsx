@@ -15,7 +15,7 @@ import {toast} from 'sonner';
 import {
   Advanced,
   Button,
-  cn,
+  Chip,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -190,9 +190,8 @@ function ModelRow({
           const on = model.features.includes(feature.id);
           return (
             <Tooltip key={feature.id} label={feature.label}>
-              <button
-                type="button"
-                aria-pressed={on}
+              <Chip
+                pressed={on}
                 disabled={!manage || pending}
                 onClick={() =>
                   onChange(
@@ -201,15 +200,11 @@ function ModelRow({
                       : [...model.features, feature.id],
                   )
                 }
-                className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:text-foreground disabled:pointer-events-none [&_svg]:size-3.5',
-                  on &&
-                    'border-foreground bg-foreground text-background hover:text-background',
-                )}
+                className="disabled:pointer-events-none"
               >
                 <feature.icon aria-hidden />
                 {feature.short}
-              </button>
+              </Chip>
             </Tooltip>
           );
         })}
