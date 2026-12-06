@@ -118,25 +118,28 @@ export default function Connectors() {
     <div className="page">
       {/* With none yet, the empty state owns the action. */}
       {connectors.data?.length ? <TopBarActions>{add}</TopBarActions> : null}
-      <div
-        role="group"
-        aria-label="Show"
-        className="mb-6 flex flex-wrap gap-1.5"
-      >
-        {FILTERS.map(option => (
-          <Chip
-            key={option.id}
-            pressed={filter === option.id}
-            onClick={() =>
-              setParams(option.id === 'all' ? {} : {show: option.id}, {
-                replace: true,
-              })
-            }
-          >
-            {option.label}
-          </Chip>
-        ))}
-      </div>
+      {/* Nothing to filter, nothing to filter by. */}
+      {connectors.data?.length ? (
+        <div
+          role="group"
+          aria-label="Show"
+          className="mb-6 flex flex-wrap gap-1.5"
+        >
+          {FILTERS.map(option => (
+            <Chip
+              key={option.id}
+              pressed={filter === option.id}
+              onClick={() =>
+                setParams(option.id === 'all' ? {} : {show: option.id}, {
+                  replace: true,
+                })
+              }
+            >
+              {option.label}
+            </Chip>
+          ))}
+        </div>
+      ) : null}
       <QueryView
         query={connectors}
         skeleton={
