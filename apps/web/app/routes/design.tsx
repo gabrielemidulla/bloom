@@ -101,6 +101,7 @@ const SLOT: PlanSlot = {
   remote: null,
   device: 'cuda:0',
   memory_mb: 3777,
+  context: 8192,
   download_bytes: 0,
   license: {spdx: 'Apache-2.0', commercial: true},
   shared_with: ['chat.default'],

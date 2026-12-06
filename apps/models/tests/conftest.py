@@ -39,6 +39,13 @@ FILES = {
         "tiny-q8.gguf": b"q8 weights " * 600,
     },
     "org/big-chat": {"big.gguf": b"big weights " * 100},
+    # A model split in two shards, with a vision projector.
+    "org/seer": {
+        "seer-00001-of-00002.gguf": b"seer one " * 100,
+        "seer-00002-of-00002.gguf": b"seer two " * 100,
+        "mmproj.gguf": b"projector " * 100,
+        "chat_template.jinja": b"{{ messages }}",
+    },
     "org/embedder": {"embedder.gguf": b"embedder " * 100},
     "org/other-embedder": {"other.gguf": b"other " * 100},
     "org/whisper": {"model.bin": b"whisper " * 100, "config.json": b"{}"},
@@ -100,6 +107,30 @@ def _model(
         **extra,
     }
 
+
+# A mixture of experts with vision, split in two shards.
+_SEER = {
+    **_variant("seer-q4", "org/seer", [], 6000, ["cuda"]),
+    "source": {
+        "hf_repo": "org/seer",
+        "revision": REVISION,
+        "files": [
+            _file("org/seer", "seer-00002-of-00002.gguf"),
+            _file("org/seer", "seer-00001-of-00002.gguf"),
+            _file("org/seer", "mmproj.gguf", component="mmproj"),
+            # A sidecar llama-server must never be given as the model.
+            _file("org/seer", "chat_template.jinja"),
+        ],
+    },
+    "memory": {
+        "weights_mb": 6000,
+        "per_1k_ctx_mb": 1000,
+        "experts": {"layers": 4, "layer_mb": 1000},
+        "ram_mb": 500,
+    },
+    "context": 2048,
+    "kv_cache": "q4_0",
+}
 
 CATALOG = {
     "models": [
@@ -233,6 +264,21 @@ CATALOG = {
                 }
             ],
             image={"size": 512, "steps": 4},
+        ),
+        _model(
+            "seer",
+            "chat",
+            [
+                _SEER,
+                # The same files with a smaller window.
+                {**_SEER, "id": "seer-q4-1k", "context": 1024, "quality": 0},
+            ],
+            features=["tools", "vision"],
+            context_max=4096,
+            sampling={
+                "thinking": {"temperature": 1.0, "top_k": 20},
+                "non_thinking": {"temperature": 0.7, "presence_penalty": 1.5},
+            },
         ),
     ],
     "roles": {
@@ -500,7 +546,10 @@ class FakeCloud:
     """An OpenAI-compatible provider at `upstream.test`, not always kind.
 
     Attributes:
-        models: The model ids it lists.
+        models: The model ids it lists, as chat models.
+        others: More entries its model list has, as they are.
+        not_chat: Model ids it refuses chat completions for, as OpenAI
+            refuses a model that is not a chat model.
         key: The key it wants; None takes requests without one.
         failure: A status every chat completion answers with, if set.
         headers: Headers of that failure.
@@ -514,6 +563,8 @@ class FakeCloud:
 
     def __init__(self) -> None:
         self.models = ["gpt-x", "models/gem-y"]
+        self.others: list[dict] = []
+        self.not_chat: list[str] = []
         self.key: str | None = UPSTREAM_KEY
         self.failure: int | None = None
         self.headers: dict[str, str] = {}
@@ -531,18 +582,30 @@ class FakeCloud:
             raise httpx.ReadTimeout("no answer")
         if self.redirect:
             return httpx.Response(307, headers={"location": self.redirect})
+        native = "pageSize" in request.url.params  # Gemini's own API.
         sent = request.headers.get("authorization")
-        if self.key is not None and sent != f"Bearer {self.key}":
+        if native:
+            sent = request.headers.get("x-goog-api-key")
+        wanted = self.key if native else f"Bearer {self.key}"
+        if self.key is not None and sent != wanted:
             # Some providers quote the key they refuse.
             return httpx.Response(
                 401,
                 json={"error": {"message": f"Incorrect API key: {sent}"}},
             )
         path = request.url.path
+        if path.endswith("/models") and native:
+            entries = [
+                {
+                    "name": model,
+                    "supportedGenerationMethods": ["generateContent"],
+                }
+                for model in self.models
+            ]
+            return httpx.Response(200, json={"models": entries + self.others})
         if path.endswith("/models"):
-            return httpx.Response(
-                200, json={"data": [{"id": model} for model in self.models]}
-            )
+            entries = [{"id": model} for model in self.models]
+            return httpx.Response(200, json={"data": entries + self.others})
         if path.endswith("/key"):
             return httpx.Response(200, json={"data": {"label": "test"}})
         return self._chat(request)
@@ -555,6 +618,17 @@ class FakeCloud:
                 headers=self.headers,
             )
         body = json.loads(request.content)
+        if body["model"] in self.not_chat:
+            # OpenAI's answer, word for word; its `code` is null.
+            error = {
+                "message": "This is not a chat model and thus not "
+                "supported in the v1/chat/completions endpoint. Did you "
+                "mean to use v1/completions?",
+                "type": "invalid_request_error",
+                "param": "model",
+                "code": None,
+            }
+            return httpx.Response(404, json={"error": error})
         if body["model"] not in [
             m.removeprefix("models/") for m in self.models
         ]:

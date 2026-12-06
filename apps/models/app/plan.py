@@ -4,7 +4,10 @@
   reuse the loaded instance; grant its want out of free memory; evict idle
   instances that are cold (unused for `warm_for`), least recently used
   first; grant less than its want, if at least its least, next to warm,
-  busy and pinned instances; evict warm idle ones. It takes the highest
+  busy and pinned instances; evict warm idle ones, granted no more than
+  leaves them room to come back at their least where that fits, so that
+  two models asked in turn share a device rather than evict each other at
+  every turn. It takes the highest
   rung any device of that kind offers, the first device on a tie: a free
   second GPU before shrinking on the first. Where none fits, it waits for
   busy or loading instances rather than use a slower kind (the CPU),
@@ -274,7 +277,7 @@ def _keep_or_restart(
     when that needs no wait: on a faster kind of device that can hold it,
     as a new load would be (another device of its own kind is no faster),
     or where it is when that grants it at least `_REGROW` times as much
-    without evicting a warm instance.
+    without evicting a warm instance, if its need `regrows`.
     """
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
     if existing.busy or existing.pinned:
@@ -304,7 +307,7 @@ def _keep_or_restart(
             return _restart(
                 best, existing, f"{best.placement.device} can hold it"
             )
-    if not existing.short:
+    if not (existing.short and existing.placement.need.regrows):
         return keep
     found = _ladder(
         existing.placement,
@@ -409,9 +412,11 @@ def _ladder(
             # More on the device also leaves less to keep in RAM.
             short.append(device)
         if not short:
-            warm = any(now - i.last_used < warm_for for i in victims)
-            step = Step.EVICT_WARM if warm else Step.SHRINK
-            return Plan(step, placement, grant, tuple(victims))
+            warm = [i for i in victims if now - i.last_used < warm_for]
+            if not warm:
+                return Plan(Step.SHRINK, placement, grant, tuple(victims))
+            grant = _beside(placement, grant, room, warm)
+            return Plan(Step.EVICT_WARM, placement, grant, tuple(victims))
         victim = next(
             (i for i in left if any(ledger.held(i, d) for d in short)), None
         )
@@ -419,6 +424,36 @@ def _ladder(
             return None
         left.remove(victim)
         victims.append(victim)
+
+
+def _beside(
+    placement: ledger.Placement,
+    grant: int,
+    room: Mapping[str, int],
+    warm: Sequence[ledger.Instance],
+) -> int:
+    """Leaves room for warm instances a load evicts to come back beside it.
+
+    They are likely asked for again soon: taking all they held would evict
+    them back and forth at every turn. Where all fit at their least, on
+    the device and in RAM, the load takes what that leaves, and they come
+    back shrunk next to it.
+
+    Returns:
+        The grant: `grant`, or less down to the placement's least.
+    """
+    need, device = placement.need, placement.device
+    back = [i for i in warm if i.placement.device == device]
+    smaller = room[device] - sum(i.placement.need.min_mb for i in back)
+    if smaller < need.min_mb or smaller >= grant:
+        return grant
+    held = ledger.needs(placement, smaller)
+    for i in back:
+        for d, mb in ledger.needs(i.placement, i.placement.need.min_mb).items():
+            held[d] = held.get(d, 0) + mb
+    if any(mb > room.get(d, 0) for d, mb in held.items()):
+        return grant
+    return smaller
 
 
 @dataclasses.dataclass(frozen=True)
@@ -498,9 +533,8 @@ def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
     """Says why devices can never hold a placement, one clause each."""
     clauses = []
     for shortfall in shortfalls:
-        amount = ("at least " if shortfall.least else "") + _gb(
-            shortfall.need_mb
-        )
+        need, room = _amounts(shortfall.need_mb, shortfall.room_mb)
+        amount = ("at least " if shortfall.least else "") + need
         where = (
             "of RAM" if shortfall.device == "cpu" else f"on {shortfall.device}"
         )
@@ -510,15 +544,23 @@ def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
                 for cause, mb in shortfall.held_mb.items()
             )
             clauses.append(
-                f"it needs {amount} {where}, where {by}, leaving "
-                f"{_gb(shortfall.room_mb)}"
+                f"it needs {amount} {where}, where {by}, leaving {room}"
             )
         else:
             clauses.append(
-                f"it needs {amount} {where}, which has "
-                f"{_gb(shortfall.room_mb)} for models"
+                f"it needs {amount} {where}, which has {room} for models"
             )
     return "; ".join(clauses)
+
+
+def _amounts(need_mb: int, room_mb: int) -> tuple[str, str]:
+    """Says what is needed and what there is, in MiB if GB reads the same.
+
+    Ten MiB short must not read as needing 11.1 GB where there is 11.1 GB.
+    """
+    if _gb(need_mb) == _gb(room_mb):
+        return f"{need_mb:,} MiB", f"{room_mb:,} MiB"
+    return _gb(need_mb), _gb(room_mb)
 
 
 def _gb(mb: int) -> str:

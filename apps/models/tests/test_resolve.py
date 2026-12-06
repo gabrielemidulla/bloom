@@ -8,12 +8,15 @@ import pathlib
 import pytest
 
 from app import catalog
+from app import config
 from app import hardware
 from app import ledger
 from app import providers
 from app import resolve
 from app import state
 from app import store
+from app.engines import llamacpp
+from app.engines import process
 from tests import conftest
 
 
@@ -49,6 +52,13 @@ def _binding(role: str, variant: str, **extra: object) -> state.Binding:
         updated_at=datetime.datetime.now(datetime.UTC),
         **extra,
     )
+
+
+def _first(
+    the_catalog: catalog.Catalog, model_id: str
+) -> tuple[catalog.Model, catalog.Variant]:
+    model = the_catalog.models[model_id]
+    return model, model.variants[0]
 
 
 def _slot(**fields: object) -> resolve.SlotIn:
@@ -257,6 +267,7 @@ _REMOTE = providers.Remote(
     host="api.openai.com",
     logo="openai",
     features=["tools"],
+    context=128_000,
 )
 
 
@@ -295,6 +306,7 @@ def test_an_admins_remote_binding_answers_from_its_provider(
     )
     assert plan.remote == _REMOTE
     assert plan.memory_mb is None
+    assert plan.context == 128_000
     assert "leaves this machine" in plan.reason
 
 
@@ -354,9 +366,9 @@ def test_embed_context_caps_embedding_models(
 ) -> None:
     facts = _facts(the_catalog, tmp_path)
 
-    assert resolve.context_for(facts, the_catalog.models["embedder"]) == 512
-    assert resolve.context_for(facts, the_catalog.models["tiny-chat"]) == 4096
-    assert resolve.context_for(facts, the_catalog.models["whisper"]) == 0
+    assert resolve.context_for(facts, *_first(the_catalog, "embedder")) == 512
+    assert resolve.context_for(facts, *_first(the_catalog, "tiny-chat")) == 4096
+    assert resolve.context_for(facts, *_first(the_catalog, "whisper")) == 0
 
 
 def test_download_state_comes_from_the_store(
@@ -442,3 +454,160 @@ def test_fit_ignores_what_is_loaded_but_uses_measured_usage(
     fit = resolve.fit(facts, model, variant)
 
     assert (fit.kind, fit.memory_mb) == ("cpu", 9500)
+
+
+def _shipped_facts(
+    tmp_path: pathlib.Path, gpu_mb: int, ram_mb: int
+) -> resolve.Facts:
+    """A machine with one GPU of `gpu_mb` and `ram_mb` of RAM."""
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    # The 379 MiB an RTX 3060's driver keeps, as on the machine measured.
+    machine = conftest.make_hardware(
+        gpu_total_mb=gpu_mb,
+        gpu_budget_mb=gpu_mb - 379 - hardware.GPU_RESERVE_MB,
+    )
+    machine = machine.model_copy(update={"ram_total_mb": ram_mb})
+    engine = llamacpp.LlamaCpp("llama-server", process.Ports(1), tmp_path)
+    return dataclasses.replace(
+        _facts(shipped, tmp_path, machine),
+        context=8192,
+        need=engine.need,
+    )
+
+
+_QWEN4 = "qwen4-35b-a3b-ud-iq4_xs"
+_QWEN4_TIER = [{"model": "qwen4-35b-a3b"}]
+
+
+def _qwen4(facts: resolve.Facts, window: str = "") -> resolve.Fit:
+    model, variant = facts.catalog.variant(_QWEN4 + window)
+    return resolve.fit(facts, model, variant)
+
+
+def test_qwen4_takes_131k_on_a_12_gb_gpu(tmp_path: pathlib.Path) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 31 * 1024)
+
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert (plan.variant, plan.device) == (f"{_QWEN4}-131k", "cuda:0")
+    assert (plan.context, plan.memory_mb) == (131_072, 20_947)
+    assert _qwen4(facts, "-131k").reason == (
+        "Runs on the Fake GPU in less than the 20.5 GB it wants for full "
+        "speed, more slowly."
+    )
+
+
+def test_qwen4_262k_is_refused_on_a_12_gb_gpu_naming_its_smaller_window(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 31 * 1024)
+    model, variant = facts.catalog.variant(_QWEN4)
+
+    assert _qwen4(facts).reason == (
+        "Needs 11.4 GB of VRAM with its fixed 262,144-token context window; "
+        "Bloom may use 11.1 GB of this machine's 12 GB."
+    )
+    assert resolve.instead(facts, model, variant) == (
+        f"its 131,072-token variant ({_QWEN4}-131k) or a smaller model"
+    )
+
+
+def test_qwen4_262k_is_offered_on_a_16_gb_gpu(tmp_path: pathlib.Path) -> None:
+    facts = _shipped_facts(tmp_path, 16_384, 31 * 1024)
+
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert _qwen4(facts).kind == "gpu"
+    assert (plan.variant, plan.context) == (_QWEN4, 262_144)
+
+
+def test_qwen4_is_refused_on_an_8_gb_gpu_for_its_smallest_window(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 8192, 31 * 1024)
+
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert _qwen4(facts, "-32k").kind == "none"
+    assert plan.reason == (
+        "Qwen4 35B-A3B needs 8.6 GB on the Fake GPU with its fixed "
+        "32,768-token context window, which has 7.1 GB free for models."
+    )
+
+
+@pytest.mark.parametrize(
+    ("ram_mb", "variant"),
+    [
+        # 131k granted 11,397 MiB keeps 4,352 + 1,024 + 858 MiB and the
+        # 9,550 of experts the grant leaves out: 15,784, plus the reserve.
+        (15_784 + hardware.RAM_RESERVE_MB, f"{_QWEN4}-131k"),
+        (15_784 + hardware.RAM_RESERVE_MB - 1, f"{_QWEN4}-32k"),
+    ],
+)
+def test_qwen4_takes_the_largest_window_whose_experts_ram_holds(
+    tmp_path: pathlib.Path, ram_mb: int, variant: str
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, ram_mb)
+
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert plan.variant == variant
+
+
+def test_qwen4_is_refused_where_ram_cannot_hold_its_experts(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 12 * 1024)
+
+    fit = _qwen4(facts, "-32k")
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert fit.kind == "none"
+    assert fit.reason == (
+        "Needs 12.7 GB of RAM beside the GPU to keep its weights at hand; "
+        "Bloom may use 11 GB of this machine's 12 GB."
+    )
+    assert plan.status == "unsatisfied"
+    assert plan.reason == (
+        "Qwen4 35B-A3B needs 12.7 GB of RAM beside the GPU to keep its "
+        "weights at hand; Bloom may use 11 GB of this machine's 12 GB."
+    )
+
+
+def test_a_ram_refusal_gives_mib_where_gb_would_read_the_same(
+    tmp_path: pathlib.Path,
+) -> None:
+    # 131k keeps 15,784 MiB beside the GPU; Bloom may use one MiB less.
+    facts = _shipped_facts(
+        tmp_path, 12_288, 15_784 + hardware.RAM_RESERVE_MB - 1
+    )
+
+    fit = _qwen4(facts, "-131k")
+
+    assert fit.reason == (
+        "Needs 15,784 MiB of RAM beside the GPU to keep its weights at hand; "
+        "Bloom may use 15,783 MiB of this machine's 16.4 GB."
+    )
+
+
+def test_a_refusal_gives_mib_where_gb_would_read_the_same(
+    tmp_path: pathlib.Path,
+) -> None:
+    # 10,027 MiB needed, 10,000 there: both 9.8 GB.
+    facts = _shipped_facts(tmp_path, 10_000 + 379 + 512, 31 * 1024)
+
+    assert _qwen4(facts, "-131k").reason == (
+        "Needs 10,027 MiB of VRAM with its fixed 131,072-token context "
+        "window; Bloom may use 10,000 MiB of this machine's 10.6 GB."
+    )
+
+
+def test_a_fixed_window_is_the_context_whatever_the_setting(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 31 * 1024)
+    model, variant = facts.catalog.variant(f"{_QWEN4}-32k")
+
+    assert resolve.context_for(facts, model, variant) == 32_768

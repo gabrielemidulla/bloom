@@ -247,20 +247,31 @@ class Runtime:
                 503,
                 "insufficient_memory",
                 "Not enough memory",
-                f"{model.name} does not fit on any device of this machine. "
-                "Bind a smaller model to the role.",
+                f"{model.name} does not fit on any device of this machine"
+                f"{resolve.window(variant)}. Bind "
+                f"{resolve.instead(facts, model, variant)} to the role.",
             )
         directory = self.store.variant_dir(variant)
         if variant.engine == "llamacpp":
-            gguf = sorted(
-                file.path
-                for file in variant.source.files
-                if file.path.endswith(".gguf")
-            )[0]
+            files = variant.source.files
+            # The first of a split model's shards: llama-server finds the
+            # rest next to it.
+            gguf = min(
+                f.path
+                for f in files
+                if f.component is None and f.path.endswith(".gguf")
+            )
+            projector = next(
+                (f.path for f in files if f.component == "mmproj"), None
+            )
             engine_config = llamacpp.Config(
                 model_path=directory / gguf,
-                context=resolve.context_for(facts, model),
+                context=resolve.context_for(facts, model, variant),
                 embedding=model.capability == catalog_lib.Capability.EMBED,
+                projector=directory / projector if projector else None,
+                one_window=variant.context is not None,
+                kv_cache=variant.kv_cache,
+                experts=variant.memory.experts,
             )
         elif variant.engine == "sdcpp":
             assert model.image is not None
@@ -313,11 +324,18 @@ class Runtime:
         except sched.InsufficientMemoryError as error:
             found = self.catalog.variant(spec.key)
             name = found[0].name if found else spec.key
+            window = resolve.window(found[1]) if found else ""
+            instead = (
+                resolve.instead(self.facts(), *found)
+                if found
+                else "a smaller model"
+            )
             raise problems.ProblemError(
                 503,
                 "insufficient_memory",
                 "Not enough memory",
-                f"{name} cannot load: {error}. {_advice(error.causes)}",
+                f"{name} cannot load{window}: {error}. "
+                f"{_advice(error.causes, instead)}",
             ) from None
         except sched.LoadFailedError as error:
             log = self.settings.data_dir / "logs" / f"{spec.key}.log"
@@ -367,7 +385,7 @@ class Runtime:
             return
         model, variant = found
         kind = hardware.kind(instance.placement.device)
-        context = resolve.context_for(self.facts(), model)
+        context = resolve.context_for(self.facts(), model, variant)
         prior = engine.need(variant, kind, context).want_mb
         low, high = _LEARN_RANGE
         if measured > high * prior:
@@ -426,16 +444,21 @@ class Runtime:
         ]
 
 
-def _advice(causes: frozenset[str]) -> str:
-    """Says what a person can do about what keeps a model from loading."""
+def _advice(causes: frozenset[str], instead: str) -> str:
+    """Says what a person can do about what keeps a model from loading.
+
+    Args:
+        causes: What keeps it from loading (`Plan.causes`).
+        instead: What to bind in its place (`resolve.instead`).
+    """
     actions = [action for cause, action in _ACTIONS.items() if cause in causes]
     if not actions:
-        return "Bind a smaller model to the role."
+        return f"Bind {instead} to the role."
     said = " or ".join(actions)
     said = said[0].upper() + said[1:]
     if causes == {"unreadable"}:
         return f"{said}."
-    return f"{said}, or bind a smaller model."
+    return f"{said}, or bind {instead}."
 
 
 def _now() -> datetime.datetime:

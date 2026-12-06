@@ -45,6 +45,15 @@ async def chat() -> dict[str, str]:
     return {"text": await app.models.chat("writer", "Hi")}
 
 
+@app.get("/context")
+async def context() -> dict[str, object]:
+    """Says the writer slot's context window, or why core would not."""
+    try:
+        return {"tokens": await app.models.context("writer")}
+    except bloom_sdk.BloomError as e:
+        return {"code": e.code, "status": e.status}
+
+
 @app.post("/transcribe")
 async def transcribe() -> dict[str, str]:
     """Asks the ears slot."""

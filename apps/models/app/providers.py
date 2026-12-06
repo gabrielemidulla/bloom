@@ -86,6 +86,9 @@ _FIELDS = frozenset(
 _SERVER_FIELDS = frozenset({"top_k", "min_p", "repeat_penalty"})
 # Anthropic wants a budget above 1,024 tokens and below `max_tokens`.
 _THINKING_BUDGET = 4096
+# How OpenAI refuses a chat with a model that does not chat: a 404 whose
+# `code` is null, so only its message tells it from a missing model.
+_NOT_CHAT = "is not a chat model"
 
 
 class Remote(pydantic.BaseModel):
@@ -101,6 +104,7 @@ class Remote(pydantic.BaseModel):
         logo: A `BrandLogo` name of `@bloom/ui`, or `cloud` for a neutral
             mark (a provider whose terms allow no logo, or an unknown one).
         features: Its declared abilities.
+        context: Its context window, in tokens, if known.
     """
 
     provider: str
@@ -111,6 +115,7 @@ class Remote(pydantic.BaseModel):
     host: str
     logo: str
     features: list[str]
+    context: int | None = None
 
 
 def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
@@ -124,6 +129,7 @@ def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
         host=host(provider.base_url),
         logo=logo(provider.kind, provider.base_url),
         features=model.features,
+        context=model.context,
     )
 
 
@@ -135,19 +141,16 @@ def host(base_url: str) -> str:
 def logo(kind: state.Kind, base_url: str) -> str:
     """Returns the mark shown for a provider.
 
-    OpenAI's, OpenRouter's and Gemini's marks are shown (Bloom already
-    shows Gemini's for the Gemini models of its catalog); Anthropic's needs
-    its approval, so Claude is named in text beside a neutral mark. A
-    server of one's own shows its host's mark when it is a known one.
+    Each kind with an address of its own shows its maker's mark. A server
+    of one's own shows its host's mark when it is a known one.
     """
-    if kind in (state.Kind.OPENAI, state.Kind.OPENROUTER, state.Kind.GEMINI):
+    if kind != state.Kind.OPENAI_COMPATIBLE:
         return kind.value
-    if kind == state.Kind.OPENAI_COMPATIBLE:
-        name = host(base_url)
-        if name.endswith((".runpod.ai", ".runpod.net")):
-            return "runpod"
-        if name.endswith((".modal.run", ".modal.direct")):
-            return "modal"
+    name = host(base_url)
+    if name.endswith((".runpod.ai", ".runpod.net")):
+        return "runpod"
+    if name.endswith((".modal.run", ".modal.direct")):
+        return "modal"
     return "cloud"
 
 
@@ -305,7 +308,9 @@ async def list_models(
 
     OpenRouter lists its models to anyone, so its key is checked first.
     OpenRouter's list says what each model can do; elsewhere features are
-    the kind's defaults, for people to correct.
+    the kind's defaults, for people to correct. Only chat models are
+    listed where the list says which they are: OpenRouter's and Gemini's
+    (its native list, as its OpenAI one does not say).
 
     Raises:
         problems.ProblemError: The provider is unreachable, refused the
@@ -314,11 +319,18 @@ async def list_models(
     sent = headers(provider.kind, api_key)
     if provider.kind == state.Kind.OPENROUTER:
         await _get(client, provider, f"{provider.base_url}/key", sent, api_key)
+    url = f"{provider.base_url}/models"
+    field = "data"
     params = {"limit": "1000"} if provider.kind == state.Kind.ANTHROPIC else {}
-    body = await _get(
-        client, provider, f"{provider.base_url}/models", sent, api_key, params
-    )
-    entries = body.get("data") if isinstance(body, dict) else None
+    if provider.kind == state.Kind.GEMINI:
+        url = f"{provider.base_url.removesuffix('/openai')}/models"
+        field = "models"
+        params = {"pageSize": "1000"}
+        # The native API takes its key in its own header, as Google
+        # documents; a bearer token there would be read as OAuth.
+        sent = {"x-goog-api-key": api_key} if api_key else {}
+    body = await _get(client, provider, url, sent, api_key, params)
+    entries = body.get(field) if isinstance(body, dict) else None
     if not isinstance(entries, list):
         raise problems.ProblemError(
             502,
@@ -330,17 +342,39 @@ async def list_models(
         )
     found: dict[str, state.RemoteModel] = {}
     for entry in entries:
-        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+        if not isinstance(entry, dict):
             continue
-        model_id = entry["id"].removeprefix("models/")
+        model_id = entry.get("id") or entry.get("name")
+        if not isinstance(model_id, str) or not _chats(provider.kind, entry):
+            continue
+        model_id = model_id.removeprefix("models/")
         found[model_id] = _listed(provider.kind, model_id, entry)
     return sorted(found.values(), key=lambda model: model.model)
+
+
+def _chats(kind: state.Kind, entry: dict[str, Any]) -> bool:
+    """Whether a listed model answers chat requests, where the list says.
+
+    OpenAI's list and a server's own do not: they are taken whole.
+    """
+    if kind == state.Kind.OPENROUTER:
+        architecture = entry.get("architecture") or {}
+        return "text" in architecture.get("output_modalities", ["text"])
+    if kind == state.Kind.GEMINI:
+        methods = entry.get("supportedGenerationMethods") or []
+        return "generateContent" in methods
+    return True
 
 
 def _listed(
     kind: state.Kind, model_id: str, entry: dict[str, Any]
 ) -> state.RemoteModel:
-    name = entry.get("display_name") or entry.get("name") or model_id
+    name = (
+        entry.get("display_name")
+        or entry.get("displayName")
+        or entry.get("name")
+        or model_id
+    )
     if kind != state.Kind.OPENROUTER:
         return state.RemoteModel(
             model=model_id,
@@ -542,7 +576,8 @@ def refusal(
             f"{name} is limiting requests or the account is out of credit."
             f"{quoted} Wait a little, or check the account's limits.",
         )
-    if status == http.HTTPStatus.NOT_FOUND:
+    not_chat = _NOT_CHAT in said.lower()
+    if status == http.HTTPStatus.NOT_FOUND and not not_chat:
         return problems.ProblemError(
             404,
             "provider_model_not_found",
@@ -551,12 +586,20 @@ def refusal(
             "to refresh its models, and bind the role to one it offers.",
         )
     if status < http.HTTPStatus.INTERNAL_SERVER_ERROR:
-        return problems.ProblemError(
-            400,
-            "provider_refused",
-            "Request refused",
-            f"{name} refused the request ({status}).{quoted}",
-        )
+        if not_chat:
+            why = (
+                "not_a_chat_model",
+                "Not a chat model",
+                f"{name} says this model is not a chat model.{quoted} "
+                "Choose another of its models in Models › Providers.",
+            )
+        else:
+            why = (
+                "provider_refused",
+                "Request refused",
+                f"{name} refused the request ({status}).{quoted}",
+            )
+        return problems.ProblemError(400, *why)
     return problems.ProblemError(
         502,
         "provider_error",

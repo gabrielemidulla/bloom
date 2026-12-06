@@ -74,6 +74,8 @@ class SlotPlan(pydantic.BaseModel):
         download_bytes: Bytes still to fetch; parts already on disk do not
             count.
         memory_mb: Expected memory use on `device`.
+        context: The context window it runs with, in tokens, where known:
+            how much a request may hold, its answer included.
         license: License of the model.
         dimensions: Embedding size, for embed slots.
         required: Copied from the slot.
@@ -91,6 +93,7 @@ class SlotPlan(pydantic.BaseModel):
     downloaded: bool = False
     download_bytes: int = 0
     memory_mb: int | None = None
+    context: int | None = None
     license: catalog.License | None = None
     dimensions: int | None = None
     required: bool = True
@@ -124,8 +127,16 @@ class Facts:
     )
 
 
-def context_for(facts: Facts, model: catalog.Model) -> int:
-    """Returns the context a model runs with: the setting, capped."""
+def context_for(
+    facts: Facts, model: catalog.Model, variant: catalog.Variant
+) -> int:
+    """Returns the context a variant runs with.
+
+    Its own fixed window, else Bloom's setting, capped at its model's
+    maximum.
+    """
+    if variant.context is not None:
+        return variant.context
     if model.context_max is None:
         return 0
     if model.capability == catalog.Capability.EMBED:
@@ -143,7 +154,8 @@ def placements(
 
     Devices of a preferred kind come first and, within a kind, the largest
     budget first. Only devices whose budget can hold at least the least the
-    variant runs in are listed.
+    variant runs in are listed, and a GPU only if the machine's RAM can
+    hold what the variant keeps there besides (`_ram_short`).
 
     Args:
         facts: The world.
@@ -154,13 +166,15 @@ def placements(
     Returns:
         Placements with the memory need on each device.
     """
-    context = context_for(facts, model)
+    context = context_for(facts, model, variant)
     candidates = []
     for device in facts.hardware.devices:
         if device.kind not in variant.devices or (kind and device.kind != kind):
             continue
         need = facts.need(variant, device.kind, context)
-        if need.min_mb <= device.budget_mb:
+        if need.min_mb <= device.budget_mb and not _ram_short(
+            facts, device, need
+        ):
             candidates.append((device, need))
     candidates.sort(
         key=lambda item: (
@@ -233,21 +247,90 @@ def fit(facts: Facts, model: catalog.Model, variant: catalog.Variant) -> Fit:
             reason=f"Needs {wanted}; this machine has none.",
         )
     closest = usable[0]
-    need_mb = facts.need(
-        variant, closest.kind, context_for(facts, model)
-    ).min_mb
-    need = _round_gb(need_mb / 1024)
+    found = facts.need(
+        variant, closest.kind, context_for(facts, model, variant)
+    )
+    ram = _ram_short(facts, closest, found)
+    if ram and found.min_mb <= closest.budget_mb:
+        total = _round_gb(facts.hardware.ram_total_mb / 1024)
+        need, may = _amounts(
+            ram, facts.hardware.ram_total_mb - hardware.RAM_RESERVE_MB
+        )
+        return Fit(
+            kind="none",
+            device=None,
+            memory_mb=found.min_mb,
+            reason=f"Needs {need} of RAM beside the GPU to keep its weights "
+            f"at hand; Bloom may use {may} of this machine's {total} GB.",
+        )
+    need_mb = found.min_mb
     memory = "RAM" if closest.kind == catalog.DeviceKind.CPU else "VRAM"
     total = _round_gb(closest.total_mb / 1024)
     if need_mb > closest.total_mb:
-        reason = f"Needs {need} GB of {memory}; this machine has {total} GB."
-    else:
+        need = _round_gb(need_mb / 1024)
         reason = (
-            f"Needs {need} GB of {memory}; Bloom may use "
-            f"{_round_gb(closest.budget_mb / 1024)} GB of this machine's "
+            f"Needs {need} GB of {memory}{window(variant)}; this machine has "
             f"{total} GB."
         )
+    else:
+        need, may = _amounts(need_mb, closest.budget_mb)
+        reason = (
+            f"Needs {need} of {memory}{window(variant)}; Bloom may use "
+            f"{may} of this machine's {total} GB."
+        )
     return Fit(kind="none", device=None, memory_mb=need_mb, reason=reason)
+
+
+def window(variant: catalog.Variant) -> str:
+    """Names a variant's fixed context window, which never shrinks to fit.
+
+    Returns:
+        A clause to follow what it needs, or "" without a fixed window.
+    """
+    if variant.context is None:
+        return ""
+    return f" with its fixed {variant.context:,}-token context window"
+
+
+def instead(
+    facts: Facts, model: catalog.Model, variant: catalog.Variant
+) -> str:
+    """Names what to bind in place of a variant that cannot load.
+
+    Returns:
+        The largest smaller fixed window of the same model that fits this
+        machine, if any, else "a smaller model".
+    """
+    smaller = [
+        other
+        for other in model.variants
+        if other.context
+        and variant.context
+        and other.context < variant.context
+        and placements(facts, model, other)
+    ]
+    if not smaller:
+        return "a smaller model"
+    best = max(smaller, key=lambda other: other.context or 0)
+    return f"its {best.context:,}-token variant ({best.id}) or a smaller model"
+
+
+def _ram_short(facts: Facts, device: hardware.Device, need: ledger.Need) -> int:
+    """Returns the RAM a GPU placement keeps beside it, if more than fits.
+
+    It keeps the most granted the least, but the grant a device can give
+    it is what counts. As a GPU is sized empty, this compares with the
+    machine's RAM, not what is available.
+
+    Returns:
+        The RAM it needs, or 0 when the machine's RAM can hold it.
+    """
+    if device.kind == catalog.DeviceKind.CPU:
+        return 0
+    grant = min(need.want_mb, device.budget_mb)
+    ram = ledger.needs(ledger.Placement(device.id, need), grant).get("cpu", 0)
+    room = facts.hardware.ram_total_mb - hardware.RAM_RESERVE_MB
+    return ram if ram > room else 0
 
 
 def _gpu_name(hw: hardware.Hardware, device: hardware.Device) -> str:
@@ -396,6 +479,7 @@ def _from_binding(
             source=source,
             variant=binding.variant,
             remote=remote,
+            context=remote.context,
             downloaded=True,
             required=slot.required,
             reason=f"{why} Answered by {remote.provider_name} "
@@ -439,6 +523,7 @@ def _plan(
         downloaded=missing == 0,
         download_bytes=missing,
         memory_mb=placement.need.want_mb if placement else None,
+        context=context_for(facts, model, variant) or None,
         license=model.license,
         dimensions=model.dimensions,
         required=slot.required,
@@ -506,9 +591,8 @@ def _too_big(
 ) -> str:
     """Says how far the device closest to holding a model falls short."""
     variants = [variant] if variant else model.variants
-    context = context_for(facts, model)
     shortfalls = [
-        (facts.need(v, device.kind, context).min_mb, device)
+        (facts.need(v, device.kind, context_for(facts, model, v)), device, v)
         for device in facts.hardware.devices
         if kind is None or device.kind == kind
         for v in variants
@@ -516,19 +600,39 @@ def _too_big(
     ]
     if not shortfalls:
         return f"No device of this machine can run {model.name}."
-    need_mb, device = min(shortfalls, key=lambda s: s[0] - s[1].budget_mb)
-    need = _round_gb(need_mb / 1024)
-    free = _round_gb(device.budget_mb / 1024)
+    need, device, closest = min(
+        shortfalls, key=lambda s: s[0].min_mb - s[1].budget_mb
+    )
+    ram = _ram_short(facts, device, need)
+    if ram and need.min_mb <= device.budget_mb:
+        total = _round_gb(facts.hardware.ram_total_mb / 1024)
+        least, may = _amounts(
+            ram, facts.hardware.ram_total_mb - hardware.RAM_RESERVE_MB
+        )
+        return (
+            f"{model.name} needs {least} of RAM beside the GPU to keep its "
+            f"weights at hand; Bloom may use {may} of this machine's {total} "
+            "GB."
+        )
+    least, free = _amounts(need.min_mb, device.budget_mb)
     if device.kind == catalog.DeviceKind.CPU:
         return (
-            f"{model.name} needs {need} GB of RAM; models may use {free} GB "
-            "of it."
+            f"{model.name} needs {least} of RAM; models may use {free} of it."
         )
     return (
-        f"{model.name} needs {need} GB on {_gpu_name(facts.hardware, device)}, "
-        f"which has {free} GB free for models."
+        f"{model.name} needs {least} on "
+        f"{_gpu_name(facts.hardware, device)}{window(closest)}, which has "
+        f"{free} free for models."
     )
 
 
 def _round_gb(gb: float) -> str:
     return f"{gb:.1f}".removesuffix(".0")
+
+
+def _amounts(need_mb: int, room_mb: int) -> tuple[str, str]:
+    """Says what is needed and what there is, in MiB if GB reads the same."""
+    need, room = _round_gb(need_mb / 1024), _round_gb(room_mb / 1024)
+    if need == room:
+        return f"{need_mb:,} MiB", f"{room_mb:,} MiB"
+    return f"{need} GB", f"{room} GB"

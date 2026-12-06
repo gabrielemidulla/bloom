@@ -1,5 +1,6 @@
 """Tests of catalog loading: the shipped catalog and error messages."""
 
+from collections.abc import Callable
 import json
 import pathlib
 
@@ -134,6 +135,103 @@ def test_only_sdcpp_takes_a_least_or_a_one_piece_measurement(
     _write(tmp_path, "bad.yaml", broken)
 
     with pytest.raises(catalog.CatalogError, match="only `sdcpp` takes"):
+        catalog.load([tmp_path])
+
+
+_ONE_LAYER = {"layers": 1, "layer_mb": 9}
+
+
+def _seer(data: dict) -> dict:
+    return next(m for m in data["models"] if m["id"] == "seer")
+
+
+def test_a_variant_with_every_llamacpp_trait_loads(
+    catalog_dir: pathlib.Path,
+) -> None:
+    model, variant = catalog.load([catalog_dir]).variant("seer-q4")
+
+    assert variant.context == 2048
+    assert variant.kv_cache == "q4_0"
+    assert variant.memory.experts == catalog.Experts(layers=4, layer_mb=1000)
+    assert variant.memory.ram_mb == 500
+    assert [f.component for f in variant.source.files] == [
+        None,
+        None,
+        "mmproj",
+        None,
+    ]
+    assert model.sampling.non_thinking.presence_penalty == 1.5
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"context": 2048},
+        {"kv_cache": "q4_0"},
+        {"memory": {"weights_mb": 200, "experts": _ONE_LAYER}},
+        {"memory": {"weights_mb": 200, "ram_mb": 500}},
+    ],
+    ids=["context", "kv_cache", "experts", "ram"],
+)
+def test_only_llamacpp_takes_its_traits(
+    tmp_path: pathlib.Path, field: dict[str, object]
+) -> None:
+    broken = json.loads(json.dumps(conftest.CATALOG))
+    whisper = next(m for m in broken["models"] if m["id"] == "whisper")
+    whisper["variants"][0].update(field)
+    _write(tmp_path, "bad.yaml", broken)
+
+    with pytest.raises(catalog.CatalogError, match="only `llamacpp` takes"):
+        catalog.load([tmp_path])
+
+
+@pytest.mark.parametrize(
+    ("components", "message"),
+    [
+        ([None, None, "vae"], "but `mmproj`, once"),
+        ([None, "mmproj", "mmproj"], "but `mmproj`, once"),
+        (["mmproj"], "needs a model file"),
+    ],
+)
+def test_a_llamacpp_variant_names_only_its_projector(
+    tmp_path: pathlib.Path, components: list[str | None], message: str
+) -> None:
+    broken = json.loads(json.dumps(conftest.CATALOG))
+    files = _seer(broken)["variants"][0]["source"]["files"]
+    del files[len(components) :]
+    for file, component in zip(files, components, strict=True):
+        file.pop("component", None)
+        if component:
+            file["component"] = component
+    _write(tmp_path, "bad.yaml", broken)
+
+    with pytest.raises(catalog.CatalogError, match=message):
+        catalog.load([tmp_path])
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (
+            lambda m: m["variants"][0].update(context=8192),
+            "past `context_max`",
+        ),
+        (
+            lambda m: m["variants"][0]["memory"].update(weights_mb=4000),
+            "`experts` take more than the whole estimate",
+        ),
+        (lambda m: m.update(capability="embed", dimensions=8), "chat models"),
+    ],
+    ids=["window", "experts", "sampling"],
+)
+def test_a_llamacpp_trait_must_make_sense(
+    tmp_path: pathlib.Path, change: Callable[[dict], object], message: str
+) -> None:
+    broken = json.loads(json.dumps(conftest.CATALOG))
+    change(_seer(broken))
+    _write(tmp_path, "bad.yaml", broken)
+
+    with pytest.raises(catalog.CatalogError, match=message):
         catalog.load([tmp_path])
 
 

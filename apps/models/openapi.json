@@ -1531,7 +1531,7 @@
           "storage"
         ],
         "summary": "Get Storage",
-        "description": "Reports disk usage per variant and what reclaiming would free.\n\nA variant not fully downloaded is listed with the files only it has: one\nwhose files on disk all belong to complete variants takes no space.",
+        "description": "Reports disk usage per variant and what reclaiming would free.\n\nA variant not fully downloaded is listed with the files only it has: one\nwhose files on disk all belong to complete variants takes no space. Each\nsays what deleting it would free, which is nothing where another complete\nvariant uses the same files (the windows of one model).",
         "operationId": "get_storage",
         "responses": {
           "200": {
@@ -1828,7 +1828,7 @@
           "inference"
         ],
         "summary": "Create Chat Completion",
-        "description": "Creates a chat completion with the role's model.\n\nA request with `tools` is refused with `tools_unsupported` if the\nrole's model lacks the `tools` feature, rather than letting a model\nthat cannot call tools make something up. A provider's model gets only\nthe fields its kind allows, and a stream ends with the usage the\nprovider reports; one that fails midway ends with an `error` event and\nno `[DONE]`. A role named in `X-Bloom-Local-Only` is never answered by\na provider (`slot_local_only`).",
+        "description": "Creates a chat completion with the role's model.\n\nA request with `tools` is refused with `tools_unsupported` if the\nrole's model lacks the `tools` feature, rather than letting a model\nthat cannot call tools make something up. A provider's model gets only\nthe fields its kind allows, and a stream ends with the usage the\nprovider reports; one that fails midway ends with an `error` event and\nno `[DONE]`. A role named in `X-Bloom-Local-Only` is never answered by\na provider (`slot_local_only`). A catalog model's `sampling` fills\nin what the request does not set: its non-thinking set when `thinking`\nis false, else its thinking set.",
         "operationId": "create_chat_completion",
         "security": [
           {
@@ -3010,6 +3010,28 @@
         "title": "EmbeddingsIn",
         "description": "OpenAI embeddings request; `model` is a role name."
       },
+      "Experts": {
+        "properties": {
+          "layers": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Layers"
+          },
+          "layer_mb": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Layer Mb"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "layers",
+          "layer_mb"
+        ],
+        "title": "Experts",
+        "description": "The expert layers of a mixture-of-experts model a GPU may hand off.\n\nAttributes:\n    layers: How many layers' experts may run from RAM instead.\n    layer_mb: What one layer's experts take on the GPU."
+      },
       "FieldError": {
         "properties": {
           "loc": {
@@ -3104,6 +3126,11 @@
           "free_mb": {
             "type": "integer",
             "title": "Free Mb"
+          },
+          "reserved_mb": {
+            "type": "integer",
+            "title": "Reserved Mb",
+            "default": 0
           }
         },
         "type": "object",
@@ -3114,7 +3141,7 @@
           "free_mb"
         ],
         "title": "Gpu",
-        "description": "An NVIDIA GPU.\n\nAttributes:\n    index: NVML index, also the CUDA device index.\n    name: Product name.\n    total_mb: Total memory.\n    free_mb: Memory free when Bloom started."
+        "description": "An NVIDIA GPU.\n\nAttributes:\n    index: NVML index, also the CUDA device index.\n    name: Product name.\n    total_mb: Total memory.\n    free_mb: Memory free when Bloom started.\n    reserved_mb: Memory its driver keeps for itself, which no program\n        can have but every reading of what is used counts."
       },
       "HTTPValidationError": {
         "properties": {
@@ -3598,6 +3625,28 @@
             "type": "boolean",
             "title": "One Piece",
             "default": false
+          },
+          "experts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Experts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ram_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ram Mb"
           }
         },
         "additionalProperties": false,
@@ -3606,7 +3655,7 @@
           "weights_mb"
         ],
         "title": "Memory",
-        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak at full speed and quality,\nits want. What llama-server holds after a load replaces it on the next,\nwithin bounds; other engines' memory after a load is less than a\nrequest needs, so they keep it.\n\nAttributes:\n    weights_mb: The weights.\n    per_1k_ctx_mb: Grows with the context, per 1000 tokens.\n    overhead_mb: Compute buffers and the engine's own.\n    min_mb: `sdcpp` only: the least it runs in on a GPU, more slowly;\n        absent when it cannot run in less than its want.\n    one_piece: `sdcpp` only: whether `overhead_mb` was measured for a\n        picture decoded in one piece. Only then is one granted its want\n        decoded in one piece; otherwise always in tiles."
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak at full speed and quality,\nits want. What llama-server holds after a load replaces it on the next,\nwithin bounds; other engines' memory after a load is less than a\nrequest needs, so they keep it.\n\nAttributes:\n    weights_mb: The weights.\n    per_1k_ctx_mb: Grows with the context, per 1000 tokens.\n    overhead_mb: Compute buffers and the engine's own.\n    min_mb: `sdcpp` only: the least it runs in on a GPU, more slowly;\n        absent when it cannot run in less than its want.\n    one_piece: `sdcpp` only: whether `overhead_mb` was measured for a\n        picture decoded in one piece. Only then is one granted its want\n        decoded in one piece; otherwise always in tiles.\n    experts: `llamacpp` only: expert layers that may run from RAM, so\n        that on a GPU it runs, more slowly, in its total less theirs.\n    ram_mb: `llamacpp` only: the RAM it holds next to a GPU besides\n        its prompt cache, its projector and its experts: the process\n        and the tensors it keeps in RAM, where the engine's default\n        (the process alone) is too small."
       },
       "ModelEntry": {
         "properties": {
@@ -3729,6 +3778,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/ImageDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sampling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sampling"
               },
               {
                 "type": "null"
@@ -4175,6 +4234,17 @@
             },
             "type": "array",
             "title": "Features"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
           }
         },
         "type": "object",
@@ -4189,7 +4259,7 @@
           "features"
         ],
         "title": "Remote",
-        "description": "A provider's model as roles and plans show it.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go, e.g. `api.openai.com`.\n    logo: A `BrandLogo` name of `@bloom/ui`, or `cloud` for a neutral\n        mark (a provider whose terms allow no logo, or an unknown one).\n    features: Its declared abilities."
+        "description": "A provider's model as roles and plans show it.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go, e.g. `api.openai.com`.\n    logo: A `BrandLogo` name of `@bloom/ui`, or `cloud` for a neutral\n        mark (a provider whose terms allow no logo, or an unknown one).\n    features: Its declared abilities.\n    context: Its context window, in tokens, if known."
       },
       "RemoteModelIn": {
         "properties": {
@@ -4426,6 +4496,105 @@
         "title": "RoleOut",
         "description": "A role: its binding, if any, and how it resolves on this machine.\n\nAttributes:\n    role: The role name.\n    capability: What the role is for.\n    system: Whether it is one of Bloom's system roles.\n    binding: The binding, or None for an unbound system role.\n    plan: Where it runs now, or what binding resolution suggests."
       },
+      "Sampler": {
+        "properties": {
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top P"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
+          "min_p": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min P"
+          },
+          "presence_penalty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Penalty"
+          },
+          "repeat_penalty": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeat Penalty"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Sampler",
+        "description": "Sampling settings, as llama-server's chat completions take them."
+      },
+      "Sampling": {
+        "properties": {
+          "thinking": {
+            "$ref": "#/components/schemas/Sampler"
+          },
+          "non_thinking": {
+            "$ref": "#/components/schemas/Sampler"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "thinking",
+          "non_thinking"
+        ],
+        "title": "Sampling",
+        "description": "How a chat model samples when a request does not say.\n\nAttributes:\n    thinking: When it may think first (a request that does not say\n        whether leaves that to the model, which thinks).\n    non_thinking: When a request asks it not to think."
+      },
       "SlotIn": {
         "properties": {
           "role": {
@@ -4578,6 +4747,17 @@
             ],
             "title": "Memory Mb"
           },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
           "license": {
             "anyOf": [
               {
@@ -4616,7 +4796,7 @@
           "reason"
         ],
         "title": "SlotPlan",
-        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id, or `<provider>:<model>`.\n    remote: The provider's model, when one answers: what is sent\n        leaves this machine.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it; none for a provider's model.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to fetch; parts already on disk do not\n        count.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
+        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id, or `<provider>:<model>`.\n    remote: The provider's model, when one answers: what is sent\n        leaves this machine.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it; none for a provider's model.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to fetch; parts already on disk do not\n        count.\n    memory_mb: Expected memory use on `device`.\n    context: The context window it runs with, in tokens, where known:\n        how much a request may hold, its answer included.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
       },
       "Source": {
         "properties": {
@@ -4673,7 +4853,8 @@
                   "model",
                   "diffusion_model",
                   "llm",
-                  "vae"
+                  "vae",
+                  "mmproj"
                 ]
               },
               {
@@ -4715,7 +4896,7 @@
           "sha256"
         ],
         "title": "SourceFile",
-        "description": "One file of a variant, verified by hash after download.\n\nAttributes:\n    path: Path in the repository.\n    bytes: Size.\n    sha256: Hash.\n    component: For an image model, the part of its pipeline the file\n        is: the whole checkpoint (`model`) or one of its parts.\n    hf_repo: The repository, when not the variant's: an image model's\n        text encoder or VAE often comes from another one.\n    revision: The commit of `hf_repo`; given with it."
+        "description": "One file of a variant, verified by hash after download.\n\nAttributes:\n    path: Path in the repository.\n    bytes: Size.\n    sha256: Hash.\n    component: For an image model, the part of its pipeline the file\n        is: the whole checkpoint (`model`) or one of its parts. For a\n        `llamacpp` model, `mmproj` marks its vision projector; its\n        other files are the model, in one file or several shards.\n    hf_repo: The repository, when not the variant's: an image model's\n        text encoder or VAE often comes from another one.\n    revision: The commit of `hf_repo`; given with it."
       },
       "SpeechIn": {
         "properties": {
@@ -4812,6 +4993,10 @@
             "type": "integer",
             "title": "Bytes"
           },
+          "frees_bytes": {
+            "type": "integer",
+            "title": "Frees Bytes"
+          },
           "complete": {
             "type": "boolean",
             "title": "Complete"
@@ -4833,12 +5018,13 @@
           "model",
           "variant",
           "bytes",
+          "frees_bytes",
           "complete",
           "roles",
           "reclaimable"
         ],
         "title": "StoredVariant",
-        "description": "A variant with files in the store.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    bytes: Bytes on disk, partial files included. For a variant not\n        fully downloaded, only the files no complete variant shares.\n    complete: Whether every file is present.\n    roles: Roles bound to it.\n    reclaimable: Whether `POST /storage/reclaim` would delete it: it is\n        neither bound, loaded nor being downloaded."
+        "description": "A variant with files in the store.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    bytes: Bytes on disk, partial files included. For a variant not\n        fully downloaded, only the files no complete variant shares.\n    frees_bytes: Bytes `DELETE /storage/{variant}` would free, once\n        nothing uses it: its files no other complete, bound or loaded\n        variant uses, nor a running download. 0 where another variant\n        has the same files.\n    complete: Whether every file is present.\n    roles: Roles bound to it.\n    reclaimable: Whether `POST /storage/reclaim` would delete it: it is\n        neither bound, loaded nor being downloaded."
       },
       "Tier": {
         "properties": {
@@ -4963,6 +5149,30 @@
           "quality": {
             "type": "integer",
             "title": "Quality"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "kv_cache": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "q4_0"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kv Cache"
           },
           "downloaded": {
             "type": "boolean",

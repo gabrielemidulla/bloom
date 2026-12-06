@@ -8,6 +8,7 @@ import fastapi
 from fastapi import concurrency
 
 from app import deps
+from app import model_manager
 from app import problems
 from app import registry
 from app import schemas
@@ -78,6 +79,23 @@ async def stay_busy(
     del module_id  # Only a module may hold it; the middleware counts it.
     while not await request.is_disconnected():
         await asyncio.sleep(_BUSY_CHECK_SECONDS)
+
+
+@router.get("/models")
+async def get_own_model_plan(
+    module_id: deps.CallingModule,
+    module_registry: deps.Registry,
+    models_client: deps.ModelsClient,
+) -> schemas.ModulePlan:
+    """Says which model serves each of the calling module's slots.
+
+    With each slot's context window, so that the module can size what it
+    sends to the model.
+    """
+    require_permission(module_registry, module_id, "models")
+    module = module_registry.get(module_id)
+    assert module is not None and module.manifest is not None
+    return await model_manager.plan(models_client, module.manifest)
 
 
 @router.post("/events", status_code=http.HTTPStatus.NO_CONTENT)

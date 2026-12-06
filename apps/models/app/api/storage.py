@@ -19,7 +19,9 @@ def get_storage(rt: deps.Runtime) -> schemas.StorageOut:
     """Reports disk usage per variant and what reclaiming would free.
 
     A variant not fully downloaded is listed with the files only it has: one
-    whose files on disk all belong to complete variants takes no space.
+    whose files on disk all belong to complete variants takes no space. Each
+    says what deleting it would free, which is nothing where another complete
+    variant uses the same files (the windows of one model).
     """
     sizes = rt.store.sizes()
     keep = _referenced(rt)
@@ -37,6 +39,17 @@ def get_storage(rt: deps.Runtime) -> schemas.StorageOut:
         for file in variant.source.files
     }
     partial_names: set[str] = set()
+    kept_by_others = {
+        variant.id: {
+            file.sha256
+            for _, other, other_complete in stored
+            if other_complete and other.id != variant.id
+            for file in other.source.files
+        }
+        | _files(rt, keep - {variant.id})
+        | active
+        for _, variant, _ in stored
+    }
     variants = []
     for model, variant, complete in stored:
         names = {
@@ -55,6 +68,12 @@ def get_storage(rt: deps.Runtime) -> schemas.StorageOut:
                 model=model.id,
                 variant=variant.id,
                 bytes=sum(sizes[name] for name in names),
+                frees_bytes=sum(
+                    sizes[name]
+                    for name in names
+                    if name.removesuffix(".partial")
+                    not in kept_by_others[variant.id]
+                ),
                 complete=complete,
                 roles=sorted(
                     role

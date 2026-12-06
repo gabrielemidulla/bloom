@@ -246,10 +246,12 @@ loop, on the gateway's OpenAI tool calling and core's tool gateway: pinned
 tools plus the best lexical matches of the question plus `find_tools`, one
 call per turn, one repair turn for bad arguments (arguments that are not
 JSON are never sent back to the engine, which parses the whole history),
-one nudge after an empty answer, results over 4,000 characters cut in
-the middle keeping their end (where a tool says how to get the rest), a
-step cap. It cannot learn its model's context window, so the cut is the
-same for every model. It yields `delta`, `tool_call`, `approval_required`, `tool_result`,
+one nudge after an empty answer, results cut in the middle keeping their
+end (where a tool says how to get the rest), a step cap. The cut lets a
+whole run of maximal results fill half its slot's context window at three
+characters a token (`window × 3 ÷ (2 × max_steps)`), never below 4,000;
+the agent asks core for the window at the start of each run
+(`GET /module/models`). It yields `delta`, `tool_call`, `approval_required`, `tool_result`,
 `done` and `error` events. A slot whose catalog model lacks the `tools`
 feature answers `tools_unsupported`, and the agent falls back to plain
 chat with a `tools_unavailable` notice. The first-party Assistant (module
@@ -424,7 +426,9 @@ sandbox, with this environment:
   `tools` permission. Only core can reach the socket (its directory belongs to
   the module's user and core's group), so the module trusts these.
 - With its token, a module may call: `/api/v1/inference/v1/*` (its slots as the
-  `model` field), `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`,
+  `model` field), `GET /api/v1/module/models` (its slots' plan, with each
+  model's context window; `models` permission),
+  `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`,
   `POST /api/v1/module/items/changed` (a user's items changed),
   `POST /api/v1/module/busy` (held open: working in the background),
   and with a delegation `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`,
@@ -636,7 +640,9 @@ engines** — never another model manager, or two things would own the VRAM.
   and names reasoning text `reasoning_content`. Its failures are problems
   (`provider_key_rejected`, which also marks the provider `key_rejected`;
   `provider_unreachable`; `provider_rate_limited` with `Retry-After`;
-  `provider_model_not_found`; `provider_refused`; `provider_error`) in the
+  `provider_model_not_found`; `not_a_chat_model`, told by the provider's
+  message as OpenAI gives no code for it; `provider_refused`;
+  `provider_error`) in the
   provider's words with the key cut out. A stream that fails midway ends
   with an `error` event and no `[DONE]`, which the SDK raises; a client
   that leaves closes the provider's stream. A role core names in
@@ -687,7 +693,19 @@ engines** — never another model manager, or two things would own the VRAM.
   MiB) sums to what it wants for full speed; `memory.min_mb`, only where
   the engine can run in less (`sdcpp`), is the least it is granted on a
   GPU; `memory.one_piece` says an image variant's want was measured
-  decoding in one piece (without it, it always decodes in tiles). Admins
+  decoding in one piece (without it, it always decodes in tiles). A
+  `llamacpp` variant may be split in shards, carry a vision projector
+  (`component: mmproj`, run on the CPU), and declare what Bloom computes
+  its placement from: a fixed `context` (never shrunk; refused with a
+  sentence where it cannot fit), a `kv_cache` type, `memory.experts`
+  (layers whose experts may run from RAM, and what one takes on a GPU;
+  those in RAM are reserved there, as they are read every token) and
+  `memory.ram_mb` (its own RAM beside a GPU). A model that runs at
+  several windows offers one variant per window over the same files: a
+  window is chosen by binding, never at load time.
+  A chat model may declare `sampling` for thinking and non-thinking
+  requests, applied to what a local request leaves unset. A field an
+  engine ignores is refused. Admins
   can add local entries in
   `<data dir>/catalog/*.yaml`.
 - **Roles**: modules never name a loaded model. System roles are
@@ -713,7 +731,9 @@ engines** — never another model manager, or two things would own the VRAM.
   license), which is what the install dialog shows.
 - **Hardware**: NVML for GPUs, psutil + cgroup limits for RAM. A device's
   capacity is live: its size, minus what other programs use now, minus a
-  fixed reserve (512 MiB per GPU, 1 GiB of RAM), at most the admin's cap
+  fixed reserve (512 MiB per GPU, 1 GiB of RAM), at most the admin's cap.
+  A GPU's size leaves out what its driver keeps for itself (NVML's
+  `reserved`), which every reading counts as used
   (`BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB`). It is read before every
   load and on the reaper's 5 s tick. Other programs' memory is `used − ours`.
   NVML attributes memory to our engines' PIDs, also inside the models
@@ -732,12 +752,17 @@ engines** — never another model manager, or two things would own the VRAM.
   and by the RAM available at start.
 - **Scheduler**: a per-device memory ledger of **grants**, single-flight
   loads. A grant lies between the least an instance's variant runs in and
-  what it wants (equal for chat, embeddings and speech) and is its engine's
+  what it wants (equal for chat, embeddings and speech; a mixture of
+  experts runs in less, with as many layers' experts in RAM as the grant
+  falls short by, at the same window) and is its engine's
   hard budget; on a GPU it also reserves RAM on `cpu`, the engine's own and
-  its share (`Need.spill`) of what the grant leaves out. One pure
-  `plan()` decides each request from the ledger and live readings: reuse,
-  else the highest rung of a ladder (free, evict cold, grant less, evict
-  warm) that any device of the fastest kind offers, else wait in a bounded
+  what the grant leaves out. One pure
+  `plan()` decides each request from the ledger and live readings: reuse
+  (restarting an idle instance granted less to grow it only where its
+  need `regrows`: never llama-server, whose KV cache would be lost), else
+  the highest rung of a ladder (free, evict cold, grant less, evict
+  warm, leaving the warm room to come back at their least where all
+  fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
   The `Scheduler` reserves the plan atomically, stops victims, starts the
   engine once its devices are read to fit, and measures it; the reaper
@@ -758,6 +783,8 @@ engines** — never another model manager, or two things would own the VRAM.
   variants are reclaimable ("free 12 GB"), unless being downloaded. Sizes to
   download (`download_bytes` of a plan, `bytes_total` of a download) are what
   is still to fetch when asked: files and partial files on disk do not count.
+  Each stored variant says what deleting it frees (`frees_bytes`): nothing
+  where another complete variant has the same files, as a model's windows do.
 
 API (reached by clients through core at `/api/v1/models/*` and
 `/api/v1/inference/v1/*`):

@@ -295,6 +295,18 @@ async def test_the_step_cap_makes_the_model_answer_without_tools(
     assert "tools" not in bodies[2]
 
 
+async def test_an_agent_without_steps_answers_without_tools(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    core.contexts["assistant"] = 32_768
+    bodies = _script(core, _says("Straight away."))
+
+    events = await _run(app, core, max_steps=0)
+
+    assert events[-1] == {"type": "done", "message": "Straight away."}
+    assert "tools" not in bodies[0]
+
+
 async def test_find_tools_offers_more_tools_next_turn(
     app: bloom_sdk.Module, core: testing.FakeCore
 ) -> None:
@@ -546,7 +558,7 @@ async def test_a_long_result_is_cut_in_the_middle_keeping_its_end(
 def test_a_result_is_cut_only_past_the_limit(size: int, cut: int) -> None:
     text = "".join(str(n % 10) for n in range(size))
 
-    shown = agent_lib._for_model(text)
+    shown = agent_lib._for_model(text, 4_000)
 
     if not cut:
         assert shown == text
@@ -554,6 +566,71 @@ def test_a_result_is_cut_only_past_the_limit(size: int, cut: int) -> None:
     start, end = 3_000, 1_000
     assert shown.startswith(text[:start] + "\n[1 characters")
     assert shown.endswith("]\n" + text[-end:])
+
+
+@pytest.mark.parametrize(
+    ("window", "shown_chars"),
+    [
+        # Unknown, or too small to scale: the floor.
+        (None, 4_000),
+        (4_096, 4_000),
+        # Half the window over 8 steps, at 3 characters a token.
+        (262_144, 49_152),
+    ],
+)
+async def test_a_larger_window_is_shown_more_of_a_result(
+    app: bloom_sdk.Module,
+    core: testing.FakeCore,
+    window: int | None,
+    shown_chars: int,
+) -> None:
+    if window is not None:
+        core.contexts["assistant"] = window
+    core.tool("files.read", "x" * 200_000, description="Reads a file.")
+    _script(core, _calls("files.read", {}), _says("Read."))
+
+    events = await _run(app, core, tools=["files.read"])
+
+    shown = events[1]["content"]
+    assert shown.startswith("x" * (shown_chars * 3 // 4) + "\n[")
+    assert f"[{200_000 - shown_chars:,} characters" in shown
+
+
+async def test_a_run_of_maximal_results_leaves_half_the_window(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    window, steps = 262_144, 8
+    core.contexts["assistant"] = window
+    core.tool("files.read", "x" * 500_000, description="Reads a file.")
+    bodies = _script(
+        core, *[_calls("files.read", {})] * steps, _says("Read them all.")
+    )
+
+    events = await _run(app, core, tools=["files.read"], max_steps=steps)
+
+    results = [m for m in bodies[-1]["messages"] if m["role"] == "tool"]
+    assert len(results) == steps
+    assert events[-1]["type"] == "done"
+    # Half the window at three characters a token, give or take the lines
+    # saying what was cut.
+    chars = sum(len(result["content"]) for result in results)
+    assert window * 3 // 2 < chars < window * 3 // 2 * 101 // 100
+
+
+async def test_a_window_core_cannot_say_leaves_the_floor(
+    app: bloom_sdk.Module, core: testing.FakeCore
+) -> None:
+    core.on(
+        "GET",
+        "/module/models",
+        lambda _: testing.problem(403, "permission_missing", "No."),
+    )
+    core.tool("files.read", "x" * 5_000, description="Reads a file.")
+    _script(core, _calls("files.read", {}), _says("Read."))
+
+    events = await _run(app, core, tools=["files.read"])
+
+    assert "[1,000 characters" in events[1]["content"]
 
 
 async def test_reasoning_reaches_people_before_the_answer(

@@ -82,7 +82,9 @@ async def create_chat_completion(
     the fields its kind allows, and a stream ends with the usage the
     provider reports; one that fails midway ends with an `error` event and
     no `[DONE]`. A role named in `X-Bloom-Local-Only` is never answered by
-    a provider (`slot_local_only`).
+    a provider (`slot_local_only`). A catalog model's `sampling` fills
+    in what the request does not set: its non-thinking set when `thinking`
+    is false, else its thinking set.
     """
     tools = bool((body.model_extra or {}).get("tools"))
     binding = rt.binding(body.model, catalog.Capability.CHAT)
@@ -98,12 +100,21 @@ async def create_chat_completion(
         return await _remote(rt, binding, body, tools)
     if tools:
         _ensure_tools(rt, body.model, binding)
+    payload = body.model_dump(exclude={"thinking"})
+    found = rt.catalog.variant(binding.variant)
+    sampling = found[0].sampling if found else None
+    if sampling is not None:
+        chosen = sampling.thinking
+        if body.thinking is False:
+            chosen = sampling.non_thinking
+        for name, value in chosen.model_dump(exclude_none=True).items():
+            payload.setdefault(name, value)
     return await _forward(
         rt,
         body.model,
         catalog.Capability.CHAT,
         "/chat/completions",
-        body.model_dump(exclude={"thinking"}),
+        payload,
         thinking=body.thinking,
     )
 

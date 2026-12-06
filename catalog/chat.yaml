@@ -160,3 +160,95 @@ models:
         memory: {weights_mb: 15797, per_1k_ctx_mb: 64, overhead_mb: 1100}
         devices: [cuda, metal, cpu]
         quality: 1
+
+  # Qwen4 35B-A3B, UD-IQ4_XS, on an RTX 3060 12 GB with llama-server b13004,
+  # through the model manager (q4_0 KV cache, one slot). VRAM is the
+  # process's own, as NVML attributes it: nvidia-smi's `memory.used` less
+  # the few MiB the driver attributes to no process (it never includes the
+  # 379 MiB the driver keeps for itself).
+  #
+  #   window  experts in RAM  after load  working peak  RAM held
+  #   32k     20 of 26        11,092      11,192        2.7 GiB
+  #   131k    23 of 26        11,156      11,256        2.2 GiB
+  #   131k    26 of 26         9,908      10,008        2.4 GiB
+  #
+  # Working peaks are the most over a 0.85-window prefill, a 1024x1024
+  # picture and 2,000 tokens of reasoning. RAM held is the process's own
+  # (RssAnon, its 1 GiB prompt cache included); the weights it maps from
+  # their files (19 GB) are page cache besides. Each layer of experts moved
+  # to the GPU adds 416 MiB (counted 420), so the least each window runs in
+  # is its peak with all 26 layers in RAM: weights_mb is that peak at 131k
+  # less its KV cache (8,400) plus the 26 layers (10,920). The n-gram table,
+  # read row by row, stays in RAM by llama-server's default: it is larger
+  # than its lazy-loading threshold. ram_mb adds to the measured process the
+  # share of that table a long conversation keeps hot (2 GiB at 85k
+  # tokens, 3.2 GiB at 218k). Decode runs at 35 to 42 tokens a second and
+  # prefill at 770 to 940; it reasons when a request leaves thinking unset.
+  #
+  # The same files serve three windows; each is fixed, so a window is chosen
+  # by binding a variant, never at load time.
+  - id: qwen4-35b-a3b
+    name: Qwen4 35B-A3B
+    maker: {id: alibaba, name: Alibaba}
+    logo: qwen
+    capability: chat
+    features: [tools, json_schema, reasoning, vision]
+    license: {spdx: Apache-2.0, commercial: true}
+    context_max: 1048576
+    sampling:
+      thinking:
+        {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0,
+         presence_penalty: 0.0, repeat_penalty: 1.0}
+      non_thinking:
+        {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0.0,
+         presence_penalty: 1.5}
+    description: Mixture of experts with vision and a 262k-token window.
+    details: >-
+      A 35B mixture of experts that activates 3B per token, with vision. Its
+      262,144-token window needs a 16 GB GPU; on a 12 GB GPU it runs with a
+      131,072- or 32,768-token window. Its experts run from RAM when the GPU
+      cannot hold them all, more slowly, so it needs up to 16 GB of RAM
+      beside the GPU.
+    variants:
+      - id: qwen4-35b-a3b-ud-iq4_xs
+        engine: llamacpp
+        source: &qwen4-files
+          hf_repo: unsloth/Qwen4-35B-A3B-GGUF
+          revision: 85a51187d937d87d799be9a10fa30732ee31432c
+          files:
+            - path: UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+              bytes: 20516282464
+              sha256: 513d029c8c267ee07c9d6742dd9958629bb73d4046604524ce3a6734b813120c
+            # Only its per-layer n-gram table, read row by row as needed.
+            - path: UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf
+              bytes: 11520258240
+              sha256: 419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4
+            - path: mmproj-F16.gguf
+              bytes: 899283200
+              sha256: 3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6
+              component: mmproj
+        memory: &qwen4-memory
+          weights_mb: 19320
+          per_1k_ctx_mb: 12.41
+          experts: {layers: 26, layer_mb: 420}
+          ram_mb: 5120
+        devices: [cuda]
+        quality: 3
+        context: 262144
+        kv_cache: q4_0
+      - id: qwen4-35b-a3b-ud-iq4_xs-131k
+        engine: llamacpp
+        source: *qwen4-files
+        memory: {<<: *qwen4-memory, ram_mb: 4352}
+        devices: [cuda]
+        quality: 2
+        context: 131072
+        kv_cache: q4_0
+      - id: qwen4-35b-a3b-ud-iq4_xs-32k
+        engine: llamacpp
+        source: *qwen4-files
+        memory: {<<: *qwen4-memory, ram_mb: 2816}
+        devices: [cuda]
+        quality: 1
+        context: 32768
+        kv_cache: q4_0

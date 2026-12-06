@@ -134,6 +134,7 @@ answer = await app.models.chat("writer", "A haiku about rain.")
 | `await models.embed(slot, texts, **options)` | `list[list[float]]`, one vector per text, in order. |
 | `await models.transcribe(slot, audio, filename="audio.wav", **options)` | The text, as `str`. |
 | `await models.speak(slot, text, **options)` | The audio file's bytes. |
+| `await models.context(slot)` | The context window, in tokens, of the model serving the slot: how much one request may hold, its answer included. `None` when it is not known (a cloud model whose provider does not say, or a slot nothing serves). It may change when an admin binds another model. |
 | `await models.generate_image(slot, prompt, *, size="auto", seed=None, steps=None, on_progress=None)` | A `GeneratedImage`: the PNG's `data`, and the `seed`, `width`, `height`, `steps` and `model` that made it. |
 
 - `messages` is a list of OpenAI-style messages, or a single string, which is sent as one user message.
@@ -306,6 +307,7 @@ def test_poem(tmp_path):
 | `testing.USER` | The default user: a member named Ada Lovelace, `ada@example.com`. |
 | `core.requests` | Every request the module sent to core. |
 | `core.settings` | What `app.settings()` returns, as a dict. `app.save_settings` updates it. |
+| `core.contexts` | What `models.context(slot)` returns, by slot, such as `{"writer": 32768}`. A slot not in it has `None`. |
 | `testing.chat_reply(text)`, `testing.chat_stream_reply(pieces)` | Chat completion responses to return from a handler. |
 | `testing.image_reply(picture, *, seed, size, steps, model)` | A streamed image generation, as `generate_image` reads it. |
 | `testing.problem(status, code, detail)` | A problem document response, as core sends one, for testing error paths, such as `testing.problem(409, "model_not_downloaded", "Not yet.")`. |

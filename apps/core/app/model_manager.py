@@ -124,6 +124,7 @@ def _slot_plan(
         remote=found.remote,
         device=found.device,
         memory_mb=found.memory_mb,
+        context=found.context,
         download_bytes=found.download_bytes,
         license=found.license,
         shared_with=[

@@ -451,6 +451,27 @@ def test_a_model_the_provider_dropped_is_not_found(
     assert response.json()["code"] == "provider_model_not_found"
 
 
+def test_a_model_that_does_not_chat_is_refused_saying_so(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    provider = _bound(client)
+    network.cloud.not_chat = ["gpt-x"]
+
+    response = client.post(
+        "/v1/chat/completions", json={**_CHAT, "model": "notes.cloud"}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "not_a_chat_model"
+    assert response.json()["detail"] == (
+        'Your server says this model is not a chat model. It said: "This is '
+        "not a chat model and thus not supported in the v1/chat/completions "
+        'endpoint. Did you mean to use v1/completions?" Choose another of '
+        "its models in Models › Providers."
+    )
+    assert client.get(f"/providers/{provider}").json()["status"] == "ok"
+
+
 def test_an_unreachable_provider_is_marked(
     client: testclient.TestClient, network: conftest.FakeNetwork
 ) -> None:
@@ -974,6 +995,55 @@ def test_a_key_across_the_cut_is_still_hidden() -> None:
     assert _KEY[:5] not in said
 
 
-def test_gemini_shows_its_mark() -> None:
-    assert providers.logo(state.Kind.GEMINI, _URL) == "gemini"
-    assert providers.logo(state.Kind.ANTHROPIC, _URL) == "cloud"
+@pytest.mark.parametrize(
+    ("kind", "mark"),
+    [
+        (state.Kind.GEMINI, "gemini"),
+        (state.Kind.ANTHROPIC, "anthropic"),
+        (state.Kind.OPENAI_COMPATIBLE, "cloud"),
+    ],
+)
+def test_a_provider_shows_its_makers_mark(kind: state.Kind, mark: str) -> None:
+    assert providers.logo(kind, _URL) == mark
+
+
+def test_gemini_lists_its_models_with_its_own_key_header(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    _add(client, "gemini")
+
+    listed = next(r for r in network.requests if "pageSize" in r.url.params)
+    assert listed.headers["x-goog-api-key"] == conftest.UPSTREAM_KEY
+    assert "authorization" not in listed.headers
+
+
+@pytest.mark.parametrize(
+    ("kind", "other"),
+    [
+        (
+            "openrouter",
+            {
+                "id": "img/draw",
+                "architecture": {"output_modalities": ["image"]},
+            },
+        ),
+        (
+            "gemini",
+            {
+                "name": "models/embed-z",
+                "supportedGenerationMethods": ["embedContent"],
+            },
+        ),
+    ],
+)
+def test_a_model_that_does_not_chat_is_not_offered(
+    client: testclient.TestClient,
+    network: conftest.FakeNetwork,
+    kind: str,
+    other: dict,
+) -> None:
+    network.cloud.others = [other]
+
+    available = _add(client, kind)["available"]
+
+    assert [m["model"] for m in available] == ["gem-y", "gpt-x"]

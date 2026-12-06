@@ -174,6 +174,11 @@ export function StorageTab() {
                           <p className="line-clamp-2 font-medium sm:truncate">
                             {name}
                           </p>
+                          {item.complete && item.frees_bytes === 0 && (
+                            <p className="text-caption text-muted-foreground">
+                              Shares its files with another download
+                            </p>
+                          )}
                           {!item.complete && variant && (
                             <p className="flex flex-wrap items-center gap-x-2 text-caption text-muted-foreground tabular-nums">
                               <Badge variant="secondary">Partial</Badge>

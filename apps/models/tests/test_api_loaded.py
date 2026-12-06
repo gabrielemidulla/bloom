@@ -153,7 +153,7 @@ def test_nothing_is_learned_from_a_load_granted_less_than_its_want(
         measured_exactly=True,
     )
 
-    context = resolve.context_for(rt.facts(), rt.catalog.variant("tiny-q4")[0])
+    context = resolve.context_for(rt.facts(), *rt.catalog.variant("tiny-q4"))
 
     # What it holds in less says nothing of what it wants.
     rt._learn(short)

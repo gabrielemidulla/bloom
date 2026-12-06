@@ -19,7 +19,7 @@ Google calls its OpenAI compatibility a beta. Some fields or models may behave d
 
 ## Models and features
 
-Bloom lists the models with their own ids, without the `models/` prefix, so a variant reads like `gemini:gemini-3.8-flash`. Bloom switches on `tools` for every Gemini model. Also switch on `vision`, `json_schema` and `reasoning` for the models that have them.
+Bloom lists only the models that answer chat requests (`generateContent`, from Gemini's own model list), with their own ids, without the `models/` prefix, so a variant reads like `gemini:gemini-3.8-flash`. Speech models answer `generateContent` too, and the list does not say what a model returns, so they are offered as well: do not expose them. Bloom switches on `tools` for every Gemini model. Also switch on `vision`, `json_schema` and `reasoning` for the models that have them.
 
 With `reasoning`, Bloom sends `reasoning_effort`: `medium` when thinking is on, `low` when it is off. Gemini 3 and later models cannot stop thinking, so off means less thinking, not none.
 

@@ -3,8 +3,8 @@
 Each instance holds a grant in the ledger: memory between the least its
 variant runs in (`Need.min_mb`) and what it wants for full speed
 (`Need.want_mb`), handed to its engine as a hard budget. A placement on a
-GPU also holds on `cpu` the RAM its engine holds, plus its share
-(`Need.spill`) of what of its want the grant leaves out (`needs()`).
+GPU also holds on `cpu` the RAM its engine holds, plus what of its want
+the grant leaves out (`needs()`).
 
 A device's reading says what the ledger may hold there in all: its size,
 minus what other programs use, minus a fixed reserve, and at most an
@@ -22,7 +22,6 @@ import asyncio
 from collections.abc import Sequence
 import dataclasses
 import enum
-import math
 from typing import Any, Protocol
 
 from app import catalog
@@ -42,16 +41,16 @@ class Need:
         short_ram_mb: Granted less than its want, the RAM it holds besides
             its share of what the grant leaves out; `ram_mb` if None. It is
             reserved the larger of the two.
-        spill: The share of what the grant leaves out of its want that its
-            engine then holds in RAM of its own: 1 for weights it copies
-            there, 0 for weights it maps from their file.
+        regrows: Whether an idle instance granted less than its want is
+            worth a restart to grow: not where a restart throws away what
+            earlier requests built, such as a conversation's KV cache.
     """
 
     want_mb: int
     min_mb: int
     ram_mb: int = 0
     short_ram_mb: int | None = None
-    spill: float = 1.0
+    regrows: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
@@ -219,8 +218,8 @@ class Engine(Protocol):
 def needs(placement: Placement, grant: int) -> dict[str, int]:
     """Returns the MiB a placement holds per device, granted `grant`.
 
-    Away from the CPU, its engine also holds RAM, and keeps there its share
-    of whatever of its want the grant leaves out.
+    Away from the CPU, its engine also holds RAM, and keeps there whatever
+    of its want the grant leaves out.
     """
     if placement.device == "cpu":
         return {"cpu": grant}
@@ -228,8 +227,7 @@ def needs(placement: Placement, grant: int) -> dict[str, int]:
     ram = need.ram_mb
     if grant < need.want_mb:
         base = need.ram_mb if need.short_ram_mb is None else need.short_ram_mb
-        spilt = math.ceil(need.spill * (need.want_mb - grant))
-        ram = max(ram, base + spilt)
+        ram = max(ram, base + need.want_mb - grant)
     if ram:
         return {placement.device: grant, "cpu": ram}
     return {placement.device: grant}
