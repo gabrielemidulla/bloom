@@ -451,6 +451,27 @@ def test_a_model_the_provider_dropped_is_not_found(
     assert response.json()["code"] == "provider_model_not_found"
 
 
+def test_a_model_that_does_not_chat_is_refused_saying_so(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    provider = _bound(client)
+    network.cloud.not_chat = ["gpt-x"]
+
+    response = client.post(
+        "/v1/chat/completions", json={**_CHAT, "model": "notes.cloud"}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "not_a_chat_model"
+    assert response.json()["detail"] == (
+        'Your server says this model is not a chat model. It said: "This is '
+        "not a chat model and thus not supported in the v1/chat/completions "
+        'endpoint. Did you mean to use v1/completions?" Choose another of '
+        "its models in Models › Providers."
+    )
+    assert client.get(f"/providers/{provider}").json()["status"] == "ok"
+
+
 def test_an_unreachable_provider_is_marked(
     client: testclient.TestClient, network: conftest.FakeNetwork
 ) -> None:

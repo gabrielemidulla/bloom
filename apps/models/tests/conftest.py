@@ -548,6 +548,8 @@ class FakeCloud:
     Attributes:
         models: The model ids it lists, as chat models.
         others: More entries its model list has, as they are.
+        not_chat: Model ids it refuses chat completions for, as OpenAI
+            refuses a model that is not a chat model.
         key: The key it wants; None takes requests without one.
         failure: A status every chat completion answers with, if set.
         headers: Headers of that failure.
@@ -562,6 +564,7 @@ class FakeCloud:
     def __init__(self) -> None:
         self.models = ["gpt-x", "models/gem-y"]
         self.others: list[dict] = []
+        self.not_chat: list[str] = []
         self.key: str | None = UPSTREAM_KEY
         self.failure: int | None = None
         self.headers: dict[str, str] = {}
@@ -615,6 +618,17 @@ class FakeCloud:
                 headers=self.headers,
             )
         body = json.loads(request.content)
+        if body["model"] in self.not_chat:
+            # OpenAI's answer, word for word; its `code` is null.
+            error = {
+                "message": "This is not a chat model and thus not "
+                "supported in the v1/chat/completions endpoint. Did you "
+                "mean to use v1/completions?",
+                "type": "invalid_request_error",
+                "param": "model",
+                "code": None,
+            }
+            return httpx.Response(404, json={"error": error})
         if body["model"] not in [
             m.removeprefix("models/") for m in self.models
         ]:

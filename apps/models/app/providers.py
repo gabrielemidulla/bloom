@@ -86,6 +86,9 @@ _FIELDS = frozenset(
 _SERVER_FIELDS = frozenset({"top_k", "min_p", "repeat_penalty"})
 # Anthropic wants a budget above 1,024 tokens and below `max_tokens`.
 _THINKING_BUDGET = 4096
+# How OpenAI refuses a chat with a model that does not chat: a 404 whose
+# `code` is null, so only its message tells it from a missing model.
+_NOT_CHAT = "is not a chat model"
 
 
 class Remote(pydantic.BaseModel):
@@ -573,7 +576,8 @@ def refusal(
             f"{name} is limiting requests or the account is out of credit."
             f"{quoted} Wait a little, or check the account's limits.",
         )
-    if status == http.HTTPStatus.NOT_FOUND:
+    not_chat = _NOT_CHAT in said.lower()
+    if status == http.HTTPStatus.NOT_FOUND and not not_chat:
         return problems.ProblemError(
             404,
             "provider_model_not_found",
@@ -582,12 +586,20 @@ def refusal(
             "to refresh its models, and bind the role to one it offers.",
         )
     if status < http.HTTPStatus.INTERNAL_SERVER_ERROR:
-        return problems.ProblemError(
-            400,
-            "provider_refused",
-            "Request refused",
-            f"{name} refused the request ({status}).{quoted}",
-        )
+        if not_chat:
+            why = (
+                "not_a_chat_model",
+                "Not a chat model",
+                f"{name} says this model is not a chat model.{quoted} "
+                "Choose another of its models in Models › Providers.",
+            )
+        else:
+            why = (
+                "provider_refused",
+                "Request refused",
+                f"{name} refused the request ({status}).{quoted}",
+            )
+        return problems.ProblemError(400, *why)
     return problems.ProblemError(
         502,
         "provider_error",

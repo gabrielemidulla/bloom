@@ -640,7 +640,9 @@ engines** — never another model manager, or two things would own the VRAM.
   and names reasoning text `reasoning_content`. Its failures are problems
   (`provider_key_rejected`, which also marks the provider `key_rejected`;
   `provider_unreachable`; `provider_rate_limited` with `Retry-After`;
-  `provider_model_not_found`; `provider_refused`; `provider_error`) in the
+  `provider_model_not_found`; `not_a_chat_model`, told by the provider's
+  message as OpenAI gives no code for it; `provider_refused`;
+  `provider_error`) in the
   provider's words with the key cut out. A stream that fails midway ends
   with an `error` event and no `[DONE]`, which the SDK raises; a client
   that leaves closes the provider's stream. A role core names in
