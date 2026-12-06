@@ -8,7 +8,14 @@ import {
 } from 'lucide-react';
 import {useState} from 'react';
 
-import {cn, DecisionControl, RiskMark, Skeleton, Spinner} from '@bloom/ui';
+import {
+  Advanced,
+  cn,
+  DecisionControl,
+  RiskMark,
+  Skeleton,
+  Spinner,
+} from '@bloom/ui';
 import {ErrorState} from '@bloom/ui/page';
 import {AREAS, PERMISSION_COPY} from '~/components/people/areas';
 import {
@@ -262,38 +269,41 @@ export function GrantEditor() {
           onPick={next => save(presetGrants(next, rows, agent))}
         />
       </div>
-      {AREAS.map(area => {
-        const areaRows = rows.filter(row =>
-          area.permissions.includes(row.permission),
-        );
-        if (!areaRows.length) return null;
-        return (
-          <section key={area.id} aria-labelledby={`grants-${area.id}`}>
-            <h3
-              id={`grants-${area.id}`}
-              className="flex items-center gap-2 text-xs font-medium text-muted-foreground [&_svg]:size-3.5"
-            >
-              <area.icon aria-hidden />
-              {area.label}
-            </h3>
-            <ul className="mt-1 divide-y">
-              {areaRows.map(row => (
-                <GrantRowView
-                  key={row.permission}
-                  row={row}
-                  count={
-                    tools.filter(tool => tool.permission === row.permission)
-                      .length
-                  }
-                  mode={modeOf(row, grants, agent)}
-                  agent={agent}
-                  onChange={mode => save(choose(grants, row, mode))}
-                />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      {/* A choice per permission is the machinery under a preset. */}
+      <Advanced>
+        {AREAS.map(area => {
+          const areaRows = rows.filter(row =>
+            area.permissions.includes(row.permission),
+          );
+          if (!areaRows.length) return null;
+          return (
+            <section key={area.id} aria-labelledby={`grants-${area.id}`}>
+              <h3
+                id={`grants-${area.id}`}
+                className="flex items-center gap-2 text-xs font-medium text-muted-foreground [&_svg]:size-3.5"
+              >
+                <area.icon aria-hidden />
+                {area.label}
+              </h3>
+              <ul className="mt-1 divide-y">
+                {areaRows.map(row => (
+                  <GrantRowView
+                    key={row.permission}
+                    row={row}
+                    count={
+                      tools.filter(tool => tool.permission === row.permission)
+                        .length
+                    }
+                    mode={modeOf(row, grants, agent)}
+                    agent={agent}
+                    onChange={mode => save(choose(grants, row, mode))}
+                  />
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </Advanced>
     </div>
   );
 }

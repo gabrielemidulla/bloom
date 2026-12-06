@@ -161,9 +161,12 @@ function ModelPlanView({
   plan: ModelPlan;
   slots?: boolean;
 }) {
+  const advanced = useAdvanced();
   if (plan.slots.length === 0) {
     return <p className="text-muted-foreground">It doesn’t use any models.</p>;
   }
+  // With nothing to fetch, the disk is not news, except to who tends it.
+  const footer = advanced || plan.download_bytes > 0;
   return (
     <div>
       {slots ? (
@@ -178,23 +181,25 @@ function ModelPlanView({
           <p className="pb-1.5">Bloom picked models that fit this machine.</p>
         )
       )}
-      <p
-        className={cn(
-          'flex flex-wrap justify-between gap-x-6 gap-y-1 text-caption',
-          slots && 'border-t pt-3.5',
-        )}
-      >
-        <span className="font-medium">
-          {plan.download_bytes > 0
-            ? `Downloads ${formatBytes(plan.download_bytes)}`
-            : 'Nothing to download'}
-        </span>
-        {plan.disk_free_bytes !== null && (
-          <span className="text-muted-foreground">
-            {formatBytes(plan.disk_free_bytes)} free on disk
+      {footer && (
+        <p
+          className={cn(
+            'flex flex-wrap justify-between gap-x-6 gap-y-1 text-caption',
+            slots && 'border-t pt-3.5',
+          )}
+        >
+          <span className="font-medium">
+            {plan.download_bytes > 0
+              ? `Downloads ${formatBytes(plan.download_bytes)}`
+              : 'Nothing to download'}
           </span>
-        )}
-      </p>
+          {plan.disk_free_bytes !== null && (
+            <span className="text-muted-foreground">
+              {formatBytes(plan.disk_free_bytes)} free on disk
+            </span>
+          )}
+        </p>
+      )}
     </div>
   );
 }

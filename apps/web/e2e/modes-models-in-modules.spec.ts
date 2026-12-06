@@ -61,7 +61,8 @@ test('turning a module on names its models in Advanced only', async ({
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Models it will use')).toBeVisible();
   if (plan.download_bytes === 0) {
-    await expect(dialog.getByText('Nothing to download')).toBeVisible();
+    // Simple hears of the disk only when something is to be downloaded.
+    await expect(dialog.getByText('Nothing to download')).toHaveCount(count);
   }
   // Slots may share a model: each row names its own.
   const names = plan.slots.map(slotModel);

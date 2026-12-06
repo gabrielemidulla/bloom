@@ -169,7 +169,7 @@ export default function Connectors() {
                   />
                 }
                 title="No connectors"
-                description="Give the assistant tools from any MCP server."
+                description="Let the assistant use your other apps and services."
                 action={
                   <Button onClick={() => setAdding(true)}>
                     <PlusIcon />

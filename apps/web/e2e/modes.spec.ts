@@ -99,6 +99,35 @@ test('a module page shows its machinery in Advanced only', async ({
     await expect(page.getByText(fact, {exact: true})).toHaveCount(count);
   }
   await expect(page.getByRole('button', {name: 'Raw'})).toHaveCount(count);
+  await expect(page.getByText(/^Up to .+ of memory$/)).toHaveCount(count);
+});
+
+test('the assistant’s choice per permission is in Advanced only', async ({
+  page,
+  mode,
+}) => {
+  await page.goto('/settings?tab=assistant');
+  await expect(page.getByText('Ask first')).toBeVisible();
+  await expect(page.getByRole('radiogroup', {name: 'See modules'})).toHaveCount(
+    mode === 'advanced' ? 1 : 0,
+  );
+});
+
+test('Activity names tools and targets in Advanced only', async ({
+  page,
+  mode,
+}) => {
+  const count = mode === 'advanced' ? 1 : 0;
+  // A call of one's own, so the list has a header to read.
+  const called = await page.request.post(
+    '/api/v1/tools/core.get_system_info/calls',
+    {data: {args: {}}},
+  );
+  expect(called.ok()).toBe(true);
+  await page.goto('/activity');
+  await expect(page.getByRole('list', {name: 'Tool calls'})).toBeVisible();
+  await expect(page.getByText('Tool', {exact: true})).toHaveCount(count);
+  await expect(page.getByText('What', {exact: true})).toHaveCount(1 - count);
 });
 
 test('Settings shows endpoints and system rows in Advanced only', async ({

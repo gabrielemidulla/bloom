@@ -283,7 +283,7 @@ export default function Activity() {
           description={
             filtered
               ? 'Try fewer filters.'
-              : 'Every tool call the assistant makes is recorded here.'
+              : 'Everything the assistant does is recorded here.'
           }
           action={
             filtered ? (
@@ -301,9 +301,15 @@ export default function Activity() {
           >
             <span>When</span>
             <span>Who</span>
-            <span>Via</span>
-            <span>Tool</span>
-            <span>Target</span>
+            <Advanced fallback={<span>From</span>}>
+              <span>Via</span>
+            </Advanced>
+            <Advanced fallback={<span>What</span>}>
+              <span>Tool</span>
+            </Advanced>
+            <Advanced fallback={<span>On</span>}>
+              <span>Target</span>
+            </Advanced>
             <span className="justify-self-end">Result</span>
           </div>
           <ul

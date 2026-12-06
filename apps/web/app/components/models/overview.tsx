@@ -30,6 +30,7 @@ import {
   VariantAction,
   variantName,
 } from '~/components/models/parts';
+import {recommendedFor} from '~/components/models/recommend';
 import {QueryView} from '~/components/states';
 import {
   useBindRole,
@@ -463,9 +464,18 @@ function DownloadingSection() {
 function HandPicked() {
   const manage = useCan('models:manage');
   const roles = useRoles().data ?? [];
+  const catalog = useCatalog().data;
+  const hardware = useHardware().data;
   const bind = useBindRole();
   const confirm = useConfirm();
-  const picked = roles.filter(role => role.binding?.origin === 'admin');
+  // A pick that is Bloom's own suggestion (setup's, say) changes nothing.
+  const suggested = catalog && hardware && recommendedFor(catalog, hardware);
+  const picked = roles.filter(
+    role =>
+      role.binding?.origin === 'admin' &&
+      suggested &&
+      role.binding.model !== suggested.get(role.role),
+  );
   if (!manage || picked.length === 0) return null;
 
   async function letBloomChoose() {
@@ -489,11 +499,9 @@ function HandPicked() {
           : `${picked.length} models were chosen by hand.`
       }
     >
-      {/* Its label lines up with the title's icon. */}
       <Button
-        variant="ghost"
+        variant="secondary"
         size="sm"
-        className="-ml-3"
         disabled={bind.isPending}
         onClick={() => void letBloomChoose()}
       >
