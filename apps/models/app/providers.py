@@ -293,9 +293,6 @@ def headers(kind: state.Kind, api_key: str | None) -> dict[str, str]:
     if kind == state.Kind.ANTHROPIC:
         # Its model list is the native API's, which reads these.
         sent |= {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
-    if kind == state.Kind.GEMINI:
-        # Likewise, for its native model list.
-        sent["x-goog-api-key"] = api_key
     return sent
 
 
@@ -326,6 +323,9 @@ async def list_models(
         url = f"{provider.base_url.removesuffix('/openai')}/models"
         field = "models"
         params = {"pageSize": "1000"}
+        # The native API takes its key in its own header, as Google
+        # documents; a bearer token there would be read as OAuth.
+        sent = {"x-goog-api-key": api_key} if api_key else {}
     body = await _get(client, provider, url, sent, api_key, params)
     entries = body.get(field) if isinstance(body, dict) else None
     if not isinstance(entries, list):

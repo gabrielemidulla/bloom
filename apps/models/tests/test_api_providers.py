@@ -986,6 +986,16 @@ def test_a_provider_shows_its_makers_mark(kind: state.Kind, mark: str) -> None:
     assert providers.logo(kind, _URL) == mark
 
 
+def test_gemini_lists_its_models_with_its_own_key_header(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    _add(client, "gemini")
+
+    listed = next(r for r in network.requests if "pageSize" in r.url.params)
+    assert listed.headers["x-goog-api-key"] == conftest.UPSTREAM_KEY
+    assert "authorization" not in listed.headers
+
+
 @pytest.mark.parametrize(
     ("kind", "other"),
     [

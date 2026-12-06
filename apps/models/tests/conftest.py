@@ -579,16 +579,19 @@ class FakeCloud:
             raise httpx.ReadTimeout("no answer")
         if self.redirect:
             return httpx.Response(307, headers={"location": self.redirect})
+        native = "pageSize" in request.url.params  # Gemini's own API.
         sent = request.headers.get("authorization")
-        if self.key is not None and sent != f"Bearer {self.key}":
+        if native:
+            sent = request.headers.get("x-goog-api-key")
+        wanted = self.key if native else f"Bearer {self.key}"
+        if self.key is not None and sent != wanted:
             # Some providers quote the key they refuse.
             return httpx.Response(
                 401,
                 json={"error": {"message": f"Incorrect API key: {sent}"}},
             )
         path = request.url.path
-        if path.endswith("/models") and "pageSize" in request.url.params:
-            # Gemini's native list.
+        if path.endswith("/models") and native:
             entries = [
                 {
                     "name": model,
