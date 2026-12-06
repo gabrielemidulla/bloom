@@ -480,13 +480,23 @@ def test_a_refusal_for_want_of_ram_says_so() -> None:
 def test_regrows_an_instance_that_could_have_15_percent_more() -> None:
     spec = _spec("b", 6000, 2000)
     b = _instance("b", 4000, spec=spec)
+
+    decided = _plan(spec, [b], _readings(gpu=7000))
+
+    assert decided.step is plan.Step.RESTART
+    assert decided.grant_mb == 6000
+    assert decided.victims == (b,)
+
+
+def test_a_regrow_never_unloads_a_neighbour_even_a_cold_one() -> None:
+    spec = _spec("b", 6000, 2000)
+    b = _instance("b", 4000, spec=spec)
     a = _instance("a", 2000)
 
     decided = _plan(spec, [b, a], _readings(gpu=7000))
 
-    assert decided.step is plan.Step.RESTART
-    assert decided.grant_mb == 6000
-    assert decided.victims == (b, a)
+    # Unloading it would undo the share at its next request.
+    assert decided.step is plan.Step.REUSE
 
 
 def test_does_not_regrow_for_less_than_15_percent_more() -> None:
@@ -501,7 +511,7 @@ def test_does_not_regrow_for_less_than_15_percent_more() -> None:
     assert decided.grant_mb == 4000
 
 
-def test_regrows_only_by_evicting_cold_instances() -> None:
+def test_regrows_into_what_is_free_next_to_a_warm_instance() -> None:
     spec = _spec("b", 6000, 2000)
     b = _instance("b", 2000, spec=spec)
     a = _instance("a", 7000, last_used=_WARM)

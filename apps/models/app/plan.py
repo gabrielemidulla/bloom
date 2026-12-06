@@ -21,11 +21,12 @@
   why it loads again: a restart (`restarted`) or, said by the scheduler,
   an earlier eviction (`reloaded`).
 - An idle instance granted less than its want is restarted at its next
-  request once it could get 15 % more without evicting a warm instance;
-  one put on a slower kind of device for want of memory, once a faster one
-  could hold it again. A restart is planned and run with the instance's
-  own spec; if the larger grant fails to start, it starts again in the
-  grant it had.
+  request once it could get 15 % more of what is free, without unloading
+  any other instance: a restart to grow never undoes a share, which the
+  neighbour's next request would undo in turn. One put on a slower kind of
+  device for want of memory, once a faster one could hold it again. A
+  restart is planned and run with the instance's own spec; if the larger
+  grant fails to start, it starts again in the grant it had.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -294,7 +295,12 @@ def _keep_or_restart(
     when that needs no wait: on a faster kind of device that can hold it,
     as a new load would be (another device of its own kind is no faster),
     or where it is when that grants it at least `_REGROW` times as much
-    without evicting a warm instance, if its need `regrows`.
+    without unloading any other instance, if its need `regrows`.
+
+    A restart to grow never undoes a share: a neighbour it unloaded, cold
+    or warm, would at its next request leave it less again (`_beside`),
+    three loads to end where it started. It grows into memory that other
+    programs, or a neighbour whose keep-alive ended, gave back.
     """
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
     if existing.busy or existing.pinned:
@@ -340,7 +346,7 @@ def _keep_or_restart(
     )
     if (
         found is None
-        or found.step is Step.EVICT_WARM
+        or found.victims
         or found.grant_mb < _REGROW * existing.reserved_mb
     ):
         return keep

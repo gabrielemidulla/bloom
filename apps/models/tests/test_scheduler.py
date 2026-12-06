@@ -878,7 +878,7 @@ async def test_the_reaper_leaves_what_other_programs_take_of_half_the_reserve(
     scheduler.release(chat)
 
 
-async def test_a_shrunk_instance_regrows_once_its_neighbour_is_cold(
+async def test_a_shrunk_instance_regrows_once_its_neighbour_unloads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(sched, "_ROOM_POLL", 0)
@@ -898,12 +898,20 @@ async def test_a_shrunk_instance_regrows_once_its_neighbour_is_cold(
     scheduler.release(await scheduler.acquire(longer))
 
     clock.now += 61
+    # Its neighbour is cold but loaded: unloading it to grow would undo the
+    # share at its next request.
+    kept = await scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
+    assert kept.reserved_mb == 5776
+    scheduler.release(kept)
+    clock.now += 240
+    await scheduler.reap()
+    assert [i.key for i in scheduler.instances()] == ["b"]
     engine.free_late = True
     regrown = asyncio.create_task(
         scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
     )
     await _turns()
-    # Not before its own memory, and its neighbour's, is back.
+    # Not before its own memory is back.
     assert not regrown.done()
     engine.free()
     instance = await asyncio.wait_for(regrown, 1)
@@ -950,11 +958,11 @@ async def test_a_chat_and_pictures_in_turn_share_the_gpu_where_both_fit(
         _sim_spec("chat", 19_727),
         placements=(
             ledger.Placement(
-                "cuda:0", ledger.Need(19_727, chat_least, 4698, regrows=False)
+                "cuda:0", ledger.Need(19_727, chat_least, 4698, regrows=True)
             ),
         ),
     )
-    image = _sim_spec("image", 8488, min_mb=2560)
+    image = _regrowing(_sim_spec("image", 8488, min_mb=2560))
 
     for spec in [chat, image] * 3:
         clock.now += 10
@@ -963,6 +971,60 @@ async def test_a_chat_and_pictures_in_turn_share_the_gpu_where_both_fit(
 
     assert spawned == grants
     assert [(i.key, i.reserved_mb) for i in scheduler.instances()] == loaded
+    assert machine.raw_ooms == []
+
+
+def _regrowing(spec: ledger.LoadSpec) -> ledger.LoadSpec:
+    """`spec`, restarted to grow when it could have 15 % more."""
+    return dataclasses.replace(
+        spec,
+        placements=tuple(
+            dataclasses.replace(
+                p, need=dataclasses.replace(p.need, regrows=True)
+            )
+            for p in spec.placements
+        ),
+    )
+
+
+@pytest.mark.parametrize("first", ["chat", "image"])
+async def test_a_shared_gpu_stays_shared_after_a_pause(
+    monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    machine = sim.Machine({"cuda:0": 11_397 + 512, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"chat": 1.0, "image": 1.0})
+    spawned = []
+    engine.on_spawn = lambda device, grant: spawned.append(grant)
+    clock = FakeClock()
+    scheduler = _sim_scheduler(machine, engine, clock=clock)
+    chat = _regrowing(_sim_spec("chat", 19_727, min_mb=8807))
+    image = _regrowing(_sim_spec("image", 8488, min_mb=2560))
+    turns = [chat, image] if first == "chat" else [image, chat]
+
+    async def turn(spec: ledger.LoadSpec) -> None:
+        clock.now += 10
+        scheduler.release(await asyncio.wait_for(scheduler.acquire(spec), 1))
+        engine.free()
+
+    for spec in turns * 3:
+        await turn(spec)
+    settled = len(spawned)
+    # Both cold, both still loaded: neither unloads the other to grow.
+    clock.now += 90
+    for spec in turns * 2:
+        await turn(spec)
+
+    assert settled == 3
+    assert len(spawned) == settled
+    # Each at about its least: what the one asked for last left the other.
+    assert (
+        sorted(i.reserved_mb for i in scheduler.instances())
+        == {
+            "chat": [2590, 8807],
+            "image": [2560, 8837],
+        }[first]
+    )
     assert machine.raw_ooms == []
 
 
@@ -1019,7 +1081,7 @@ async def test_a_regrow_that_meets_less_memory_is_granted_what_is_there(
     scheduler.release(shrunk)
     assert shrunk.reserved_mb == 5776
 
-    clock.now += 61  # "a" is cold: "b" regrows at its next request.
+    await scheduler.unload("a")  # "b" regrows at its next request.
     engine.free_late = True
     regrow = asyncio.create_task(
         scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
@@ -1093,7 +1155,7 @@ async def test_a_regrow_that_fails_to_start_starts_again_in_its_grant() -> None:
     spec = _spec("b", 6000, ("cuda:0", "cpu"), min_mb=2000)
     scheduler.release(await scheduler.acquire(_spec("a", 7000)))
     scheduler.release(await scheduler.acquire(spec))
-    clock.now += 61  # "a" is cold: "b" regrows at its next request.
+    await scheduler.unload("a")  # "b" regrows at its next request.
 
     async with scheduler.use(spec) as instance:
         assert instance.placement.device == "cuda:0"
@@ -1624,7 +1686,7 @@ async def test_a_restart_says_why_while_it_loads(
         await scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
     )
 
-    clock.now += 61
+    await scheduler.unload("a")
     engine.free_late = True
     regrown = asyncio.create_task(
         scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))

@@ -765,7 +765,8 @@ engines** — never another model manager, or two things would own the VRAM.
   `plan()` decides each request from the ledger and live readings: reuse
   (restarting an idle instance granted less to grow it only where its
   need `regrows`: llama-server only with a fixed window, whose KV cache
-  is saved across the restart), else
+  is saved across the restart; and only into free memory: a restart to
+  grow never unloads another instance, so it never undoes a share), else
   the highest rung of a ladder (free, evict cold, grant less, evict
   warm, leaving the warm room to come back at their least where all
   fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded
