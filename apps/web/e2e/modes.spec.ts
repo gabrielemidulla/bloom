@@ -36,6 +36,18 @@ test('Settings › Profile switches the mode', async ({page, mode}) => {
   expect(me.mode).toBe(OTHER[mode]);
 });
 
+test('the arrow keys move the mode picker', async ({page, mode}) => {
+  await page.goto('/settings');
+  const picker = page.getByRole('radiogroup', {name: 'Mode'});
+  const current = picker.getByRole('radio', {checked: true});
+  await expect(current).toHaveAttribute('tabindex', '0');
+  await current.focus();
+  await page.keyboard.press(mode === 'simple' ? 'ArrowRight' : 'ArrowLeft');
+  await expect(shown(page)).toHaveAttribute('data-mode', OTHER[mode]);
+  // The choice keeps the focus: it is the group's one tab stop.
+  await expect(picker.getByRole('radio', {checked: true})).toBeFocused();
+});
+
 test('the user menu switches the mode', async ({page, mode}) => {
   await page.goto('/');
   await page.getByRole('button', {name: 'Account'}).click();
