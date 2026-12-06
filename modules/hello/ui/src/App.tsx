@@ -1,4 +1,4 @@
-import {Button, Card, Field, Form, Input, Spinner} from '@bloom/ui';
+import {Button, Card, Field, Input, Spinner} from '@bloom/ui';
 import {Page, PageHeader} from '@bloom/ui/page';
 import {useApi, useBloom} from '@bloom/ui/react';
 import {SparklesIcon} from 'lucide-react';
@@ -46,7 +46,7 @@ export function App() {
         title={greeting || ' '}
         description="Name anything; get four cheerful lines about it."
       />
-      <Form onSubmit={write} className="flex items-end gap-2">
+      <form onSubmit={write} className="flex items-end gap-2">
         <Field label="A poem about" className="flex-1">
           {id => (
             <Input
@@ -63,7 +63,7 @@ export function App() {
           {writing ? <Spinner /> : <SparklesIcon />}
           Write
         </Button>
-      </Form>
+      </form>
       {poem && (
         <Card className="mt-8 motion-enter">
           <p className="text-body leading-7 whitespace-pre-line">{poem}</p>
