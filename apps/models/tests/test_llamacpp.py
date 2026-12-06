@@ -1,6 +1,7 @@
 """Tests of the arguments `llama-server` is started with, and its needs."""
 
 import asyncio
+import os
 import pathlib
 import types
 
@@ -248,6 +249,223 @@ def test_a_short_instance_is_not_restarted_to_grow(
 
     # A restart would lose the conversation in its KV cache.
     assert not _engine(tmp_path).need(variant, "cuda", 4096).regrows
+
+
+@pytest.mark.parametrize(("context", "regrows"), [(4096, True), (None, False)])
+def test_a_short_instance_whose_conversation_is_saved_regrows(
+    tmp_path: pathlib.Path, context: int | None, regrows: bool
+) -> None:
+    variant = _variant(
+        memory={"weights_mb": 5000, "experts": {"layers": 4, "layer_mb": 500}},
+        context=context,
+    )
+
+    assert _saving(tmp_path).need(variant, "cuda", 4096).regrows is regrows
+
+
+def _saving(tmp_path: pathlib.Path) -> llamacpp.LlamaCpp:
+    """An engine that saves conversations under `tmp_path / "models"`."""
+    return llamacpp.LlamaCpp(
+        "llama-server", process.Ports(4310), tmp_path, tmp_path / "models"
+    )
+
+
+class _Server:
+    """Stands for `llama-server`: its slot is a file in its save path."""
+
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+    ) -> None:
+        self.commands: list[list[str]] = []
+        self.actions: list[str] = []
+        self.refuse: set[str] = set()
+        self.slot = b"the conversation"
+        self.restored: bytes | None = None
+        self.save_path: str | None = None
+        self._log = tmp_path / "log"
+        monkeypatch.setattr(llamacpp.process, "start", self._start)
+        monkeypatch.setattr(llamacpp.process, "health", self._health)
+        monkeypatch.setattr(llamacpp.process, "stop", self._stop)
+
+    async def _start(self, command: list[str], **kwargs: object) -> object:
+        del kwargs  # Unused.
+        self.commands.append(command)
+        self.save_path = _flags(command).get("--slot-save-path")
+        return process.ProcessHandle(
+            base_url="http://127.0.0.1:4310/v1",
+            process=types.SimpleNamespace(pid=7, returncode=None),
+            log_path=self._log,
+            device="cuda:0",
+        )
+
+    async def _health(self, handle: object, path: str) -> bool:
+        del handle, path  # Unused.
+        return True
+
+    async def _stop(self, handle: object) -> None:
+        del handle  # Unused.
+
+    async def action(self, handle: object, action: str, filename: str) -> None:
+        del handle  # Unused.
+        self.actions.append(f"{action} {filename}")
+        if action in self.refuse:
+            raise RuntimeError("Unable to restore slot")
+        assert self.save_path is not None
+        file = pathlib.Path(self.save_path) / filename
+        if action == "save":
+            file.write_bytes(self.slot)
+        else:
+            self.restored = file.read_bytes()
+
+
+def _spec(
+    tmp_path: pathlib.Path, key: str = "chat-q4", **fields: object
+) -> ledger.LoadSpec:
+    engine_config: dict[str, object] = {
+        "model_path": tmp_path / "m.gguf",
+        "context": 32_768,
+        "embedding": False,
+        "one_window": True,
+        **fields,
+    }
+    return ledger.LoadSpec(
+        key=key,
+        engine="llamacpp",
+        placements=(ledger.Placement("cuda:0", ledger.Need(1, 1)),),
+        keep_alive=60,
+        config=llamacpp.Config(**engine_config),  # type: ignore[arg-type]
+    )
+
+
+def _run(
+    engine: llamacpp.LlamaCpp,
+    server: _Server,
+    spec: ledger.LoadSpec,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Loads `spec` and stops it, as the scheduler would."""
+    monkeypatch.setattr(engine, "_slot_action", server.action)
+
+    async def run() -> None:
+        handle = await engine.spawn(spec, "cuda:0", 2048)
+        assert await engine.health(handle)
+        await engine.stop(handle)
+
+    asyncio.run(run())
+
+
+def _saved(tmp_path: pathlib.Path) -> list[str]:
+    return sorted(
+        str(path.relative_to(tmp_path / "models"))
+        for path in (tmp_path / "models").glob("*/kv/*")
+    )
+
+
+def test_a_conversation_is_saved_on_stop_and_restored_on_the_next_load(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    engine = _saving(tmp_path)
+    server = _Server(monkeypatch, tmp_path)
+
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+    [saved] = _saved(tmp_path)
+    server.slot = b"later"
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+
+    assert _flags(server.commands[0])["--slot-save-path"] == str(
+        tmp_path / "models" / "chat-q4" / "kv"
+    )
+    name = pathlib.Path(saved).stem
+    # Saved beside, then renamed: a stop cut short leaves no half a file.
+    assert server.actions == [
+        f"save {name}.partial",
+        f"restore {name}.bin",
+        f"save {name}.partial",
+    ]
+    assert server.restored == b"the conversation"
+    assert _saved(tmp_path) == [saved]
+
+
+@pytest.mark.parametrize("fields", [{"embedding": True}, {"one_window": False}])
+def test_only_one_conversation_at_a_time_is_saved(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    fields: dict[str, object],
+) -> None:
+    server = _Server(monkeypatch, tmp_path)
+
+    _run(_saving(tmp_path), server, _spec(tmp_path, **fields), monkeypatch)
+
+    assert "--slot-save-path" not in server.commands[0]
+    assert server.actions == []
+
+
+def test_a_conversation_is_not_restored_into_another_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    engine = _saving(tmp_path)
+    server = _Server(monkeypatch, tmp_path)
+
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+    _run(engine, server, _spec(tmp_path, context=16_384), monkeypatch)
+
+    assert [action.split()[0] for action in server.actions] == ["save", "save"]
+    # The old window's file goes: it would never be restored again.
+    assert len(_saved(tmp_path)) == 1
+
+
+def test_a_conversation_that_does_not_restore_is_deleted_and_it_loads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    engine = _saving(tmp_path)
+    server = _Server(monkeypatch, tmp_path)
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+    server.refuse = {"restore", "save"}
+
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+
+    assert [action.split()[0] for action in server.actions] == [
+        "save",
+        "restore",
+        "save",
+    ]
+    assert server.restored is None
+    assert _saved(tmp_path) == []
+
+
+def test_saved_conversations_keep_within_their_disk_least_used_out(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(llamacpp, "_CACHE_MB", 3)
+    engine = _saving(tmp_path)
+    server = _Server(monkeypatch, tmp_path)
+    server.slot = b"x" * (900 * 1024)
+    # Three fit; "a" is loaded again before a fourth comes.
+    for key in ("a", "b", "c", "a", "d"):
+        _run(engine, server, _spec(tmp_path, key=key), monkeypatch)
+        # A second older each, as file times tell which was used last.
+        for path in (tmp_path / "models").glob("*/kv/*.bin"):
+            stat = path.stat()
+            os.utime(path, (stat.st_atime - 1, stat.st_mtime - 1))
+
+    assert [path.split("/")[0] for path in _saved(tmp_path)] == ["a", "c", "d"]
+
+
+def test_no_conversation_is_saved_on_a_nearly_full_disk(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    free = (llamacpp._CACHE_MB + llamacpp._DISK_FLOOR_MB - 1) * 1024 * 1024
+    monkeypatch.setattr(
+        llamacpp.shutil,
+        "disk_usage",
+        lambda path: types.SimpleNamespace(free=free),
+    )
+    server = _Server(monkeypatch, tmp_path)
+
+    _run(_saving(tmp_path), server, _spec(tmp_path), monkeypatch)
+
+    assert server.actions == []
+    assert _saved(tmp_path) == []
 
 
 def test_embeddings_keep_no_prompt_cache(

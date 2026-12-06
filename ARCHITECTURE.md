@@ -605,7 +605,12 @@ engines** — never another model manager, or two things would own the VRAM.
 - **Engines** implement `need` (for a variant on a kind of device: the
   memory it wants for full speed, the least it runs in, and the RAM it keeps
   next to a GPU), `spawn` (given its grant), `health` and `stop`:
-  `llamacpp` (one `llama-server` per loaded model: chat, embeddings),
+  `llamacpp` (one `llama-server` per loaded model: chat, embeddings;
+  a variant with a fixed window saves its one conversation's KV cache on
+  stop to `<variant>/kv/` and restores it at its next load, so that a
+  restart or a reload costs no re-reading: keyed by model file, window
+  and KV type, within 4 GiB of disk, least recently used out, deleted
+  with the variant; a save or restore that fails only starts it afresh),
   `speech` (Bloom worker: faster-whisper STT, Kokoro TTS),
   `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images).
 - **Providers** (cloud models): `{id, kind, name, base_url}` and a key,
@@ -759,7 +764,8 @@ engines** — never another model manager, or two things would own the VRAM.
   what the grant leaves out. One pure
   `plan()` decides each request from the ledger and live readings: reuse
   (restarting an idle instance granted less to grow it only where its
-  need `regrows`: never llama-server, whose KV cache would be lost), else
+  need `regrows`: llama-server only with a fixed window, whose KV cache
+  is saved across the restart), else
   the highest rung of a ladder (free, evict cold, grant less, evict
   warm, leaving the warm room to come back at their least where all
   fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded

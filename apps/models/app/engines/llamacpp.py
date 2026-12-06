@@ -1,12 +1,34 @@
-"""The `llamacpp` engine: one `llama-server` process per loaded model."""
+"""The `llamacpp` engine: one `llama-server` process per loaded model.
 
+A variant with a fixed window serves one conversation at a time, in one
+slot. When such an instance stops, its slot (the conversation's KV cache
+and the context checkpoints of a hybrid model) is saved to a file, and
+restored when the same variant loads again, before its first request: the
+conversation is not read again, and it may restart to grow. The file is
+keyed by the model's file and the window, kept in the variant's directory
+(deleted with it), and all such files are kept within `_CACHE_MB`, least
+recently used first out. A save or restore that fails is logged, and the
+model starts without it. What a slot holds is the tokens of the last
+request and their cache: a later request reuses it only as far as its own
+tokens are the same, as it would without a restart.
+"""
+
+import contextlib
 import dataclasses
+import hashlib
+import logging
 import math
+import os
 import pathlib
+import shutil
+
+import httpx
 
 from app import catalog
 from app import ledger
 from app.engines import process
+
+_LOG = logging.getLogger(__name__)
 
 # llama-server keeps recent prompts in RAM to reuse them, 8 GiB of it by
 # default: bounded, so that Bloom can account for it. A long prompt of a
@@ -19,6 +41,14 @@ _MIB = 1024 * 1024
 # With experts in RAM, each physical batch streams their weights to the GPU:
 # larger batches stream them fewer times per prompt.
 _EXPERTS_UBATCH = 1024
+# Disk all saved conversations may take: Qwen4's file is about 7.8 KB per
+# token plus 190 MiB of checkpoints (1.1 GB at 113k tokens, measured).
+_CACHE_MB = 4096
+# A save leaves at least this much of the disk free besides the cache.
+_DISK_FLOOR_MB = 1024
+# Saving 1.1 GB took 0.7 s and restoring it 0.35 s; a stalled disk must not
+# hold a load or a stop for long.
+_SLOT_TIMEOUT = 30
 
 
 @dataclasses.dataclass(frozen=True)
@@ -54,14 +84,25 @@ class LlamaCpp:
         binary: Path or name of `llama-server`.
         ports: Port allocator.
         log_dir: Where each instance's log goes.
+        models_dir: The store's variant directories, where conversations
+            are saved across restarts (`<variant>/kv/`); None saves none.
     """
 
     def __init__(
-        self, binary: str, ports: process.Ports, log_dir: pathlib.Path
+        self,
+        binary: str,
+        ports: process.Ports,
+        log_dir: pathlib.Path,
+        models_dir: pathlib.Path | None = None,
     ) -> None:
         self._binary = binary
         self._ports = ports
         self._log_dir = log_dir
+        self._models_dir = models_dir
+        # Per port, the file its instance's slot is saved to, and whether
+        # it is still to be restored.
+        self._slots: dict[int, pathlib.Path] = {}
+        self._restore: set[int] = set()
 
     def need(
         self,
@@ -79,8 +120,9 @@ class LlamaCpp:
         whose expert layers may run from RAM. Those are read for every
         token, so they are reserved there even when they are mapped from
         their file: page cache the kernel reclaimed would be read from disk
-        again at each token. It is never restarted to grow: that would lose
-        the conversation in its KV cache to gain a few layers.
+        again at each token. It restarts to grow only where its
+        conversation is saved and restored across the restart (a fixed
+        window): elsewhere a restart would lose it to gain a few layers.
         """
         memory = variant.memory
         want = learned_mb or memory.estimate_mb(context)
@@ -96,7 +138,7 @@ class LlamaCpp:
             want,
             want - (experts.layers * experts.layer_mb if experts else 0),
             (memory.ram_mb or _PROCESS_MB) + _CACHE_RAM_MB + projector,
-            regrows=False,
+            regrows=bool(self._models_dir and variant.context),
         )
 
     def learns(self, instance: ledger.Instance) -> bool:
@@ -154,8 +196,12 @@ class LlamaCpp:
             moved = (grant_mb - need.min_mb) // config.experts.layer_mb
             command += ["--n-cpu-moe", str(config.experts.layers - moved)]
             command += ["--ubatch-size", str(_EXPERTS_UBATCH)]
+        slot = self._slot_file(spec)
+        if slot is not None:
+            slot.parent.mkdir(parents=True, exist_ok=True)
+            command += ["--slot-save-path", str(slot.parent)]
         try:
-            return await process.start(
+            handle = await process.start(
                 command,
                 port=port,
                 device=device,
@@ -168,12 +214,138 @@ class LlamaCpp:
                 f"cannot run {self._binary!r} ({error.strerror}); install "
                 "llama.cpp or set BLOOM_MODELS_LLAMA_SERVER"
             ) from error
+        if slot is not None:
+            self._slots[port] = slot
+            if slot.exists():
+                self._restore.add(port)
+        return handle
 
     async def health(self, handle: process.ProcessHandle) -> bool:
-        """Returns whether the model is loaded (`/health` answers 200)."""
-        return await process.health(handle, "/health")
+        """Returns whether the model is loaded (`/health` answers 200).
+
+        Once it is, it restores the conversation it saved when it last
+        stopped, if any, before it counts as loaded.
+        """
+        if not await process.health(handle, "/health"):
+            return False
+        port = process.port_of(handle)
+        if port in self._restore:
+            self._restore.discard(port)
+            await self._restore_slot(handle, self._slots[port])
+        return True
 
     async def stop(self, handle: process.ProcessHandle) -> None:
-        """Stops the server and frees its port."""
+        """Saves its conversation, if it keeps one, and stops the server."""
+        port = process.port_of(handle)
+        slot = self._slots.pop(port, None)
+        self._restore.discard(port)
+        if slot is not None and not handle.exited:
+            await self._save_slot(handle, slot)
         await process.stop(handle)
-        self._ports.give_back(process.port_of(handle))
+        self._ports.give_back(port)
+
+    def _slot_file(self, spec: ledger.LoadSpec) -> pathlib.Path | None:
+        """Returns where an instance's conversation is saved, if it is.
+
+        Only for one conversation at a time (a fixed window), never for
+        embeddings. The name changes with the model's file and the window,
+        so that no file is restored into what it was not made with.
+        """
+        config: Config = spec.config
+        if not self._models_dir or config.embedding or not config.one_window:
+            return None
+        made_with = "|".join(
+            (
+                str(config.model_path.resolve()),
+                str(config.context),
+                str(config.kv_cache),
+                str(config.projector and config.projector.resolve()),
+            )
+        )
+        digest = hashlib.sha256(made_with.encode()).hexdigest()[:16]
+        return self._models_dir / spec.key / "kv" / f"{digest}.bin"
+
+    async def _save_slot(
+        self, handle: process.ProcessHandle, slot: pathlib.Path
+    ) -> None:
+        """Saves slot 0 to `slot`, within the disk the cache may take."""
+        try:
+            free_mb = shutil.disk_usage(slot.parent).free // _MIB
+        except OSError:  # Its model was deleted while it ran.
+            return
+        if free_mb < _CACHE_MB + _DISK_FLOOR_MB:
+            _LOG.warning(
+                "Not saving the conversation of %s: %s MiB of disk free",
+                slot.parent.parent.name,
+                free_mb,
+            )
+            return
+        partial = slot.with_suffix(".partial")
+        try:
+            await self._slot_action(handle, "save", partial.name)
+        except (httpx.HTTPError, RuntimeError) as error:
+            partial.unlink(missing_ok=True)
+            _LOG.warning(
+                "Could not save the conversation of %s: %s",
+                slot.parent.parent.name,
+                error,
+            )
+            return
+        # A model deleted meanwhile takes its directory, and the file, along.
+        with contextlib.suppress(OSError):
+            os.replace(partial, slot)
+            self._prune(slot)
+
+    async def _restore_slot(
+        self, handle: process.ProcessHandle, slot: pathlib.Path
+    ) -> None:
+        """Restores slot 0 from `slot`; one that does not fit is deleted."""
+        try:
+            await self._slot_action(handle, "restore", slot.name)
+        except (httpx.HTTPError, RuntimeError) as error:
+            slot.unlink(missing_ok=True)
+            _LOG.warning(
+                "Could not restore the conversation of %s, which starts "
+                "afresh: %s",
+                slot.parent.parent.name,
+                error,
+            )
+            return
+        # Most recently used, for `_prune`.
+        with contextlib.suppress(OSError):
+            os.utime(slot)
+
+    async def _slot_action(
+        self, handle: process.ProcessHandle, action: str, filename: str
+    ) -> None:
+        """Asks `llama-server` to save or restore slot 0.
+
+        Raises:
+            httpx.HTTPError: It could not be asked.
+            RuntimeError: It refused, saying why.
+        """
+        root = handle.base_url.removesuffix("/v1")
+        async with httpx.AsyncClient(timeout=_SLOT_TIMEOUT) as client:
+            reply = await client.post(
+                f"{root}/slots/0",
+                params={"action": action},
+                json={"filename": filename},
+            )
+        if reply.status_code != httpx.codes.OK:
+            raise RuntimeError(reply.text[:300])
+
+    def _prune(self, kept: pathlib.Path) -> None:
+        """Deletes older files of `kept`'s variant, then the least used."""
+        for other in kept.parent.iterdir():
+            if other != kept:
+                other.unlink(missing_ok=True)
+        files = sorted(
+            self._models_dir.glob("*/kv/*.bin"),
+            key=lambda path: path.stat().st_mtime,
+            reverse=True,
+        )
+        total = 0
+        for path in files:
+            total += path.stat().st_size
+            if total > _CACHE_MB * _MIB:
+                path.unlink(missing_ok=True)

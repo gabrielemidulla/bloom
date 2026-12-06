@@ -88,7 +88,9 @@ class Runtime:
         ports = process.Ports(settings.engine_port)
         logs = settings.data_dir / "logs"
         self.engines: dict[str, ledger.Engine] = {
-            "llamacpp": llamacpp.LlamaCpp(settings.llama_server, ports, logs),
+            "llamacpp": llamacpp.LlamaCpp(
+                settings.llama_server, ports, logs, self.store.models
+            ),
             "speech": speech.Speech(ports, logs),
             "sdcpp": sdcpp.SdCpp(settings.sd_server, ports, logs, self.client),
             **(engines or {}),
