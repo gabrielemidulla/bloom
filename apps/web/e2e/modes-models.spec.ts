@@ -86,7 +86,7 @@ test('a loaded model’s notes are in Advanced only', async ({page, mode}) => {
   await expect(page.getByText('Chat', {exact: true})).toBeVisible();
   const count = {simple: 0, advanced: 1}[mode];
   await expect(page.getByText(why)).toHaveCount(count);
-  await expect(page.getByText('Loading · GPU · 8.6 of 19.3 GB')).toHaveCount(
+  await expect(page.getByText('Loading · GPU · 8.6 GB of 19.3 GB')).toHaveCount(
     count,
   );
 });

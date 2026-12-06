@@ -3,7 +3,9 @@
 Chat completions are scripted by the last user message, so a test can catch
 the assistant at work: "story" streams about 50 words over some 20 seconds;
 "steps" reads the system's info; "turn off" asks to turn the Hello module
-off, a step that needs you. Anything else gets a short answer at once. Every
+off, a step that needs you; "reload" first loads again for some 10 seconds,
+saying why, as the manager does when another model took its memory.
+Anything else gets a short answer at once. Every
 other request goes to the model manager at `BLOOM_E2E_UPSTREAM` (core's
 tests' `tests/fake_models.py`, or a real one).
 
@@ -35,6 +37,10 @@ _STORY = (
 )
 # One word every 400 ms: long enough for a test to stop or steer it.
 _STORY_WORD_S = 0.4
+_RELOADED = (
+    "Loading again, because FLUX.2 klein needed the memory it was using."
+)
+_RELOAD_S = 10
 
 
 def _chunk(delta: dict[str, Any]) -> str:
@@ -78,6 +84,12 @@ async def chat(body: dict[str, Any]) -> Any:
     ]
 
     async def stream() -> AsyncIterator[str]:
+        if "reload" in question:
+            notes = [{"code": "reloaded", "message": _RELOADED}]
+            loading = {"model": "Qwen4", "notes": notes}
+            chunk = {"choices": [], "loading": loading}
+            yield f"data: {json.dumps(chunk)}\n\n"
+            await asyncio.sleep(_RELOAD_S)
         if "story" in question:
             async for piece in _words(_STORY, _STORY_WORD_S):
                 yield piece

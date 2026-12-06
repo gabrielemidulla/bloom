@@ -35,6 +35,27 @@ test('a step names its tool and offers Raw in Advanced only', async ({
   await expect(chat.getByText('Models reachable')).toBeVisible();
 });
 
+test('a chat whose model loads again says why in both modes', async ({
+  page,
+}) => {
+  const ask = await askBloom(page);
+
+  await ask.fill('After a reload, say hi');
+  await ask.press('Enter');
+  await page.waitForURL(/\/m\/chat\/c\/[0-9a-f]+$/);
+  const chat = page.frameLocator('iframe[title="Module"]');
+
+  // Said where the person waits, then gone once the answer comes.
+  const why = chat.getByText(
+    'Loading again, because FLUX.2 klein needed the memory it was using.',
+  );
+  await expect(why).toBeVisible();
+  await expect(chat.getByText('Sure, here you are.')).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(why).toHaveCount(0);
+});
+
 test('a chat on a cloud model says so in both modes', async ({page, mode}) => {
   await bindChatToCloud(page);
   // The choices, as the model manager would list a connected provider's.

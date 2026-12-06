@@ -254,13 +254,13 @@ export function ThinkingMark({
     <div
       role="status"
       className={cn(
-        'flex h-6 items-center gap-2.5 text-sm text-muted-foreground motion-enter',
+        'flex min-h-6 items-center gap-2.5 text-sm text-muted-foreground motion-enter',
         className,
       )}
     >
       <BloomIcon
         className={cn(
-          'size-5 text-foreground',
+          'size-5 shrink-0 text-foreground',
           !paused && 'animate-breathe motion-reduce:animate-none',
         )}
       />

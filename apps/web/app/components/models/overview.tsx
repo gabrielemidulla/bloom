@@ -183,7 +183,7 @@ function HardwareSection() {
 }
 
 /**
- * "Loaded · GPU · 2.1 GB · idle 3 min", or what it is doing instead; "8.6
+ * "Loaded · GPU · 2.1 GB · idle 3 min", or what it is doing instead; "8.6 GB
  * of 19.3 GB" when it was granted less than it wants.
  */
 function loadedText(instance: LoadedModel): string {
