@@ -45,7 +45,7 @@ def _painter(data: dict) -> dict:
         (lambda m: m.pop("image"), "`image` is required"),
         (
             lambda m: m["variants"][0].update(engine="llamacpp"),
-            "only `sdcpp` files name a `component`",
+            "only `sdcpp` takes `memory.min_mb`",
         ),
         (
             lambda m: m["variants"][0]["source"]["files"][1].update(

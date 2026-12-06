@@ -5,7 +5,9 @@ programs growing and shrinking, engines dying, pins, reaper ticks and the
 clock moving on, on a simulated machine (`tests/sim.py`): one or two GPUs,
 sometimes an admin's cap, a driver that attributes memory to processes or
 one that cannot. Some models run in less than they want: granted less,
-they hold no more than the grant and work more slowly, and they are
+they hold no more than the grant and work more slowly (some keeping what
+it leaves out in RAM, some, like a mixture of experts whose experts are
+mapped from their file, no more RAM than at their want), and they are
 restarted larger once they could have 15 % more. Engines take a few
 event-loop turns to start, answer and stop, and a stop now and then many;
 they sometimes fail to start, sometimes fail to stop (and then sometimes
@@ -417,9 +419,12 @@ def _specs(
     for index in range(rng.randint(3, 7)):
         key = f"m{index}"
         mb = rng.randint(300, 14_000)
-        # RAM at its want, and below it besides what the grant leaves out.
-        ram, short = rng.choice(
-            [(0, None), (600, None), (1324, None)] * 2 + [(2560, 600)]
+        # RAM at its want, and below it besides what the grant leaves out;
+        # or, for a mixture of experts whose experts in RAM are mapped from
+        # their file, only its own whatever the grant.
+        ram, short, spill = rng.choice(
+            [(0, None, 1), (600, None, 1), (2348, None, 1)] * 2
+            + [(2560, 600, 1), (3930, None, 0)]
         )
         # Half run in as little as a quarter of what they want, off the CPU.
         least = rng.choice([mb, rng.randint(mb // 4, mb)])
@@ -432,7 +437,7 @@ def _specs(
                         d,
                         ledger.Need(mb, mb)
                         if d == "cpu"
-                        else ledger.Need(mb, least, ram, short),
+                        else ledger.Need(mb, least, ram, short, spill),
                     )
                     for d in rng.choice(orders)
                 ),

@@ -8,12 +8,15 @@ import pathlib
 import pytest
 
 from app import catalog
+from app import config
 from app import hardware
 from app import ledger
 from app import providers
 from app import resolve
 from app import state
 from app import store
+from app.engines import llamacpp
+from app.engines import process
 from tests import conftest
 
 
@@ -49,6 +52,13 @@ def _binding(role: str, variant: str, **extra: object) -> state.Binding:
         updated_at=datetime.datetime.now(datetime.UTC),
         **extra,
     )
+
+
+def _first(
+    the_catalog: catalog.Catalog, model_id: str
+) -> tuple[catalog.Model, catalog.Variant]:
+    model = the_catalog.models[model_id]
+    return model, model.variants[0]
 
 
 def _slot(**fields: object) -> resolve.SlotIn:
@@ -257,6 +267,7 @@ _REMOTE = providers.Remote(
     host="api.openai.com",
     logo="openai",
     features=["tools"],
+    context=128_000,
 )
 
 
@@ -295,6 +306,7 @@ def test_an_admins_remote_binding_answers_from_its_provider(
     )
     assert plan.remote == _REMOTE
     assert plan.memory_mb is None
+    assert plan.context == 128_000
     assert "leaves this machine" in plan.reason
 
 
@@ -354,9 +366,9 @@ def test_embed_context_caps_embedding_models(
 ) -> None:
     facts = _facts(the_catalog, tmp_path)
 
-    assert resolve.context_for(facts, the_catalog.models["embedder"]) == 512
-    assert resolve.context_for(facts, the_catalog.models["tiny-chat"]) == 4096
-    assert resolve.context_for(facts, the_catalog.models["whisper"]) == 0
+    assert resolve.context_for(facts, *_first(the_catalog, "embedder")) == 512
+    assert resolve.context_for(facts, *_first(the_catalog, "tiny-chat")) == 4096
+    assert resolve.context_for(facts, *_first(the_catalog, "whisper")) == 0
 
 
 def test_download_state_comes_from_the_store(
@@ -442,3 +454,87 @@ def test_fit_ignores_what_is_loaded_but_uses_measured_usage(
     fit = resolve.fit(facts, model, variant)
 
     assert (fit.kind, fit.memory_mb) == ("cpu", 9500)
+
+
+def _shipped_facts(
+    tmp_path: pathlib.Path, gpu_mb: int, ram_mb: int
+) -> resolve.Facts:
+    """A machine with one GPU of `gpu_mb` and `ram_mb` of RAM."""
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    machine = conftest.make_hardware(
+        gpu_total_mb=gpu_mb, gpu_budget_mb=gpu_mb - hardware.GPU_RESERVE_MB
+    )
+    machine = machine.model_copy(update={"ram_total_mb": ram_mb})
+    engine = llamacpp.LlamaCpp("llama-server", process.Ports(1), tmp_path)
+    return dataclasses.replace(
+        _facts(shipped, tmp_path, machine),
+        context=8192,
+        need=engine.need,
+    )
+
+
+def _qwen4(facts: resolve.Facts) -> resolve.Fit:
+    model, variant = facts.catalog.variant("qwen4-35b-a3b-ud-iq4_xs")
+    return resolve.fit(facts, model, variant)
+
+
+def test_qwen4_runs_on_a_12_gb_gpu_with_31_gb_of_ram(
+    tmp_path: pathlib.Path,
+) -> None:
+    fit = _qwen4(_shipped_facts(tmp_path, 12_288, 31 * 1024))
+
+    assert (fit.kind, fit.device) == ("gpu", "cuda:0")
+    assert fit.reason == (
+        "Runs on the Fake GPU in less than the 21.4 GB it wants for full "
+        "speed, more slowly."
+    )
+
+
+def test_qwen4_is_refused_on_an_8_gb_gpu_for_its_window(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 8192, 31 * 1024)
+
+    fit = _qwen4(facts)
+    plan = resolve.resolve(facts, _slot(tiers=[{"model": "qwen4-35b-a3b"}]))
+
+    assert fit.kind == "none"
+    assert fit.reason == (
+        "Needs 11.1 GB of VRAM with its fixed 262,144-token context window; "
+        "this machine has 8 GB."
+    )
+    assert plan.reason == (
+        "Qwen4 35B-A3B needs 11.1 GB on the Fake GPU with its fixed "
+        "262,144-token context window, which has 7.5 GB free for models."
+    )
+
+
+def test_qwen4_is_refused_where_ram_cannot_hold_its_mapped_weights(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 16 * 1024)
+    model, _ = facts.catalog.variant("qwen4-35b-a3b-ud-iq4_xs")
+
+    fit = _qwen4(facts)
+    plan = resolve.resolve(facts, _slot(tiers=[{"model": "qwen4-35b-a3b"}]))
+
+    assert fit.kind == "none"
+    assert fit.reason == (
+        "Needs 23.8 GB of RAM beside the GPU to keep its weights at hand; "
+        "this machine has 16 GB."
+    )
+    assert plan.status == "unsatisfied"
+    assert plan.reason.startswith(f"{model.name} needs 23.8 GB of RAM")
+
+
+def test_a_fixed_window_is_the_context_whatever_the_setting(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 31 * 1024)
+
+    plan = resolve.resolve(facts, _slot(tiers=[{"model": "qwen4-35b-a3b"}]))
+
+    assert plan.context == 262_144
+    assert plan.memory_mb == 11_380 + 25 * 420

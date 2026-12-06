@@ -45,6 +45,10 @@ class Need:
         spill: The share of what the grant leaves out of its want that its
             engine then holds in RAM of its own: 1 for weights it copies
             there, 0 for weights it maps from their file.
+        mapped_mb: RAM its weights are read from, mapped from their files:
+            page cache the kernel may reclaim, so never reserved. Only a
+            machine whose RAM can hold it beside `ram_mb` is offered the
+            device (`resolve.placements`).
     """
 
     want_mb: int
@@ -52,6 +56,7 @@ class Need:
     ram_mb: int = 0
     short_ram_mb: int | None = None
     spill: float = 1.0
+    mapped_mb: int = 0
 
 
 @dataclasses.dataclass(frozen=True)

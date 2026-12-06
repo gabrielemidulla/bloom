@@ -214,6 +214,43 @@ def test_what_a_grant_leaves_out_must_fit_in_ram() -> None:
     assert tight.victims == (a,)
 
 
+def _experts() -> ledger.LoadSpec:
+    """Qwen4 35B-A3B at its window: its experts may run from mapped RAM."""
+    need = ledger.Need(21_880, 11_380, 3930, spill=0, mapped_mb=20_480)
+    return ledger.LoadSpec(
+        key="qwen4",
+        engine="fake",
+        placements=(ledger.Placement("cuda:0", need),),
+        keep_alive=300,
+    )
+
+
+@pytest.mark.parametrize(
+    ("neighbour", "gpu", "step", "grant"),
+    [
+        # 24 GB: next to a warm model, with fewer experts on the GPU.
+        ({"last_used": _WARM}, 24_064, plan.Step.SHRINK, 20_064),
+        # 12 GB: not even its least fits next to it, so the model goes.
+        ({"last_used": _WARM}, 11_397, plan.Step.EVICT_WARM, 11_397),
+        ({"busy": 1}, 11_397, plan.Step.WAIT, 0),
+        ({}, 24_064, plan.Step.EVICT, 21_880),
+    ],
+    ids=["shrink", "evict-warm", "wait", "evict-cold"],
+)
+def test_a_mixture_of_experts_shares_a_gpu_by_the_ladder(
+    neighbour: dict[str, object], gpu: int, step: plan.Step, grant: int
+) -> None:
+    chat = _instance("chat", 4000, **neighbour)
+
+    decided = _plan(_experts(), [chat], _readings(gpu=gpu, cpu=8000))
+
+    assert (decided.step, decided.grant_mb) == (step, grant)
+    if grant:
+        # Its experts in RAM are mapped from their file: only its own RAM
+        # is reserved, whatever the grant.
+        assert ledger.needs(decided.placement, grant)["cpu"] == 3930
+
+
 def test_a_free_second_gpu_beats_shrinking_on_the_first() -> None:
     spec = _spec("b", 6000, 2000, devices=("cuda:0", "cuda:1"))
     warm = _instance("a", 6000, last_used=_WARM)

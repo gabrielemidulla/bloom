@@ -39,6 +39,12 @@ FILES = {
         "tiny-q8.gguf": b"q8 weights " * 600,
     },
     "org/big-chat": {"big.gguf": b"big weights " * 100},
+    # A model split in two shards, with a vision projector.
+    "org/seer": {
+        "seer-00001-of-00002.gguf": b"seer one " * 100,
+        "seer-00002-of-00002.gguf": b"seer two " * 100,
+        "mmproj.gguf": b"projector " * 100,
+    },
     "org/embedder": {"embedder.gguf": b"embedder " * 100},
     "org/other-embedder": {"other.gguf": b"other " * 100},
     "org/whisper": {"model.bin": b"whisper " * 100, "config.json": b"{}"},
@@ -233,6 +239,41 @@ CATALOG = {
                 }
             ],
             image={"size": 512, "steps": 4},
+        ),
+        _model(
+            "seer",
+            "chat",
+            [
+                {
+                    **_variant("seer-q4", "org/seer", [], 6000, ["cuda"]),
+                    "source": {
+                        "hf_repo": "org/seer",
+                        "revision": REVISION,
+                        "files": [
+                            _file("org/seer", "seer-00002-of-00002.gguf"),
+                            _file("org/seer", "seer-00001-of-00002.gguf"),
+                            _file(
+                                "org/seer", "mmproj.gguf", component="mmproj"
+                            ),
+                        ],
+                    },
+                    "memory": {
+                        "weights_mb": 6000,
+                        "experts": {"layers": 4, "layer_mb": 1000},
+                        "ram_mb": 500,
+                        "mapped_mb": 1000,
+                    },
+                    "context": 2048,
+                    "kv_cache": "q4_0",
+                    "cpu_tensors": [r"blk\.3\.ffn_up_exps"],
+                }
+            ],
+            features=["tools", "vision"],
+            context_max=4096,
+            sampling={
+                "thinking": {"temperature": 1.0, "top_k": 20},
+                "non_thinking": {"temperature": 0.7, "presence_penalty": 1.5},
+            },
         ),
     ],
     "roles": {

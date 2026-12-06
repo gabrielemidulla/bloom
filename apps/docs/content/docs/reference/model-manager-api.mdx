@@ -116,7 +116,7 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 {"slots": [{"role": "notes.chat", "capability": "chat", "tiers": [{"min_vram_gb": 12, "model": "gemma-4-12b"}]}]}
 ```
 
-A slot has `role` and `capability`, and optionally `features`, `required` and `tiers`. See [Using models](/build/using-models) for what each means and how a plan is chosen.
+A slot has `role` and `capability`, and optionally `features`, `required` and `tiers`. See [Using models](/build/using-models) for what each means and how a plan is chosen. Each answered slot carries `context`: the context window, in tokens, its model runs with (a variant's fixed window, else Bloom's setting capped at the model's maximum; a cloud model's when its provider says), or `null`. `GET /roles` carries the same plan for each role.
 
 **`PUT /roles/{role}`** takes one of two things:
 
@@ -216,6 +216,8 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 | --- | --- |
 | `llamacpp` | `chat_template_kwargs.enable_thinking`, merged into any `chat_template_kwargs` the caller sent; `thinking` wins over a caller's `enable_thinking`. The chat templates of reasoning models, such as Qwen 3, read it; other templates ignore it. |
 | (cloud model) | For a [cloud model](/concepts/cloud-models) with the `reasoning` feature only, by its provider's kind: `openai`, `reasoning_effort` `medium` or `none`; `gemini`, `reasoning_effort` `medium` or `low` (Gemini 3 cannot stop thinking); `openrouter`, `reasoning.enabled`; `anthropic`, a thinking budget of 4,096 tokens when on, nothing when off; `openai_compatible`, `chat_template_kwargs.enable_thinking`. Without the feature, nothing. |
+
+A local model whose catalog entry declares [`sampling`](/reference/model-catalog#a-model) gets its `non_thinking` set when `thinking` is false, its `thinking` set otherwise, for each field the request does not set itself.
 
 ### What happens to a request
 

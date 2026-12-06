@@ -79,7 +79,9 @@ class SourceFile(_Strict):
         bytes: Size.
         sha256: Hash.
         component: For an image model, the part of its pipeline the file
-            is: the whole checkpoint (`model`) or one of its parts.
+            is: the whole checkpoint (`model`) or one of its parts. For a
+            `llamacpp` model, `mmproj` marks its vision projector; its
+            other files are the model, in one file or several shards.
         hf_repo: The repository, when not the variant's: an image model's
             text encoder or VAE often comes from another one.
         revision: The commit of `hf_repo`; given with it.
@@ -88,7 +90,9 @@ class SourceFile(_Strict):
     path: str
     bytes: pydantic.PositiveInt
     sha256: Sha256
-    component: Literal["model", "diffusion_model", "llm", "vae"] | None = None
+    component: (
+        Literal["model", "diffusion_model", "llm", "vae", "mmproj"] | None
+    ) = None
     hf_repo: HfRepo | None = None
     revision: Revision | None = None
 
@@ -114,6 +118,18 @@ class Source(_Strict):
     files: Annotated[list[SourceFile], pydantic.Field(min_length=1)]
 
 
+class Experts(_Strict):
+    """The expert layers of a mixture-of-experts model a GPU may hand off.
+
+    Attributes:
+        layers: How many layers' experts may run from RAM instead.
+        layer_mb: What one layer's experts take on the GPU.
+    """
+
+    layers: pydantic.PositiveInt
+    layer_mb: pydantic.PositiveInt
+
+
 class Memory(_Strict):
     """Prior estimate of the memory a loaded variant needs, in MiB.
 
@@ -132,6 +148,14 @@ class Memory(_Strict):
         one_piece: `sdcpp` only: whether `overhead_mb` was measured for a
             picture decoded in one piece. Only then is one granted its want
             decoded in one piece; otherwise always in tiles.
+        experts: `llamacpp` only: expert layers that may run from RAM, so
+            that on a GPU it runs, more slowly, in its total less theirs.
+        ram_mb: `llamacpp` only: the RAM it holds of its own next to a GPU,
+            prompt cache included, where the engine's default is too small.
+        mapped_mb: `llamacpp` only: RAM its weights are read from, mapped
+            from their files. The kernel can reclaim it, so it is never
+            reserved; but a machine whose RAM cannot hold it beside
+            `ram_mb` would read them from disk, so it is not offered there.
     """
 
     weights_mb: pydantic.NonNegativeInt
@@ -139,11 +163,17 @@ class Memory(_Strict):
     overhead_mb: pydantic.NonNegativeInt = 0
     min_mb: pydantic.PositiveInt | None = None
     one_piece: bool = False
+    experts: Experts | None = None
+    ram_mb: pydantic.PositiveInt | None = None
+    mapped_mb: pydantic.NonNegativeInt = 0
 
     @pydantic.model_validator(mode="after")
     def _least_below_total(self) -> Self:
         if self.min_mb is not None and self.min_mb > self.estimate_mb(0):
             raise ValueError("`min_mb` is more than the whole estimate")
+        experts = self.experts
+        if experts and experts.layers * experts.layer_mb >= self.estimate_mb(0):
+            raise ValueError("`experts` take more than the whole estimate")
         return self
 
     def estimate_mb(self, context: int) -> int:
@@ -162,6 +192,14 @@ class Variant(_Strict):
         memory: Memory estimate.
         devices: Device kinds it can run on, preferred first.
         quality: Higher is better; ranks the variants of one model.
+        context: `llamacpp` only: the context window it always runs with,
+            in tokens, in place of Bloom's setting; one request at a time
+            has all of it. It is never shrunk to fit: where it does not
+            fit, the variant does not load.
+        kv_cache: `llamacpp` only: the type its KV cache is quantized to.
+        cpu_tensors: `llamacpp` only: patterns of tensors kept in RAM
+            whatever the grant, as llama-server's `--override-tensor` reads
+            them.
     """
 
     id: Id
@@ -170,26 +208,56 @@ class Variant(_Strict):
     memory: Memory
     devices: Annotated[list[DeviceKind], pydantic.Field(min_length=1)]
     quality: int
+    context: pydantic.PositiveInt | None = None
+    kv_cache: Literal["q4_0"] | None = None
+    cpu_tensors: list[str] = []
 
     @pydantic.model_validator(mode="after")
-    def _components(self) -> Self:
-        named = [f.component for f in self.source.files if f.component]
-        if self.engine != "sdcpp":
-            if named:
-                raise ValueError("only `sdcpp` files name a `component`")
-            if self.memory.min_mb is not None or self.memory.one_piece:
-                raise ValueError(
-                    "only `sdcpp` takes `memory.min_mb` and "
-                    f"`memory.one_piece`: `{self.engine}` runs in nothing "
-                    "less than its whole estimate"
-                )
-            return self
-        if len(named) != len(self.source.files) or len(set(named)) != len(
-            named
+    def _for_its_engine(self) -> Self:
+        if self.engine != "sdcpp" and (
+            self.memory.min_mb is not None or self.memory.one_piece
         ):
-            raise ValueError("each `sdcpp` file names a different `component`")
-        if "model" not in named and "diffusion_model" not in named:
-            raise ValueError("an `sdcpp` variant needs a `model` file")
+            raise ValueError(
+                "only `sdcpp` takes `memory.min_mb` and `memory.one_piece`: "
+                f"`{self.engine}` runs in nothing less than its whole "
+                "estimate"
+            )
+        given = [
+            name
+            for name, value in (
+                ("context", self.context),
+                ("kv_cache", self.kv_cache),
+                ("cpu_tensors", self.cpu_tensors),
+                ("memory.experts", self.memory.experts),
+                ("memory.ram_mb", self.memory.ram_mb),
+                ("memory.mapped_mb", self.memory.mapped_mb),
+            )
+            if value
+        ]
+        if self.engine != "llamacpp" and given:
+            raise ValueError(
+                f"only `llamacpp` takes `{given[0]}`: `{self.engine}` "
+                "ignores it"
+            )
+        named = [f.component for f in self.source.files if f.component]
+        if self.engine == "llamacpp":
+            if named not in ([], ["mmproj"]):
+                raise ValueError(
+                    "a `llamacpp` file names no `component` but `mmproj`, once"
+                )
+            if len(named) == len(self.source.files):
+                raise ValueError("a `llamacpp` variant needs a model file")
+        elif self.engine == "sdcpp":
+            if len(named) != len(self.source.files) or len(set(named)) != len(
+                named
+            ):
+                raise ValueError(
+                    "each `sdcpp` file names a different `component`"
+                )
+            if "model" not in named and "diffusion_model" not in named:
+                raise ValueError("an `sdcpp` variant needs a `model` file")
+        elif named:
+            raise ValueError(f"`{self.engine}` files name no `component`")
         return self
 
     @property
@@ -211,6 +279,30 @@ class ImageDefaults(_Strict):
     size: Annotated[int, pydantic.Field(ge=256, le=2048, multiple_of=16)]
     steps: Annotated[int, pydantic.Field(ge=1, le=100)]
     cfg_scale: Annotated[float, pydantic.Field(ge=1, le=30)] = 1.0
+
+
+class Sampler(_Strict):
+    """Sampling settings, as llama-server's chat completions take them."""
+
+    temperature: pydantic.NonNegativeFloat | None = None
+    top_p: Annotated[float, pydantic.Field(gt=0, le=1)] | None = None
+    top_k: pydantic.NonNegativeInt | None = None
+    min_p: Annotated[float, pydantic.Field(ge=0, le=1)] | None = None
+    presence_penalty: float | None = None
+    repeat_penalty: pydantic.NonNegativeFloat | None = None
+
+
+class Sampling(_Strict):
+    """How a chat model samples when a request does not say.
+
+    Attributes:
+        thinking: When it may think first (a request that does not say
+            whether leaves that to the model, which thinks).
+        non_thinking: When a request asks it not to think.
+    """
+
+    thinking: Sampler
+    non_thinking: Sampler
 
 
 class Maker(_Strict):
@@ -240,6 +332,8 @@ class Model(_Strict):
         context_max: Longest context it supports, in tokens.
         dimensions: Embedding size; required for `embed` models.
         image: Generation defaults; required for `image` models.
+        sampling: Sampling a chat model's publisher recommends, used for
+            what a request does not set.
         description: One clause for people choosing a model, at most 70
             characters, without hardware advice (the fit says that).
         details: The longer description, shown with its builds.
@@ -256,6 +350,7 @@ class Model(_Strict):
     context_max: pydantic.PositiveInt | None = None
     dimensions: pydantic.PositiveInt | None = None
     image: ImageDefaults | None = None
+    sampling: Sampling | None = None
     description: str
     details: str | None = None
     variants: Annotated[list[Variant], pydantic.Field(min_length=1)]
@@ -270,6 +365,11 @@ class Model(_Strict):
             self.context_max is None
         ):
             raise ValueError("`context_max` is required for chat and embed")
+        windows = [v.context for v in self.variants if v.context]
+        if windows and max(windows) > (self.context_max or 0):
+            raise ValueError("a variant's `context` is past `context_max`")
+        if self.sampling is not None and self.capability != Capability.CHAT:
+            raise ValueError("`sampling` is for chat models only")
         image = self.capability == Capability.IMAGE
         if image != (self.image is not None):
             raise ValueError("`image` is required for image models only")

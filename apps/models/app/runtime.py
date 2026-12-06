@@ -247,20 +247,28 @@ class Runtime:
                 503,
                 "insufficient_memory",
                 "Not enough memory",
-                f"{model.name} does not fit on any device of this machine. "
-                "Bind a smaller model to the role.",
+                f"{model.name} does not fit on any device of this machine"
+                f"{resolve.window(variant)}. Bind a smaller model to the role.",
             )
         directory = self.store.variant_dir(variant)
         if variant.engine == "llamacpp":
-            gguf = sorted(
-                file.path
-                for file in variant.source.files
-                if file.path.endswith(".gguf")
-            )[0]
+            files = variant.source.files
+            # The first of a split model's shards: llama-server finds the
+            # rest next to it.
+            gguf = min(f.path for f in files if f.component is None)
+            projector = next(
+                (f.path for f in files if f.component == "mmproj"), None
+            )
             engine_config = llamacpp.Config(
                 model_path=directory / gguf,
-                context=resolve.context_for(facts, model),
+                context=resolve.context_for(facts, model, variant),
                 embedding=model.capability == catalog_lib.Capability.EMBED,
+                projector=directory / projector if projector else None,
+                one_window=variant.context is not None,
+                kv_cache=variant.kv_cache,
+                experts=variant.memory.experts,
+                cpu_tensors=tuple(variant.cpu_tensors),
+                mapped=bool(variant.memory.mapped_mb),
             )
         elif variant.engine == "sdcpp":
             assert model.image is not None
@@ -313,11 +321,12 @@ class Runtime:
         except sched.InsufficientMemoryError as error:
             found = self.catalog.variant(spec.key)
             name = found[0].name if found else spec.key
+            window = resolve.window(found[1]) if found else ""
             raise problems.ProblemError(
                 503,
                 "insufficient_memory",
                 "Not enough memory",
-                f"{name} cannot load: {error}. {_advice(error.causes)}",
+                f"{name} cannot load{window}: {error}. {_advice(error.causes)}",
             ) from None
         except sched.LoadFailedError as error:
             log = self.settings.data_dir / "logs" / f"{spec.key}.log"
@@ -367,7 +376,7 @@ class Runtime:
             return
         model, variant = found
         kind = hardware.kind(instance.placement.device)
-        context = resolve.context_for(self.facts(), model)
+        context = resolve.context_for(self.facts(), model, variant)
         prior = engine.need(variant, kind, context).want_mb
         low, high = _LEARN_RANGE
         if measured > high * prior:

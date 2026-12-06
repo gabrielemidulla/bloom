@@ -101,6 +101,7 @@ class Remote(pydantic.BaseModel):
         logo: A `BrandLogo` name of `@bloom/ui`, or `cloud` for a neutral
             mark (a provider whose terms allow no logo, or an unknown one).
         features: Its declared abilities.
+        context: Its context window, in tokens, if known.
     """
 
     provider: str
@@ -111,6 +112,7 @@ class Remote(pydantic.BaseModel):
     host: str
     logo: str
     features: list[str]
+    context: int | None = None
 
 
 def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
@@ -124,6 +126,7 @@ def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
         host=host(provider.base_url),
         logo=logo(provider.kind, provider.base_url),
         features=model.features,
+        context=model.context,
     )
 
 
