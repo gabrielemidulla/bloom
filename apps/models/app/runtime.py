@@ -13,6 +13,7 @@ from app import catalog as catalog_lib
 from app import config
 from app import events
 from app import hardware
+from app import ledger
 from app import problems
 from app import providers
 from app import resolve
@@ -57,7 +58,7 @@ class Runtime:
         settings: config.Settings,
         catalog: catalog_lib.Catalog,
         hw: hardware.Hardware,
-        engines: dict[str, sched.Engine] | None = None,
+        engines: dict[str, ledger.Engine] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         usage: sched.ReadUsage = hardware.usage,
     ) -> None:
@@ -86,7 +87,7 @@ class Runtime:
         )
         ports = process.Ports(settings.engine_port)
         logs = settings.data_dir / "logs"
-        self.engines: dict[str, sched.Engine] = {
+        self.engines: dict[str, ledger.Engine] = {
             "llamacpp": llamacpp.LlamaCpp(settings.llama_server, ports, logs),
             "speech": speech.Speech(ports, logs),
             "sdcpp": sdcpp.SdCpp(settings.sd_server, ports, logs, self.client),
@@ -177,7 +178,7 @@ class Runtime:
 
     def need(
         self, variant: catalog_lib.Variant, kind: str, context: int
-    ) -> sched.Need:
+    ) -> ledger.Need:
         """Returns the engine's need, given what it learned, if anything."""
         learned = self.state.footprint_mb(variant.id, kind, context)
         return self.engines[variant.engine].need(
@@ -211,7 +212,7 @@ class Runtime:
             )
         return binding
 
-    def spec(self, binding: state.Binding) -> sched.LoadSpec:
+    def spec(self, binding: state.Binding) -> ledger.LoadSpec:
         """Builds what the scheduler loads for a binding.
 
         Raises:
@@ -277,7 +278,7 @@ class Runtime:
             engine_config = speech.Config(
                 task=model.capability.value, model_dir=directory
             )
-        return sched.LoadSpec(
+        return ledger.LoadSpec(
             key=variant.id,
             engine=variant.engine,
             placements=tuple(candidates),
@@ -287,8 +288,8 @@ class Runtime:
 
     @contextlib.asynccontextmanager
     async def acquire(
-        self, spec: sched.LoadSpec
-    ) -> AsyncIterator[sched.Instance]:
+        self, spec: ledger.LoadSpec
+    ) -> AsyncIterator[ledger.Instance]:
         """Holds an instance busy, turning scheduler errors into problems.
 
         Yields:
@@ -331,7 +332,7 @@ class Runtime:
         finally:
             self.scheduler.release(instance)
 
-    def _on_instance_event(self, kind: str, instance: sched.Instance) -> None:
+    def _on_instance_event(self, kind: str, instance: ledger.Instance) -> None:
         _LOG.info(
             "%s %s on %s (%s MiB)",
             kind.capitalize(),
@@ -346,7 +347,7 @@ class Runtime:
         if kind in ("unloaded", "failed"):
             self._loaded_at.pop(instance.key, None)
 
-    def _learn(self, instance: sched.Instance) -> None:
+    def _learn(self, instance: ledger.Instance) -> None:
         """Remembers what an instance held after its load, within bounds.
 
         Only for an engine that `learns`, and only at its whole want: what
@@ -386,7 +387,7 @@ class Runtime:
             instance.key, kind, context, min(measured, int(high * prior))
         )
 
-    def view(self, instance: sched.Instance) -> schemas.Loaded:
+    def view(self, instance: ledger.Instance) -> schemas.Loaded:
         """Describes an instance for the API."""
         bindings = self.state.bindings()
         roles = sorted(
@@ -417,7 +418,7 @@ class Runtime:
             notes=self.notes(instance),
         )
 
-    def notes(self, instance: sched.Instance) -> list[schemas.Note]:
+    def notes(self, instance: ledger.Instance) -> list[schemas.Note]:
         """Says what an instance gives up to run, as things are now."""
         return [
             schemas.Note.model_validate(note, from_attributes=True)

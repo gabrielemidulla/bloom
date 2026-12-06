@@ -7,7 +7,7 @@ import pytest
 
 from app import catalog
 from app import config
-from app import scheduler
+from app import ledger
 from app.engines import sdcpp
 from tests import conftest
 
@@ -87,15 +87,15 @@ def test_shipped_image_needs_cover_what_was_measured(
     need = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None).need(
         variant, "cuda", 0
     )
-    gpu = scheduler.Placement("cuda:0", need)
+    gpu = ledger.Placement("cuda:0", need)
 
     assert variant.memory.one_piece
     # The budget never binds a one-piece decode, with 200 MiB to spare.
     assert need.want_mb - 512 >= peak + 200
-    assert scheduler._needs(gpu, need.want_mb)["cpu"] >= rss_whole
+    assert ledger.needs(gpu, need.want_mb)["cpu"] >= rss_whole
     # In tiles just below its want, 1,584 MiB resident at most.
-    assert scheduler._needs(gpu, need.want_mb - 1)["cpu"] >= 1584
-    assert scheduler._needs(gpu, need.min_mb)["cpu"] >= rss_least
+    assert ledger.needs(gpu, need.want_mb - 1)["cpu"] >= 1584
+    assert ledger.needs(gpu, need.min_mb)["cpu"] >= rss_least
 
 
 def test_only_measured_image_models_decode_in_one_piece() -> None:

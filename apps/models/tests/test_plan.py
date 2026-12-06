@@ -1,4 +1,4 @@
-"""Tests of `scheduler.plan()`, in the order of the ladder it walks.
+"""Tests of `plan.plan()`, in the order of the ladder it walks.
 
 Each builds a ledger and readings by hand: `plan()` is pure, so no engine,
 clock or event loop is involved.
@@ -9,7 +9,8 @@ import random
 
 import pytest
 
-from app import scheduler as sched
+from app import ledger
+from app import plan
 
 _NOW = 1000.0
 _WARM_FOR = 60.0
@@ -23,16 +24,16 @@ def _spec(
     least: int | None = None,
     devices: tuple[str, ...] = ("cuda:0",),
     ram: int = 0,
-) -> sched.LoadSpec:
-    return sched.LoadSpec(
+) -> ledger.LoadSpec:
+    return ledger.LoadSpec(
         key=key,
         engine="fake",
         placements=tuple(
-            sched.Placement(
+            ledger.Placement(
                 device,
-                sched.Need(want, want)
+                ledger.Need(want, want)
                 if device == "cpu"
-                else sched.Need(want, least or want, ram),
+                else ledger.Need(want, least or want, ram),
             )
             for device in devices
         ),
@@ -47,14 +48,14 @@ def _instance(
     last_used: float = _COLD,
     busy: int = 0,
     pinned: bool = False,
-    spec: sched.LoadSpec | None = None,
+    spec: ledger.LoadSpec | None = None,
     device: str = "cuda:0",
-) -> sched.Instance:
+) -> ledger.Instance:
     spec = spec or _spec(key, grant, devices=(device,))
-    return sched.Instance(
+    return ledger.Instance(
         spec=spec,
         placement=next(p for p in spec.placements if p.device == device),
-        state=sched.State.READY,
+        state=ledger.State.READY,
         reserved_mb=grant,
         busy=busy,
         pinned=pinned,
@@ -67,30 +68,30 @@ def _reading(
     *,
     reach: int | None = None,
     others: int = 0,
-    unsure: dict[str, int] | None = None,
-) -> sched.Reading:
+    frees: dict[str, int] | None = None,
+) -> ledger.Reading:
     """A device with `capacity` for models now, other programs' use apart."""
-    return sched.Reading(
-        now=capacity,
-        ever=capacity,
-        reach=capacity if reach is None else reach,
+    return ledger.Reading(
+        sure_mb=capacity,
+        settled_mb=capacity,
+        reach_mb=capacity if reach is None else reach,
         others_mb=others,
-        unsure_mb=unsure or {},
+        frees_mb=frees or {},
     )
 
 
 def _readings(
     gpu: int = 10_000, cpu: int = 100_000, others: int = 0
-) -> dict[str, sched.Reading]:
+) -> dict[str, ledger.Reading]:
     return {"cuda:0": _reading(gpu, others=others), "cpu": _reading(cpu)}
 
 
 def _plan(
-    spec: sched.LoadSpec,
-    instances: list[sched.Instance],
-    readings: dict[str, sched.Reading | None] | None = None,
-) -> sched.Plan:
-    return sched.plan(
+    spec: ledger.LoadSpec,
+    instances: list[ledger.Instance],
+    readings: dict[str, ledger.Reading | None] | None = None,
+) -> plan.Plan:
+    return plan.plan(
         spec,
         instances,
         readings or _readings(),
@@ -104,14 +105,14 @@ def test_reuses_a_loaded_instance_that_has_its_want() -> None:
 
     decided = _plan(b.spec, [b])
 
-    assert decided.step is sched.Step.REUSE
+    assert decided.step is plan.Step.REUSE
     assert decided.grant_mb == 6000
 
 
 def test_free_memory_grants_the_whole_want() -> None:
     decided = _plan(_spec("b", 6000, 2000), [_instance("a", 3000)])
 
-    assert decided.step is sched.Step.FREE
+    assert decided.step is plan.Step.FREE
     assert decided.grant_mb == 6000
     assert decided.victims == ()
     assert decided.notes == ()
@@ -122,7 +123,7 @@ def test_cold_instances_are_evicted_before_anything_is_shrunk() -> None:
 
     decided = _plan(_spec("b", 6000, 2000), [a])
 
-    assert decided.step is sched.Step.EVICT
+    assert decided.step is plan.Step.EVICT
     assert decided.grant_mb == 6000
     assert decided.victims == (a,)
 
@@ -143,7 +144,7 @@ def test_shrinks_next_to_a_warm_busy_or_pinned_instance(
 
     decided = _plan(_spec("b", 6000, 2000), [a])
 
-    assert decided.step is sched.Step.SHRINK
+    assert decided.step is plan.Step.SHRINK
     assert decided.grant_mb == 4000
     assert decided.victims == ()
     # What it shares the device with is said when asked (`notes`).
@@ -156,7 +157,7 @@ def test_a_shrink_first_evicts_every_cold_instance_on_the_device() -> None:
 
     decided = _plan(_spec("b", 6000, 2000), [cold, warm])
 
-    assert decided.step is sched.Step.SHRINK
+    assert decided.step is plan.Step.SHRINK
     assert decided.grant_mb == 4000
     assert decided.victims == (cold,)
 
@@ -170,7 +171,7 @@ def test_short_of_ram_alone_it_evicts_nothing_cold_from_the_gpu() -> None:
         _spec("b", 4000, 2000, ram=1000), [cold, warm], _readings(cpu=2500)
     )
 
-    assert decided.step is sched.Step.EVICT_WARM
+    assert decided.step is plan.Step.EVICT_WARM
     assert decided.grant_mb == 4000
     assert decided.victims == (warm,)
 
@@ -182,7 +183,7 @@ def test_warm_instances_are_evicted_when_not_even_the_least_fits() -> None:
     decided = _plan(_spec("b", 6000, 2000), [older, newer])
 
     # One eviction makes room for 5.5 GB: enough, next to the other.
-    assert decided.step is sched.Step.EVICT_WARM
+    assert decided.step is plan.Step.EVICT_WARM
     assert decided.victims == (older,)
     assert decided.grant_mb == 5500
 
@@ -192,7 +193,7 @@ def test_a_model_that_cannot_shrink_evicts_warm_instances() -> None:
 
     decided = _plan(_spec("chat", 6000), [a])
 
-    assert decided.step is sched.Step.EVICT_WARM
+    assert decided.step is plan.Step.EVICT_WARM
     assert decided.grant_mb == 6000
     assert decided.victims == (a,)
 
@@ -205,31 +206,12 @@ def test_what_a_grant_leaves_out_must_fit_in_ram() -> None:
     tight = _plan(spec, [a], _readings(cpu=2000))
 
     # 4.0 GB on the GPU keeps 500 + 2000 MiB in RAM.
-    assert roomy.step is sched.Step.SHRINK
+    assert roomy.step is plan.Step.SHRINK
     assert roomy.grant_mb == 4000
     # With RAM for 2000, the GPU must take it whole.
-    assert tight.step is sched.Step.EVICT_WARM
+    assert tight.step is plan.Step.EVICT_WARM
     assert tight.grant_mb == 6000
     assert tight.victims == (a,)
-
-
-def test_below_its_want_it_holds_the_larger_of_two_in_ram() -> None:
-    gpu = sched.Placement("cuda:0", sched.Need(10_000, 2560, 2560, 600))
-
-    assert sched._needs(gpu, 10_000) == {"cuda:0": 10_000, "cpu": 2560}
-    assert sched._needs(gpu, 9000) == {"cuda:0": 9000, "cpu": 2560}
-    assert sched._needs(gpu, 2560) == {"cuda:0": 2560, "cpu": 8040}
-
-
-def test_ram_follows_the_share_of_the_shortfall_its_engine_copies() -> None:
-    def ram(spill: float) -> int:
-        need = sched.Need(10_000, 2560, 2560, 600, spill=spill)
-        return sched._needs(sched.Placement("cuda:0", need), 2560)["cpu"]
-
-    # 7,440 MiB of its want is left out of the grant.
-    assert ram(1.0) == 600 + 7440
-    assert ram(0.5) == 600 + 3720
-    assert ram(0.0) == 2560
 
 
 def test_a_free_second_gpu_beats_shrinking_on_the_first() -> None:
@@ -238,7 +220,7 @@ def test_a_free_second_gpu_beats_shrinking_on_the_first() -> None:
 
     decided = _plan(spec, [warm], {**_readings(), "cuda:1": _reading(10_000)})
 
-    assert decided.step is sched.Step.FREE
+    assert decided.step is plan.Step.FREE
     assert decided.placement.device == "cuda:1"
     assert decided.grant_mb == 6000
 
@@ -249,7 +231,7 @@ def test_a_free_second_gpu_beats_evicting_a_warm_model() -> None:
 
     decided = _plan(spec, [warm], {**_readings(), "cuda:1": _reading(10_000)})
 
-    assert decided.step is sched.Step.FREE
+    assert decided.step is plan.Step.FREE
     assert decided.placement.device == "cuda:1"
     assert decided.victims == ()
 
@@ -264,7 +246,7 @@ def test_tries_every_gpu_before_it_waits() -> None:
 
     decided = _plan(spec, [busy], readings)
 
-    assert decided.step is sched.Step.FREE
+    assert decided.step is plan.Step.FREE
     assert decided.placement.device == "cuda:1"
     assert decided.notes == ()
 
@@ -274,7 +256,7 @@ def test_waits_for_a_busy_gpu_rather_than_use_the_cpu() -> None:
 
     decided = _plan(_spec("b", 6000, 2000, devices=("cuda:0", "cpu")), [a])
 
-    assert decided.step is sched.Step.WAIT
+    assert decided.step is plan.Step.WAIT
 
 
 def test_waits_for_busy_gpus_rather_than_use_the_cpu() -> None:
@@ -286,16 +268,16 @@ def test_waits_for_busy_gpus_rather_than_use_the_cpu() -> None:
         "cuda:1": _reading(10_000),
     }
 
-    assert _plan(spec, [on_0, on_1], readings).step is sched.Step.WAIT
+    assert _plan(spec, [on_0, on_1], readings).step is plan.Step.WAIT
 
 
 def test_a_pinned_instance_is_counted_once_in_what_could_ever_fit() -> None:
     pinned = _instance("p", 4000, pinned=True)
     busy = _instance("q", 4000, busy=1)
     # Where the driver cannot attribute memory and "p" was not measured,
-    # it is counted at none in `now`, and at its whole grant once gone.
+    # it is counted at none in `sure_mb`, and at its whole grant once gone.
     readings = {
-        "cuda:0": _reading(9_776, reach=11_776, unsure={"p": 4000}),
+        "cuda:0": _reading(9_776, reach=11_776, frees={"p": 4000}),
         "cpu": _reading(100_000),
     }
 
@@ -303,7 +285,7 @@ def test_a_pinned_instance_is_counted_once_in_what_could_ever_fit() -> None:
         _spec("r", 5000, devices=("cuda:0", "cpu")), [pinned, busy], readings
     )
 
-    assert decided.step is sched.Step.WAIT
+    assert decided.step is plan.Step.WAIT
 
 
 def test_the_cpu_only_when_the_gpu_can_never_hold_the_least() -> None:
@@ -311,7 +293,7 @@ def test_the_cpu_only_when_the_gpu_can_never_hold_the_least() -> None:
 
     decided = _plan(_spec("b", 6000, 2000, devices=("cuda:0", "cpu")), [a])
 
-    assert decided.step is sched.Step.SLOWER
+    assert decided.step is plan.Step.SLOWER
     assert decided.placement.device == "cpu"
     assert decided.grant_mb == 6000
     assert [note.code for note in decided.notes] == ["cpu"]
@@ -327,12 +309,12 @@ def test_an_unreadable_gpu_is_passed_over_and_named() -> None:
     slower = _plan(_spec("b", 6000, devices=("cuda:0", "cpu")), [], readings)
     refused = _plan(_spec("b", 6000), [], readings)
 
-    assert slower.step is sched.Step.SLOWER
+    assert slower.step is plan.Step.SLOWER
     assert slower.notes[0].message == (
         "Runs on the CPU, slowly: Bloom cannot read cuda:0 (the driver did "
         "not answer)."
     )
-    assert refused.step is sched.Step.REFUSE
+    assert refused.step is plan.Step.REFUSE
     assert refused.causes == {"unreadable"}
     assert refused.reason == (
         "Bloom cannot read cuda:0 (the driver did not answer)"
@@ -344,7 +326,7 @@ def test_refuses_when_no_placement_can_ever_hold_it() -> None:
 
     decided = _plan(_spec("b", 6000, 2000), [a])
 
-    assert decided.step is sched.Step.REFUSE
+    assert decided.step is plan.Step.REFUSE
     assert decided.causes == {"pinned"}
     assert decided.reason == (
         "it needs at least 2.0 GB on cuda:0, where pinned models hold "
@@ -357,7 +339,7 @@ def test_a_refusal_names_even_a_small_pinned_model() -> None:
 
     decided = _plan(_spec("b", 3900), [pinned], _readings(gpu=4000))
 
-    assert decided.step is sched.Step.REFUSE
+    assert decided.step is plan.Step.REFUSE
     assert decided.causes == {"pinned"}
     assert decided.reason == (
         "it needs 3.8 GB on cuda:0, where pinned models hold 0.3 GB, "
@@ -373,7 +355,7 @@ def test_a_refusal_for_want_of_ram_says_so() -> None:
 
     decided = _plan(_spec("b", 4000, ram=3000), [], readings)
 
-    assert decided.step is sched.Step.REFUSE
+    assert decided.step is plan.Step.REFUSE
     assert decided.causes == {"others"}
     assert decided.reason == (
         "it needs 2.9 GB of RAM, where other programs use 19.5 GB, leaving "
@@ -388,7 +370,7 @@ def test_regrows_an_instance_that_could_have_15_percent_more() -> None:
 
     decided = _plan(spec, [b, a], _readings(gpu=7000))
 
-    assert decided.step is sched.Step.RESTART
+    assert decided.step is plan.Step.RESTART
     assert decided.grant_mb == 6000
     assert decided.victims == (b, a)
 
@@ -401,7 +383,7 @@ def test_does_not_regrow_for_less_than_15_percent_more() -> None:
     decided = _plan(spec, [b, a])
 
     # 4.4 GB is 10 % more.
-    assert decided.step is sched.Step.REUSE
+    assert decided.step is plan.Step.REUSE
     assert decided.grant_mb == 4000
 
 
@@ -412,7 +394,7 @@ def test_regrows_only_by_evicting_cold_instances() -> None:
 
     decided = _plan(spec, [b, a])
 
-    assert decided.step is sched.Step.RESTART
+    assert decided.step is plan.Step.RESTART
     assert decided.grant_mb == 3000
     assert decided.victims == (b,)
 
@@ -425,7 +407,7 @@ def test_a_regrow_never_evicts_a_warm_instance() -> None:
     # RAM has become tight: 4.5 GB on the GPU would need "c" gone.
     decided = _plan(spec, [b, c], _readings(gpu=10_000, cpu=3000))
 
-    assert decided.step is sched.Step.REUSE
+    assert decided.step is plan.Step.REUSE
 
 
 @pytest.mark.parametrize(
@@ -437,7 +419,7 @@ def test_a_busy_or_pinned_instance_is_not_regrown(
     spec = _spec("b", 6000, 2000)
     b = _instance("b", 2000, spec=spec, **state)
 
-    assert _plan(spec, [b]).step is sched.Step.REUSE
+    assert _plan(spec, [b]).step is plan.Step.REUSE
 
 
 def test_a_regrown_instance_is_not_restarted_again_as_things_stand() -> None:
@@ -469,7 +451,7 @@ def test_a_regrown_instance_is_not_restarted_again_as_things_stand() -> None:
             cpu=rng.randint(1000, 20_000),
         )
         decided = _plan(spec, [b, *others], readings)
-        if decided.step is not sched.Step.RESTART:
+        if decided.step is not plan.Step.RESTART:
             continue
         restarts += 1
         assert decided.grant_mb >= 1.15 * b.reserved_mb
@@ -477,7 +459,7 @@ def test_a_regrown_instance_is_not_restarted_again_as_things_stand() -> None:
         after = [i for i in others if i not in decided.victims]
         regrown = _instance("b", decided.grant_mb, spec=spec, last_used=_NOW)
         again = _plan(spec, [regrown, *after], readings)
-        assert again.step is sched.Step.REUSE
+        assert again.step is plan.Step.REUSE
     assert restarts > 50
 
 
@@ -488,7 +470,7 @@ def test_an_instance_on_the_cpu_moves_to_the_gpu_like_a_new_load() -> None:
 
     decided = _plan(spec, [b, a])
 
-    assert decided.step is sched.Step.RESTART
+    assert decided.step is plan.Step.RESTART
     assert decided.placement.device == "cuda:0"
     assert decided.victims == (b, a)
 
@@ -498,7 +480,7 @@ def test_an_instance_on_the_cpu_stays_while_the_gpu_is_busy() -> None:
     b = _instance("b", 6000, spec=spec, device="cpu")
     a = _instance("a", 9000, busy=1)
 
-    assert _plan(spec, [b, a]).step is sched.Step.REUSE
+    assert _plan(spec, [b, a]).step is plan.Step.REUSE
 
 
 def test_plan_is_pure() -> None:
@@ -524,10 +506,10 @@ def test_plan_reads_only_the_devices_it_needs() -> None:
     looked_up = []
 
     class Readings(dict):
-        def __missing__(self, device: str) -> sched.Reading:
+        def __missing__(self, device: str) -> ledger.Reading:
             looked_up.append(device)
             return _readings()[device]
 
-    sched.plan(_spec("b", 6000), [], Readings(), _NOW, warm_for=_WARM_FOR)
+    plan.plan(_spec("b", 6000), [], Readings(), _NOW, warm_for=_WARM_FOR)
 
     assert set(looked_up) == {"cuda:0"}

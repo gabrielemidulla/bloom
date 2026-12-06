@@ -26,8 +26,8 @@ import pydantic
 
 from app import catalog
 from app import hardware
+from app import ledger
 from app import providers
-from app import scheduler
 from app import state
 from app import store
 
@@ -117,7 +117,7 @@ class Facts:
     bindings: dict[str, state.Binding]
     context: int
     embed_context: int
-    need: Callable[[catalog.Variant, str, int], scheduler.Need]
+    need: Callable[[catalog.Variant, str, int], ledger.Need]
     store: store.BlobStore
     remote: dict[str, providers.Remote] = dataclasses.field(
         default_factory=dict
@@ -138,7 +138,7 @@ def placements(
     model: catalog.Model,
     variant: catalog.Variant,
     kind: catalog.DeviceKind | None = None,
-) -> list[scheduler.Placement]:
+) -> list[ledger.Placement]:
     """Lists the devices a variant could load on, preferred first.
 
     Devices of a preferred kind come first and, within a kind, the largest
@@ -168,7 +168,7 @@ def placements(
             -item[0].budget_mb,
         )
     )
-    return [scheduler.Placement(device.id, need) for device, need in candidates]
+    return [ledger.Placement(device.id, need) for device, need in candidates]
 
 
 class Fit(pydantic.BaseModel):
@@ -321,7 +321,7 @@ def _from_tiers(
 
 def _best_fit(
     facts: Facts, model: catalog.Model, kind: catalog.DeviceKind | None
-) -> tuple[catalog.Variant, scheduler.Placement] | None:
+) -> tuple[catalog.Variant, ledger.Placement] | None:
     """Picks the best-quality variant that fits the preferred device.
 
     A tier's device kind is the only one it may use. Without one, the
@@ -352,7 +352,7 @@ def _best_fit(
     return None
 
 
-def _budget(facts: Facts, placement: scheduler.Placement) -> int:
+def _budget(facts: Facts, placement: ledger.Placement) -> int:
     return next(
         device.budget_mb
         for device in facts.hardware.devices
@@ -360,7 +360,7 @@ def _budget(facts: Facts, placement: scheduler.Placement) -> int:
     )
 
 
-def _fits(facts: Facts, placement: scheduler.Placement) -> str:
+def _fits(facts: Facts, placement: ledger.Placement) -> str:
     budget = _budget(facts, placement)
     need = _round_gb(placement.need.want_mb / 1024)
     have = _round_gb(budget / 1024)
@@ -423,7 +423,7 @@ def _plan(
     slot: SlotIn,
     model: catalog.Model,
     variant: catalog.Variant,
-    placement: scheduler.Placement | None,
+    placement: ledger.Placement | None,
     source: Literal["admin", "binding", "tier", "default"],
     why: str,
 ) -> SlotPlan:

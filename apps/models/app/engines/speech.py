@@ -10,7 +10,7 @@ import pathlib
 import sys
 
 from app import catalog
-from app import scheduler
+from app import ledger
 from app.engines import process
 
 # System RAM a worker on a GPU holds: Python, CTranslate2 or ONNX Runtime
@@ -49,22 +49,22 @@ class Speech:
         kind: str,
         context: int,
         learned_mb: int | None = None,
-    ) -> scheduler.Need:
+    ) -> ledger.Need:
         """Returns the catalog's need; speech models have no context.
 
         The worker runs in nothing less: its libraries take no budget.
         """
         del context, learned_mb  # No context; it never learns.
         want = variant.memory.estimate_mb(0)
-        return scheduler.Need(want, want, 0 if kind == "cpu" else _RAM_MB)
+        return ledger.Need(want, want, 0 if kind == "cpu" else _RAM_MB)
 
-    def learns(self, instance: scheduler.Instance) -> bool:
+    def learns(self, instance: ledger.Instance) -> bool:
         """False: the worker grows with the audio after its load."""
         del instance  # No instance.
         return False
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
+        self, spec: ledger.LoadSpec, device: str, grant_mb: int
     ) -> process.ProcessHandle:
         """Starts a worker for `spec` on `device`; it needs its want."""
         del grant_mb  # Always its want.

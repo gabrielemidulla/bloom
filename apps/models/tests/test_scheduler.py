@@ -7,6 +7,7 @@ import itertools
 import pytest
 
 from app import hardware
+from app import ledger
 from app import scheduler as sched
 from tests import sim
 
@@ -32,7 +33,7 @@ class FakeEngine:
         self._pids = itertools.count(1)
 
     async def spawn(
-        self, spec: sched.LoadSpec, device: str, grant_mb: int
+        self, spec: ledger.LoadSpec, device: str, grant_mb: int
     ) -> FakeHandle:
         if device in self.fail_on:
             raise RuntimeError("no CUDA libraries")
@@ -86,16 +87,16 @@ def _spec(
     keep_alive: float = 300,
     ram_mb: int = 0,
     min_mb: int | None = None,
-) -> sched.LoadSpec:
-    return sched.LoadSpec(
+) -> ledger.LoadSpec:
+    return ledger.LoadSpec(
         key=key,
         engine="fake",
         placements=tuple(
-            sched.Placement(
+            ledger.Placement(
                 device,
-                sched.Need(mb, mb, 0)
+                ledger.Need(mb, mb, 0)
                 if device == "cpu"
-                else sched.Need(mb, min_mb or mb, ram_mb),
+                else ledger.Need(mb, min_mb or mb, ram_mb),
             )
             for device in devices
         ),
@@ -108,7 +109,7 @@ def _sim_spec(
     mb: int,
     devices: tuple[str, ...] = ("cuda:0",),
     min_mb: int | None = None,
-) -> sched.LoadSpec:
+) -> ledger.LoadSpec:
     return dataclasses.replace(
         _spec(key, mb, devices, min_mb=min_mb), engine="sim"
     )
@@ -152,7 +153,7 @@ async def test_loads_on_demand_and_reserves_memory() -> None:
     scheduler = _scheduler(engine, FakeClock())
 
     async with scheduler.use(_spec("a", 4000)) as instance:
-        assert instance.state is sched.State.READY
+        assert instance.state is ledger.State.READY
         assert instance.busy == 1
         assert scheduler.used_mb("cuda:0") == 4000
 
@@ -451,7 +452,7 @@ async def test_cancelled_caller_does_not_abort_the_load() -> None:
 
     instance = scheduler.get("a")
     assert instance is not None
-    assert instance.state is sched.State.READY
+    assert instance.state is ledger.State.READY
     assert instance.busy == 0
 
 
@@ -602,7 +603,7 @@ async def test_a_request_for_an_instance_being_unloaded_waits_for_it() -> None:
     engine.stop_gate = asyncio.Event()
     b = asyncio.create_task(scheduler.acquire(_spec("b", 6000)))
     await _turns()
-    assert scheduler.get("a").state is sched.State.STOPPING
+    assert scheduler.get("a").state is ledger.State.STOPPING
 
     a = asyncio.create_task(scheduler.acquire(_spec("a", 6000)))
     await _turns()
@@ -914,7 +915,7 @@ async def test_a_load_is_busy_before_a_waiting_request_can_evict_it() -> None:
     engine.gate.set()
     a = await asyncio.wait_for(first, 1)
 
-    assert a.state is sched.State.READY
+    assert a.state is ledger.State.READY
     assert a.busy == 1
     assert engine.stopped == []
     scheduler.release(a)
@@ -989,7 +990,7 @@ class _FailsAbove(FakeEngine):
         self.most = most
 
     async def spawn(
-        self, spec: sched.LoadSpec, device: str, grant_mb: int
+        self, spec: ledger.LoadSpec, device: str, grant_mb: int
     ) -> FakeHandle:
         if spec.key == "b" and grant_mb > self.most:
             raise RuntimeError("out of memory")
@@ -1133,7 +1134,7 @@ async def test_a_restart_whose_need_changed_and_failed_ends_cleanly() -> None:
     new = dataclasses.replace(
         old,
         placements=(
-            sched.Placement("cuda:0", sched.Need(4100, 4100)),
+            ledger.Placement("cuda:0", ledger.Need(4100, 4100)),
             old.placements[1],
         ),
     )
@@ -1410,7 +1411,7 @@ async def test_a_device_unreadable_when_a_load_starts_has_no_room(
             return None
         return devices(device, pids)
 
-    def on_event(kind: str, instance: sched.Instance) -> None:
+    def on_event(kind: str, instance: ledger.Instance) -> None:
         del instance  # Any.
         if kind == "loading":
             broken.add("cuda:0")

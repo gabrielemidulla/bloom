@@ -21,7 +21,7 @@ import math
 import random
 
 from app import hardware
-from app import scheduler
+from app import ledger
 
 
 @dataclasses.dataclass(eq=False)
@@ -161,7 +161,7 @@ class Engine:
         self._over = over or {}
         self._rng = rng
         self._pids = itertools.count(100)
-        self._grants: dict[int, tuple[scheduler.Placement, int]] = {}
+        self._grants: dict[int, tuple[ledger.Placement, int]] = {}
         self._tasks: set[asyncio.Task] = set()
         self.gates: dict[str, asyncio.Event] = {}
         self.idle_mb: dict[str, int] = {}
@@ -176,7 +176,7 @@ class Engine:
         raise NotImplementedError
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
+        self, spec: ledger.LoadSpec, device: str, grant_mb: int
     ) -> Process:
         """Starts a process; it allocates while it loads."""
         self.on_spawn(device, grant_mb)
@@ -242,7 +242,7 @@ class Engine:
         """Waits until every stopped process's memory is back."""
         await asyncio.gather(*self._tasks)
 
-    def work(self, instance: scheduler.Instance) -> int:
+    def work(self, instance: ledger.Instance) -> int:
         """A request starts: the process grows to its whole grant.
 
         Returns:
@@ -262,7 +262,7 @@ class Engine:
             instance.placement.need.want_mb / max(1, instance.reserved_mb)
         )
 
-    def rest(self, instance: scheduler.Instance) -> None:
+    def rest(self, instance: ledger.Instance) -> None:
         """The request ended: the process goes back to its idle memory."""
         process = instance.handle
         if not process.exited:
@@ -281,9 +281,9 @@ class Engine:
         placement, grant = self._grants[process.pid]
         if process.device == "cpu":
             return 0
-        return scheduler._needs(placement, grant).get("cpu", 0)
+        return ledger.needs(placement, grant).get("cpu", 0)
 
-    def _idle(self, key: str, need: scheduler.Need, grant: int) -> int:
+    def _idle(self, key: str, need: ledger.Need, grant: int) -> int:
         if key in self.idle_mb:
             return self.idle_mb[key]
         return min(grant, int(need.want_mb * self._resident[key]))

@@ -7,7 +7,7 @@ import types
 import pytest
 
 from app import catalog
-from app import scheduler
+from app import ledger
 from app.engines import llamacpp
 from app.engines import process
 
@@ -28,7 +28,7 @@ def _command(
 
     monkeypatch.setattr(llamacpp.process, "start", start)
     engine = llamacpp.LlamaCpp("llama-server", process.Ports(4310), tmp_path)
-    spec = scheduler.LoadSpec(
+    spec = ledger.LoadSpec(
         key="tiny-q4",
         engine="llamacpp",
         placements=(),

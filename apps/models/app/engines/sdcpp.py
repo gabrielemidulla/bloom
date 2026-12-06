@@ -30,7 +30,7 @@ from typing import Any
 import httpx
 
 from app import catalog
-from app import scheduler
+from app import ledger
 from app.engines import process
 
 _POLL = 0.25
@@ -106,7 +106,7 @@ def fit_size(size: str, native: int) -> tuple[int, int]:
     )
 
 
-def tiles(instance: scheduler.Instance) -> bool:
+def tiles(instance: ledger.Instance) -> bool:
     """Whether an instance's pictures decode in tiles.
 
     In one piece only granted all it wants, and only where that want was
@@ -165,7 +165,7 @@ class SdCpp:
         kind: str,
         context: int,
         learned_mb: int | None = None,
-    ) -> scheduler.Need:
+    ) -> ledger.Need:
         """Returns the catalog's need; image models have no context.
 
         On a GPU it runs in as little as the catalog's `min_mb`: it keeps
@@ -174,17 +174,17 @@ class SdCpp:
         del context, learned_mb  # No context; it never learns.
         want = variant.memory.estimate_mb(0)
         if kind == "cpu":
-            return scheduler.Need(want, want)
+            return ledger.Need(want, want)
         least = variant.memory.min_mb or want
-        return scheduler.Need(want, min(least, want), _RAM_MB, _SHORT_RAM_MB)
+        return ledger.Need(want, min(least, want), _RAM_MB, _SHORT_RAM_MB)
 
-    def learns(self, instance: scheduler.Instance) -> bool:
+    def learns(self, instance: ledger.Instance) -> bool:
         """False: sd-server draws its buffers per picture, after its load."""
         del instance  # No instance.
         return False
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
+        self, spec: ledger.LoadSpec, device: str, grant_mb: int
     ) -> process.ProcessHandle:
         """Starts `sd-server` for `spec` on `device` within `grant_mb`."""
         config: Config = spec.config

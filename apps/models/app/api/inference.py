@@ -20,10 +20,10 @@ import httpx
 from starlette import background
 
 from app import catalog
+from app import ledger
 from app import problems
 from app import providers
 from app import runtime
-from app import scheduler
 from app import schemas
 from app import state
 from app.api import deps
@@ -287,7 +287,7 @@ async def create_image(
 
 async def _image_events(
     rt: runtime.Runtime,
-    instance: scheduler.Instance,
+    instance: ledger.Instance,
     events: AsyncIterator[dict[str, Any]],
     stack: contextlib.AsyncExitStack,
     seed: int,
@@ -331,7 +331,7 @@ def _sse(event: dict[str, Any]) -> bytes:
 
 
 def _image_error(
-    instance: scheduler.Instance, error: Exception
+    instance: ledger.Instance, error: Exception
 ) -> problems.ProblemError:
     if isinstance(error, sdcpp.GenerationError):
         return problems.ProblemError(

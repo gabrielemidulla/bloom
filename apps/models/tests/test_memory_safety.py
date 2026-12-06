@@ -52,7 +52,7 @@ as the load's, and nothing can tell. Here other programs do not grow while
 an engine loads on that device in those runs.
 
 The simulated engine holds the RAM the scheduler's own formula reserves
-(`scheduler._needs`), so a wrong formula cannot fail these properties:
+(`ledger.needs`), so a wrong formula cannot fail these properties:
 only `test_catalog.test_shipped_image_needs_cover_what_was_measured` ties
 it to what engines were measured to hold.
 """
@@ -64,6 +64,8 @@ import random
 import pytest
 
 from app import hardware
+from app import ledger
+from app import plan
 from app import scheduler as sched
 from tests import sim
 
@@ -113,7 +115,7 @@ class World:
                     self.engine.idle_mb[spec.key] = mb
         self.engine.on_spawn = self.check_admission
         self.clock = Clock()
-        self.live: dict[str, sched.Instance] = {}
+        self.live: dict[str, ledger.Instance] = {}
         self.scheduler = sched.Scheduler(
             {"sim": self.engine},
             self.machine.usage,
@@ -129,7 +131,7 @@ class World:
     def violate(self, *what: object) -> None:
         self.violations.append(what)
 
-    def actual(self, instance: sched.Instance, device: str) -> int:
+    def actual(self, instance: ledger.Instance, device: str) -> int:
         """Returns what an instance's process holds on a device now."""
         handle = instance.handle
         return 0 if handle is None else handle.held.get(device, 0)
@@ -138,17 +140,17 @@ class World:
         """Returns what is held on a device, or reserved to be held."""
         machine = self.machine
         promised = sum(
-            max(0, sched._held(i, device) - self.actual(i, device))
+            max(0, ledger.held(i, device) - self.actual(i, device))
             for i in self.scheduler.instances()
-            if i.state is not sched.State.STOPPING
+            if i.state is not ledger.State.STOPPING
         )
         return machine.foreign[device] + machine.held(device) + promised
 
     def overshoot(self, device: str, *, stopping: bool = True) -> int:
         return sum(
-            max(0, self.actual(i, device) - sched._held(i, device))
+            max(0, self.actual(i, device) - ledger.held(i, device))
             for i in self.scheduler.instances()
-            if stopping or i.state is not sched.State.STOPPING
+            if stopping or i.state is not ledger.State.STOPPING
         )
 
     def unledgered(self, device: str, *, stopping: bool = True) -> int:
@@ -157,13 +159,13 @@ class World:
         Engines that did not stop, and a restart's old engine while it
         stops (with `stopping`).
         """
-        ledger = {i.handle for i in self.scheduler.instances()}
+        known = {i.handle for i in self.scheduler.instances()}
         strays = {i.handle for i in self.scheduler._strays}
         return sum(
             process.held.get(device, 0)
             for process in self.machine.processes
             if not process.exited
-            and process not in ledger
+            and process not in known
             and (stopping or process in strays)
         )
 
@@ -206,7 +208,7 @@ class World:
             handle, device = instance.handle, instance.placement.device
             if instance.measured_mb is None or handle.exited:
                 continue
-            counted = min(instance.measured_mb, sched._held(instance, device))
+            counted = min(instance.measured_mb, ledger.held(instance, device))
             if counted > self.actual(instance, device):
                 self.violate("measured", instance.key)
 
@@ -226,16 +228,16 @@ class World:
         spawning = next(
             i
             for i in self.scheduler.instances()
-            if i.state is sched.State.LOADING
+            if i.state is ledger.State.LOADING
             and i.handle is None
             and i.placement.device == spawned_on
             and i.reserved_mb == grant
         )
-        for device in sched._needs(spawning.placement, grant):
+        for device in ledger.needs(spawning.placement, grant):
             promised = sum(
-                max(0, sched._held(i, device) - self.actual(i, device))
+                max(0, ledger.held(i, device) - self.actual(i, device))
                 for i in self.scheduler.instances()
-                if i.state is not sched.State.STOPPING
+                if i.state is not ledger.State.STOPPING
                 and (i.handle is not None or i is spawning)
             )
             machine = self.machine
@@ -246,7 +248,7 @@ class World:
             if self.scheduler.used_mb(device) > self.cap.get(device, limit):
                 self.violate("cap", device)
 
-    def check_placement(self, kind: str, instance: sched.Instance) -> None:
+    def check_placement(self, kind: str, instance: ledger.Instance) -> None:
         """A slower device only when no faster one could ever hold it.
 
         And a grant below the want only once nothing cold was left there,
@@ -265,7 +267,7 @@ class World:
         if not need.min_mb <= instance.reserved_mb <= need.want_mb:
             self.violate("grant", instance.key, instance.reserved_mb)
         if before is not None and before.placement == instance.placement:
-            if before.state is sched.State.LOADING:
+            if before.state is ledger.State.LOADING:
                 return  # It failed to start: again, in the grant it had.
             if instance.reserved_mb < 1.15 * before.reserved_mb:
                 self.violate("thrash", instance.key)
@@ -274,10 +276,10 @@ class World:
             cold = [
                 i.key
                 for i in self.scheduler.instances()
-                if sched._idle(i)
+                if ledger.idle(i)
                 and not i.pinned
                 and self.clock.now - i.last_used >= _WARM_FOR
-                and sched._held(i, device)
+                and ledger.held(i, device)
             ]
             if cold:
                 self.violate("cold left", instance.key, cold)
@@ -294,35 +296,35 @@ class World:
                 )
 
     def _could_hold(
-        self, placement: sched.Placement, room: Callable[[str], int]
+        self, placement: ledger.Placement, room: Callable[[str], int]
     ) -> bool:
         """Whether a placement could ever hold its least, given `room`.
 
         Next to pinned instances; the largest grant leaves the least in
         RAM.
         """
-        devices = sched._needs(placement, placement.need.min_mb)
+        devices = ledger.needs(placement, placement.need.min_mb)
         if any(d not in self.machine.sizes for d in devices):
             return False
         pinned = [i for i in self.scheduler.instances() if i.pinned]
         rooms = {
-            d: room(d) - sum(sched._held(i, d) for i in pinned) for d in devices
+            d: room(d) - sum(ledger.held(i, d) for i in pinned) for d in devices
         }
         need = placement.need
         grant = max(need.min_mb, min(need.want_mb, rooms[placement.device]))
         return all(
-            mb <= rooms[d] for d, mb in sched._needs(placement, grant).items()
+            mb <= rooms[d] for d, mb in ledger.needs(placement, grant).items()
         )
 
     def _watch_refusals(self) -> None:
         """No refusal while a grant of at least the least fits somewhere."""
         decide = self.scheduler._plan
 
-        def plan(spec: sched.LoadSpec) -> sched.Plan:
+        def watched(spec: ledger.LoadSpec) -> plan.Plan:
             decided = decide(spec)
-            if decided.step is sched.Step.REFUSE and self.machine.per_pid:
+            if decided.step is plan.Step.REFUSE and self.machine.per_pid:
                 for placement in spec.placements:
-                    devices = sched._needs(placement, placement.need.min_mb)
+                    devices = ledger.needs(placement, placement.need.min_mb)
                     if self.tainted & devices.keys():
                         continue
                     if self._could_hold(placement, self.room_after_stops):
@@ -331,7 +333,7 @@ class World:
                         )
             return decided
 
-        self.scheduler._plan = plan
+        self.scheduler._plan = watched
 
     def _watch_relief(self) -> None:
         """The reaper unloads for other programs only what they need."""
@@ -345,7 +347,7 @@ class World:
             finally:
                 relieving.remove(device)
 
-        async def stop(instances: list[sched.Instance]) -> None:
+        async def stop(instances: list[ledger.Instance]) -> None:
             if relieving and instances:
                 self.check_needless(relieving[-1], instances)
             await stop_all(instances)
@@ -354,41 +356,41 @@ class World:
         self.scheduler._stop_all = stop
 
     def check_needless(
-        self, device: str, victims: list[sched.Instance]
+        self, device: str, victims: list[ledger.Instance]
     ) -> None:
         if device in self.tainted or not (
             self.machine.per_pid or device == "cpu"
         ):
             return
-        ledger = sum(
-            sched._held(i, device)
+        held = sum(
+            ledger.held(i, device)
             for i in self.scheduler.instances()
-            if i.state is not sched.State.STOPPING
+            if i.state is not ledger.State.STOPPING
         )
-        if ledger <= self.room_after_stops(device):
+        if held <= self.room_after_stops(device):
             self.violate("needless eviction", device, [i.key for i in victims])
 
     def check_relieved(self, before: dict) -> None:
         """After a tick, the ledger fits what other programs leave."""
         instances = self.scheduler.instances()
         if any(
-            i.handle.exited for i in instances if i.state is sched.State.READY
+            i.handle.exited for i in instances if i.state is ledger.State.READY
         ):
             self.violate("exited kept")
         for device in self.machine.sizes:
             if not (self.machine.per_pid or device == "cpu"):
                 continue
-            holders = [i for i in instances if sched._held(i, device)]
+            holders = [i for i in instances if ledger.held(i, device)]
             if any(before.get(i) != (i.state, i.busy) for i in holders):
                 continue  # Changed during the tick: decided on other facts.
             if self.scheduler._stopping[device] or any(
-                i.state is not sched.State.READY for i in holders
+                i.state is not ledger.State.READY for i in holders
             ):
                 continue  # Relieved once the load or stop is done.
             stuck = sum(
-                sched._held(i, device)
+                ledger.held(i, device)
                 for i in holders
-                if i.pinned or not sched._idle(i)
+                if i.pinned or not ledger.idle(i)
             )
             room = self.room(device)
             if self.scheduler.used_mb(device) > room and stuck <= room:
@@ -409,7 +411,7 @@ class World:
 
 def _specs(
     rng: random.Random, gpus: list[str]
-) -> tuple[list[sched.LoadSpec], dict[str, float], dict[str, int]]:
+) -> tuple[list[ledger.LoadSpec], dict[str, float], dict[str, int]]:
     specs, resident, over = [], {}, {}
     orders = [(*gpus, "cpu"), tuple(gpus), ("cpu",), (gpus[-1], "cpu")]
     for index in range(rng.randint(3, 7)):
@@ -422,15 +424,15 @@ def _specs(
         # Half run in as little as a quarter of what they want, off the CPU.
         least = rng.choice([mb, rng.randint(mb // 4, mb)])
         specs.append(
-            sched.LoadSpec(
+            ledger.LoadSpec(
                 key=key,
                 engine="sim",
                 placements=tuple(
-                    sched.Placement(
+                    ledger.Placement(
                         d,
-                        sched.Need(mb, mb)
+                        ledger.Need(mb, mb)
                         if d == "cpu"
-                        else sched.Need(mb, least, ram, short),
+                        else ledger.Need(mb, least, ram, short),
                     )
                     for d in rng.choice(orders)
                 ),
@@ -456,7 +458,7 @@ class _Job:
             self.done.set()
 
 
-async def _request(world: World, spec: sched.LoadSpec, job: _Job) -> None:
+async def _request(world: World, spec: ledger.LoadSpec, job: _Job) -> None:
     scheduler, engine = world.scheduler, world.engine
     try:
         instance = await scheduler.acquire(spec)
@@ -504,7 +506,7 @@ async def _step(world: World, rng: random.Random, running: list) -> None:
         machine.foreign[device] = wanted
     elif step == "kill":
         ready = [
-            i for i in scheduler.instances() if i.state is sched.State.READY
+            i for i in scheduler.instances() if i.state is ledger.State.READY
         ]
         if ready:
             process = rng.choice(ready).handle
@@ -568,7 +570,7 @@ async def _run(seed: int) -> None:
                 await scheduler.unload(instance.key)
         await world.engine.settle()
         first = spec.placements[0]
-        needs = sched._needs(first, first.need.min_mb)
+        needs = ledger.needs(first, first.need.min_mb)
         fits = all(
             d in machine.sizes and need <= world.room(d)
             for d, need in needs.items()

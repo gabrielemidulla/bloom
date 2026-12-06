@@ -9,9 +9,9 @@ import pytest
 
 from app import catalog
 from app import hardware
+from app import ledger
 from app import providers
 from app import resolve
-from app import scheduler
 from app import state
 from app import store
 from tests import conftest
@@ -436,7 +436,7 @@ def test_fit_ignores_what_is_loaded_but_uses_measured_usage(
     model, variant = the_catalog.variant("tiny-q8")
     facts = dataclasses.replace(
         _facts(the_catalog, tmp_path),
-        need=lambda *_: scheduler.Need(9500, 9500),
+        need=lambda *_: ledger.Need(9500, 9500),
     )
 
     fit = resolve.fit(facts, model, variant)

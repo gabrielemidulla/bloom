@@ -4,7 +4,7 @@ import dataclasses
 import pathlib
 
 from app import catalog
-from app import scheduler
+from app import ledger
 from app.engines import process
 
 # llama-server keeps recent prompts in RAM to reuse them, 8 GiB of it by
@@ -51,7 +51,7 @@ class LlamaCpp:
         kind: str,
         context: int,
         learned_mb: int | None = None,
-    ) -> scheduler.Need:
+    ) -> ledger.Need:
         """Returns the catalog's need, or what it learned, on any kind.
 
         llama.cpp holds weights, KV cache and compute buffers wherever it
@@ -60,15 +60,15 @@ class LlamaCpp:
         On a GPU it also holds its prompt cache and itself in RAM.
         """
         want = learned_mb or variant.memory.estimate_mb(context)
-        return scheduler.Need(want, want, 0 if kind == "cpu" else _RAM_MB)
+        return ledger.Need(want, want, 0 if kind == "cpu" else _RAM_MB)
 
-    def learns(self, instance: scheduler.Instance) -> bool:
+    def learns(self, instance: ledger.Instance) -> bool:
         """True: llama-server allocates at load all it will hold."""
         del instance  # Every instance.
         return True
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
+        self, spec: ledger.LoadSpec, device: str, grant_mb: int
     ) -> process.ProcessHandle:
         """Starts `llama-server` for `spec` on `device`; it needs its want."""
         del grant_mb  # Always its want.

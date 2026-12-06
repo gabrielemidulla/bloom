@@ -21,6 +21,7 @@ import pytest
 from app import catalog
 from app import config
 from app import hardware
+from app import ledger
 from app import main
 from app import runtime
 from app import scheduler
@@ -351,19 +352,19 @@ class FakeEngine:
         kind: str,
         context: int,
         learned_mb: int | None = None,
-    ) -> scheduler.Need:
+    ) -> ledger.Need:
         want = learned_mb or variant.memory.estimate_mb(context)
         least = want if kind == "cpu" else variant.memory.min_mb or want
-        return scheduler.Need(
+        return ledger.Need(
             want, min(least, want), 0 if kind == "cpu" else self.ram_mb
         )
 
-    def learns(self, instance: scheduler.Instance) -> bool:
+    def learns(self, instance: ledger.Instance) -> bool:
         """Learns as the engine it stands in for would: only llama-server."""
         return instance.spec.engine == "llamacpp"
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
+        self, spec: ledger.LoadSpec, device: str, grant_mb: int
     ) -> FakeHandle:
         self.spawned.append((spec.key, device))
         self.grants.append(grant_mb)

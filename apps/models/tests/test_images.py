@@ -16,8 +16,8 @@ import pytest
 from app import catalog
 from app import config
 from app import hardware
+from app import ledger
 from app import resolve
-from app import scheduler
 from app import store
 from app.engines import process
 from app.engines import sdcpp
@@ -466,9 +466,9 @@ def test_sdcpp_decodes_in_one_piece_only_with_all_of_a_measured_want(
     one_piece: bool, grant: int, tiled: bool
 ) -> None:
     config = sdcpp.Config(pathlib.Path("."), {}, 4, 1.0, one_piece=one_piece)
-    placement = scheduler.Placement("cuda:0", scheduler.Need(6000, 2000))
-    instance = scheduler.Instance(
-        spec=scheduler.LoadSpec("m", "sdcpp", (placement,), 300, config),
+    placement = ledger.Placement("cuda:0", ledger.Need(6000, 2000))
+    instance = ledger.Instance(
+        spec=ledger.LoadSpec("m", "sdcpp", (placement,), 300, config),
         placement=placement,
         reserved_mb=grant,
     )
@@ -546,7 +546,7 @@ def _spawn(
     engine = sdcpp.SdCpp(
         "/opt/sd/sd-server", sdcpp.process.Ports(4300), tmp_path, None
     )
-    spec = scheduler.LoadSpec(
+    spec = ledger.LoadSpec(
         key="painter-q4",
         engine="sdcpp",
         placements=(),
@@ -669,7 +669,7 @@ def test_sdcpp_spawn_failure_removes_the_directory(
     monkeypatch.setattr(sdcpp.process, "start", start)
     monkeypatch.setattr(sdcpp.tempfile, "tempdir", str(tmp_path))
     engine = sdcpp.SdCpp("sd-server", sdcpp.process.Ports(4300), tmp_path, None)
-    spec = scheduler.LoadSpec(
+    spec = ledger.LoadSpec(
         key="painter-q4",
         engine="sdcpp",
         placements=(),

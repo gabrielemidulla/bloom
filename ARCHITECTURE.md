@@ -724,9 +724,11 @@ engines** — never another model manager, or two things would own the VRAM.
   engine once its devices are read to fit, and measures it; the reaper
   keeps the ledger true. What an instance gave up is a **note** in
   `GET /loaded`. The rules are in
-  [the scheduler](apps/docs/content/docs/concepts/models-and-roles.mdx);
-  the operational detail (queue, room wait, reaper, events) is in
-  `apps/models/app/scheduler.py`'s module docstring. Engines own what is
+  [the scheduler](apps/docs/content/docs/concepts/models-and-roles.mdx).
+  In `apps/models/app`, `ledger.py` is what is held and what a device may
+  hold, `plan.py` the pure ladder and its sentences, and `scheduler.py`
+  the operational part (queue, room wait, reaper, events), each with the
+  detail in its module docstring. Engines own what is
   theirs: their need on each device kind, and whether what they hold after
   a load is a footprint to learn (llama-server only, at a full grant).
 - **Store**: content-addressed `blobs/sha256/<hash>`; resumable downloads with

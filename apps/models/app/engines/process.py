@@ -12,7 +12,7 @@ import socket
 
 import httpx
 
-from app import scheduler
+from app import ledger
 
 _LOG = logging.getLogger(__name__)
 _STOP_TIMEOUT = 15
@@ -189,6 +189,6 @@ def tail(path: pathlib.Path, lines: int = 5) -> str:
     return " | ".join(line.strip() for line in last if line.strip())
 
 
-def port_of(handle: scheduler.Handle) -> int:
+def port_of(handle: ledger.Handle) -> int:
     """Returns the port of a local handle."""
     return int(handle.base_url.rsplit(":", 1)[1].split("/", 1)[0])

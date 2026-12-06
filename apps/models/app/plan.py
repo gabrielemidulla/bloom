@@ -1,0 +1,525 @@
+"""Decides, without side effects, how to serve a request for a model.
+
+- `plan()` walks a ladder on every placement of the fastest kind of device:
+  reuse the loaded instance; grant its want out of free memory; evict idle
+  instances that are cold (unused for `warm_for`), least recently used
+  first; grant less than its want, if at least its least, next to warm,
+  busy and pinned instances; evict warm idle ones. It takes the highest
+  rung any device of that kind offers, the first device on a tie: a free
+  second GPU before shrinking on the first. Where none fits, it waits for
+  busy or loading instances rather than use a slower kind (the CPU),
+  unless no device of the faster kind can ever hold even its least next
+  to pinned instances and other programs: a model on the CPU runs many
+  times slower than a short wait for the GPU. Past the last kind it
+  refuses, saying why.
+- What was given up is said in notes: less memory than it wants and what
+  it shares the device with, as things are when asked; or the CPU, and
+  why, as things were when it loaded.
+- An idle instance granted less than its want is restarted at its next
+  request once it could get 15 % more without evicting a warm instance;
+  one put on a slower kind of device for want of memory, once a faster one
+  could hold it again. A restart is planned and run with the instance's
+  own spec; if the larger grant fails to start, it starts again in the
+  grant it had.
+"""
+
+from collections.abc import Callable, Mapping, Sequence
+import dataclasses
+import enum
+import itertools
+
+from app import hardware
+from app import ledger
+
+# Less than this used by other programs is a desktop's own use of a GPU:
+# not worth naming as the reason a model does not fit.
+_NOTABLE_MB = 512
+# A restart costs a load; an instance granted less than it wants is
+# restarted only for at least this much more. That margin also keeps
+# capacity that wavers around a grant from restarting it back and forth.
+_REGROW = 1.15
+_HELD_BY = {
+    "others": "other programs use {}",
+    "stray": "a model Bloom could not stop holds {}",
+    "pinned": "pinned models hold {}",
+}
+
+
+class Step(enum.StrEnum):
+    """The rungs of the ladder `plan()` walks, top first."""
+
+    REUSE = "reuse"
+    RESTART = "restart"
+    FREE = "free"
+    EVICT = "evict"
+    SHRINK = "shrink"
+    EVICT_WARM = "evict_warm"
+    WAIT = "wait"
+    SLOWER = "slower"
+    REFUSE = "refuse"
+
+
+# The rungs that load, highest first: a request takes the highest any
+# device of the fastest kind that can hold it offers.
+_RUNGS = (Step.FREE, Step.EVICT, Step.SHRINK, Step.EVICT_WARM)
+
+
+@dataclasses.dataclass(frozen=True)
+class Plan:
+    """What to do for one request, decided without side effects.
+
+    Attributes:
+        step: The rung taken. `RESTART` loads the instance anew, with the
+            old one among the victims; `WAIT` waits for busy or loading
+            instances; `SLOWER` is a rung on a slower kind of device.
+        placement: Where it runs, for a load or `REUSE`.
+        grant_mb: Device memory granted.
+        victims: Idle instances to stop first.
+        notes: What the instance gives up to run, besides memory on its
+            device (`shared()` says that as things stand).
+        reason: Why, for people (`RESTART`, `REFUSE`).
+        causes: `REFUSE` only, what stands in the way besides the devices'
+            size: `pinned` instances, `others` (other programs), a `stray`
+            (an engine Bloom could not stop), an `unreadable` device.
+        fallback_mb: A restart in place: the grant the instance ran in, to
+            start again in if the larger one fails.
+    """
+
+    step: Step
+    placement: ledger.Placement | None = None
+    grant_mb: int = 0
+    victims: tuple[ledger.Instance, ...] = ()
+    notes: tuple[ledger.Note, ...] = ()
+    reason: str = ""
+    causes: frozenset[str] = frozenset()
+    fallback_mb: int = 0
+
+
+def plan(
+    spec: ledger.LoadSpec,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    now: float,
+    *,
+    warm_for: float,
+) -> Plan:
+    """Decides how to serve a request for `spec`; changes no state.
+
+    Args:
+        spec: What the request needs.
+        instances: Every instance in the ledger. One with `spec.key`, if
+            any, is ready: the caller waits out any other state first.
+        readings: Each device's reading, None where it cannot be read. Only
+            the devices the decision needs are looked up, so a mapping that
+            reads a device on first lookup (as the scheduler's does, from
+            the driver and `/proc`) reads no more than that.
+        now: Clock time.
+        warm_for: Seconds an idle instance counts as in use after its last
+            request: next to it, others are granted less instead.
+
+    Returns:
+        The plan.
+    """
+    existing = next((i for i in instances if i.key == spec.key), None)
+    if existing is not None:
+        return _keep_or_restart(existing, instances, readings, now, warm_for)
+    reasons = []
+    causes = set()
+    wait = False
+    for group in _by_kind(spec.placements):
+        found = []
+        for placement in group:
+            devices = ledger.needs(placement, placement.need.min_mb)
+            unknown = [d for d in devices if readings[d] is None]
+            if unknown:
+                reasons.append(
+                    f"Bloom cannot read {unknown[0]} (the driver did not "
+                    "answer)"
+                )
+                causes.add("unreadable")
+                continue
+            rung = _ladder(placement, instances, readings, now, warm_for)
+            if rung is not None:
+                found.append(rung)
+                continue
+            shortfalls = _never_fits(placement, instances, readings)
+            if shortfalls:
+                reasons.append(_refusal(shortfalls))
+                causes.update(c for s in shortfalls for c in s.held_mb)
+            else:
+                wait = True
+        if found:
+            best = min(found, key=_rung)
+            if group[0] is spec.placements[0]:
+                return best
+            notes = best.notes
+            if best.placement.device == "cpu":
+                why = "; ".join(reasons)
+                note = ledger.Note("cpu", f"Runs on the CPU, slowly: {why}.")
+                notes = (*notes, note)
+            return dataclasses.replace(best, step=Step.SLOWER, notes=notes)
+        if wait:
+            # Busy or loading instances will make room on this faster kind.
+            return Plan(Step.WAIT)
+    return Plan(
+        Step.REFUSE, reason="; ".join(reasons), causes=frozenset(causes)
+    )
+
+
+def failed_on(device: str) -> ledger.Note:
+    """Says that an instance runs on the CPU because it failed on `device`."""
+    return ledger.Note(
+        "cpu",
+        f"Runs on the CPU, slowly: it failed on {device}. "
+        "Unload it to try the GPU again.",
+    )
+
+
+def shared(
+    instance: ledger.Instance,
+    neighbours: Sequence[str],
+    reading: ledger.Reading | None,
+    cap_mb: int | None,
+) -> ledger.Note:
+    """Says what an instance granted less than its want shares its device with.
+
+    Args:
+        instance: The instance.
+        neighbours: The keys of the other instances on its device.
+        reading: Its device's reading now, None if it cannot be read.
+        cap_mb: An admin's cap on its device.
+
+    Returns:
+        Other models, other programs, an admin's cap; or, if nothing is
+        there any more, that it was all the device had when it loaded.
+    """
+    need, device = instance.placement.need, instance.placement.device
+    sharing = list(neighbours)
+    if reading is not None and reading.others_mb >= _NOTABLE_MB:
+        sharing.append("other programs")
+    if reading is not None and reading.stray_mb >= _NOTABLE_MB:
+        sharing.append("a model Bloom could not stop")
+    why = [f"next to {' and '.join(sharing)}"] if sharing else []
+    if reading is not None and reading.capped:
+        why.append(f"within the {_gb(cap_mb)} an admin allows models there")
+    if not why:
+        why.append(f"which was all {device} had for it when it loaded")
+    return ledger.Note(
+        "shared",
+        f"Runs in {_gb(instance.reserved_mb)} of the {_gb(need.want_mb)} "
+        f"it wants on {device}, {', '.join(why)}, so it is slower.",
+    )
+
+
+def pick_victims(
+    needs: dict[str, int],
+    free: Callable[[Sequence[ledger.Instance]], dict[str, int]],
+    candidates: Sequence[ledger.Instance],
+) -> list[ledger.Instance] | None:
+    """Picks instances to evict, in order, until `needs` fit.
+
+    Args:
+        needs: MiB to find free, per device.
+        free: Returns the MiB free per device once the given instances
+            have gone; at least the devices of `needs`.
+        candidates: Instances that may go, in the order they would.
+
+    Returns:
+        The instances to evict (possibly none), or None if evicting every
+        candidate does not make room.
+    """
+    victims = []
+    room = free(victims)
+    if all(needs[d] <= room[d] for d in needs):
+        return victims
+    for instance in candidates:
+        if not any(
+            needs[d] > room[d] and ledger.held(instance, d) for d in needs
+        ):
+            continue
+        victims.append(instance)
+        room = free(victims)
+        if all(needs[d] <= room[d] for d in needs):
+            return victims
+    return None
+
+
+def _by_kind(
+    placements: Sequence[ledger.Placement],
+) -> list[list[ledger.Placement]]:
+    """Groups placements by their device's kind, keeping their order."""
+    return [
+        list(group)
+        for _, group in itertools.groupby(
+            placements, key=lambda p: hardware.kind(p.device)
+        )
+    ]
+
+
+def _rung(found: Plan) -> int:
+    """Ranks a rung: the higher up the ladder, the smaller."""
+    return _RUNGS.index(found.step)
+
+
+def _keep_or_restart(
+    existing: ledger.Instance,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    now: float,
+    warm_for: float,
+) -> Plan:
+    """Reuses a ready instance, unless it should restart elsewhere or larger.
+
+    Only an idle, unpinned one is restarted, with its own spec, and only
+    when that needs no wait: on a faster kind of device that can hold it,
+    as a new load would be (another device of its own kind is no faster),
+    or where it is when that grants it at least `_REGROW` times as much
+    without evicting a warm instance.
+    """
+    keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
+    if existing.busy or existing.pinned:
+        return keep
+    placements = existing.spec.placements
+    earlier = placements[: placements.index(existing.placement)]
+    kind = hardware.kind(existing.placement.device)
+    for group in _by_kind(earlier):
+        if hardware.kind(group[0].device) == kind:
+            continue
+        found = [
+            rung
+            for placement in group
+            if all(
+                readings[d] is not None
+                for d in ledger.needs(placement, placement.need.min_mb)
+            )
+            and (
+                rung := _ladder(
+                    placement, instances, readings, now, warm_for, gone=existing
+                )
+            )
+            is not None
+        ]
+        if found:
+            best = min(found, key=_rung)
+            return _restart(
+                best, existing, f"{best.placement.device} can hold it"
+            )
+    if not existing.short:
+        return keep
+    found = _ladder(
+        existing.placement,
+        instances,
+        readings,
+        now,
+        warm_for,
+        gone=existing,
+    )
+    if (
+        found is None
+        or found.step is Step.EVICT_WARM
+        or found.grant_mb < _REGROW * existing.reserved_mb
+    ):
+        return keep
+    restart = _restart(
+        found,
+        existing,
+        f"it can have {_gb(found.grant_mb)} instead of "
+        f"{_gb(existing.reserved_mb)}",
+    )
+    return dataclasses.replace(restart, fallback_mb=existing.reserved_mb)
+
+
+def _restart(found: Plan, existing: ledger.Instance, reason: str) -> Plan:
+    """Returns `found` as a restart that stops `existing` first."""
+    return dataclasses.replace(
+        found,
+        step=Step.RESTART,
+        victims=(existing, *found.victims),
+        reason=reason,
+    )
+
+
+def _ladder(
+    placement: ledger.Placement,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    now: float,
+    warm_for: float,
+    *,
+    gone: ledger.Instance | None = None,
+) -> Plan | None:
+    """Walks free, evict cold, shrink and evict warm on one placement.
+
+    Args:
+        placement: Where.
+        instances: Every instance in the ledger.
+        readings: Device readings; those `placement` needs are readable.
+        now: Clock time.
+        warm_for: Seconds an idle instance stays warm.
+        gone: An instance counted as stopped: what a restart of `gone`
+            could have now.
+
+    Returns:
+        The first rung that fits, or None if it must wait or never fits.
+    """
+    need, device = placement.need, placement.device
+    devices = ledger.needs(placement, need.min_mb)
+
+    def free(victims: Sequence[ledger.Instance]) -> dict[str, int]:
+        """Returns the MiB free per device once `victims` (and `gone`) go."""
+        going = [*victims] if gone is None else [gone, *victims]
+        out = {}
+        for d in devices:
+            reading = readings[d]
+            freed = sum(reading.frees_mb.get(i.key, 0) for i in going)
+            held = sum(ledger.held(i, d) for i in instances if i not in going)
+            out[d] = min(reading.sure_mb + freed, reading.reach_mb) - held
+        return out
+
+    idle = sorted(
+        (
+            i
+            for i in instances
+            if ledger.idle(i) and not i.pinned and i is not gone
+        ),
+        key=lambda i: i.last_used,
+    )
+    cold = [i for i in idle if now - i.last_used >= warm_for]
+    victims = pick_victims(ledger.needs(placement, need.want_mb), free, cold)
+    if victims is not None:
+        step = Step.EVICT if victims else Step.FREE
+        return Plan(step, placement, need.want_mb, tuple(victims))
+    # Short of its want. One that runs in less first has every cold
+    # instance on its device go, since each MiB they free is speed; then
+    # idle ones go, least recently used (so cold) first, until some grant
+    # fits: on the device, and in RAM with what the device leaves out.
+    victims = []
+    if need.min_mb < need.want_mb and free([])[device] < need.want_mb:
+        victims = [i for i in cold if ledger.held(i, device)]
+    left = [i for i in idle if i not in victims]
+    while True:
+        room = free(victims)
+        grant = max(need.min_mb, min(need.want_mb, room[device]))
+        short = [
+            d
+            for d, mb in ledger.needs(placement, grant).items()
+            if mb > room[d]
+        ]
+        if short and grant < need.want_mb:
+            # More on the device also leaves less to keep in RAM.
+            short.append(device)
+        if not short:
+            warm = any(now - i.last_used < warm_for for i in victims)
+            step = Step.EVICT_WARM if warm else Step.SHRINK
+            return Plan(step, placement, grant, tuple(victims))
+        victim = next(
+            (i for i in left if any(ledger.held(i, d) for d in short)), None
+        )
+        if victim is None:
+            return None
+        left.remove(victim)
+        victims.append(victim)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Shortfall:
+    """A device that can never hold what a placement needs there.
+
+    Attributes:
+        device: The device.
+        need_mb: What the placement needs there at the largest grant the
+            device allows, which leaves the least in RAM.
+        least: Whether `need_mb` is less than its want: the least it runs
+            in.
+        room_mb: What the device has for it for good.
+        held_mb: What stands in the way, by cause (`Plan.causes`), where
+            the device would hold it without them; else empty.
+    """
+
+    device: str
+    need_mb: int
+    least: bool
+    room_mb: int
+    held_mb: dict[str, int]
+
+
+def _never_fits(
+    placement: ledger.Placement,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+) -> list[_Shortfall]:
+    """Finds the devices that can never hold a placement, if any.
+
+    Each can if some grant from its least to its want fits, next to pinned
+    instances, other programs and engines Bloom could not stop, once every
+    other instance has gone (`Reading.reach_mb`).
+
+    Returns:
+        One shortfall per device too small; none if the placement only has
+        to wait.
+    """
+    need = placement.need
+    pinned = {
+        device: sum(ledger.held(i, device) for i in instances if i.pinned)
+        for device in ledger.needs(placement, need.min_mb)
+    }
+    rooms = {d: readings[d].reach_mb - mb for d, mb in pinned.items()}
+    grant = max(need.min_mb, min(need.want_mb, rooms[placement.device]))
+    shortfalls = []
+    for device, mb in ledger.needs(placement, grant).items():
+        room = rooms[device]
+        if mb <= room:
+            continue
+        reading = readings[device]
+        held = {
+            "others": reading.others_mb,
+            "stray": reading.stray_mb,
+            "pinned": pinned[device],
+        }
+        # Any pinned amount is worth naming: unpinning frees it.
+        held = {
+            cause: held_mb
+            for cause, held_mb in held.items()
+            if held_mb >= _NOTABLE_MB or (cause == "pinned" and held_mb)
+        }
+        shortfalls.append(
+            _Shortfall(
+                device=device,
+                need_mb=mb,
+                least=device == placement.device and mb < need.want_mb,
+                room_mb=room,
+                held_mb=held if mb <= room + sum(held.values()) else {},
+            )
+        )
+    return shortfalls
+
+
+def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
+    """Says why devices can never hold a placement, one clause each."""
+    clauses = []
+    for shortfall in shortfalls:
+        amount = ("at least " if shortfall.least else "") + _gb(
+            shortfall.need_mb
+        )
+        where = (
+            "of RAM" if shortfall.device == "cpu" else f"on {shortfall.device}"
+        )
+        if shortfall.held_mb:
+            by = " and ".join(
+                _HELD_BY[cause].format(_gb(mb))
+                for cause, mb in shortfall.held_mb.items()
+            )
+            clauses.append(
+                f"it needs {amount} {where}, where {by}, leaving "
+                f"{_gb(shortfall.room_mb)}"
+            )
+        else:
+            clauses.append(
+                f"it needs {amount} {where}, which has "
+                f"{_gb(shortfall.room_mb)} for models"
+            )
+    return "; ".join(clauses)
+
+
+def _gb(mb: int) -> str:
+    return f"{mb / 1024:.1f} GB"
