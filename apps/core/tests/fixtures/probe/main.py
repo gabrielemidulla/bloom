@@ -46,9 +46,12 @@ async def chat() -> dict[str, str]:
 
 
 @app.get("/context")
-async def context() -> dict[str, int | None]:
-    """Says the writer slot's context window."""
-    return {"tokens": await app.models.context("writer")}
+async def context() -> dict[str, object]:
+    """Says the writer slot's context window, or why core would not."""
+    try:
+        return {"tokens": await app.models.context("writer")}
+    except bloom_sdk.BloomError as e:
+        return {"code": e.code, "status": e.status}
 
 
 @app.post("/transcribe")

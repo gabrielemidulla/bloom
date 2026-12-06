@@ -5,6 +5,7 @@ local path; it calls core back for settings, models and events.
 """
 
 from collections.abc import Callable, Iterator
+import dataclasses
 import json
 import time
 
@@ -12,6 +13,7 @@ import httpx
 import pytest
 from websockets.sync import client as ws_client
 
+from app import main
 from tests import conftest
 from tests import fake_models
 
@@ -314,6 +316,27 @@ def test_module_learns_its_slots_context_window(admin: httpx.Client) -> None:
 
     assert seen == {"tokens": 4096}
     assert plan["slots"][0]["context"] == seen["tokens"]
+
+
+def test_module_without_models_permission_is_not_told_its_models(
+    admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module_registry = main.app.state.registry
+    found = module_registry.get
+    probe = found("probe")
+    bloom = probe.manifest.bloom.model_copy(update={"permissions": ["events"]})
+    without = dataclasses.replace(
+        probe, manifest=probe.manifest.model_copy(update={"bloom": bloom})
+    )
+    monkeypatch.setattr(
+        module_registry,
+        "get",
+        lambda module_id: without if module_id == "probe" else found(module_id),
+    )
+
+    seen = admin.get("/api/modules/probe/context").json()
+
+    assert seen == {"code": "permission_missing", "status": 403}
 
 
 def test_module_token_reaches_nothing_else(admin: httpx.Client) -> None:
