@@ -263,7 +263,22 @@ CATALOG = {
                     },
                 }
             ],
-            image={"size": 512, "steps": 4},
+            # Every feature, so the endpoint's checks can be reached.
+            image={
+                "family": "painter",
+                "size": 512,
+                "steps": 4,
+                "max_steps": 8,
+                "max_cfg_scale": 5,
+                "negative_prompt": True,
+                "samplers": ["euler", "euler_a"],
+                "schedulers": ["discrete", "karras"],
+                "scheduler": "discrete",
+                "init_image": True,
+                "mask": True,
+                "ref_images": 2,
+                "lora": True,
+            },
         ),
         _model(
             "seer",

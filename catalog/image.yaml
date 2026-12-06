@@ -1,7 +1,15 @@
 # Image models, run by stable-diffusion.cpp's `sd-server` (the `sdcpp`
 # engine). Each file names the part of the pipeline it is (`component`);
-# `image` holds what a request does not say: the native square size, the
-# steps and the guidance the model was distilled for.
+# text encoders and VAEs come from their own repositories and are shared,
+# file for file, across models and their builds.
+#
+# `image` is what a model can do and what a request that does not say gets:
+# its `family`, native square `size`, `steps`, guidance, which settings a
+# request may change and how far (`max_*`), the samplers and schedulers it
+# offers, and whether it takes a negative prompt, a picture to start from,
+# a mask, reference pictures or LoRAs. What it does not declare, a request
+# may not set: the model manager refuses it rather than ignore it. Sampler
+# and scheduler names are those `sd-server --help` lists at f036d77.
 #
 # Memory is in MiB. weights = file sizes; overhead = compute buffers for a
 # picture at the native size decoded in one piece, and the CUDA context.
@@ -44,9 +52,24 @@
 # - Between the two, tiles: sampling is at full speed from a grant of
 #   about 6.5 GB (budget 6.0 GiB) for both; below, weights wait in RAM
 #   (peak RSS 5.3 GB for q4, 7.1 GB for q8 at 1.5 GiB).
+# - Features, tried on it: reference pictures work well; a mask needs a
+#   picture to start from; image to image is coarse; LoRAs are weak; a
+#   negative prompt matters only with guidance above 1.
 #
 # SDXS has not been measured decoding in one piece: its 500 is a prior, so
-# it has no `one_piece` and always decodes in tiles.
+# it has no `one_piece` and always decodes in tiles. Its features were tried
+# on the pinned `sd-server` (CPU): steps, guidance, a negative prompt with
+# guidance above 1, samplers, schedulers, a picture to start from, a mask
+# and a LoRA each change the picture; reference pictures do not.
+#
+# Every other model's memory is DERIVED, NOT MEASURED: weights are its file
+# sizes; overhead is a prior from FLUX.2 klein's tiled decode (530 over its
+# weights, plus the 512 of the CUDA context and 200 of margin), raised for
+# larger transformers: 1,536 for models up to 12B, 2,560 for Qwen Image
+# (20B). min_mb is 2,560 (as klein) up to 7B, 3,072 for 8 to 12B and
+# 4,096 for Qwen Image, so their largest segment has room. None decodes in
+# one piece until measured. Their features follow the model makers' and
+# stable-diffusion.cpp's documentation, not a run here.
 
 models:
   - id: sdxs-512
@@ -55,7 +78,19 @@ models:
     logo: huggingface
     capability: image
     license: {spdx: LicenseRef-OpenRAIL++-M, commercial: true}
-    image: {size: 512, steps: 1, cfg_scale: 1}
+    image:
+      family: sdxs
+      size: 512
+      steps: 1
+      max_steps: 4
+      cfg_scale: 1
+      max_cfg_scale: 3
+      negative_prompt: true
+      samplers: [euler_a, euler, lcm, dpm++2m]
+      schedulers: [discrete, karras]
+      init_image: true
+      mask: true
+      lora: true
     description: One-step pictures at 512 pixels; rough on hands and text.
     details: >-
       One-step pictures at 512 pixels in a few seconds, even on a CPU. Rough
@@ -75,17 +110,323 @@ models:
         devices: [cuda, metal, cpu]
         quality: 1
 
+  - id: sdxl-lightning-4step
+    name: SDXL Lightning
+    maker: {id: bytedance, name: ByteDance}
+    logo: bytedance
+    capability: image
+    license: {spdx: LicenseRef-OpenRAIL++-M, commercial: true}
+    image:
+      family: sdxl
+      size: 1024
+      steps: 4
+      max_steps: 8
+      cfg_scale: 1
+      samplers: [euler, euler_a, dpm++2m]
+      sampler: euler
+      schedulers: [sgm_uniform, discrete, simple]
+      scheduler: sgm_uniform
+      init_image: true
+      mask: true
+      lora: true
+    description: SDXL in four steps; the widest choice of LoRAs and styles.
+    details: >-
+      Stable Diffusion XL distilled to four steps: 1024-pixel pictures
+      quickly, with the large world of SDXL styles and LoRAs.
+    variants:
+      - id: sdxl-lightning-4step-fp16
+        engine: sdcpp
+        source:
+          hf_repo: ByteDance/SDXL-Lightning
+          revision: c9a24f48e1c025556787b0c58dd67a091ece2e44
+          files:
+            - path: sdxl_lightning_4step.safetensors
+              bytes: 6938040682
+              sha256: e0d996ee0013e79d9d3561f50fcafb9a17e3ff07b780358e3b66d67932c4d490
+              component: model
+            # SDXL's own VAE overflows in half precision; this one does not.
+            - path: sdxl_vae.safetensors
+              bytes: 334641162
+              sha256: 235745af8d86bf4a4c1b5b4f529868b37019a10f7c0b2e79ad0abca3a22bc6e1
+              component: vae
+              hf_repo: madebyollin/sdxl-vae-fp16-fix
+              revision: 207b116dae70ace3637169f1ddd2434b91b3a8cd
+        memory: {weights_mb: 6936, overhead_mb: 1536, min_mb: 2560}
+        devices: [cuda, metal, cpu]
+        quality: 1
+
+  - id: sd3.5-medium
+    name: Stable Diffusion 3.5 Medium
+    maker: {id: stability, name: Stability AI}
+    logo: stability
+    capability: image
+    # Free for people and organisations under USD 1M of yearly revenue.
+    license: {spdx: LicenseRef-Stability-AI-Community, commercial: true}
+    image:
+      family: sd3
+      size: 1024
+      steps: 28
+      max_steps: 50
+      cfg_scale: 4.5
+      max_cfg_scale: 10
+      negative_prompt: true
+      samplers: [euler, heun, dpm++2m, ipndm, res_multistep]
+      init_image: true
+      mask: true
+      lora: true
+    description: Prompt-faithful pictures with guidance and a negative prompt.
+    details: >-
+      Stability AI's 2.5B model: follows long prompts, takes a negative
+      prompt and real guidance. Free under the Stability AI Community
+      licence for anyone under USD 1M of yearly revenue.
+    variants:
+      - id: sd3.5-medium-q4_0
+        engine: sdcpp
+        source:
+          hf_repo: second-state/stable-diffusion-3.5-medium-GGUF
+          revision: 58b78c305a43ddfcffe1ab54d7022995f61667ac
+          files:
+            - path: sd3.5_medium-Q4_0.gguf
+              bytes: 2079836768
+              sha256: 3bb8c5e9ab0a841117089ed4ed81d885bb85161df2a766b812f829bc55b31adf
+              component: model
+            - path: clip_l-Q8_0.gguf
+              bytes: 130864000
+              sha256: 482dfa677edb6499a689f1936f287351f3c104d5da9094d8c797da527a98323b
+              component: clip_l
+            - path: clip_g-Q8_0.gguf
+              bytes: 738543360
+              sha256: 0678985268cc46e8b61ae3671dc1909566b8d6d20a2a2e4b10c7402b59c7dd5a
+              component: clip_g
+            - path: t5xxl-Q4_0.gguf
+              bytes: 2752841312
+              sha256: 987ba47c158b890c274f78fd35324419f50941e846a49789f0977e9fe9d97ab7
+              component: t5xxl
+        memory: {weights_mb: 5438, overhead_mb: 1536, min_mb: 2560}
+        devices: [cuda, metal, cpu]
+        quality: 1
+      - id: sd3.5-medium-q8_0
+        engine: sdcpp
+        source:
+          hf_repo: second-state/stable-diffusion-3.5-medium-GGUF
+          revision: 58b78c305a43ddfcffe1ab54d7022995f61667ac
+          files:
+            - path: sd3.5_medium-Q8_0.gguf
+              bytes: 3191079008
+              sha256: d59aa31f4ec70fa0189f8baaeacbb91048a80bf289b5cd958795f62988e4aa48
+              component: model
+            - path: clip_l-Q8_0.gguf
+              bytes: 130864000
+              sha256: 482dfa677edb6499a689f1936f287351f3c104d5da9094d8c797da527a98323b
+              component: clip_l
+            - path: clip_g-Q8_0.gguf
+              bytes: 738543360
+              sha256: 0678985268cc46e8b61ae3671dc1909566b8d6d20a2a2e4b10c7402b59c7dd5a
+              component: clip_g
+            - path: t5xxl-Q4_0.gguf
+              bytes: 2752841312
+              sha256: 987ba47c158b890c274f78fd35324419f50941e846a49789f0977e9fe9d97ab7
+              component: t5xxl
+        memory: {weights_mb: 6498, overhead_mb: 1536, min_mb: 2560}
+        devices: [cuda, metal, cpu]
+        quality: 2
+
+  - id: flux.1-schnell
+    name: FLUX.1 schnell
+    maker: {id: bfl, name: Black Forest Labs}
+    logo: bfl
+    capability: image
+    license: {spdx: Apache-2.0, commercial: true}
+    image:
+      family: flux1
+      size: 1024
+      steps: 4
+      max_steps: 8
+      cfg_scale: 1
+      samplers: [euler, heun, dpm++2m, ipndm]
+      init_image: true
+      mask: true
+      lora: true
+    description: Sharp, well-composed pictures in four steps.
+    details: >-
+      Black Forest Labs' fast 12B model, distilled to four steps: sharp,
+      well-composed pictures with readable short text.
+    variants:
+      - id: flux.1-schnell-q4_0
+        engine: sdcpp
+        source:
+          hf_repo: city96/FLUX.1-schnell-gguf
+          revision: f495746ed9c5efcf4661f53ef05401dceadc17d2
+          files:
+            - path: flux1-schnell-Q4_0.gguf
+              bytes: 6770707360
+              sha256: 90a393d3a44bec691c707003f434fdde06064b870bb3c206eb7a4f109b25ff4e
+              component: diffusion_model
+            - path: clip_l.safetensors
+              bytes: 246144152
+              sha256: 660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd
+              component: clip_l
+              hf_repo: comfyanonymous/flux_text_encoders
+              revision: 6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5
+            - path: t5-v1_1-xxl-encoder-Q4_K_M.gguf
+              bytes: 2896123072
+              sha256: 6be2b0b7e2de7cf2919340c88cb802a103a997ce46c53131cec91958c1db1af4
+              component: t5xxl
+              hf_repo: city96/t5-v1_1-xxl-encoder-gguf
+              revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
+            # FLUX.1's VAE, in the same bytes as Chroma's: Black Forest
+            # Labs' own copy needs a signed agreement to download.
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 167666902
+              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+              component: vae
+              hf_repo: Tongyi-MAI/Z-Image-Turbo
+              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
+        memory: {weights_mb: 9614, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 1
+      - id: flux.1-schnell-q8_0
+        engine: sdcpp
+        source:
+          hf_repo: city96/FLUX.1-schnell-gguf
+          revision: f495746ed9c5efcf4661f53ef05401dceadc17d2
+          files:
+            - path: flux1-schnell-Q8_0.gguf
+              bytes: 12687821728
+              sha256: f6694941193b10148dbf1f0f498d4ccd3e9875c127fc53946213b68580c66f10
+              component: diffusion_model
+            - path: clip_l.safetensors
+              bytes: 246144152
+              sha256: 660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd
+              component: clip_l
+              hf_repo: comfyanonymous/flux_text_encoders
+              revision: 6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5
+            - path: t5-v1_1-xxl-encoder-Q4_K_M.gguf
+              bytes: 2896123072
+              sha256: 6be2b0b7e2de7cf2919340c88cb802a103a997ce46c53131cec91958c1db1af4
+              component: t5xxl
+              hf_repo: city96/t5-v1_1-xxl-encoder-gguf
+              revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 167666902
+              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+              component: vae
+              hf_repo: Tongyi-MAI/Z-Image-Turbo
+              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
+        memory: {weights_mb: 15257, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 2
+
+  - id: flux.1-dev
+    name: FLUX.1 dev
+    maker: {id: bfl, name: Black Forest Labs}
+    logo: bfl
+    capability: image
+    license: {spdx: LicenseRef-FLUX.1-dev-Non-Commercial, commercial: false}
+    image:
+      family: flux1
+      size: 1024
+      steps: 20
+      max_steps: 50
+      cfg_scale: 1
+      distilled_guidance: 3.5
+      max_distilled_guidance: 10
+      samplers: [euler, heun, dpm++2m, ipndm]
+      init_image: true
+      mask: true
+      lora: true
+    description: Detailed, carefully lit pictures; for non-commercial use.
+    details: >-
+      Black Forest Labs' guidance-distilled 12B model: more detail and
+      better light than schnell, in twenty steps. Non-commercial licence.
+    variants:
+      - id: flux.1-dev-q4_0
+        engine: sdcpp
+        source:
+          hf_repo: city96/FLUX.1-dev-gguf
+          revision: 3c60ac659f4b1f2ab3ca8bd4488272069b36a148
+          files:
+            - path: flux1-dev-Q4_0.gguf
+              bytes: 6791167136
+              sha256: 2867e9575640d80ccbcbf65010659a4d09e676a034637bc37eac7f2531c46e90
+              component: diffusion_model
+            - path: clip_l.safetensors
+              bytes: 246144152
+              sha256: 660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd
+              component: clip_l
+              hf_repo: comfyanonymous/flux_text_encoders
+              revision: 6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5
+            - path: t5-v1_1-xxl-encoder-Q4_K_M.gguf
+              bytes: 2896123072
+              sha256: 6be2b0b7e2de7cf2919340c88cb802a103a997ce46c53131cec91958c1db1af4
+              component: t5xxl
+              hf_repo: city96/t5-v1_1-xxl-encoder-gguf
+              revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 167666902
+              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+              component: vae
+              hf_repo: Tongyi-MAI/Z-Image-Turbo
+              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
+        memory: {weights_mb: 9634, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 1
+      - id: flux.1-dev-q8_0
+        engine: sdcpp
+        source:
+          hf_repo: city96/FLUX.1-dev-gguf
+          revision: 3c60ac659f4b1f2ab3ca8bd4488272069b36a148
+          files:
+            - path: flux1-dev-Q8_0.gguf
+              bytes: 12708281504
+              sha256: 129032f32224bf7138f16e18673d8008ba5f84c1ec74063bf4511a8bb4cf553d
+              component: diffusion_model
+            - path: clip_l.safetensors
+              bytes: 246144152
+              sha256: 660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd
+              component: clip_l
+              hf_repo: comfyanonymous/flux_text_encoders
+              revision: 6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5
+            - path: t5-v1_1-xxl-encoder-Q4_K_M.gguf
+              bytes: 2896123072
+              sha256: 6be2b0b7e2de7cf2919340c88cb802a103a997ce46c53131cec91958c1db1af4
+              component: t5xxl
+              hf_repo: city96/t5-v1_1-xxl-encoder-gguf
+              revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 167666902
+              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+              component: vae
+              hf_repo: Tongyi-MAI/Z-Image-Turbo
+              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
+        memory: {weights_mb: 15277, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 2
+
   - id: flux.2-klein-4b
     name: FLUX.2 klein 4B
     maker: {id: bfl, name: Black Forest Labs}
     logo: bfl
     capability: image
     license: {spdx: Apache-2.0, commercial: true}
-    image: {size: 1024, steps: 4, cfg_scale: 1}
+    image:
+      family: flux2-klein-4b
+      size: 1024
+      steps: 4
+      max_steps: 12
+      cfg_scale: 1
+      max_cfg_scale: 4
+      negative_prompt: true
+      samplers: [euler, heun, dpm++2m]
+      init_image: true
+      mask: true
+      ref_images: 4
+      lora: true
     description: Detailed, faithful pictures with legible text.
     details: >-
       Detailed, faithful pictures at up to 1024 pixels in four steps, with
-      legible text. Wants a GPU with 8 GB or more; slow on a CPU.
+      legible text. Edits from reference pictures. Wants a GPU with 8 GB or
+      more; slow on a CPU.
     variants:
       - id: flux.2-klein-4b-q4_0
         engine: sdcpp
@@ -145,3 +486,275 @@ models:
           one_piece: true
         devices: [cuda, metal, cpu]
         quality: 2
+
+  - id: flux.2-klein-9b
+    name: FLUX.2 klein 9B
+    maker: {id: bfl, name: Black Forest Labs}
+    logo: bfl
+    capability: image
+    # Black Forest Labs' repository asks for a signed agreement; this is
+    # stable-diffusion.cpp's conversion, which does not.
+    license: {spdx: LicenseRef-FLUX-Non-Commercial, commercial: false}
+    image:
+      family: flux2-klein-9b
+      size: 1024
+      steps: 4
+      max_steps: 12
+      cfg_scale: 1
+      max_cfg_scale: 4
+      negative_prompt: true
+      samplers: [euler, heun, dpm++2m]
+      init_image: true
+      mask: true
+      ref_images: 4
+      lora: true
+    description: Finer detail and text than klein 4B; for non-commercial use.
+    details: >-
+      The 9B FLUX.2 klein: finer detail and text than the 4B, in four steps,
+      and edits from reference pictures. Non-commercial licence.
+    variants:
+      - id: flux.2-klein-9b-q4_0
+        engine: sdcpp
+        source:
+          hf_repo: leejet/FLUX.2-klein-9B-GGUF
+          revision: cc588497a95ffc2937ebbd6b9b3916a11ada6e5b
+          files:
+            - path: flux-2-klein-9b-Q4_0.gguf
+              bytes: 5616208032
+              sha256: a7e77afa96871d16679ff7b949bd25f20c8179f219c4b662cac91e81ed99b944
+              component: diffusion_model
+            - path: Qwen3-8B-Q4_K_M.gguf
+              bytes: 5027784512
+              sha256: 120307ba529eb2439d6c430d94104dabd578497bc7bfe7e322b5d9933b449bd4
+              component: llm
+              hf_repo: unsloth/Qwen3-8B-GGUF
+              revision: a6adef130ffb23ddaf1a62fec9dced968c9bc482
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 168120878
+              sha256: ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04
+              component: vae
+              hf_repo: black-forest-labs/FLUX.2-klein-4B
+              revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
+        memory: {weights_mb: 10312, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 1
+      - id: flux.2-klein-9b-q8_0
+        engine: sdcpp
+        source:
+          hf_repo: leejet/FLUX.2-klein-9B-GGUF
+          revision: cc588497a95ffc2937ebbd6b9b3916a11ada6e5b
+          files:
+            - path: flux-2-klein-9b-Q8_0.gguf
+              bytes: 9978284192
+              sha256: 67ca777c7aa2d6a0d63d4a7564f823c63af88e9688643df727e1867789062982
+              component: diffusion_model
+            - path: Qwen3-8B-Q4_K_M.gguf
+              bytes: 5027784512
+              sha256: 120307ba529eb2439d6c430d94104dabd578497bc7bfe7e322b5d9933b449bd4
+              component: llm
+              hf_repo: unsloth/Qwen3-8B-GGUF
+              revision: a6adef130ffb23ddaf1a62fec9dced968c9bc482
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 168120878
+              sha256: ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04
+              component: vae
+              hf_repo: black-forest-labs/FLUX.2-klein-4B
+              revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
+        memory: {weights_mb: 14472, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 2
+
+  - id: z-image-turbo
+    name: Z-Image Turbo
+    maker: {id: alibaba, name: Alibaba}
+    logo: alibaba
+    capability: image
+    license: {spdx: Apache-2.0, commercial: true}
+    image:
+      family: z-image
+      size: 1024
+      steps: 8
+      max_steps: 16
+      cfg_scale: 1
+      samplers: [euler, res_multistep, dpm++2m]
+      init_image: true
+      mask: true
+      lora: true
+    description: Photographic pictures and bilingual text in eight steps.
+    details: >-
+      Tongyi Lab's 6B model distilled to eight steps: photographic pictures,
+      and text in English and Chinese.
+    variants:
+      - id: z-image-turbo-q4_0
+        engine: sdcpp
+        source:
+          hf_repo: leejet/Z-Image-Turbo-GGUF
+          revision: c61c0e422dc8b541b7548cf33a4ef8302b0f8085
+          files:
+            - path: z_image_turbo-Q4_0.gguf
+              bytes: 3683370944
+              sha256: 2bc57986874c84f7ec6d02d9d7070a53b0029954a0e38a6e1342eb91095572f5
+              component: diffusion_model
+            - path: Qwen3-4B-Q4_K_M.gguf
+              bytes: 2497281312
+              sha256: f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a
+              component: llm
+              hf_repo: unsloth/Qwen3-4B-GGUF
+              revision: 22c9fc8a8c7700b76a1789366280a6a5a1ad1120
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 167666902
+              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+              component: vae
+              hf_repo: Tongyi-MAI/Z-Image-Turbo
+              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
+        memory: {weights_mb: 6055, overhead_mb: 1536, min_mb: 2560}
+        devices: [cuda, metal]
+        quality: 1
+      - id: z-image-turbo-q8_0
+        engine: sdcpp
+        source:
+          hf_repo: leejet/Z-Image-Turbo-GGUF
+          revision: c61c0e422dc8b541b7548cf33a4ef8302b0f8085
+          files:
+            - path: z_image_turbo-Q8_0.gguf
+              bytes: 6577440704
+              sha256: df1c5baa86d1398c979495a6072dbcee79444fdb884a2445582ba0769c44e9a1
+              component: diffusion_model
+            - path: Qwen3-4B-Q4_K_M.gguf
+              bytes: 2497281312
+              sha256: f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a
+              component: llm
+              hf_repo: unsloth/Qwen3-4B-GGUF
+              revision: 22c9fc8a8c7700b76a1789366280a6a5a1ad1120
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 167666902
+              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+              component: vae
+              hf_repo: Tongyi-MAI/Z-Image-Turbo
+              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
+        memory: {weights_mb: 8815, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 2
+
+  - id: chroma1-hd
+    name: Chroma1 HD
+    maker: {id: lodestones, name: lodestones}
+    logo: huggingface
+    capability: image
+    license: {spdx: Apache-2.0, commercial: true}
+    image:
+      family: chroma
+      size: 1024
+      steps: 26
+      max_steps: 50
+      cfg_scale: 4
+      max_cfg_scale: 10
+      negative_prompt: true
+      samplers: [euler, heun, dpm++2m, res_multistep]
+      init_image: true
+      mask: true
+      lora: true
+    description: Open FLUX-based model with real guidance and negative prompts.
+    details: >-
+      An 8.9B model rebuilt from FLUX.1 schnell and trained in the open:
+      wide range of styles, real guidance and negative prompts.
+    variants:
+      - id: chroma1-hd-q4_0
+        engine: sdcpp
+        source:
+          hf_repo: silveroxides/Chroma1-HD-GGUF
+          revision: d3b77bf4eb5b84c0b50e9a1e83f6e8074ed85f82
+          files:
+            - path: Chroma1-HD-Q4_0.gguf
+              bytes: 5432053920
+              sha256: 1aa9f3c059a415320bb9b8b6231ea14e118df26653b5bb937c92e00cf0cc127e
+              component: diffusion_model
+            - path: t5-v1_1-xxl-encoder-Q4_K_M.gguf
+              bytes: 2896123072
+              sha256: 6be2b0b7e2de7cf2919340c88cb802a103a997ce46c53131cec91958c1db1af4
+              component: t5xxl
+              hf_repo: city96/t5-v1_1-xxl-encoder-gguf
+              revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 167666902
+              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+              component: vae
+              hf_repo: Tongyi-MAI/Z-Image-Turbo
+              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
+        memory: {weights_mb: 8103, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 1
+      - id: chroma1-hd-q8_0
+        engine: sdcpp
+        source:
+          hf_repo: silveroxides/Chroma1-HD-GGUF
+          revision: d3b77bf4eb5b84c0b50e9a1e83f6e8074ed85f82
+          files:
+            - path: Chroma1-HD-Q8_0.gguf
+              bytes: 9735409824
+              sha256: 8c8d66177bfc584573dd21584399ebc1f00bde60acbbc48ac3cc8f58f10c6094
+              component: diffusion_model
+            - path: t5-v1_1-xxl-encoder-Q4_K_M.gguf
+              bytes: 2896123072
+              sha256: 6be2b0b7e2de7cf2919340c88cb802a103a997ce46c53131cec91958c1db1af4
+              component: t5xxl
+              hf_repo: city96/t5-v1_1-xxl-encoder-gguf
+              revision: 005a6ea51a7d0b84d677b3e633bb52a8c85a83d9
+            - path: vae/diffusion_pytorch_model.safetensors
+              bytes: 167666902
+              sha256: f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3
+              component: vae
+              hf_repo: Tongyi-MAI/Z-Image-Turbo
+              revision: f332072aa78be7aecdf3ee76d5c247082da564a6
+        memory: {weights_mb: 12207, overhead_mb: 1536, min_mb: 3072}
+        devices: [cuda, metal]
+        quality: 2
+
+  - id: qwen-image
+    name: Qwen Image
+    maker: {id: alibaba, name: Alibaba}
+    logo: qwen
+    capability: image
+    license: {spdx: Apache-2.0, commercial: true}
+    image:
+      family: qwen-image
+      size: 1024
+      steps: 30
+      max_steps: 50
+      cfg_scale: 4
+      max_cfg_scale: 10
+      negative_prompt: true
+      samplers: [euler, res_multistep, dpm++2m]
+      init_image: true
+      mask: true
+      lora: true
+    description: Posters and long text in pictures, in English and Chinese.
+    details: >-
+      Qwen's 20B image model: the best here at text in pictures, posters
+      and layouts, in English and Chinese.
+    variants:
+      - id: qwen-image-q4_0
+        engine: sdcpp
+        source:
+          hf_repo: QuantStack/Qwen-Image-GGUF
+          revision: 257f261fa92593bed760aa6fa3f7921a49fea00f
+          files:
+            - path: Qwen_Image-Q4_0.gguf
+              bytes: 11852773920
+              sha256: ab0f20d548f3bfb197ec0f0f61c15acc2f0f865495fee2941c658fef4391cd61
+              component: diffusion_model
+            - path: Qwen2.5-VL-7B-Instruct-Q4_K_M.gguf
+              bytes: 4683072384
+              sha256: d16776dcd9a28d42758c2958ed3a752aabf20a305252cd64ff2be72b4a78c503
+              component: llm
+              hf_repo: unsloth/Qwen2.5-VL-7B-Instruct-GGUF
+              revision: 68bb8bc4b7df5289c143aaec0ab477a7d4051aab
+            - path: split_files/vae/qwen_image_vae.safetensors
+              bytes: 253806246
+              sha256: a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f
+              component: vae
+              hf_repo: Comfy-Org/Qwen-Image
+              revision: 1f12b17be14c89b026c51a91d67c32f84bb047bc
+        memory: {weights_mb: 16012, overhead_mb: 2560, min_mb: 4096}
+        devices: [cuda, metal]
+        quality: 1

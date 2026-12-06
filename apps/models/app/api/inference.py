@@ -7,6 +7,7 @@ server-sent event streams. A role whose model is not downloaded yields a
 bound to a provider's model is answered by the provider (see `providers`).
 """
 
+import base64
 from collections.abc import AsyncIterator
 import contextlib
 import json
@@ -231,11 +232,18 @@ async def create_image(
     streamed request that goes away cancels its job. A model granted less
     memory than it wants decodes in tiles, as does one whose catalog entry
     has no measured one-piece decode; `notes` say what was given up.
+
+    A setting the bound model does not declare in its catalog `image` is
+    refused (`feature_unsupported`), as is one outside its declared range
+    (`parameter_out_of_range`) and a negative prompt at a guidance of 1,
+    where it does nothing (`negative_prompt_unused`), before anything
+    loads: a request is never drawn with a setting silently dropped.
     """
     binding = rt.binding(body.model, catalog.Capability.IMAGE)
     spec = rt.spec(binding)
     model, _ = rt.catalog.variant(spec.key) or (None, None)
     assert model is not None and model.image is not None
+    inputs = image_inputs(body, model.name, model.image)
     width, height = sdcpp.fit_size(body.size, model.image.size)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
@@ -251,6 +259,7 @@ async def create_image(
         steps=steps,
         n=body.n,
         tiled=tiled,
+        inputs=inputs,
     )
     stack.push_async_callback(events.aclose)
     notes = rt.notes(instance)
@@ -265,7 +274,12 @@ async def create_image(
     done = {
         "size": f"{width}x{height}",
         "steps": steps,
+        "cfg_scale": inputs.cfg_scale or model.image.cfg_scale,
+        "guidance": inputs.distilled_guidance,
+        "sampler": inputs.sampler,
+        "scheduler": inputs.scheduler,
         "model": model.id,
+        "variant": spec.key,
         "notes": notes,
     }
     if body.stream:
@@ -294,6 +308,170 @@ async def create_image(
     return responses.Response(
         out.model_dump_json(), media_type="application/json"
     )
+
+
+def image_inputs(  # noqa: PLR0912 (one check per declared feature)
+    body: schemas.ImagesIn, name: str, image: catalog.ImageDefaults
+) -> sdcpp.Inputs:
+    """Checks a request against what its model declares, and completes it.
+
+    What the request leaves unset and the model declares a default for
+    (distilled guidance, sampler, scheduler) is filled in, so the answer
+    says what made the pictures.
+
+    Args:
+        body: The request.
+        name: The model's name, for the sentence of a refusal.
+        image: What the model declares.
+
+    Returns:
+        The settings to send the engine.
+
+    Raises:
+        problems.ProblemError: The model cannot do what the request asks.
+    """
+
+    def unsupported(what: str, instead: str) -> problems.ProblemError:
+        return problems.ProblemError(
+            400,
+            "feature_unsupported",
+            "Setting not supported",
+            f"{name} cannot take {what}. {instead}",
+        )
+
+    def out_of_range(detail: str) -> problems.ProblemError:
+        return problems.ProblemError(
+            400, "parameter_out_of_range", "Setting out of range", detail
+        )
+
+    if body.n > image.max_count:
+        raise out_of_range(
+            f"{name} makes at most {image.max_count} pictures at a time; ask "
+            "for fewer."
+        )
+    for what, asked, default, most in (
+        ("steps", body.steps, image.steps, image.max_steps),
+        ("guidance", body.cfg_scale, image.cfg_scale, image.max_cfg_scale),
+    ):
+        if asked is None or asked == default:
+            continue
+        if most is None:
+            raise unsupported(
+                f"other {what}", f"It always uses {default:g}; leave it out."
+            )
+        if asked > most:
+            raise out_of_range(
+                f"{name} takes at most {most:g} {what}; {asked:g} is too many."
+            )
+    guidance = body.guidance
+    if guidance is not None and guidance != image.distilled_guidance:
+        if image.distilled_guidance is None:
+            raise unsupported(
+                "distilled guidance",
+                "Leave it out, or set its classifier-free guidance instead.",
+            )
+        if image.max_distilled_guidance is None:
+            raise unsupported(
+                "other distilled guidance",
+                f"It always uses {image.distilled_guidance:g}; leave it out.",
+            )
+        if guidance > image.max_distilled_guidance:
+            raise out_of_range(
+                f"{name} takes distilled guidance up to "
+                f"{image.max_distilled_guidance:g}; {guidance:g} is too much."
+            )
+    if body.negative_prompt:
+        if not image.negative_prompt:
+            raise unsupported(
+                "a negative prompt",
+                "Say what you want in the prompt instead.",
+            )
+        if (body.cfg_scale or image.cfg_scale) <= 1:
+            raise problems.ProblemError(
+                400,
+                "negative_prompt_unused",
+                "Negative prompt does nothing",
+                "A negative prompt does nothing at a guidance of 1. Raise "
+                "the guidance above 1, or leave the negative prompt out.",
+            )
+    for kind, asked, offered in (
+        ("sampler", body.sampler, image.samplers),
+        ("scheduler", body.scheduler, image.schedulers),
+    ):
+        if asked is not None and asked not in offered:
+            raise unsupported(
+                f"the {kind} {asked!r}",
+                f"Choose one of: {', '.join(offered)}."
+                if offered
+                else f"Leave the {kind} to the model.",
+            )
+    if body.init_image is not None and not image.init_image:
+        raise unsupported(
+            "a picture to start from", "Describe the picture instead."
+        )
+    if body.init_image is None and (
+        body.strength is not None or body.mask_image is not None
+    ):
+        raise problems.ProblemError(
+            400,
+            "init_image_required",
+            "Picture to start from missing",
+            "A strength or a mask applies to a picture to start from. Add "
+            "one, or leave them out.",
+        )
+    if body.mask_image is not None and not image.mask:
+        raise unsupported("a mask", "Leave it out to change the whole picture.")
+    if len(body.ref_images) > image.ref_images:
+        if not image.ref_images:
+            raise unsupported(
+                "reference pictures", "Describe what you want instead."
+            )
+        raise out_of_range(
+            f"{name} takes at most {image.ref_images} reference pictures; "
+            "send fewer."
+        )
+    pictures = [body.init_image, body.mask_image, *body.ref_images]
+    for picture in pictures:
+        if picture is not None and not _is_picture(picture):
+            raise problems.ProblemError(
+                400,
+                "invalid_image",
+                "Not a picture",
+                "A picture sent with the request is not a base64 PNG, JPEG "
+                "or WebP. Send it again as one.",
+            )
+    return sdcpp.Inputs(
+        negative_prompt=body.negative_prompt or None,
+        cfg_scale=body.cfg_scale,
+        distilled_guidance=(
+            guidance if guidance is not None else image.distilled_guidance
+        ),
+        sampler=body.sampler or image.sampler,
+        scheduler=body.scheduler or image.scheduler,
+        init_image=body.init_image,
+        strength=body.strength,
+        mask_image=body.mask_image,
+        ref_images=tuple(body.ref_images),
+    )
+
+
+# The first bytes of the pictures `sd-server` reads.
+_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"RIFF")
+
+
+def _is_picture(text: str) -> bool:
+    """Whether `text` is a base64 PNG, JPEG or WebP, or a data URL of one."""
+    if text.startswith("data:"):
+        header, _, text = text.partition(",")
+        if not header.endswith(";base64"):
+            return False
+    try:
+        head = base64.b64decode(text[:64], validate=True)
+    except ValueError:
+        return False
+    if head.startswith(b"RIFF"):
+        return head[8:12] == b"WEBP"
+    return head.startswith(_MAGIC)
 
 
 async def _image_events(

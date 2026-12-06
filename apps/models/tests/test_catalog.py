@@ -46,7 +46,7 @@ def test_shipped_catalog_names_makers_and_describes_in_one_clause() -> None:
         assert model.details, model.id
 
 
-def test_shipped_shrinkable_models_fit_whole_alone_on_a_12_gb_card() -> None:
+def test_shipped_shrinkable_models_keep_room_for_a_segment() -> None:
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
     )
@@ -59,14 +59,15 @@ def test_shipped_shrinkable_models_fit_whole_alone_on_a_12_gb_card() -> None:
         if variant.memory.min_mb is not None
     ]
 
-    assert {v.id for v in shrinkable} == {
-        "flux.2-klein-4b-q4_0",
-        "flux.2-klein-4b-q8_0",
+    assert {"flux.2-klein-4b-q4_0", "flux.2-klein-4b-q8_0"} <= {
+        v.id for v in shrinkable
     }
     for variant in shrinkable:
-        assert variant.memory.estimate_mb(0) <= alone, variant.id
-        # The least budget a picture completes in, 1.5 GiB, and the CUDA
-        # context outside it.
+        # Measured ones were measured alone on a 12 GB card.
+        if variant.memory.one_piece:
+            assert variant.memory.estimate_mb(0) <= alone, variant.id
+        # The least budget a picture of klein 4B completes in, 1.5 GiB, and
+        # the CUDA context outside it; larger models are given more.
         assert variant.memory.min_mb >= 1536 + 512, variant.id
 
 

@@ -147,6 +147,8 @@ def test_generation_returns_pictures_with_their_seeds(
             "steps": 2,
             "n": 2,
             "tiled": False,
+            # The scheduler the catalog names, so the answer can say it.
+            "inputs": sdcpp.Inputs(scheduler="discrete"),
         }
     ]
     assert body["notes"] == []

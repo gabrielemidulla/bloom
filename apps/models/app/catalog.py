@@ -79,7 +79,9 @@ class SourceFile(_Strict):
         bytes: Size.
         sha256: Hash.
         component: For an image model, the part of its pipeline the file
-            is: the whole checkpoint (`model`) or one of its parts. For a
+            is: the whole checkpoint (`model`) or one of its parts, the
+            diffusion model, a text encoder (`llm`, `clip_l`, `clip_g`,
+            `t5xxl`) or the `vae`. For a
             `llamacpp` model, `mmproj` marks its vision projector; its
             other files are the model, in one file or several shards.
         hf_repo: The repository, when not the variant's: an image model's
@@ -91,7 +93,17 @@ class SourceFile(_Strict):
     bytes: pydantic.PositiveInt
     sha256: Sha256
     component: (
-        Literal["model", "diffusion_model", "llm", "vae", "mmproj"] | None
+        Literal[
+            "model",
+            "diffusion_model",
+            "llm",
+            "clip_l",
+            "clip_g",
+            "t5xxl",
+            "vae",
+            "mmproj",
+        ]
+        | None
     ) = None
     hf_repo: HfRepo | None = None
     revision: Revision | None = None
@@ -257,19 +269,156 @@ class Variant(_Strict):
         return sum(file.bytes for file in self.source.files)
 
 
+# The names `sd-server` takes for `sample_method` and `scheduler`, as
+# `sd-server --help` of the pinned build (f036d77) lists them.
+SAMPLERS = frozenset(
+    [
+        "euler",
+        "euler_a",
+        "heun",
+        "dpm2",
+        "dpm++2s_a",
+        "dpm++2m",
+        "dpm++2mv2",
+        "ipndm",
+        "ipndm_v",
+        "lcm",
+        "ddim_trailing",
+        "tcd",
+        "res_multistep",
+        "res_2s",
+        "er_sde",
+        "euler_cfg_pp",
+        "euler_a_cfg_pp",
+        "euler_ge",
+        "dpm++2m_sde",
+        "dpm++2m_sde_bt",
+        "lms",
+    ]
+)
+SCHEDULERS = frozenset(
+    [
+        "discrete",
+        "karras",
+        "exponential",
+        "ays",
+        "gits",
+        "sgm_uniform",
+        "simple",
+        "smoothstep",
+        "kl_optimal",
+        "lcm",
+        "bong_tangent",
+        "ltx2",
+        "logit_normal",
+        "flux2",
+        "flux",
+        "beta",
+        "llada_image",
+    ]
+)
+Guidance = Annotated[float, pydantic.Field(ge=1, le=30)]
+
+
 class ImageDefaults(_Strict):
-    """How an image model generates when a request does not say.
+    """What an image model can do, and what a request that does not say gets.
+
+    A setting it does not declare is fixed: a request that sets it is
+    refused, never silently ignored. Every model takes a seed.
 
     Attributes:
+        family: The architecture its weights fit, e.g. `sdxl` or `flux1`:
+            what LoRAs and recipes are matched by; unknown when unset.
         size: Side of its native square, in pixels; larger requests are
             scaled down to this area.
         steps: Sampling steps.
-        cfg_scale: Classifier-free guidance; 1 for distilled models.
+        max_steps: The most steps worth asking for; without it, `steps`
+            is fixed.
+        cfg_scale: Classifier-free guidance; 1 (none) for distilled models.
+        max_cfg_scale: The most guidance worth asking for; without it,
+            `cfg_scale` is fixed.
+        distilled_guidance: The guidance a guidance-distilled model (FLUX.1
+            dev) takes as an input, if it takes one.
+        max_distilled_guidance: The most of it worth asking for; without
+            it, `distilled_guidance` is fixed.
+        negative_prompt: Whether a negative prompt does something: only
+            with classifier-free guidance above 1, so only where
+            `max_cfg_scale` lets a request raise it.
+        samplers: Sampling methods a request may choose.
+        sampler: The one used when a request does not choose; the
+            engine's own default for the architecture when unset.
+        schedulers: Sigma schedulers a request may choose.
+        scheduler: The one used when a request does not choose; the
+            engine's own default for the architecture when unset.
+        init_image: Whether it starts from a picture (`init_image` and
+            `strength`): image to image.
+        mask: Whether it repaints only the white of a mask over the
+            starting picture: inpainting, which needs `init_image`.
+        ref_images: How many reference pictures it takes as conditioning
+            (FLUX.2, Kontext-style editing); 0 for none.
+        lora: Whether LoRAs of its `family` apply to it.
+        max_count: The most pictures one request may ask for.
     """
 
+    family: Id | None = None
     size: Annotated[int, pydantic.Field(ge=256, le=2048, multiple_of=16)]
     steps: Annotated[int, pydantic.Field(ge=1, le=100)]
-    cfg_scale: Annotated[float, pydantic.Field(ge=1, le=30)] = 1.0
+    max_steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
+    cfg_scale: Guidance = 1.0
+    max_cfg_scale: Guidance | None = None
+    distilled_guidance: Annotated[float, pydantic.Field(ge=0, le=30)] | None = (
+        None
+    )
+    max_distilled_guidance: (
+        Annotated[float, pydantic.Field(ge=0, le=30)] | None
+    ) = None
+    negative_prompt: bool = False
+    samplers: list[str] = []
+    sampler: str | None = None
+    schedulers: list[str] = []
+    scheduler: str | None = None
+    init_image: bool = False
+    mask: bool = False
+    ref_images: Annotated[int, pydantic.Field(ge=0, le=8)] = 0
+    lora: bool = False
+    max_count: Annotated[int, pydantic.Field(ge=1, le=4)] = 4
+
+    @pydantic.model_validator(mode="after")
+    def _coherent(self) -> Self:
+        for name, default, most in (
+            ("steps", self.steps, self.max_steps),
+            ("cfg_scale", self.cfg_scale, self.max_cfg_scale),
+            (
+                "distilled_guidance",
+                self.distilled_guidance,
+                self.max_distilled_guidance,
+            ),
+        ):
+            if most is None:
+                continue
+            if default is None:
+                raise ValueError(f"`max_{name}` needs `{name}`")
+            if most < default:
+                raise ValueError(f"`max_{name}` is below `{name}`")
+        if self.negative_prompt and (self.max_cfg_scale or 1) <= 1:
+            raise ValueError(
+                "`negative_prompt` does nothing without `max_cfg_scale` "
+                "above 1: it steers only classifier-free guidance"
+            )
+        if self.mask and not self.init_image:
+            raise ValueError(
+                "`mask` repaints a starting picture: it needs `init_image`"
+            )
+        for kind, known, offered, default in (
+            ("sampler", SAMPLERS, self.samplers, self.sampler),
+            ("scheduler", SCHEDULERS, self.schedulers, self.scheduler),
+        ):
+            unknown = sorted(set(offered) - known)
+            if unknown:
+                raise ValueError(f"`sd-server` knows no {kind} {unknown[0]!r}")
+            if default is not None and default not in offered:
+                raise ValueError(f"`{kind}` is not one of the `{kind}s`")
+        return self
 
 
 class Sampler(_Strict):
