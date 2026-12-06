@@ -50,7 +50,7 @@ import {
 } from '~/components/module-bits';
 import {CopyButton} from '~/components/settings/parts';
 import {useCrumbs} from '~/components/shell/crumbs';
-import {QueryView} from '~/components/states';
+import {NotInstalled, QueryView} from '~/components/states';
 import {
   useCan,
   useDisableModule,
@@ -63,7 +63,7 @@ import {
   useUpdateModuleSettings,
   useUserRoles,
 } from '~/data/queries';
-import type {JsonSchema, Module} from '~/data/types';
+import {ApiError, type JsonSchema, type Module} from '~/data/types';
 
 function Section({
   icon,
@@ -646,6 +646,12 @@ export default function ModuleDetail() {
     {label: 'Modules', to: '/modules'},
     {label: module.data?.name ?? id},
   );
+  if (
+    module.error instanceof ApiError &&
+    module.error.problem.code === 'module_not_found'
+  ) {
+    return <NotInstalled />;
+  }
   return (
     <QueryView
       query={module}

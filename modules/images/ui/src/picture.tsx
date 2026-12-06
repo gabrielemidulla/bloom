@@ -257,8 +257,10 @@ export function FailedTile({
         <p className="text-caption text-muted-foreground">{hint}</p>
         <Advanced>
           {generation.error?.code && (
-            <p className="font-mono text-xs text-muted-foreground">
+            <p className="font-mono text-xs break-words text-muted-foreground">
               {generation.error.code}
+              {typeof generation.error.detail === 'string' &&
+                `: ${generation.error.detail}`}
             </p>
           )}
         </Advanced>

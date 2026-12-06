@@ -696,7 +696,13 @@ export default function Home() {
         title: started
           ? 'Your message wasn’t sent'
           : 'The assistant didn’t start',
-        message: error instanceof Error ? error.message : String(error),
+        // Try again is beside it; where the message is, is worth saying.
+        message: [
+          error instanceof Error ? error.message : String(error),
+          'It’s still in the box.',
+        ]
+          .filter(Boolean)
+          .join(' '),
         text,
       });
     }

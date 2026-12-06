@@ -88,3 +88,15 @@ test('an unknown address stays in the shell and the theme', async ({page}) => {
   await expect(page.getByRole('textbox', {name: 'Ask Bloom'})).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test('a module that isn’t installed says so, not to try again', async ({
+  page,
+}) => {
+  for (const path of ['/m/nope', '/modules/nope']) {
+    await page.goto(path);
+    await expect(page.getByText('This module isn’t installed')).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Try again'})).toHaveCount(0);
+  }
+  await page.getByRole('link', {name: 'Go to Modules'}).click();
+  await expect(page).toHaveURL(/\/modules$/);
+});

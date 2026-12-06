@@ -156,6 +156,8 @@ test('a message the chat refuses stays on Home, and is sent once', async ({
   await expect(
     page.getByText('4 of your chats are already waiting for their turn.'),
   ).toBeVisible();
+  // Said once: the title says it wasn’t sent, the line only why.
+  await expect(page.getByText(/Could not send/)).toHaveCount(0);
   await expect(ask).toHaveValue(`Draw a ${word}`);
   await expect(page).toHaveURL(/\/$/);
 

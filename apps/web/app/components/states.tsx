@@ -55,4 +55,16 @@ function NotFound({
   );
 }
 
-export {NotFound, QueryView};
+/** A module's address, for a module this Bloom doesn't have. */
+function NotInstalled() {
+  return (
+    <NotFound
+      title="This module isn’t installed"
+      description="It may have been uninstalled, or the link has a typo."
+      to="/modules"
+      action="Go to Modules"
+    />
+  );
+}
+
+export {NotFound, NotInstalled, QueryView};
