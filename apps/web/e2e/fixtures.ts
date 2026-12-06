@@ -74,6 +74,13 @@ export const test = base.extend<
       data: account,
     });
     expect(login.ok()).toBe(true);
+    // E2E_CPU_SLOWDOWN=4 runs the page as on a slow CI runner, to catch
+    // races that only show there.
+    const slowdown = Number(process.env.E2E_CPU_SLOWDOWN ?? 1);
+    if (slowdown > 1) {
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Emulation.setCPUThrottlingRate', {rate: slowdown});
+    }
     await use(page);
     // A request a route was still passing on when the test ended is no
     // failure of the next test.

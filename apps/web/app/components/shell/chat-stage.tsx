@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import {flushSync} from 'react-dom';
 import {useLocation} from 'react-router';
 import {toast} from 'sonner';
 
@@ -64,7 +65,10 @@ export interface ChatStage {
    * rejects, saying so, if it fails (again).
    */
   started(): Promise<void>;
-  /** Shows the page over Home, fading in. */
+  /**
+   * Shows the page over Home, fading in. It is in the DOM and can take the
+   * focus once this returns.
+   */
   reveal(): void;
   /**
    * Hands the page a first message. Resolves with its route once it is
@@ -170,7 +174,8 @@ export function ChatStageProvider({
             loaded.current.push({resolve, reject});
             if (latestStatus.current !== 'loading') frame.current?.retry();
           }),
-        reveal: () => setRevealed(true),
+        // Committed at once: `focusComposer` follows in the same task.
+        reveal: () => flushSync(() => setRevealed(true)),
         compose: compose =>
           new Promise((resolve, reject) => {
             composing.current = {resolve, reject};
@@ -190,8 +195,12 @@ export function ChatStageProvider({
         <div
           aria-hidden={!inChat && !revealed}
           className={cn(
-            'absolute inset-0 z-10 flex flex-col bg-background transition-[opacity,visibility] duration-(--duration-fast) ease-out',
-            !inChat && !revealed && 'invisible opacity-0',
+            'absolute inset-0 z-10 flex flex-col bg-background transition-opacity duration-(--duration-fast) ease-out',
+            // Hidden once faded out; shown at once, so that the frame can
+            // take the focus before the fade has run a frame.
+            !inChat &&
+              !revealed &&
+              'invisible opacity-0 transition-[opacity,visibility]',
           )}
         >
           <ModuleFrame
