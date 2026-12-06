@@ -87,7 +87,7 @@ export function ComposerControl({
       aria-label={label}
       aria-pressed={pressed}
       className={cn(
-        'inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
+        'hit-area inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
         pressed && 'bg-accent text-foreground',
         className,
       )}
@@ -134,7 +134,7 @@ function SendButton({
       aria-label={stop ? 'Stop' : 'Send'}
       disabled={disabled}
       className={cn(
-        'relative flex size-9 shrink-0 items-center justify-center rounded-full transition-colors duration-(--duration-fast) active:scale-[0.96]',
+        'hit-area relative flex size-9 shrink-0 items-center justify-center rounded-full transition-colors duration-(--duration-fast) active:scale-[0.96]',
         disabled
           ? 'bg-muted text-muted-foreground'
           : 'bg-primary text-primary-foreground hover:bg-primary/88',

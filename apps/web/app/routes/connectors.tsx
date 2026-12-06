@@ -6,7 +6,7 @@ import {
   Advanced,
   BrandLogo,
   Button,
-  cn,
+  Chip,
   Skeleton,
   Switch,
   Tooltip,
@@ -123,23 +123,17 @@ export default function Connectors() {
         className="mb-6 flex flex-wrap gap-1.5"
       >
         {FILTERS.map(option => (
-          <button
+          <Chip
             key={option.id}
-            type="button"
-            aria-pressed={filter === option.id}
+            pressed={filter === option.id}
             onClick={() =>
               setParams(option.id === 'all' ? {} : {show: option.id}, {
                 replace: true,
               })
             }
-            className={cn(
-              'h-8 rounded-full border px-3.5 text-caption text-muted-foreground transition-colors hover:text-foreground',
-              filter === option.id &&
-                'border-foreground bg-foreground text-background hover:text-background',
-            )}
           >
             {option.label}
-          </button>
+          </Chip>
         ))}
       </div>
       <QueryView

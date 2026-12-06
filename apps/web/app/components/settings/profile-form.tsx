@@ -11,25 +11,17 @@ import {toast} from 'sonner';
 
 import {
   Avatar,
-  cn,
   Field,
   FormError,
   Input,
   PasswordInput,
+  Segmented,
   SubmitButton,
   useAdvanced,
 } from '@bloom/ui';
 import {useSwitchMode} from '~/components/mode';
 import {useTheme, type ThemeChoice} from '~/components/theme';
 import {useChangePassword, useCurrentUser, useUpdateMe} from '~/data/queries';
-
-// The Theme and Mode pickers: one segmented pill each, 280 px (full width
-// on a phone), a segment of it, and the chosen one.
-const PILL = 'flex w-full rounded-full bg-muted p-1 sm:w-70';
-const SEGMENT =
-  'flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-caption text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:text-foreground [&_svg]:size-4';
-const SELECTED =
-  'bg-primary font-medium text-primary-foreground hover:text-primary-foreground';
 
 const THEMES: Array<{value: ThemeChoice; label: string; icon: typeof SunIcon}> =
   [
@@ -41,28 +33,19 @@ const THEMES: Array<{value: ThemeChoice; label: string; icon: typeof SunIcon}> =
 function ThemePicker() {
   const {theme, setTheme} = useTheme();
   return (
-    <div role="radiogroup" aria-label="Theme" className={PILL}>
-      {THEMES.map(option => (
-        <button
-          key={option.value}
-          type="button"
-          role="radio"
-          aria-checked={theme === option.value}
-          onClick={() => setTheme(option.value)}
-          className={cn(SEGMENT, theme === option.value && SELECTED)}
-        >
-          <option.icon aria-hidden />
-          {option.label}
-        </button>
-      ))}
-    </div>
+    <Segmented
+      aria-label="Theme"
+      options={THEMES}
+      value={theme}
+      onChange={setTheme}
+    />
   );
 }
 
 const MODES = [
-  {advanced: false, label: 'Simple', icon: SparkleIcon},
-  {advanced: true, label: 'Advanced', icon: SlidersHorizontalIcon},
-];
+  {value: 'simple', label: 'Simple', icon: SparkleIcon},
+  {value: 'advanced', label: 'Advanced', icon: SlidersHorizontalIcon},
+] as const;
 
 /** Simple or Advanced, saved at once, with a quiet "Saved". */
 function ModePicker() {
@@ -93,24 +76,14 @@ function ModePicker() {
           </span>
         )}
       </div>
-      <div role="radiogroup" aria-labelledby="mode-label" className={PILL}>
-        {MODES.map(option => (
-          <button
-            key={option.label}
-            type="button"
-            role="radio"
-            aria-checked={advanced === option.advanced}
-            onClick={() =>
-              advanced !== option.advanced &&
-              switchTo(option.advanced, () => setSaved(Date.now()))
-            }
-            className={cn(SEGMENT, advanced === option.advanced && SELECTED)}
-          >
-            <option.icon aria-hidden />
-            {option.label}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        aria-labelledby="mode-label"
+        options={MODES}
+        value={advanced ? 'advanced' : 'simple'}
+        onChange={mode =>
+          switchTo(mode !== 'simple', () => setSaved(Date.now()))
+        }
+      />
       <p className="text-caption text-muted-foreground">
         {advanced
           ? 'Choose models, tune parameters, see the details.'

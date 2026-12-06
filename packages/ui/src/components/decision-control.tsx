@@ -54,7 +54,7 @@ function DecisionControl({
                 disabled={reason !== undefined}
                 aria-label={reason ? `${option.label}: ${reason}` : undefined}
                 className={cn(
-                  'flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-caption font-medium text-muted-foreground transition-[color,background-color,box-shadow] duration-(--duration-fast) ease-out hover:text-foreground disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-3.5',
+                  'hit-area flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-caption font-medium text-muted-foreground transition-[color,background-color,box-shadow] duration-(--duration-fast) ease-out hover:text-foreground disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-3.5',
                   'data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:shadow-xs',
                 )}
               >

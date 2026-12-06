@@ -14,7 +14,7 @@ import {Link, useSearchParams} from 'react-router';
 import {EmptyState} from '@bloom/ui/page';
 import {
   Button,
-  cn,
+  Chip,
   Input,
   Skeleton,
   Switch,
@@ -283,19 +283,13 @@ export default function Modules() {
                     className="flex flex-wrap gap-1.5"
                   >
                     {[undefined, ...present].map(name => (
-                      <button
+                      <Chip
                         key={name ?? 'all'}
-                        type="button"
-                        aria-pressed={kind === name}
+                        pressed={kind === name}
                         onClick={() => setKind(name)}
-                        className={cn(
-                          'h-8 rounded-full border px-3.5 text-caption text-muted-foreground transition-colors hover:text-foreground',
-                          kind === name &&
-                            'border-foreground bg-foreground text-background hover:text-background',
-                        )}
                       >
                         {name ? capability(name).label : 'All'}
-                      </button>
+                      </Chip>
                     ))}
                   </div>
                 )}

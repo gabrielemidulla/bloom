@@ -9,7 +9,7 @@ function Switch({
   return (
     <SwitchPrimitive.Root
       className={cn(
-        'inline-flex h-6 w-10 shrink-0 items-center rounded-full bg-input p-0.5 transition-colors disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:bg-primary',
+        'hit-area inline-flex h-6 w-10 shrink-0 items-center rounded-full bg-input p-0.5 transition-colors disabled:pointer-events-none disabled:opacity-50 data-[state=checked]:bg-primary',
         className,
       )}
       {...props}

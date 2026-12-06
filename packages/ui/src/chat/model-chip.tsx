@@ -16,7 +16,7 @@ import {
 import {ModelFeatures} from '../components/model-features';
 
 const CHIP =
-  'inline-flex h-9 min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-caption text-muted-foreground';
+  'hit-area inline-flex h-9 min-w-0 shrink items-center gap-1.5 rounded-full px-2.5 text-caption text-muted-foreground';
 
 /**
  * The composer's model: its mark and name. With leave to change it, a menu
