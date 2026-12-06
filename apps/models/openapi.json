@@ -3966,6 +3966,11 @@
               }
             ],
             "title": "Min Ram Mb"
+          },
+          "encoder_in_ram": {
+            "type": "boolean",
+            "title": "Encoder In Ram",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3974,7 +3979,7 @@
           "weights_mb"
         ],
         "title": "Memory",
-        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak at full speed and quality,\nits want. What llama-server holds after a load replaces it on the next,\nwithin bounds; other engines' memory after a load is less than a\nrequest needs, so they keep it.\n\nAttributes:\n    weights_mb: The weights.\n    per_1k_ctx_mb: Grows with the context, per 1000 tokens.\n    overhead_mb: Compute buffers and the engine's own.\n    min_mb: `sdcpp` only: the least it runs in on a GPU, more slowly;\n        absent when it cannot run in less than its want.\n    one_piece: `sdcpp` only: whether `overhead_mb` was measured for a\n        picture decoded in one piece. Only then is one granted its want\n        decoded in one piece; otherwise always in tiles.\n    ref_mb: `sdcpp` only: what each reference picture past the first\n        adds to `min_mb`, for a request that sends them: each adds its\n        own tokens to what the model attends to.\n    experts: `llamacpp` only: expert layers that may run from RAM, so\n        that on a GPU it runs, more slowly, in its total less theirs.\n    ram_mb: The RAM it holds next to a GPU, where the engine's default\n        is too small: for `llamacpp`, besides its prompt cache, its\n        projector and its experts (the process and the tensors it\n        keeps in RAM); for `sdcpp`, granted all it wants.\n    min_ram_mb: `sdcpp` only: the RAM it holds granted `min_mb`, when\n        its budget leaves most of its weights in RAM; below its want it\n        is reserved this, less what the grant holds above `min_mb`."
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak at full speed and quality,\nits want. What llama-server holds after a load replaces it on the next,\nwithin bounds; other engines' memory after a load is less than a\nrequest needs, so they keep it.\n\nAttributes:\n    weights_mb: The weights.\n    per_1k_ctx_mb: Grows with the context, per 1000 tokens.\n    overhead_mb: Compute buffers and the engine's own.\n    min_mb: `sdcpp` only: the least it runs in on a GPU, more slowly;\n        absent when it cannot run in less than its want.\n    one_piece: `sdcpp` only: whether `overhead_mb` was measured for a\n        picture decoded in one piece. Only then is one granted its want\n        decoded in one piece; otherwise always in tiles.\n    ref_mb: `sdcpp` only: what each reference picture past the first\n        adds to `min_mb`, for a request that sends them: each adds its\n        own tokens to what the model attends to.\n    experts: `llamacpp` only: expert layers that may run from RAM, so\n        that on a GPU it runs, more slowly, in its total less theirs.\n    ram_mb: The RAM it holds next to a GPU, where the engine's default\n        is too small: for `llamacpp`, besides its prompt cache, its\n        projector and its experts (the process and the tensors it\n        keeps in RAM); for `sdcpp`, granted all it wants.\n    min_ram_mb: `sdcpp` only: the RAM it holds granted `min_mb`, when\n        its budget leaves most of its weights in RAM; below its want it\n        is reserved this, less what the grant holds above `min_mb`.\n    encoder_in_ram: `sdcpp` only: its text encoders' weights stay in\n        RAM, copied to the GPU only to encode a prompt. `weights_mb`\n        then leaves them out and `ram_mb` holds them."
       },
       "ModelEntry": {
         "properties": {

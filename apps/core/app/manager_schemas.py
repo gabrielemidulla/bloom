@@ -92,6 +92,7 @@ class Memory(pydantic.BaseModel):
     experts: Experts | None = None
     ram_mb: int | None = None
     min_ram_mb: int | None = None
+    encoder_in_ram: bool = False
 
 
 class VariantFit(pydantic.BaseModel):

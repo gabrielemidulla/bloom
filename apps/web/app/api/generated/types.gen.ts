@@ -1260,6 +1260,10 @@ export type Memory = {
      * Min Ram Mb
      */
     min_ram_mb?: number | null;
+    /**
+     * Encoder In Ram
+     */
+    encoder_in_ram?: boolean;
 };
 
 /**

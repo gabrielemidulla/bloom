@@ -141,8 +141,9 @@ def test_min_mb_above_the_estimate_is_rejected(tmp_path: pathlib.Path) -> None:
         {"one_piece": True},
         {"ref_mb": 500},
         {"min_mb": 500, "min_ram_mb": 900},
+        {"encoder_in_ram": True},
     ],
-    ids=["min_mb", "one_piece", "ref_mb", "min_ram_mb"],
+    ids=["min_mb", "one_piece", "ref_mb", "min_ram_mb", "encoder_in_ram"],
 )
 def test_only_sdcpp_takes_a_least_or_a_one_piece_measurement(
     tmp_path: pathlib.Path, field: dict[str, object]

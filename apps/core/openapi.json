@@ -6429,6 +6429,11 @@
               }
             ],
             "title": "Min Ram Mb"
+          },
+          "encoder_in_ram": {
+            "type": "boolean",
+            "title": "Encoder In Ram",
+            "default": false
           }
         },
         "type": "object",

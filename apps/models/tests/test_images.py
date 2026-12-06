@@ -613,6 +613,7 @@ def _spawn(
     tmp_path: pathlib.Path,
     device: str,
     grant: int = 2048,
+    encoder_in_ram: bool = False,
 ) -> tuple[sdcpp.SdCpp, dict]:
     """Spawns `sd-server` with a fake `process.start`; returns its call."""
     started = {}
@@ -646,6 +647,7 @@ def _spawn(
             },
             steps=4,
             cfg_scale=1.0,
+            encoder_in_ram=encoder_in_ram,
         ),
     )
     started["handle"] = asyncio.run(engine.spawn(spec, device, grant))
@@ -689,6 +691,28 @@ def test_sdcpp_budget_is_its_grant_less_the_cuda_context(
     _, started = _spawn(monkeypatch, tmp_path, "cuda:0", grant)
 
     assert started["command"][-2:] == ["--max-vram", budget]
+
+
+@pytest.mark.parametrize(
+    ("encoder_in_ram", "device", "kept"),
+    [(True, "cuda:0", True), (True, "cpu", False), (False, "cuda:0", False)],
+)
+def test_sdcpp_keeps_text_encoders_in_ram_on_a_gpu_where_measured(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    encoder_in_ram: bool,
+    device: str,
+    kept: bool,
+) -> None:
+    _, started = _spawn(
+        monkeypatch, tmp_path, device, encoder_in_ram=encoder_in_ram
+    )
+    command = started["command"]
+
+    assert ("--params-backend" in command) is kept
+    if kept:
+        assert command[command.index("--params-backend") + 1] == "te=cpu"
+        assert command[-2:] == ["--max-vram", "1.50"]
 
 
 def test_sdcpp_runs_keyed_on_loopback_in_a_private_directory(

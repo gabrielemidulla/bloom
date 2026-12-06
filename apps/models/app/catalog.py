@@ -172,6 +172,9 @@ class Memory(_Strict):
         min_ram_mb: `sdcpp` only: the RAM it holds granted `min_mb`, when
             its budget leaves most of its weights in RAM; below its want it
             is reserved this, less what the grant holds above `min_mb`.
+        encoder_in_ram: `sdcpp` only: its text encoders' weights stay in
+            RAM, copied to the GPU only to encode a prompt. `weights_mb`
+            then leaves them out and `ram_mb` holds them.
     """
 
     weights_mb: pydantic.NonNegativeInt
@@ -183,6 +186,7 @@ class Memory(_Strict):
     experts: Experts | None = None
     ram_mb: pydantic.PositiveInt | None = None
     min_ram_mb: pydantic.PositiveInt | None = None
+    encoder_in_ram: bool = False
 
     @pydantic.model_validator(mode="after")
     def _least_below_total(self) -> Self:
@@ -234,12 +238,13 @@ class Variant(_Strict):
             or self.memory.one_piece
             or self.memory.ref_mb
             or self.memory.min_ram_mb
+            or self.memory.encoder_in_ram
         ):
             raise ValueError(
                 "only `sdcpp` takes `memory.min_mb`, `memory.one_piece`, "
-                "`memory.ref_mb` and `memory.min_ram_mb`: "
-                f"`{self.engine}` runs in nothing less than its whole "
-                "estimate"
+                "`memory.ref_mb`, `memory.min_ram_mb` and "
+                f"`memory.encoder_in_ram`: `{self.engine}` runs in nothing "
+                "less than its whole estimate"
             )
         given = [
             name

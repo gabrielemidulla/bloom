@@ -39,18 +39,17 @@ _WARM_UP = {"prompt": "warm-up", "width": 64, "height": 64, "seed": 0}
 _DONE = ("completed", "failed", "cancelled")
 # What sd-server holds beyond its `--max-vram`: the budget covers weights
 # and the buffers it registers, not the CUDA context (docs/guides/backend.md
-# at f036d77). Measured at most 234 MiB over a budget that binds when it
-# decodes in tiles, on an RTX 3060; up to 662 MiB over in one piece, which
-# is why a grant below the want decodes in tiles (see `catalog/image.yaml`).
+# at f036d77). Measured at most 422 MiB over a budget that binds when it
+# decodes in tiles (FLUX.2 klein with four reference pictures), on an RTX
+# 3060; up to 662 MiB over in one piece, which is why a grant below the
+# want decodes in tiles (see `catalog/image.yaml`).
 _OUTSIDE_BUDGET_MB = 512
-# System RAM an instance on a GPU holds at a full grant: 1,406 to 2,386 MiB
-# resident for FLUX.2 klein, the most for q8 in one piece (see
-# `catalog/image.yaml`).
+# System RAM an instance on a GPU holds at a full grant, for a model that
+# does not declare its measured `ram_mb`: the catalog's measured models
+# hold 1,076 to 2,679 MiB resident (see `catalog/image.yaml`).
 _RAM_MB = 2560
-# Below its want it decodes in tiles: at most 1,584 MiB resident near its
-# want, which `_RAM_MB` covers; at its least, 6,861 for q8, which this plus
-# the 7,683 its grant leaves out covers (see `catalog/image.yaml`). It is
-# reserved the larger.
+# What a grant below the want adds to the RAM it frees on the GPU, for a
+# model that does not declare its measured `min_ram_mb`.
 _SHORT_RAM_MB = 600
 # Where a pass spends its time, as fractions of it: encoding the prompt,
 # sampling, then decoding and encoding the picture.
@@ -80,6 +79,8 @@ class Config:
         cfg_scale: Default guidance scale.
         one_piece: Whether the catalog's want was measured decoding in one
             piece (`Memory.one_piece`).
+        encoder_in_ram: Whether the text encoders' weights stay in RAM on
+            a GPU (`Memory.encoder_in_ram`).
     """
 
     model_dir: pathlib.Path
@@ -87,6 +88,7 @@ class Config:
     steps: int
     cfg_scale: float
     one_piece: bool = False
+    encoder_in_ram: bool = False
 
 
 class GenerationError(Exception):
@@ -335,6 +337,10 @@ class SdCpp:
         if device == "cpu":
             command += ["--backend", "cpu"]
         else:
+            if config.encoder_in_ram:
+                # They run once per prompt: copied in for it, at no
+                # measured cost, they leave the GPU to the diffusion model.
+                command += ["--params-backend", "te=cpu"]
             # It keeps weights in RAM rather than exceed its budget, so the
             # grant is the budget plus what the budget leaves out.
             budget = max(grant_mb - _OUTSIDE_BUDGET_MB, _OUTSIDE_BUDGET_MB)

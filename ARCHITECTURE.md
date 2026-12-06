@@ -673,8 +673,8 @@ engines** — never another model manager, or two things would own the VRAM.
   job, so a load ends with a 64-pixel warm-up job: a load is then measured
   like any other, and a model that cannot run on a device fails there and
   falls back. Its `--max-vram` is its grant less 512 MiB, since the
-  budget leaves out the CUDA context (measured at most 234 MiB over a
-  budget that binds, decoding in tiles); below its weights and buffers it
+  budget leaves out the CUDA context (measured at most 422 MiB over a
+  budget that binds, decoding in tiles with four reference pictures); below its weights and buffers it
   keeps weights in RAM and works more slowly. The engine decides how a
   request decodes: in one piece only when the grant is the whole want and
   the catalog says the want was measured in one piece (`one_piece`), and
@@ -686,8 +686,10 @@ engines** — never another model manager, or two things would own the VRAM.
   measured: `memory.ram_mb` at a full grant and `memory.min_ram_mb` at its
   least, where nearly all its weights wait in RAM, less what a larger grant
   holds on the GPU; without them, 2,560 MiB, and below the want the larger
-  of that and 600 MiB plus what the grant leaves out.
-  Each
+  of that and 600 MiB plus what the grant leaves out. A variant measured
+  with `memory.encoder_in_ram` keeps its text encoders' weights in RAM on
+  a GPU (`--params-backend te=cpu`): they run once per prompt, copied in
+  for it, so the GPU holds the diffusion model whole. Each
   instance listens on loopback with a random API key the manager sends,
   and runs in a private empty directory, removed when it stops, that holds
   its DGL scripts and outputs: its DGL routes cannot be turned off.

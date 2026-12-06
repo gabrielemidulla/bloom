@@ -496,7 +496,8 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
 # decoded. Pictures are decoded here, never by `sd-server`'s C decoder.
 PICTURE_PIXELS = 16_000_000
 # What reference pictures share: each adds its own tokens to what the model
-# attends to, and none larger has been measured.
+# attends to. Their memory grows with how many there are (the catalog's
+# `ref_mb` each), not with this size; none larger has been tried.
 REFERENCE_PIXELS = 1024 * 1024
 _FORMATS = ("PNG", "JPEG", "WEBP")
 
