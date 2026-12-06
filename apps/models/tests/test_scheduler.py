@@ -1626,6 +1626,23 @@ async def test_a_model_unloaded_for_another_says_so_while_it_loads_again() -> (
     scheduler.release(instance)
 
 
+async def test_a_model_that_loads_again_elsewhere_still_says_why() -> None:
+    engine = FakeEngine()
+    clock = FakeClock()
+    scheduler = _scheduler(engine, clock)
+    devices = ("cuda:0", "cpu")
+    async with scheduler.use(_spec("a", 6000, devices)):
+        pass
+    clock.now += 1
+    async with scheduler.use(dataclasses.replace(_spec("b", 6000), name="B")):
+        pass
+    engine.fail_on = ("cuda:0",)
+
+    async with scheduler.use(_spec("a", 6000, devices)) as instance:
+        assert instance.placement.device == "cpu"
+        assert [note.code for note in instance.notes] == ["reloaded", "cpu"]
+
+
 async def test_no_reloaded_note_once_its_keep_alive_would_have_ended() -> None:
     engine = FakeEngine()
     clock = FakeClock()

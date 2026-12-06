@@ -727,11 +727,13 @@ class Scheduler:
             spec = dataclasses.replace(spec, placements=later)
             decided = self._plan(spec) if later else None
         if decided is not None and decided.placement is not None:
+            # Why it loads again is as true of the second try.
+            notes = [n for n in instance.notes if n.code == "reloaded"]
             if decided.placement.device == "cpu":
-                note = plan.failed_on(device)
-                decided = dataclasses.replace(
-                    decided, notes=(*decided.notes, note)
-                )
+                notes.append(plan.failed_on(device))
+            decided = dataclasses.replace(
+                decided, notes=(*notes, *decided.notes)
+            )
             placed = self._reserve(spec, decided)
             _LOG.warning("%s; trying %s", message, placed.placement.device)
             try:
