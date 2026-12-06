@@ -172,6 +172,16 @@ def test_a_sampler_it_does_not_offer_is_refused_naming_those_it_does() -> None:
     assert "Choose one of: euler, euler_a." in detail
 
 
+def test_a_models_own_default_is_taken_even_when_fixed() -> None:
+    fixed = _BARE.model_copy(update={"sampler": "euler", "scheduler": "sgm"})
+
+    inputs = inference.image_inputs(
+        _request(sampler="euler", scheduler="sgm"), "Painter", fixed
+    )
+
+    assert (inputs.sampler, inputs.scheduler) == ("euler", "sgm")
+
+
 def test_a_mask_needs_a_model_that_inpaints() -> None:
     no_mask = _FULL.model_copy(update={"mask": False})
 

@@ -1,22 +1,27 @@
 /**
- * Images' page: a prompt at the top, the pictures below, newest first. A
- * picture opens large at the route `/g/<id>`.
+ * Images' page: the pictures, newest first, under a composer docked at the
+ * bottom. A picture opens large at the route `/g/<id>`.
  */
 
-import {Art, Button, Spinner} from '@bloom/ui';
+import {Advanced, Art, useAdvanced} from '@bloom/ui';
+import {BloomBridgeError} from '@bloom/ui/bridge';
+import {Composer, ComposerDock, ModelChip, usePhoneWidth} from '@bloom/ui/chat';
+import type {SlotModels} from '@bloom/ui/protocol';
 import {useApi, useBloom, useRoute} from '@bloom/ui/react';
-import {ArrowUpIcon} from 'lucide-react';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 import {
   createGeneration,
+  createInput,
   deleteGeneration,
   type Generation,
+  getPainter,
   listGenerations,
+  type Painter,
 } from './api';
 import {client} from './api/client.gen';
+import {type Draft, draftOf, EMPTY, fitTo, requestOf} from './draft';
 import {
-  type Aspect,
   ASPECTS,
   DevelopingTile,
   FailedTile,
@@ -25,133 +30,16 @@ import {
   Viewer,
 } from './picture';
 import {explain} from './problems';
+import {
+  AddPicture,
+  CountChip,
+  GivenPicture,
+  Parameters,
+  ShapeChip,
+  type Use,
+} from './tools';
 
-/** A small outline of a shape, drawn in its chip. */
-function ShapeMark({aspect}: {aspect: Aspect}) {
-  const {ratio} = ASPECTS[aspect];
-  const [width, height] = ratio >= 1 ? [14, 14 / ratio] : [14 * ratio, 14];
-  return (
-    <span className="flex size-3.5 items-center justify-center" aria-hidden>
-      <span
-        className="rounded-[2px] border-[1.5px] border-current"
-        style={{width, height}}
-      />
-    </span>
-  );
-}
-
-const SHAPES = Object.keys(ASPECTS) as Aspect[];
-
-interface Draft {
-  prompt: string;
-  aspect: Aspect;
-}
-
-function Composer({
-  draft,
-  onChange,
-  onSubmit,
-  sending,
-}: {
-  draft: Draft;
-  onChange: (draft: Draft) => void;
-  onSubmit: () => void;
-  sending: boolean;
-}) {
-  const prompt = useRef<HTMLTextAreaElement>(null);
-  const ready = draft.prompt.trim().length > 0 && !sending;
-
-  // Grows with what is written, up to a few lines.
-  useEffect(() => {
-    const box = prompt.current;
-    if (!box) return;
-    box.style.height = 'auto';
-    box.style.height = `${Math.min(box.scrollHeight, 200)}px`;
-  }, [draft.prompt]);
-
-  return (
-    <form
-      onSubmit={event => {
-        event.preventDefault();
-        if (ready) onSubmit();
-      }}
-      className="rounded-(--radius-card) border bg-card shadow-(--shadow-raised) transition-[border-color] duration-(--duration-fast) focus-within:border-input"
-    >
-      <label htmlFor="prompt" className="sr-only">
-        Describe a picture
-      </label>
-      <textarea
-        id="prompt"
-        ref={prompt}
-        rows={2}
-        value={draft.prompt}
-        maxLength={2000}
-        placeholder="Describe a picture: a subject, a place, a style, the light…"
-        onChange={event => onChange({...draft, prompt: event.target.value})}
-        onKeyDown={event => {
-          // Enter mid-composition picks a character in an IME; it does not
-          // send.
-          if (event.nativeEvent.isComposing) return;
-          if (event.key === 'Enter' && !event.shiftKey) {
-            event.preventDefault();
-            if (ready) onSubmit();
-          }
-        }}
-        className="block w-full resize-none bg-transparent px-5 pt-5 pb-2 text-base leading-relaxed placeholder:text-muted-foreground focus:outline-none"
-      />
-      <div className="flex flex-wrap items-center gap-2 px-3 pt-1 pb-3">
-        <div
-          role="radiogroup"
-          aria-label="Shape"
-          className="flex flex-wrap gap-1"
-          onKeyDown={event => {
-            // One tab stop; the arrows move the choice, as radios do.
-            const step = {
-              ArrowRight: 1,
-              ArrowDown: 1,
-              ArrowLeft: -1,
-              ArrowUp: -1,
-            }[event.key];
-            if (!step) return;
-            event.preventDefault();
-            const index = SHAPES.indexOf(draft.aspect);
-            const aspect =
-              SHAPES[(index + step + SHAPES.length) % SHAPES.length];
-            onChange({...draft, aspect});
-            event.currentTarget
-              .querySelector<HTMLElement>(`[data-aspect="${aspect}"]`)
-              ?.focus();
-          }}
-        >
-          {SHAPES.map(aspect => (
-            <button
-              key={aspect}
-              type="button"
-              role="radio"
-              data-aspect={aspect}
-              aria-checked={draft.aspect === aspect}
-              tabIndex={draft.aspect === aspect ? 0 : -1}
-              onClick={() => onChange({...draft, aspect})}
-              className="flex h-8 items-center gap-1.5 rounded-full px-3 text-caption max-sm:px-2.5 text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground aria-checked:bg-secondary aria-checked:text-foreground"
-            >
-              <ShapeMark aspect={aspect} />
-              {ASPECTS[aspect].label}
-            </button>
-          ))}
-        </div>
-        <Button
-          type="submit"
-          disabled={!ready}
-          className="ml-auto"
-          aria-label="Generate"
-        >
-          {sending ? <Spinner /> : <ArrowUpIcon />}
-          <span className="max-sm:hidden">Generate</span>
-        </Button>
-      </div>
-    </form>
-  );
-}
+const SLOT = 'painter';
 
 function EmptyGallery() {
   return (
@@ -159,9 +47,9 @@ function EmptyGallery() {
       scene="images"
       className="flex min-h-72 flex-col justify-end rounded-(--radius-card) p-(--space-card) text-(--on-art) md:min-h-96 md:p-10"
     >
-      <h2 className="text-xl font-medium md:text-2xl">Nothing developed yet</h2>
+      <h2 className="text-xl font-medium md:text-2xl">What should we make?</h2>
       <p className="mt-2 max-w-md text-balance opacity-80">
-        Describe a picture above. It is made here, on this machine, and only you
+        Describe a picture below. It is made here, on this machine, and only you
         see it.
       </p>
     </Art>
@@ -235,16 +123,29 @@ function pictureOf(route: string): string | undefined {
   return /^\/g\/(\w+)$/.exec(route)?.[1];
 }
 
+/** A file the person picked, as a data URL. */
+function dataUrlOf(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
 export function App() {
   const bloom = useBloom();
   useApi(client);
+  const advanced = useAdvanced();
+  const phone = usePhoneWidth(document.documentElement);
   const current = pictureOf(useRoute());
   const [generations, setGenerations] = useState<Generation[]>();
-  const [draft, setDraft] = useState<Draft>({
-    prompt: '',
-    aspect: 'square',
-  });
+  const [draft, setDraft] = useState<Draft>(EMPTY);
   const [sending, setSending] = useState(false);
+  // What the painter's model takes, and who may change it: Advanced only,
+  // so they are asked for only there.
+  const [painter, setPainter] = useState<Painter | null>(null);
+  const [models, setModels] = useState<SlotModels>();
 
   const refresh = useCallback(() => listGenerations().then(setGenerations), []);
 
@@ -254,6 +155,12 @@ export function App() {
       bloom.toast('Could not load your pictures.', 'error');
     });
   }, [bloom, refresh]);
+
+  useEffect(() => {
+    if (!advanced) return;
+    getPainter().then(setPainter, () => setPainter(null));
+    bloom.slotModels?.(SLOT).then(setModels, () => setModels(undefined));
+  }, [bloom, advanced]);
 
   // Follow pictures while they develop.
   const developing = generations?.some(g => g.status === 'generating') ?? false;
@@ -269,16 +176,27 @@ export function App() {
     bloom.setTitle(open ? open.prompt : '');
   }, [bloom, generations, current, open]);
 
+  /** A draft as the painter's model takes it, saying what it left out. */
+  function fitted(next: Draft, to: Painter | null = painter): Draft {
+    if (!to) return next;
+    const [kept, cut] = fitTo(next, to);
+    if (cut.length) {
+      const name = to.model_name ?? to.model;
+      bloom.toast(`${name} cannot take the ${cut.join(', ')}: left out.`);
+    }
+    return kept;
+  }
+
   async function generate() {
     setSending(true);
+    const count = advanced ? draft.count : 1;
     try {
-      const created = await createGeneration({
-        generationIn: {
-          prompt: draft.prompt.trim(),
-          aspect: draft.aspect,
-        },
-      });
-      setGenerations(list => [created, ...(list ?? [])]);
+      for (let index = 0; index < count; index++) {
+        const created = await createGeneration({
+          generationIn: requestOf(draft, advanced, index),
+        });
+        setGenerations(list => [created, ...(list ?? [])]);
+      }
     } catch (error) {
       bloom.toast(explain(error as {code?: string}).join(' '), 'error');
     } finally {
@@ -286,13 +204,54 @@ export function App() {
     }
   }
 
+  async function give(file: Blob, use: Use) {
+    try {
+      const given = await createInput({
+        inputIn: {data: await dataUrlOf(file)},
+      });
+      setDraft(now =>
+        use === 'start'
+          ? {...now, init_image: given.id}
+          : {...now, ref_images: [...now.ref_images, given.id]},
+      );
+    } catch (error) {
+      bloom.toast(explain(error as {code?: string}).join(' '), 'error');
+    }
+  }
+
+  async function changeModel(variant: string) {
+    try {
+      setModels(await bloom.setSlotModel?.(SLOT, variant));
+      const next = await getPainter();
+      setPainter(next);
+      setDraft(now => fitted(now, next));
+    } catch (error) {
+      // Kept the model it had: nothing to say.
+      if (error instanceof BloomBridgeError && error.code === 'cancelled') {
+        return;
+      }
+      bloom.toast('Could not change the model. Try again.', 'error');
+    }
+  }
+
+  function backToComposer() {
+    if (current) bloom.navigate('/');
+  }
+
   const actions: PictureActions = {
     onOpen: generation => bloom.navigate(`/g/${generation.id}`),
     onReuse: generation => {
       // The prompt and shape again; a fresh seed makes it a new picture.
-      setDraft({prompt: generation.prompt, aspect: generation.aspect});
-      if (current) bloom.navigate('/');
-      window.scrollTo({top: 0, behavior: 'smooth'});
+      setDraft(now => ({
+        ...now,
+        prompt: generation.prompt,
+        aspect: generation.aspect,
+      }));
+      backToComposer();
+    },
+    onUseSettings: generation => {
+      setDraft(fitted(draftOf(generation.recipe)));
+      backToComposer();
     },
     onDelete: async generation => {
       if (
@@ -318,23 +277,97 @@ export function App() {
 
   if (!generations) return null;
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 p-4 sm:p-(--space-page)">
-      <Composer
-        draft={draft}
-        onChange={setDraft}
-        onSubmit={() => void generate()}
-        sending={sending}
-      />
-      {generations.length === 0 ? (
-        <EmptyGallery />
-      ) : (
-        <Gallery generations={generations} actions={actions} />
-      )}
+    <div className="relative h-dvh bg-background">
+      <main className="h-full overflow-y-auto">
+        <div className="mx-auto w-full max-w-6xl p-4 pb-64 sm:p-(--space-page) sm:pb-64">
+          {generations.length === 0 ? (
+            <EmptyGallery />
+          ) : (
+            <Gallery generations={generations} actions={actions} />
+          )}
+        </div>
+      </main>
+      <ComposerDock phone={phone}>
+        <Composer
+          value={draft.prompt}
+          onValueChange={prompt => setDraft(now => ({...now, prompt}))}
+          onSend={() => void generate()}
+          placeholder="Describe a picture"
+          label="Describe a picture"
+          disabled={sending}
+          tools={
+            <>
+              <Advanced>
+                {painter && (
+                  <AddPicture
+                    painter={painter}
+                    draft={draft}
+                    onPick={(file, use) => void give(file, use)}
+                  />
+                )}
+                {models && (
+                  <ModelChip
+                    models={models}
+                    onChange={variant => void changeModel(variant)}
+                    onManage={() => bloom.navigate('/models', {host: true})}
+                  />
+                )}
+              </Advanced>
+              <ShapeChip
+                aspect={draft.aspect}
+                onChange={aspect => setDraft(now => ({...now, aspect}))}
+              />
+              <Advanced>
+                {painter && (painter.max_count ?? 4) > 1 && (
+                  <CountChip
+                    count={draft.count}
+                    most={painter.max_count ?? 4}
+                    onChange={count => setDraft(now => ({...now, count}))}
+                  />
+                )}
+                {painter && (
+                  <Parameters
+                    painter={painter}
+                    draft={draft}
+                    onChange={setDraft}
+                  />
+                )}
+                {draft.init_image && (
+                  <GivenPicture
+                    id={draft.init_image}
+                    use="start"
+                    onRemove={() =>
+                      setDraft(now => ({
+                        ...now,
+                        init_image: null,
+                        strength: null,
+                      }))
+                    }
+                  />
+                )}
+                {draft.ref_images.map(id => (
+                  <GivenPicture
+                    key={id}
+                    id={id}
+                    use="reference"
+                    onRemove={() =>
+                      setDraft(now => ({
+                        ...now,
+                        ref_images: now.ref_images.filter(ref => ref !== id),
+                      }))
+                    }
+                  />
+                ))}
+              </Advanced>
+            </>
+          }
+        />
+      </ComposerDock>
       <Viewer
         generation={open}
         actions={actions}
         onClose={() => bloom.navigate('/')}
       />
-    </main>
+    </div>
   );
 }

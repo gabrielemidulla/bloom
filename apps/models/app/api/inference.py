@@ -394,11 +394,12 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
                 "A negative prompt does nothing at a guidance of 1. Raise "
                 "the guidance above 1, or leave the negative prompt out.",
             )
-    for kind, asked, offered in (
-        ("sampler", body.sampler, image.samplers),
-        ("scheduler", body.scheduler, image.schedulers),
+    # A model's own default is always taken, as a recipe of it repeats it.
+    for kind, asked, default, offered in (
+        ("sampler", body.sampler, image.sampler, image.samplers),
+        ("scheduler", body.scheduler, image.scheduler, image.schedulers),
     ):
-        if asked is not None and asked not in offered:
+        if asked not in {None, default, *offered}:
             raise unsupported(
                 f"the {kind} {asked!r}",
                 f"Choose one of: {', '.join(offered)}."

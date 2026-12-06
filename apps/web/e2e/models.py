@@ -3,20 +3,29 @@
 Chat completions are scripted by the last user message, so a test can catch
 the assistant at work: "story" streams about 50 words over some 20 seconds;
 "steps" reads the system's info; "turn off" asks to turn the Hello module
-off, a step that needs you. Anything else gets a short answer at once. Every
-other request goes to the model manager at `BLOOM_E2E_UPSTREAM` (core's
-tests' `tests/fake_models.py`, or a real one).
+off, a step that needs you. Anything else gets a short answer at once.
+
+It also offers two downloaded image models, FLUX.2 klein 4B (the default)
+and SDXS 512, whose roles it binds and plans itself, and draws a picture
+of the size asked: a gradient the seed chooses, after a second. Every other
+request goes to the model manager at `BLOOM_E2E_UPSTREAM` (core's tests'
+`tests/fake_models.py`, or a real one).
 
 Run with core's environment:
 `uv run --project apps/core uvicorn --app-dir apps/web/e2e models:app`.
 """
 
 import asyncio
+import base64
 from collections.abc import AsyncIterator
 import json
+import math
 import os
+import random
+import struct
 from typing import Any
 import uuid
+import zlib
 
 import fastapi
 import httpx
@@ -92,6 +101,248 @@ async def chat(body: dict[str, Any]) -> Any:
             async for piece in _words("Sure, here you are.", 0.02):
                 yield piece
         yield "data: [DONE]\n\n"
+
+    return fastapi.responses.StreamingResponse(
+        stream(), media_type="text/event-stream"
+    )
+
+
+_AT = "2026-01-01T00:00:00Z"
+_KLEIN = {
+    "family": "flux2-klein-4b",
+    "size": 512,
+    "steps": 4,
+    "max_steps": 12,
+    "cfg_scale": 1.0,
+    "max_cfg_scale": 4.0,
+    "negative_prompt": True,
+    "samplers": ["euler", "heun", "dpm++2m"],
+    "sampler": "euler",
+    "init_image": True,
+    "mask": True,
+    "ref_images": 4,
+    "lora": True,
+    "max_count": 4,
+}
+_SDXS = {
+    "family": "sdxs",
+    "size": 512,
+    "steps": 1,
+    "max_count": 2,
+}
+# Catalog model id: name, maker, logo, variant, image features.
+_PAINTERS = {
+    "flux.2-klein-4b": (
+        "FLUX.2 klein 4B",
+        {"id": "bfl", "name": "Black Forest Labs"},
+        "bfl",
+        "flux.2-klein-4b-q4_0",
+        _KLEIN,
+    ),
+    "sdxs-512": (
+        "SDXS 512",
+        {"id": "idkiro", "name": "IDKiro"},
+        "huggingface",
+        "sdxs-512",
+        _SDXS,
+    ),
+}
+_VARIANTS = {spec[3]: model for model, spec in _PAINTERS.items()}
+# Image roles bound here, to a variant; unbound ones get klein.
+_bound: dict[str, str] = {}
+
+
+def _painter_model(model: str) -> dict[str, Any]:
+    name, maker, logo, variant, image = _PAINTERS[model]
+    return {
+        "id": model,
+        "name": name,
+        "maker": maker,
+        "logo": logo,
+        "capability": "image",
+        "license": {"spdx": "Apache-2.0", "commercial": True},
+        "image": image,
+        "description": "Draws pictures for the e2e suite.",
+        "variants": [
+            {
+                "id": variant,
+                "engine": "sdcpp",
+                "source": {
+                    "hf_repo": f"bloom/{model}",
+                    "revision": "0" * 40,
+                    "files": [
+                        {"path": "m.gguf", "bytes": 10, "sha256": "0" * 64}
+                    ],
+                },
+                "memory": {"weights_mb": 100},
+                "devices": ["cpu"],
+                "quality": 1,
+                "downloaded": True,
+                "missing_bytes": 0,
+                "fit": {
+                    "kind": "cpu",
+                    "device": "cpu",
+                    "memory_mb": 100,
+                    "reason": "Runs on CPU.",
+                },
+            }
+        ],
+    }
+
+
+def _image_plan(role: str) -> dict[str, Any]:
+    variant = _bound.get(role, _PAINTERS["flux.2-klein-4b"][3])
+    return {
+        "role": role,
+        "status": "ok",
+        "source": "binding" if role in _bound else "default",
+        "model": _VARIANTS[variant],
+        "variant": variant,
+        "device": "cpu",
+        "engine": "sdcpp",
+        "downloaded": True,
+        "download_bytes": 0,
+        "memory_mb": 100,
+        "license": {"spdx": "Apache-2.0", "commercial": True},
+        "required": True,
+        "reason": "Draws for the e2e suite.",
+    }
+
+
+def _image_role(role: str) -> dict[str, Any]:
+    bound = role in _bound
+    return {
+        "role": role,
+        "capability": "image",
+        "system": role == "image.default",
+        "binding": {
+            "model": _VARIANTS[_bound[role]],
+            "variant": _bound[role],
+            "remote": None,
+            "dimensions": None,
+            "keep_alive": None,
+            "origin": "admin",
+            "updated_at": _AT,
+        }
+        if bound
+        else None,
+        "plan": _image_plan(role),
+    }
+
+
+def _auth(request: fastapi.Request) -> dict[str, str]:
+    return {"Authorization": request.headers.get("Authorization", "")}
+
+
+@app.get("/catalog")
+async def catalog(request: fastapi.Request) -> Any:
+    """The upstream catalog, and the image models."""
+    found = (await _upstream.get("/catalog", headers=_auth(request))).json()
+    found["models"] += [_painter_model(model) for model in _PAINTERS]
+    return found
+
+
+@app.get("/roles")
+async def roles(request: fastapi.Request) -> Any:
+    """The upstream roles, with the image roles bound here."""
+    found = (await _upstream.get("/roles", headers=_auth(request))).json()
+    return [
+        *(role for role in found if role["role"] not in _bound),
+        _image_role("image.default"),
+        *(_image_role(role) for role in _bound),
+    ]
+
+
+@app.put("/roles/{role}")
+async def put_role(role: str, request: fastapi.Request) -> Any:
+    """Binds an image role here; anything else upstream."""
+    body = await request.json()
+    if body.get("variant") not in _VARIANTS:
+        return await forward(f"roles/{role}", request)
+    _bound[role] = body["variant"]
+    return _image_role(role)
+
+
+@app.post("/plan")
+async def plan(request: fastapi.Request) -> Any:
+    """Plans image slots here, and the rest upstream."""
+    body = await request.json()
+    sent = await _upstream.post("/plan", json=body, headers=_auth(request))
+    planned = sent.json()
+    for index, slot in enumerate(body["slots"]):
+        if slot["capability"] == "image":
+            planned["slots"][index] = _image_plan(slot["role"])
+    return planned
+
+
+def _png(width: int, height: int, seed: int) -> bytes:
+    """A gradient between two colours the seed picks, as PNG."""
+    pick = random.Random(seed)
+    top, bottom = (
+        [pick.randrange(40, 230) for _ in range(3)] for _ in range(2)
+    )
+    rows = b"".join(
+        b"\0"
+        + bytes(
+            round(a + (b - a) * y / max(1, height - 1))
+            for a, b in zip(top, bottom, strict=True)
+        )
+        * width
+        for y in range(height)
+    )
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return (
+            struct.pack(">I", len(data))
+            + body
+            + struct.pack(">I", zlib.crc32(body))
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+@app.post("/v1/images/generations")
+async def images(body: dict[str, Any]) -> Any:
+    """Draws one gradient of the size asked, as the model manager would."""
+    variant = _bound.get(body["model"], _PAINTERS["flux.2-klein-4b"][3])
+    image = _PAINTERS[_VARIANTS[variant]][4]
+    native = image["size"]
+    width, height = (native, native)
+    if body.get("size", "auto") != "auto":
+        width, height = (int(side) for side in body["size"].split("x"))
+        scale = min(1.0, math.sqrt(native * native / (width * height)))
+        width = int(width * scale) // 16 * 16
+        height = int(height * scale) // 16 * 16
+    seed = body.get("seed")
+    seed = random.randrange(2**31) if seed is None else seed
+    done = {
+        "type": "image_generation.completed",
+        "b64_json": base64.b64encode(_png(width, height, seed)).decode(),
+        "seed": seed,
+        "size": f"{width}x{height}",
+        "steps": body.get("steps") or image["steps"],
+        "cfg_scale": body.get("cfg_scale") or image.get("cfg_scale", 1.0),
+        "guidance": None,
+        "sampler": body.get("sampler") or image.get("sampler"),
+        "scheduler": body.get("scheduler"),
+        "model": _VARIANTS[variant],
+        "variant": variant,
+        "notes": [],
+    }
+
+    async def stream() -> AsyncIterator[str]:
+        for progress in (0.25, 0.5, 0.75):
+            await asyncio.sleep(0.3)
+            event = {"type": "image_generation.progress", "progress": progress}
+            yield f"data: {json.dumps(event)}\n\n"
+        yield f"data: {json.dumps(done)}\n\n"
 
     return fastapi.responses.StreamingResponse(
         stream(), media_type="text/event-stream"

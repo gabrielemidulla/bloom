@@ -18,9 +18,11 @@ import {
 import type {SlotModel} from '@bloom/ui/protocol';
 import {useBloom} from '@bloom/ui/react';
 import {
+  BracesIcon,
   CopyIcon,
   DownloadIcon,
   RotateCcwIcon,
+  SlidersHorizontalIcon,
   Trash2Icon,
   TriangleAlertIcon,
   XIcon,
@@ -28,9 +30,8 @@ import {
 import {useEffect, useState} from 'react';
 
 import type {Generation} from './api';
+import {type Aspect, recipeText} from './draft';
 import {explain, MODEL_PROBLEMS} from './problems';
-
-export type Aspect = Generation['aspect'];
 
 /** Each shape: its name and its width over its height. */
 export const ASPECTS: Record<Aspect, {label: string; ratio: number}> = {
@@ -45,11 +46,13 @@ export const ASPECTS: Record<Aspect, {label: string; ratio: number}> = {
 export interface PictureActions {
   onOpen: (generation: Generation) => void;
   onReuse: (generation: Generation) => void;
+  /** Advanced: its recipe back in the composer. */
+  onUseSettings: (generation: Generation) => void;
   onDelete: (generation: Generation) => void;
 }
 
 /** An object URL of a file of the module's backend, revoked when unused. */
-function useFile(path: string | null): string | undefined {
+export function useFile(path: string | null): string | undefined {
   const bloom = useBloom();
   const [url, setUrl] = useState<string>();
   useEffect(() => {
@@ -74,12 +77,12 @@ function useFile(path: string | null): string | undefined {
   return url;
 }
 
-function useCopyPrompt() {
+function useCopy() {
   const bloom = useBloom();
-  return async (prompt: string) => {
+  return async (text: string, what: string) => {
     try {
-      await navigator.clipboard.writeText(prompt);
-      bloom.toast('Prompt copied.');
+      await navigator.clipboard.writeText(text);
+      bloom.toast(`${what} copied.`);
     } catch {
       bloom.toast('Copying is not allowed here.', 'error');
     }
@@ -148,7 +151,7 @@ export function PictureTile({
   actions: PictureActions;
 }) {
   const url = useFile(`/generations/${generation.id}/thumbnail`);
-  const copy = useCopyPrompt();
+  const copy = useCopy();
   const download = useDownload();
   return (
     <figure
@@ -181,7 +184,7 @@ export function PictureTile({
         </OverlayButton>
         <OverlayButton
           label="Copy prompt"
-          onClick={() => void copy(generation.prompt)}
+          onClick={() => void copy(generation.prompt, 'Prompt')}
         >
           <CopyIcon />
         </OverlayButton>
@@ -299,11 +302,26 @@ export function FailedTile({
 function Detail({label, children}: {label: string; children: React.ReactNode}) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-2">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="truncate text-right tabular-nums">{children}</dd>
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 truncate text-right tabular-nums">{children}</dd>
     </div>
   );
 }
+
+/** A picture a recipe names: one given to start from or take after. */
+function Given({id, label}: {id: string; label: string}) {
+  const url = useFile(`/inputs/${id}`);
+  return (
+    <span className="inline-block size-10 overflow-hidden rounded-(--radius-chip) border bg-muted align-middle">
+      {url && <img src={url} alt={label} className="size-full object-cover" />}
+    </span>
+  );
+}
+
+const number = (value: number | null | undefined, locale: string) =>
+  value === null || value === undefined
+    ? undefined
+    : value.toLocaleString(locale, {maximumFractionDigits: 2});
 
 /**
  * The model that made a picture, by the name and mark the host gives the
@@ -347,8 +365,9 @@ export function Viewer({
   const bloom = useBloom();
   const ready = generation?.status === 'ready' ? generation : undefined;
   const url = useFile(ready ? `/generations/${ready.id}/image` : null);
-  const copy = useCopyPrompt();
+  const copy = useCopy();
   const download = useDownload();
+  const recipe = ready?.recipe;
   return (
     <Dialog open={Boolean(ready)} onOpenChange={open => !open && onClose()}>
       {ready && (
@@ -380,10 +399,23 @@ export function Viewer({
                   variant="ghost"
                   aria-label="Copy prompt"
                   title="Copy prompt"
-                  onClick={() => void copy(ready.prompt)}
+                  onClick={() => void copy(ready.prompt, 'Prompt')}
                 >
                   <CopyIcon />
                 </Button>
+                <Advanced>
+                  {recipe && (
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="Copy recipe"
+                      title="Copy recipe"
+                      onClick={() => void copy(recipeText(recipe), 'Recipe')}
+                    >
+                      <BracesIcon />
+                    </Button>
+                  )}
+                </Advanced>
                 <Button
                   size="icon-sm"
                   variant="ghost"
@@ -399,14 +431,27 @@ export function Viewer({
                 <DownloadIcon />
                 Download
               </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => actions.onReuse(ready)}
+              <Advanced
+                fallback={
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => actions.onReuse(ready)}
+                  >
+                    <RotateCcwIcon />
+                    Use this prompt
+                  </Button>
+                }
               >
-                <RotateCcwIcon />
-                Use this prompt
-              </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => actions.onUseSettings(ready)}
+                >
+                  <SlidersHorizontalIcon />
+                  Use these settings
+                </Button>
+              </Advanced>
               <Button
                 size="icon-sm"
                 variant="destructive-ghost"
@@ -433,9 +478,52 @@ export function Viewer({
                   {ready.width} × {ready.height}
                 </Detail>
                 <Detail label="Steps">{ready.steps}</Detail>
+                {recipe?.cfg_scale !== null &&
+                  recipe?.cfg_scale !== undefined && (
+                    <Detail label="Guidance">
+                      {number(recipe.cfg_scale, bloom.locale)}
+                    </Detail>
+                  )}
+                {recipe?.guidance !== null &&
+                  recipe?.guidance !== undefined && (
+                    <Detail label="Distilled guidance">
+                      {number(recipe.guidance, bloom.locale)}
+                    </Detail>
+                  )}
+                {(recipe?.sampler || recipe?.scheduler) && (
+                  <Detail label="Sampler">
+                    <span className="font-mono">
+                      {[recipe.sampler, recipe.scheduler]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </Detail>
+                )}
                 <Detail label="Seed">
                   <span className="font-mono">{ready.seed}</span>
                 </Detail>
+                {recipe?.negative_prompt && (
+                  <Detail label="Avoid">{recipe.negative_prompt}</Detail>
+                )}
+                {recipe?.init_image && (
+                  <Detail label="Started from">
+                    <span className="inline-flex items-center gap-2">
+                      {recipe.strength !== null &&
+                        recipe.strength !== undefined &&
+                        `changed ${number(recipe.strength, bloom.locale)}`}
+                      <Given id={recipe.init_image} label="Starting picture" />
+                    </span>
+                  </Detail>
+                )}
+                {Boolean(recipe?.ref_images?.length) && (
+                  <Detail label="Took after">
+                    <span className="inline-flex gap-1.5">
+                      {recipe?.ref_images?.map(id => (
+                        <Given key={id} id={id} label="Reference picture" />
+                      ))}
+                    </span>
+                  </Detail>
+                )}
                 <Detail label="Took">
                   {(ready.duration_ms / 1000).toLocaleString(bloom.locale, {
                     maximumFractionDigits: 1,

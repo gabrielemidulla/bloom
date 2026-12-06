@@ -817,7 +817,12 @@ PNGs, each with its `seed` (image *i* uses `seed + i`; one is drawn when
 none is given), and the `size`, `steps`, `cfg_scale`, `guidance`,
 `sampler`, `scheduler`, `model` and `variant` used, defaults filled in.
 Core's module plan (`GET /module/models`) carries each image slot's
-`image` features, so a module knows what its model can do. A
+`image` features, so a module knows what its model can do. The Images
+module keeps with every picture its recipe, a versioned JSON of everything
+that made it (model, variant, prompt, shape, seed and settings, and the
+pictures it was given by input id), which makes it again; see
+`modules/images/README.md`. Its Advanced composer changes the painter's
+model by rebinding the slot (for everyone, with `models:choose`). A
 `size` is kept as asked up to the model's native area and scaled down,
 aspect kept, beyond it; sides are multiples of 16. With `stream: true` the
 answer is server-sent events: `image_generation.progress` (`progress` from

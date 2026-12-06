@@ -33,6 +33,27 @@ const PROBLEMS: Record<string, [string, string]> = {
     'The picture could not be made.',
     'Try another prompt or shape.',
   ],
+  feature_unsupported: [
+    'The image model cannot take one of these settings.',
+    'Reset the parameters, or choose another model.',
+  ],
+  parameter_out_of_range: [
+    'A setting is more than the image model takes.',
+    'Lower it in the parameters, then try again.',
+  ],
+  negative_prompt_unused: [
+    'What to avoid works only with guidance above 1.',
+    'Raise the guidance in the parameters, or clear what to avoid.',
+  ],
+  init_image_required: [
+    'The starting picture is missing.',
+    'Add a picture to start from, then try again.',
+  ],
+  invalid_image: ['That picture cannot be read.', 'Use a PNG, JPEG or WebP.'],
+  input_not_found: [
+    'A picture this used is no longer kept.',
+    'Add it again, then try again.',
+  ],
   offline: [
     'Bloom cannot be reached.',
     'Check your connection, then try again.',
