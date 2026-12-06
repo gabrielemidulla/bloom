@@ -838,6 +838,16 @@ models:
               component: vae
               hf_repo: Comfy-Org/Qwen-Image
               revision: 1f12b17be14c89b026c51a91d67c32f84bb047bc
-        memory: {weights_mb: 16012, overhead_mb: 2560, min_mb: 4096}
+        # Measured at the card's 11,397, in tiles with the weights the
+        # budget leaves out waiting in RAM: 11,130, 279 s; RSS 9,914. At
+        # min_mb 2,244, 327 s, RSS 16,673. Its want, more than any
+        # card here holds, is its files and a prior, NOT MEASURED; so is
+        # one piece. sd.cpp f036d77 applies flow shift 3 to it by itself.
+        memory:
+          weights_mb: 16012
+          overhead_mb: 2560
+          min_mb: 2560
+          ram_mb: 10176
+          min_ram_mb: 16960
         devices: [cuda, metal]
         quality: 1
