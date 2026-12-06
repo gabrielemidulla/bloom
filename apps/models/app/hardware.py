@@ -52,12 +52,15 @@ class Gpu(pydantic.BaseModel):
         name: Product name.
         total_mb: Total memory.
         free_mb: Memory free when Bloom started.
+        reserved_mb: Memory its driver keeps for itself, which no program
+            can have but every reading of what is used counts.
     """
 
     index: int
     name: str
     total_mb: int
     free_mb: int
+    reserved_mb: int = 0
 
 
 class Device(pydantic.BaseModel):
@@ -136,8 +139,9 @@ def detect(
     devices: list[Device] = []
     for position, gpu in enumerate(gpus):
         # Sized for the empty card: a program that happens to hold memory
-        # at start must not fix a smaller model, or the CPU, for good.
-        budget = gpu.total_mb - GPU_RESERVE_MB
+        # at start must not fix a smaller model, or the CPU, for good. What
+        # the driver keeps is never there, and the scheduler sees it used.
+        budget = gpu.total_mb - gpu.reserved_mb - GPU_RESERVE_MB
         if gpu_mb is not None:
             if position >= len(gpu_mb):
                 continue
@@ -288,7 +292,9 @@ def _nvidia_gpus() -> list[Gpu]:
         gpus = []
         for index in range(pynvml.nvmlDeviceGetCount()):
             handle = pynvml.nvmlDeviceGetHandleByIndex(index)
-            memory = pynvml.nvmlDeviceGetMemoryInfo(handle)
+            memory = pynvml.nvmlDeviceGetMemoryInfo(
+                handle, version=pynvml.nvmlMemory_v2
+            )
             name = pynvml.nvmlDeviceGetName(handle)
             gpus.append(
                 Gpu(
@@ -296,6 +302,7 @@ def _nvidia_gpus() -> list[Gpu]:
                     name=name.decode() if isinstance(name, bytes) else name,
                     total_mb=memory.total // _MIB,
                     free_mb=memory.free // _MIB,
+                    reserved_mb=memory.reserved // _MIB,
                 )
             )
         return gpus

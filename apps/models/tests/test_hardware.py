@@ -73,6 +73,32 @@ def test_overrides_cap_budgets_and_hide_gpus_past_the_list() -> None:
     assert small.overridden is True
 
 
+@pytest.mark.usefixtures("ram")
+def test_a_gpu_budget_leaves_out_what_its_driver_keeps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mib = 1024 * 1024
+    monkeypatch.setattr(pynvml, "nvmlInit", lambda: None)
+    monkeypatch.setattr(pynvml, "nvmlShutdown", lambda: None)
+    monkeypatch.setattr(pynvml, "nvmlDeviceGetCount", lambda: 1)
+    monkeypatch.setattr(pynvml, "nvmlDeviceGetHandleByIndex", lambda i: i)
+    monkeypatch.setattr(pynvml, "nvmlDeviceGetName", lambda h: "RTX 3060")
+    monkeypatch.setattr(
+        pynvml,
+        "nvmlDeviceGetMemoryInfo",
+        lambda h, version: types.SimpleNamespace(
+            total=12288 * mib, reserved=379 * mib, free=11908 * mib
+        ),
+    )
+
+    machine = hardware.detect()
+
+    # 12,288 less the driver's 379 and Bloom's 512: what the scheduler can
+    # ever see free on the empty card.
+    assert machine.devices[0].budget_mb == 11_397
+    assert machine.gpus[0].reserved_mb == 379
+
+
 def _nvml(
     monkeypatch: pytest.MonkeyPatch, processes: list[tuple[int, int]]
 ) -> None:
