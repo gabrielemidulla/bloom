@@ -301,7 +301,7 @@ When an assistant calls a tool that needs the person's approval, the page that s
 )}
 ```
 
-The assistant's stream reports the result as usual, so the page needs nothing else from the answer.
+`ApprovalRequest` names what the call acts on from the call's `target`, which the agent's `approval_required` event carries from core: put it on the `ToolCallView`, never a name taken from the arguments. The assistant's stream reports the result as usual, so the page needs nothing else from the answer.
 
 ### Items
 

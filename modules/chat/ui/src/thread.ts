@@ -169,6 +169,7 @@ export function fold(saved: Entry[], pieces: Entry[]): Folded {
         update(entry, event.id, {
           status: 'awaiting_approval',
           expiresAt: event.expires_at,
+          target: event.target,
         });
         break;
       case 'tool_result':

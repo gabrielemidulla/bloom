@@ -168,7 +168,11 @@ async def test_a_call_waits_for_approval(
         description="Disables a module.",
         approval="approved",
     )
-    _script(core, _calls("core.disable_module", {}), _says("Done."))
+    _script(
+        core,
+        _calls("core.disable_module", {"module_id": "hello"}),
+        _says("Done."),
+    )
 
     events = await _run(app, core, tools=["core.disable_module"])
 
@@ -180,6 +184,8 @@ async def test_a_call_waits_for_approval(
         "done",
     ]
     assert events[1]["id"] == events[0]["id"]
+    assert events[1]["target"] == "hello"
+    assert events[1]["about"] == "Disables a module."
     assert events[2]["status"] == "ok"
 
 

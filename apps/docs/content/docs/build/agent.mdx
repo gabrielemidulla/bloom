@@ -47,7 +47,7 @@ async def ask(body: Question, user: bloom_sdk.User):
 | --- | --- | --- |
 | `delta` | `text` | The next piece of the answer. |
 | `tool_call` | `id`, `name`, `title`, `args`, `risk` | The model calls a tool. `title` and `risk` are core's. |
-| `approval_required` | `id`, `expires_at` | That call waits for the person. Show it from `GET /api/v1/tools/calls/{id}`, never from what the model wrote, and let them approve or deny it. |
+| `approval_required` | `id`, `expires_at`, `target`, `about` | That call waits for the person; `target` is what it acts on and `about` what the tool does, both core's words for people. Show it from `GET /api/v1/tools/calls/{id}`, never from what the model wrote, and let them approve or deny it. |
 | `reasoning` | `text` | The next piece of what a reasoning model thinks before it answers. |
 | `tool_result` | `id`, `status`, `summary`, `content`, `preview` | How it ended: `ok`, `denied`, `expired` or `error`; the start of the result for people (a list too long to show whole gives each entry's name, title or id only); and `content`, what the model was told, to keep with the conversation. Your module records `stopped` for a call its run left. |
 | `done` | `message` | The final answer, whole. |
@@ -90,7 +90,7 @@ if call.status == "awaiting_approval":
 | Function | Returns |
 | --- | --- |
 | `app.tools.search(user, q="", limit=20)` | A `ToolList` of the tools the person lets the module call, best match first. `.as_openai()` gives them in the OpenAI `tools` format, with `.` in names replaced by `_` (`tools.openai_name`). |
-| `app.tools.call(user, name, args, run_id=None)` | A `Call`: `ok` with its `result`, `error`, or `awaiting_approval`. Pass the same `run_id` for every call of one run: once a connector's result has entered a run, its later writes always ask. |
+| `app.tools.call(user, name, args, run_id=None)` | A `Call`: `ok` with its `result`, `error`, or `awaiting_approval`; with core's `title`, `about` and `target` to show it by. Pass the same `run_id` for every call of one run: once a connector's result has entered a run, its later writes always ask. |
 | `app.tools.wait(user, call)` | The call once it is no longer waiting. |
 | `app.tools.withdraw(user, call_id)` | Takes back a call that waits for approval, as `denied`: the run that asked for it no longer waits. |
 

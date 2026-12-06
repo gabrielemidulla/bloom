@@ -141,11 +141,15 @@ class ApprovalRequired(pydantic.BaseModel):
     Attributes:
         id: The call's id.
         expires_at: When it expires if nobody answers.
+        target: What it acts on, in people's words, from core.
+        about: What the tool does, one sentence for people, from core.
     """
 
     type: Literal["approval_required"] = "approval_required"
     id: str
     expires_at: datetime.datetime | None
+    target: str | None = None
+    about: str = ""
 
 
 class Preview(pydantic.BaseModel):
@@ -702,7 +706,12 @@ class _Run:
         """Waits for a call's approval if it needs one, and reports it."""
         if made.status in ("awaiting_approval", "running"):
             if made.status == "awaiting_approval":
-                yield ApprovalRequired(id=made.id, expires_at=made.expires_at)
+                yield ApprovalRequired(
+                    id=made.id,
+                    expires_at=made.expires_at,
+                    target=made.target,
+                    about=made.about,
+                )
             try:
                 made = await self.app.tools.wait(self.user, made)
             except asyncio.CancelledError:
