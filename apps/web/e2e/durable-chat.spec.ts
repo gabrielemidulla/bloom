@@ -88,11 +88,14 @@ test('a reply can be stopped and continued', async ({page}) => {
   await expect(chat.getByRole('button', {name: 'Continue'})).toHaveCount(0);
 });
 
-test('a step that needs approval says Needs you', async ({page}) => {
+test('a step that needs approval says Needs you', async ({page, mode}) => {
   const chat = await ask(page, 'Turn off the Hello module');
   // Asked at once; closed undecided, the chat waits for you.
   const approval = page.getByRole('dialog').filter({hasText: 'Allow once'});
   await expect(approval).toBeVisible({timeout: 30_000});
+  await expect(approval.getByText('core.disable_module')).toHaveCount(
+    mode === 'advanced' ? 1 : 0,
+  );
   await approval.getByRole('button', {name: 'Close'}).click();
   await expect(
     page.getByRole('status').filter({hasText: 'Needs you'}),

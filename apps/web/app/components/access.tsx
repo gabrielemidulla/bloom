@@ -7,7 +7,7 @@ import {
   TriangleAlertIcon,
 } from 'lucide-react';
 
-import {Button, cn, Spinner} from '@bloom/ui';
+import {Button, cn, Spinner, useAdvanced} from '@bloom/ui';
 import {describePermission} from '~/components/module-bits';
 import {useCan, useEnableModule} from '~/data/queries';
 import type {Module, SystemInfo} from '~/data/types';
@@ -29,8 +29,11 @@ function list(items: string[]): string {
     : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
-/** What a module may do and reach, one plain sentence each. */
-function lines(module: Module): Line[] {
+/**
+ * What a module may do and reach, one plain sentence each. Its memory and
+ * disk limits only for `advanced`: they are the machine's business.
+ */
+function lines(module: Module, advanced: boolean): Line[] {
   const permissions: Line[] = module.permissions.map(permission => {
     const {label, detail, icon} = describePermission(permission);
     return {
@@ -50,6 +53,7 @@ function lines(module: Module): Line[] {
     : box.network.length
       ? {icon: GlobeIcon, text: `Can reach ${list(box.network.map(host))}`}
       : {icon: GlobeLockIcon, text: 'No network access'};
+  if (!advanced) return [...permissions, network];
   return [
     ...permissions,
     network,
@@ -66,11 +70,17 @@ function lines(module: Module): Line[] {
 
 /** A module's permissions and sandbox, as a list of sentences. */
 export function AccessList({module}: {module: Module}) {
-  const warnings = module.sandbox?.warnings ?? [];
+  const advanced = useAdvanced();
+  // The warnings name the machinery; Simple gets what they mean.
+  const warnings = !module.sandbox?.warnings.length
+    ? []
+    : advanced
+      ? module.sandbox.warnings
+      : ['It isn’t fully isolated from the rest of this machine.'];
   return (
     <>
       <ul className="grid gap-3">
-        {lines(module).map((line, index) => (
+        {lines(module, advanced).map((line, index) => (
           <li key={index} className="flex items-center gap-3">
             <span
               className={cn(
@@ -168,5 +178,8 @@ export const SANDBOX_TIERS: Record<
     'This kernel can’t limit a module to the hosts it declares.',
   ],
   uid: ['Users only', 'Each module gets its own user; files stay readable.'],
-  unsandboxed: ['Unsandboxed: development', 'Modules run as Bloom itself.'],
+  unsandboxed: [
+    'Unsandboxed (for development)',
+    'Modules run as Bloom itself.',
+  ],
 };

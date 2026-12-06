@@ -15,6 +15,7 @@ import {
 import {useEffect} from 'react';
 
 import * as api from './api';
+import {patchDownload, patchModule} from './patches';
 import type {
   AccessTokenCreate,
   AgentGrant,
@@ -26,7 +27,6 @@ import type {
   InvitationCreate,
   LoginRequest,
   Me,
-  Module,
   ModuleInstall,
   PasswordChange,
   ProfileUpdate,
@@ -422,31 +422,6 @@ export const useSystemInfo = (enabled = true) =>
 // Events
 
 const RETRY_MS = [1000, 3000, 10_000, 30_000];
-
-function patchModule(client: QueryClient, data: ServerEvent['data']) {
-  const id = String(data.id);
-  const patch = (module: Module): Module =>
-    module.id === id
-      ? {
-          ...module,
-          status: data.status as Module['status'],
-          status_reason: (data.status_reason as string | null) ?? null,
-          download: (data.download as Module['download']) ?? null,
-        }
-      : module;
-  client.setQueryData<Module[]>(['modules'], list => list?.map(patch));
-  client.setQueryData<Module>(['modules', id], module =>
-    module ? patch(module) : module,
-  );
-}
-
-function patchDownload(client: QueryClient, download: Download) {
-  client.setQueryData<Download[]>(['models', 'downloads'], (list = []) =>
-    list.some(item => item.id === download.id)
-      ? list.map(item => (item.id === download.id ? download : item))
-      : [...list, download],
-  );
-}
 
 function apply(client: QueryClient, {type, data}: ServerEvent) {
   const stale = (...keys: QueryKey[]) =>

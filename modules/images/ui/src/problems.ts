@@ -25,6 +25,10 @@ const PROBLEMS: Record<string, [string, string]> = {
     'The image model stopped while drawing.',
     'Try again. If it keeps failing, an admin can look at the Models page.',
   ],
+  model_error: [
+    'The image model couldn’t draw this.',
+    'Try again. If it keeps failing, an admin can look at the Models page.',
+  ],
   generation_failed: [
     'The picture could not be made.',
     'Try another prompt or shape.',
@@ -50,10 +54,11 @@ export interface Problem {
   detail?: unknown;
 }
 
-/** Says what went wrong, as a title and a hint. */
+/**
+ * Says what went wrong, as a title and a hint. An unknown problem's detail
+ * is written for whoever reads the logs: Advanced shows it on its own.
+ */
 export function explain(problem: Problem | null | undefined): [string, string] {
   const known = problem?.code ? PROBLEMS[problem.code] : undefined;
-  if (known) return known;
-  const detail = typeof problem?.detail === 'string' ? problem.detail : '';
-  return ['Something went wrong.', detail || 'Try again in a moment.'];
+  return known ?? ['Something went wrong.', 'Try again in a moment.'];
 }

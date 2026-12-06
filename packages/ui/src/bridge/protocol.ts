@@ -195,8 +195,9 @@ export type ModuleEvent =
   | {type: 'composed'; path: string}
   /**
    * The page could not start with a message handed over with `compose`
-   * (the chat was not made, or the message was refused); `message` says
-   * why, for the person. The host keeps its composer and the message.
+   * (the chat was not made, or the message was refused); `message` is
+   * only why, for the person, or empty: the host says that it failed. The
+   * host keeps its composer and the message.
    */
   | {type: 'composeFailed'; message: string};
 

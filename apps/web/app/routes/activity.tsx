@@ -20,7 +20,7 @@ import {EmptyState, ErrorState} from '@bloom/ui/page';
 import {
   isWaiting,
   ResultMark,
-  targetOf,
+  useTargetOf,
   Via,
 } from '~/components/activity/describe';
 import {EntrySheet} from '~/components/activity/entry-sheet';
@@ -101,7 +101,7 @@ function Row({
   avatar: string;
   onOpen: () => void;
 }) {
-  const target = targetOf(entry);
+  const target = useTargetOf()(entry.args);
   const when = new Date(entry.at).toLocaleString('en', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -283,7 +283,7 @@ export default function Activity() {
           description={
             filtered
               ? 'Try fewer filters.'
-              : 'Every tool call the assistant makes is recorded here.'
+              : 'Everything the assistant does is recorded here.'
           }
           action={
             filtered ? (
@@ -301,9 +301,15 @@ export default function Activity() {
           >
             <span>When</span>
             <span>Who</span>
-            <span>Via</span>
-            <span>Tool</span>
-            <span>Target</span>
+            <Advanced fallback={<span>From</span>}>
+              <span>Via</span>
+            </Advanced>
+            <Advanced fallback={<span>What</span>}>
+              <span>Tool</span>
+            </Advanced>
+            <Advanced fallback={<span>On</span>}>
+              <span>Target</span>
+            </Advanced>
             <span className="justify-self-end">Result</span>
           </div>
           <ul

@@ -15,7 +15,7 @@ import {toast} from 'sonner';
 import {
   Advanced,
   Button,
-  cn,
+  Chip,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -184,15 +184,16 @@ function ModelRow({
       <span
         role="group"
         aria-label={`What ${model.name} can do`}
-        className="flex flex-wrap gap-1.5 max-sm:order-last max-sm:basis-full"
+        // A wrapped line sits a touch target below the last, so no chip's
+        // target reaches into another's.
+        className="flex flex-wrap gap-x-1.5 gap-y-3 max-sm:order-last max-sm:basis-full"
       >
         {REMOTE_FEATURES.map(feature => {
           const on = model.features.includes(feature.id);
           return (
             <Tooltip key={feature.id} label={feature.label}>
-              <button
-                type="button"
-                aria-pressed={on}
+              <Chip
+                pressed={on}
                 disabled={!manage || pending}
                 onClick={() =>
                   onChange(
@@ -201,15 +202,11 @@ function ModelRow({
                       : [...model.features, feature.id],
                   )
                 }
-                className={cn(
-                  'flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:text-foreground disabled:pointer-events-none [&_svg]:size-3.5',
-                  on &&
-                    'border-foreground bg-foreground text-background hover:text-background',
-                )}
+                className="disabled:pointer-events-none"
               >
                 <feature.icon aria-hidden />
                 {feature.short}
-              </button>
+              </Chip>
             </Tooltip>
           );
         })}

@@ -6,7 +6,7 @@ import {
   Advanced,
   BrandLogo,
   Button,
-  cn,
+  Chip,
   Skeleton,
   Switch,
   Tooltip,
@@ -116,32 +116,30 @@ export default function Connectors() {
 
   return (
     <div className="page">
-      <TopBarActions>{add}</TopBarActions>
-      <div
-        role="group"
-        aria-label="Show"
-        className="mb-6 flex flex-wrap gap-1.5"
-      >
-        {FILTERS.map(option => (
-          <button
-            key={option.id}
-            type="button"
-            aria-pressed={filter === option.id}
-            onClick={() =>
-              setParams(option.id === 'all' ? {} : {show: option.id}, {
-                replace: true,
-              })
-            }
-            className={cn(
-              'h-8 rounded-full border px-3.5 text-caption text-muted-foreground transition-colors hover:text-foreground',
-              filter === option.id &&
-                'border-foreground bg-foreground text-background hover:text-background',
-            )}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+      {/* With none yet, the empty state owns the action. */}
+      {connectors.data?.length ? <TopBarActions>{add}</TopBarActions> : null}
+      {/* Nothing to filter, nothing to filter by. */}
+      {connectors.data?.length ? (
+        <div
+          role="group"
+          aria-label="Show"
+          className="mb-6 flex flex-wrap gap-1.5"
+        >
+          {FILTERS.map(option => (
+            <Chip
+              key={option.id}
+              pressed={filter === option.id}
+              onClick={() =>
+                setParams(option.id === 'all' ? {} : {show: option.id}, {
+                  replace: true,
+                })
+              }
+            >
+              {option.label}
+            </Chip>
+          ))}
+        </div>
+      ) : null}
       <QueryView
         query={connectors}
         skeleton={
@@ -174,7 +172,7 @@ export default function Connectors() {
                   />
                 }
                 title="No connectors"
-                description="Give the assistant tools from any MCP server."
+                description="Let the assistant use your other apps and services."
                 action={
                   <Button onClick={() => setAdding(true)}>
                     <PlusIcon />

@@ -25,7 +25,8 @@
   --accent: oklch(0.95 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --border: oklch(0.92 0 0);
-  --input: oklch(0.88 0 0);
+  /* A control's edge at 3:1 or more on its background (WCAG 1.4.11). */
+  --input: oklch(0.66 0 0);
   --ring: oklch(0.145 0 0);
   --overlay: oklch(0 0 0 / 0.4);
 
@@ -48,6 +49,8 @@
   --space-section: 3rem;
   --space-card: 1.5rem;
   --control-height: 2.5rem;
+  /* The least a finger can hit: what `hit-area` gives a smaller control. */
+  --touch-target: 2.75rem;
 
   /* Shadows: barely there */
   --shadow-soft: 0 1px 2px oklch(0 0 0 / 0.04);
@@ -98,7 +101,7 @@
   --accent: oklch(0.255 0 0);
   --accent-foreground: oklch(0.97 0 0);
   --border: oklch(1 0 0 / 0.09);
-  --input: oklch(1 0 0 / 0.15);
+  --input: oklch(1 0 0 / 0.36);
   --ring: oklch(0.97 0 0);
   --overlay: oklch(0 0 0 / 0.6);
 

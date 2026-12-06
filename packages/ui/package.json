@@ -28,6 +28,7 @@
   "scripts": {
     "build": "node scripts/build-sdk.mjs",
     "typecheck": "tsc",
+    "test": "node --test 'src/**/*.test.ts'",
     "lint": "gts lint",
     "fix": "gts fix"
   },

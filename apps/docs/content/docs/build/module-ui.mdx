@@ -283,7 +283,7 @@ A module whose UI holds a list of things, such as the Assistant's chats or a not
 
 Home and the Assistant's chat share one composer. Home keeps the chat's page mounted, hidden, at `/new?handoff=1`, and when the person sends it hands the page the message with `compose`. The page shows the message, creates the chat, sends the message, and answers `bloom.composed(path)` with the chat's route; the host then puts the page in place and gives it the focus with `focusComposer`.
 
-When the chat cannot start (it could not be made, or the message was refused, say with `429 too_many_waiting`), the page answers `bloom.composeFailed(message)` instead, with why in a sentence for the person. The host stays where it is, with the message back in its composer and the reason by it. The person may send it again, so keep the chat you made for it and send there: trying again must not start a second chat.
+When the chat cannot start (it could not be made, or the message was refused, say with `429 too_many_waiting`), the page answers `bloom.composeFailed(message)` instead. `message` is only why, in a sentence for the person, such as “The connection was lost.”, or empty when there is no reason to give: not that it failed and not what to do, which the host already says. The host stays where it is, with the message back in its composer and the reason by it. The person may send it again, so keep the chat you made for it and send there: trying again must not start a second chat.
 
 ```ts
 bloom.onCompose(({text, thinking}) => send(text, {thinking}));
@@ -351,7 +351,7 @@ Every message is a plain object with `protocol: "bloom/1"` and a `type`. On the 
 | module → host | `ready` | The page applied the theme and can be shown. |
 | module → host | `navigate`, `setTitle`, `setStatus`, `toast` | Events with no reply. `navigate` with `host: true` names a dashboard page. |
 | module → host | `composed` | The page showed and sent the message `compose` handed it; `path` is its new route. |
-| module → host | `composeFailed` | The page could not start with the message `compose` handed it; `message` says why, for the person. |
+| module → host | `composeFailed` | The page could not start with the message `compose` handed it; `message` is only why, for the person, or empty: the host says that it failed. |
 | host → module | `reply` | The answer to a request, carrying its `id`: `ok` with a `result`, or an `error` with an optional `code` (`cancelled`, `denied` or `unavailable`). |
 | host → module | `theme` | The theme changed. |
 | host → module | `mode` | The person switched between Simple and Advanced: `mode` is `simple` or `advanced`. |

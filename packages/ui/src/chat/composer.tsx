@@ -87,7 +87,7 @@ export function ComposerControl({
       aria-label={label}
       aria-pressed={pressed}
       className={cn(
-        'inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
+        'hit-area inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
         pressed && 'bg-accent text-foreground',
         className,
       )}
@@ -134,7 +134,7 @@ function SendButton({
       aria-label={stop ? 'Stop' : 'Send'}
       disabled={disabled}
       className={cn(
-        'relative flex size-9 shrink-0 items-center justify-center rounded-full transition-colors duration-(--duration-fast) active:scale-[0.96]',
+        'hit-area relative flex size-9 shrink-0 items-center justify-center rounded-full transition-colors duration-(--duration-fast) active:scale-[0.96]',
         disabled
           ? 'bg-muted text-muted-foreground'
           : 'bg-primary text-primary-foreground hover:bg-primary/88',
@@ -182,6 +182,7 @@ export function Composer({
   disabled = false,
   notice,
   tools,
+  note,
   autoFocus,
   textareaRef,
   label = 'Message',
@@ -203,6 +204,11 @@ export function Composer({
   notice?: React.ReactNode;
   /** The toolbar's controls, left of the send button. */
   tools?: React.ReactNode;
+  /**
+   * A line that must stay readable, such as where a cloud model sends what
+   * is typed: after the tools, or on a phone on its own line above them.
+   */
+  note?: React.ReactNode;
   autoFocus?: boolean;
   textareaRef?: React.Ref<HTMLTextAreaElement>;
   /** Its name for screen readers. */
@@ -276,8 +282,19 @@ export function Composer({
           )}
         />
       )}
-      <div className="flex h-14 items-center gap-1 p-2.5">
-        <div className="flex min-w-0 flex-1 items-center gap-1">{tools}</div>
+      <div className="flex min-h-14 items-center gap-1 p-2.5 max-sm:flex-wrap">
+        {/* On a phone the tools take the line from a zero basis, so a long
+            model name truncates instead of wrapping Send onto a line of
+            its own. */}
+        <div className="flex min-w-0 items-center gap-1 max-sm:flex-1">
+          {tools}
+        </div>
+        {note && (
+          <div className="flex min-w-0 px-1 max-sm:order-first max-sm:basis-full max-sm:px-2.5">
+            {note}
+          </div>
+        )}
+        <div className="sm:flex-1" />
         {working && text && (
           <ComposerControl label="Stop" onClick={onStop}>
             <SquareIcon className="size-3! fill-current" />

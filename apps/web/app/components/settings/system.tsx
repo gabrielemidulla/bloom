@@ -7,10 +7,11 @@ import {
   ServerIcon,
   ShieldIcon,
   TagIcon,
+  TriangleAlertIcon,
 } from 'lucide-react';
 import {Link} from 'react-router';
 
-import {Advanced, BrandLogo, Skeleton} from '@bloom/ui';
+import {Advanced, BrandLogo, Skeleton, useAdvanced} from '@bloom/ui';
 import {Notice, SectionLabel} from '@bloom/ui/page';
 import {SANDBOX_TIERS} from '~/components/access';
 import {QueryView} from '~/components/states';
@@ -78,6 +79,7 @@ function Hardware() {
  * model manager that does not answer.
  */
 function Problems({info}: {info: SystemInfo}) {
+  const advanced = useAdvanced();
   const {tier, warnings} = info.sandbox;
   const weak = tier !== 'full' || warnings.length > 0;
   if (!weak && info.models_reachable) return null;
@@ -85,15 +87,22 @@ function Problems({info}: {info: SystemInfo}) {
     <div className="mb-6 space-y-3">
       {weak && (
         <Notice
+          icon={<TriangleAlertIcon className="text-warning" />}
           title="Modules aren’t fully isolated on this machine."
-          // Warnings say it better, for the machine at hand.
+          // Warnings say it better, for the machine at hand: in Advanced,
+          // as they name its machinery.
           description={
-            warnings.length ? warnings.join(' ') : SANDBOX_TIERS[tier][1]
+            !advanced
+              ? undefined
+              : warnings.length
+                ? warnings.join(' ')
+                : SANDBOX_TIERS[tier][1]
           }
         />
       )}
       {!info.models_reachable && (
         <Notice
+          icon={<TriangleAlertIcon className="text-warning" />}
           title="The model manager isn’t responding."
           description="Nothing can load a model until it’s back."
         />

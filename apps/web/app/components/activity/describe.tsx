@@ -13,7 +13,9 @@ import {
 } from 'lucide-react';
 
 import {BloomIcon, BrandLogo, brandLabel, cn, type BrandName} from '@bloom/ui';
+import {stepTarget} from '@bloom/ui/chat';
 import {clientOf} from '~/components/settings/clients';
+import {useModules} from '~/data/queries';
 import type {AuditEntry} from '~/data/types';
 
 /** How long a call waits for approval before core lets it expire. */
@@ -141,22 +143,15 @@ export function Via({
   );
 }
 
-// Arguments arrive sorted by key, so the first one is rarely the object.
-const NAMING_KEYS = ['title', 'name', 'path', 'query', 'repo', 'id'];
-
-/** The call's object in a few words: its naming argument, else the first. */
-export function targetOf(entry: AuditEntry): string {
-  const args = entry.args;
-  const keys = [
-    ...NAMING_KEYS.filter(key => key in args),
-    ...Object.keys(args),
-  ];
-  for (const key of keys) {
-    const value = args[key];
-    if (typeof value === 'string' && value && value !== '[redacted]') {
-      return value.length > 48 ? `${value.slice(0, 47)}…` : value;
-    }
-    if (typeof value === 'number') return String(value);
-  }
-  return '';
+/**
+ * A call's object in a few words, a module by the name people know it by
+ * (`hello` → Hello).
+ */
+export function useTargetOf(): (args: Record<string, unknown>) => string {
+  const modules = useModules().data;
+  return args => {
+    const id = args.module_id;
+    const module = modules?.find(module => module.id === id);
+    return module?.name ?? stepTarget(args);
+  };
 }

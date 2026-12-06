@@ -71,7 +71,15 @@ test('a chat on a cloud model says so in both modes', async ({page, mode}) => {
   const chat = page.frameLocator('iframe[title="Module"]');
 
   // Consent is never Advanced-only.
-  await expect(chat.getByText('Leaves this machine · OpenAI')).toBeVisible();
+  const notice = chat.getByText('Leaves this machine · OpenAI');
+  await expect(notice).toBeVisible();
+  // On a phone too it is whole, on its own line: never cut short.
+  await page.setViewportSize({width: 390, height: 844});
+  await expect(notice).toBeVisible();
+  expect(
+    await notice.evaluate(text => text.scrollWidth > text.clientWidth),
+  ).toBe(false);
+  await page.setViewportSize({width: 1280, height: 720});
   const chip = chat.getByRole('button', {name: 'Model: GPT-5'});
   if (mode === 'simple') return await expect(chip).toHaveCount(0);
   await chip.click();

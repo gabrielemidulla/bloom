@@ -33,8 +33,7 @@ export default function Models() {
       }
     >
       <div className="sticky top-0 z-10 mx-auto w-full max-w-5xl bg-background px-(--space-page) pt-4">
-        {/* On a phone the tabs scroll; the fade says there are more. */}
-        <TabsList className="max-sm:max-w-full max-sm:overflow-x-auto max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] max-sm:[scrollbar-width:none]">
+        <TabsList>
           <TabsTrigger value="overview">
             <GaugeIcon />
             Overview

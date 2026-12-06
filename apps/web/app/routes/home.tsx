@@ -410,6 +410,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
   }
   const gpu = hardware.data?.gpus[0];
   const failed = modules?.filter(module => module.status === 'failed') ?? [];
+  const on = modules?.filter(isEnabled).length ?? 0;
   const diskTight =
     storage && storage.disk_free_bytes < storage.disk_total_bytes * 0.05;
   const chips: {
@@ -472,7 +473,7 @@ function Glance({modules}: {modules: Module[] | undefined}) {
           {
             to: '/modules',
             icon: LayoutGridIcon,
-            label: `${modules.filter(isEnabled).length} modules on`,
+            label: `${on} ${on === 1 ? 'module' : 'modules'} on`,
             advanced: true,
           },
         ]
@@ -564,7 +565,6 @@ function ComposerTools({
   const models = useChatModels();
   const bind = useBindRole();
   const confirm = useConfirm();
-  const remote = models?.current?.remote;
 
   async function choose(variant: string) {
     const cloud = models?.choices.find(m => m.variant === variant)?.remote;
@@ -587,14 +587,6 @@ function ComposerTools({
             onManage={() => void navigate('/models', {viewTransition: true})}
           />
         </Advanced>
-      )}
-      {/* Consent is never Advanced-only: both modes say where it goes. */}
-      {remote && (
-        <LeavesMachine
-          provider={remote.provider}
-          host={remote.host}
-          className="px-1"
-        />
       )}
       {models?.current?.features.includes('reasoning') && (
         <ThinkToggle on={thinking} onChange={onThinking} />
@@ -625,6 +617,7 @@ export default function Home() {
   const modules = useModules();
   const stage = useChatStage();
   const hasChatModel = useHasChatModel();
+  const remote = useChatModels()?.current?.remote;
   const navigate = useNavigate();
   const location = useLocation();
   const [draft, setDraft] = useState('');
@@ -704,7 +697,13 @@ export default function Home() {
         title: started
           ? 'Your message wasn’t sent'
           : 'The assistant didn’t start',
-        message: error instanceof Error ? error.message : String(error),
+        // Try again is beside it; where the message is, is worth saying.
+        message: [
+          error instanceof Error ? error.message : String(error),
+          'It’s still in the box.',
+        ]
+          .filter(Boolean)
+          .join(' '),
         text,
       });
     }
@@ -769,11 +768,26 @@ export default function Home() {
           lines={away ? 1 : 3}
           working={away}
           disabled={!ready || hasChatModel === false}
-          autoFocus={!phone && ready}
+          // It mounts again when the width crosses a phone's; a dialog open
+          // over it keeps the focus.
+          autoFocus={
+            !phone && ready && !document.querySelector('[role=dialog]')
+          }
           placeholder={
             away ? 'Tell Bloom what to change' : 'Ask, or tell Bloom what to do'
           }
           notice={hasChatModel === false && <NoChatModel />}
+          // Consent is never Advanced-only: both modes say where it goes.
+          note={
+            can(me, 'models:read') &&
+            remote && (
+              <LeavesMachine
+                provider={remote.provider}
+                host={remote.host}
+                className={fade}
+              />
+            )
+          }
           tools={
             can(me, 'models:read') || can(me, 'connectors:use') ? (
               <div className={cn('flex min-w-0 items-center gap-1', fade)}>

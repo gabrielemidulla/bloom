@@ -1,5 +1,5 @@
 import {BoxesIcon, ShieldAlertIcon, ShieldCheckIcon} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {toast} from 'sonner';
 
 import {
@@ -98,6 +98,17 @@ function PlanStep({
   const enable = useEnableModule();
   const installing = module.status === 'installing';
   const download = plan.data?.download_bytes ?? 0;
+  const ready = Boolean(plan.data?.can_enable) && !installing;
+
+  // The decision has the focus, once there is one to make: Enter turns it
+  // on, Escape doesn't.
+  const primary = useRef<HTMLButtonElement>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    if (!ready || focused.current) return;
+    focused.current = true;
+    primary.current?.focus();
+  }, [ready]);
 
   // Simple says what it downloads and whether it fits; Advanced, which
   // model fills each slot.
@@ -179,7 +190,8 @@ function PlanStep({
           Not now
         </Button>
         <Button
-          disabled={!plan.data?.can_enable || installing || enable.isPending}
+          ref={primary}
+          disabled={!ready || enable.isPending}
           onClick={confirm}
         >
           {(enable.isPending || installing) && <Spinner />}

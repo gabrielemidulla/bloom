@@ -24,6 +24,7 @@ export default [
     route('people', 'routes/people.tsx'),
     route('activity', 'routes/activity.tsx'),
     route('settings', 'routes/settings.tsx'),
+    route('*', 'routes/not-found.tsx'),
   ]),
   // Opened from a pairing link, signed in or not.
   route('pair', 'routes/pair.tsx'),

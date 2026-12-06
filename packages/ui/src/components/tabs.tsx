@@ -4,7 +4,10 @@ import {cn} from '../cn';
 
 const Tabs = TabsPrimitive.Root;
 
-/** An underline row of tabs, sitting right under the top bar or a header. */
+/**
+ * An underline row of tabs, sitting right under the top bar or a header.
+ * On a phone it scrolls, and its right edge fades to say there are more.
+ */
 function TabsList({
   className,
   ...props
@@ -12,7 +15,7 @@ function TabsList({
   return (
     <TabsPrimitive.List
       className={cn(
-        'flex max-w-full items-center gap-6 overflow-x-auto border-b [scrollbar-width:none]',
+        'flex max-w-full items-center gap-6 overflow-x-auto border-b [scrollbar-width:none] max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)]',
         className,
       )}
       {...props}

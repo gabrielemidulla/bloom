@@ -138,9 +138,11 @@ export interface Bloom {
    */
   composed(path: string): void;
   /**
-   * Says a composed message could not be sent, and why, for the person.
-   * The host keeps the message, so trying again must not start a second
-   * chat.
+   * Says a composed message could not be sent. `message` is only why, in
+   * a sentence for the person, or empty when there is no reason to give:
+   * the host already says that it was not sent and that the message is
+   * still in its composer. The host keeps the message, so trying again
+   * must not start a second chat.
    */
   composeFailed(message: string): void;
   /** Called when the host asks the page to focus its composer. */

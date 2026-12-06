@@ -16,7 +16,8 @@ import {
 import {useChatStage} from '~/components/shell/chat-stage';
 import {TopBarActions, useCrumbs} from '~/components/shell/crumbs';
 import {useCan, useModule} from '~/data/queries';
-import type {Module} from '~/data/types';
+import {NotInstalled} from '~/components/states';
+import {ApiError, type Module} from '~/data/types';
 
 const TITLES: Partial<Record<Module['status'], string>> = {
   failed: 'keeps stopping',
@@ -115,6 +116,12 @@ export default function ModuleHost() {
         <Spinner className="size-5" />
       </div>
     );
+  }
+  if (
+    module.error instanceof ApiError &&
+    module.error.problem.code === 'module_not_found'
+  ) {
+    return <NotInstalled />;
   }
   if (module.isError) {
     return (

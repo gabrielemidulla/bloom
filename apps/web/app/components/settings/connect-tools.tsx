@@ -245,11 +245,7 @@ function ClientCard({
           )}
         </p>
       </div>
-      <Button
-        size="sm"
-        variant={last ? 'secondary' : 'default'}
-        onClick={onConnect}
-      >
+      <Button size="sm" variant="secondary" onClick={onConnect}>
         Connect
       </Button>
     </li>
@@ -317,7 +313,9 @@ export function ConnectTools() {
           Use Bloom from your tools
         </SectionLabel>
         <p className="mb-5 -mt-1 text-muted-foreground">
-          Bloom speaks MCP and the OpenAI API.
+          <Advanced fallback="Ask Bloom, and use its models, from the apps you already use.">
+            Bloom speaks MCP and the OpenAI API.
+          </Advanced>
         </p>
         <ul className="grid gap-3 sm:grid-cols-3">
           {CLIENTS.map(client => (

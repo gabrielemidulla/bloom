@@ -218,9 +218,11 @@ function RecentRow({item, onNavigate}: {item: Item; onNavigate?: () => void}) {
             <ItemState state={item.state} />
           </span>
           <DropdownMenu>
+            {/* Its touch target is as tall as the row, not 44 px: taller,
+                it would reach into the next row and open that one's menu. */}
             <DropdownMenuTrigger
               aria-label={`More for ${item.title}`}
-              className="hidden size-5 items-center justify-center rounded-sm text-muted-foreground group-focus-within/recent:flex group-hover/recent:flex hover:text-foreground data-[state=open]:flex pointer-coarse:flex"
+              className="hit-area pointer-coarse:after:h-8! hidden size-5 items-center justify-center rounded-sm text-muted-foreground group-focus-within/recent:flex group-hover/recent:flex hover:text-foreground data-[state=open]:flex pointer-coarse:flex"
             >
               <EllipsisIcon className="size-4" />
             </DropdownMenuTrigger>

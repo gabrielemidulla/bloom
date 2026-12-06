@@ -451,15 +451,24 @@ export function App() {
         setMade(undefined);
       }
       const problem = error as Problem | undefined;
-      const message =
+      const waiting =
         problem?.code === 'too_many_waiting' &&
         typeof problem.detail === 'string'
           ? problem.detail
-          : error instanceof TypeError
-            ? 'Could not send your message: the connection was lost. Try again.'
-            : 'Could not send your message. Try again.';
-      // The host still has the message, and says why where it is.
-      if (options.handedOver) return bloom.composeFailed(message);
+          : undefined;
+      // The host still has the message, and says that it wasn't sent: only
+      // the reason, if there is one, is news to it.
+      if (options.handedOver) {
+        return bloom.composeFailed(
+          waiting ??
+            (error instanceof TypeError ? 'The connection was lost.' : ''),
+        );
+      }
+      const message =
+        waiting ??
+        (error instanceof TypeError
+          ? 'Could not send your message: the connection was lost. Try again.'
+          : 'Could not send your message. Try again.');
       if (!options.replaceLast) setDraft(value => value || text);
       bloom.toast(message, 'error');
     }
@@ -581,6 +590,15 @@ export function App() {
                 ? () => setEditing(true)
                 : undefined
             }
+            // Consent is never Advanced-only: both modes say it.
+            note={
+              models?.current?.remote && (
+                <LeavesMachine
+                  provider={models.current.remote.provider}
+                  host={models.current.remote.host}
+                />
+              )
+            }
             tools={
               <>
                 {models && (
@@ -607,14 +625,6 @@ export function App() {
                       onManage={() => bloom.navigate('/models', {host: true})}
                     />
                   </Advanced>
-                )}
-                {/* Consent is never Advanced-only: both modes say it. */}
-                {models?.current?.remote && (
-                  <LeavesMachine
-                    provider={models.current.remote.provider}
-                    host={models.current.remote.host}
-                    className="px-1"
-                  />
                 )}
                 {thinking !== null && (
                   <ThinkToggle on={thinking} onChange={setThinking} />

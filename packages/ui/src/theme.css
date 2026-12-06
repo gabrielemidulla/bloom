@@ -153,6 +153,27 @@
 }
 
 /*
+ * A finger needs a 44 px target. On a touch screen a smaller control keeps
+ * its look and gets an invisible hit area that size, centred on it.
+ */
+@utility hit-area {
+  @media (pointer: coarse) {
+    &:not(.absolute, .fixed, .sticky) {
+      position: relative;
+    }
+    &::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, var(--touch-target));
+      height: max(100%, var(--touch-target));
+      transform: translate(-50%, -50%);
+    }
+  }
+}
+
+/*
  * Film grain over art (see components/art.tsx): one small noise tile,
  * repeated, so banding never shows and every painting shares a texture.
  * Under the art's children, over its colour.

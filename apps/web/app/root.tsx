@@ -123,18 +123,24 @@ export function ErrorBoundary({error}: Route.ErrorBoundaryProps) {
     : error instanceof Error
       ? error.message
       : 'Reload the page. If it keeps happening, check the logs of core.';
+  // Outside App: the theme must be applied here too, or a dark system gets
+  // a light page.
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-6 p-(--space-page) text-center">
-      <BloomIcon className="size-10" />
-      <div className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight">
-          {notFound ? 'Page not found' : 'Something broke'}
-        </h1>
-        <p className="max-w-sm text-balance text-muted-foreground">{detail}</p>
-      </div>
-      <Button asChild variant="secondary">
-        <Link to="/">Back to home</Link>
-      </Button>
-    </main>
+    <ThemeProvider>
+      <main className="flex min-h-dvh flex-col items-center justify-center gap-6 p-(--space-page) text-center">
+        <BloomIcon className="size-10" />
+        <div className="space-y-2">
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {notFound ? 'Page not found' : 'Something broke'}
+          </h1>
+          <p className="max-w-sm text-balance text-muted-foreground">
+            {detail}
+          </p>
+        </div>
+        <Button asChild variant="secondary">
+          <Link to="/">Back to home</Link>
+        </Button>
+      </main>
+    </ThemeProvider>
   );
 }

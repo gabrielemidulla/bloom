@@ -2,6 +2,7 @@ import {ShieldQuestionIcon, TriangleAlertIcon} from 'lucide-react';
 import {toast} from 'sonner';
 
 import {Button, cn, RiskMark, Spinner} from '@bloom/ui';
+import {approvalTitle} from '@bloom/ui/chat';
 import {SectionLabel} from '@bloom/ui/page';
 import {
   useApproveToolCall,
@@ -11,7 +12,7 @@ import {
 import type {AuditEntry} from '~/data/types';
 import {formatRelative} from '~/lib/format';
 
-import {expiresAt, targetOf, Via} from './describe';
+import {expiresAt, useTargetOf, Via} from './describe';
 
 function PendingCard({
   entry,
@@ -29,7 +30,7 @@ function PendingCard({
   const deny = useDenyToolCall();
   const mine = entry.user_id === me.id;
   const destructive = entry.risk === 'destructive';
-  const target = targetOf(entry);
+  const asks = approvalTitle(title, useTargetOf()(entry.args));
   const busy = approve.isPending || deny.isPending;
 
   function decide(allow: boolean) {
@@ -67,24 +68,14 @@ function PendingCard({
         className="min-w-0 flex-1 basis-56 text-left"
       >
         <p className="flex items-center gap-2 font-medium">
-          <span className="truncate">
-            {mine ? 'Bloom wants to' : `For ${who}:`} {title.toLowerCase()}
+          <span className="min-w-0 break-words">
+            {mine ? asks : `For ${who}: ${asks}`}
           </span>
           <RiskMark risk={entry.risk} />
         </p>
         <p className="flex min-w-0 items-center gap-2 text-caption text-muted-foreground">
           <Via actor={entry.actor} />
           <span aria-hidden>·</span>
-          {target && (
-            <>
-              <span className="truncate font-mono text-xs max-sm:hidden">
-                {target}
-              </span>
-              <span aria-hidden className="max-sm:hidden">
-                ·
-              </span>
-            </>
-          )}
           <span className="shrink-0">
             expires {formatRelative(new Date(expiresAt(entry)).toISOString())}
           </span>

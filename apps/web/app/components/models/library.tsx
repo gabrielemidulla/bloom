@@ -1,5 +1,6 @@
 import {
   ArrowUpRightIcon,
+  CheckIcon,
   ChevronDownIcon,
   CircleCheckIcon,
   CircleSlashIcon,
@@ -18,6 +19,7 @@ import {
   Advanced,
   Badge,
   Button,
+  Chip,
   cn,
   Input,
   MakerLogo,
@@ -76,35 +78,6 @@ const fitRank = (model: CatalogModel) =>
 /** "262K context". */
 const context = (tokens: number) =>
   `${tokens >= 1000 ? `${Math.round(tokens / 1024)}K` : tokens} context`;
-
-/** A filter chip: single select or a toggle, a 32 px pill. */
-function Chip({
-  on,
-  icon,
-  onClick,
-  children,
-}: {
-  on: boolean;
-  icon?: React.ReactNode;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cn(
-        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-caption whitespace-nowrap text-muted-foreground transition-colors duration-(--duration-fast) hover:text-foreground [&_svg]:size-3.5',
-        on &&
-          'border-transparent bg-primary text-primary-foreground hover:text-primary-foreground',
-      )}
-    >
-      {icon}
-      {children}
-    </button>
-  );
-}
 
 function Builds({
   model,
@@ -260,8 +233,8 @@ function ModelRow({
         className={cn(
           'grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-2',
           advanced
-            ? 'sm:grid-cols-[2.5rem_minmax(0,1fr)_10.5rem_15rem_2rem]'
-            : 'sm:grid-cols-[2.5rem_minmax(0,1fr)_10.5rem_15rem]',
+            ? 'sm:grid-cols-[2.5rem_minmax(0,1fr)_12rem_15rem_2rem]'
+            : 'sm:grid-cols-[2.5rem_minmax(0,1fr)_12rem_15rem]',
         )}
       >
         <MakerLogo model={model} />
@@ -290,8 +263,13 @@ function ModelRow({
           </div>
         </div>
         <div className="col-start-2 flex min-w-0 items-center justify-between gap-3 sm:contents">
-          <FitText fit={fitOf(model, shown)} reason={shown.fit.reason} />
-          <div className="flex min-w-0 justify-end">
+          {/* On a phone the progress takes the line while it runs. */}
+          <FitText
+            fit={fitOf(model, shown)}
+            reason={shown.fit.reason}
+            className={cn(state.kind === 'downloading' && 'max-sm:hidden')}
+          />
+          <div className="flex min-w-0 flex-1 justify-end sm:flex-none">
             <span className="max-sm:hidden">{action(false)}</span>
             <span className="sm:hidden">{action(true)}</span>
           </div>
@@ -404,19 +382,13 @@ export function LibraryTab() {
     );
   const toggles = (
     <>
-      <Chip
-        on={downloaded}
-        icon={<HardDriveDownloadIcon />}
-        onClick={() => setDownloaded(value => !value)}
-      >
+      <Chip pressed={downloaded} onClick={() => setDownloaded(value => !value)}>
+        {downloaded ? <CheckIcon /> : <HardDriveDownloadIcon />}
         Downloaded
       </Chip>
       <Advanced>
-        <Chip
-          on={fits}
-          icon={<CircleCheckIcon />}
-          onClick={() => setFits(value => !value)}
-        >
+        <Chip pressed={fits} onClick={() => setFits(value => !value)}>
+          {fits ? <CheckIcon /> : <CircleCheckIcon />}
           Fits
         </Chip>
       </Advanced>
@@ -454,9 +426,9 @@ export function LibraryTab() {
         <div
           role="toolbar"
           aria-label="Filter models"
-          className="flex gap-1.5 max-sm:-mx-(--space-page) max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] max-sm:[scrollbar-width:none]"
+          className="flex gap-1.5 max-sm:-mx-(--space-page) max-sm:-my-1.5 max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] max-sm:[scrollbar-width:none]"
         >
-          <Chip on={!kind} onClick={() => setKind(undefined)}>
+          <Chip pressed={!kind} onClick={() => setKind(undefined)}>
             All
           </Chip>
           {kinds.map(name => {
@@ -464,10 +436,10 @@ export function LibraryTab() {
             return (
               <Chip
                 key={name}
-                on={kind === name}
-                icon={<Icon />}
+                pressed={kind === name}
                 onClick={() => setKind(name)}
               >
+                <Icon />
                 {label}
               </Chip>
             );

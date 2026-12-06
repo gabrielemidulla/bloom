@@ -83,6 +83,29 @@ test('Rename in the chat’s menu edits its title in place', async ({page}) => {
   ).toBeVisible();
 });
 
+test.describe('on a touch phone', () => {
+  test.use({
+    viewport: {width: 390, height: 844},
+    hasTouch: true,
+    isMobile: true,
+  });
+
+  test('a chat can be renamed and deleted', async ({page}) => {
+    const word = `reef${Date.now()}`;
+    await page.goto(`/m/chat/c/${await startChat(page, `Say ${word}`)}`);
+    await page.getByRole('button', {name: 'Chat options'}).tap();
+    await expect(page.getByRole('menuitem', {name: 'Rename'})).toBeVisible();
+    await expect(page.getByRole('menuitem', {name: 'Delete'})).toBeVisible();
+    await page.keyboard.press('Escape');
+    // And from the navigation, without a hover.
+    await page.getByRole('button', {name: 'Open navigation'}).tap();
+    const navigation = page.getByRole('dialog', {name: 'Navigation'});
+    await expect(
+      navigation.getByRole('button', {name: /^More for /}).first(),
+    ).toBeVisible();
+  });
+});
+
 test('a rename that fails puts the title back', async ({page}) => {
   const word = `lamp${Date.now()}`;
   await page.goto(`/m/chat/c/${await startChat(page, `Say ${word}`)}`);
@@ -133,6 +156,8 @@ test('a message the chat refuses stays on Home, and is sent once', async ({
   await expect(
     page.getByText('4 of your chats are already waiting for their turn.'),
   ).toBeVisible();
+  // Said once: the title says it wasn’t sent, the line only why.
+  await expect(page.getByText(/Could not send/)).toHaveCount(0);
   await expect(ask).toHaveValue(`Draw a ${word}`);
   await expect(page).toHaveURL(/\/$/);
 

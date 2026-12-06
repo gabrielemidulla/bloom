@@ -36,6 +36,20 @@ test('Settings › Profile switches the mode', async ({page, mode}) => {
   expect(me.mode).toBe(OTHER[mode]);
 });
 
+test('the arrow keys move the mode picker', async ({page, mode}) => {
+  await page.goto('/settings');
+  const picker = page.getByRole('radiogroup', {name: 'Mode'});
+  const current = picker.getByRole('radio', {checked: true});
+  await expect(current).toHaveAttribute('tabindex', '0');
+  await current.focus();
+  await page.keyboard.press(mode === 'simple' ? 'ArrowRight' : 'ArrowLeft');
+  await expect(shown(page)).toHaveAttribute('data-mode', OTHER[mode]);
+  // The choice keeps the focus: it is the group's one tab stop.
+  await expect(picker.getByRole('radio', {checked: true})).toBeFocused();
+  // Saved before the test ends, so putting the mode back comes after it.
+  await expect(page.getByText('Saved')).toBeVisible();
+});
+
 test('the user menu switches the mode', async ({page, mode}) => {
   await page.goto('/');
   await page.getByRole('button', {name: 'Account'}).click();
@@ -99,6 +113,43 @@ test('a module page shows its machinery in Advanced only', async ({
     await expect(page.getByText(fact, {exact: true})).toHaveCount(count);
   }
   await expect(page.getByRole('button', {name: 'Raw'})).toHaveCount(count);
+  await expect(page.getByText(/^Up to .+ of memory$/)).toHaveCount(count);
+  // The e2e Bloom runs modules unsandboxed: Simple says what that means,
+  // Advanced what the machine said.
+  await expect(page.getByText(/runs without a sandbox here/)).toHaveCount(
+    count,
+  );
+  await expect(
+    page.getByText('It isn’t fully isolated from the rest of this machine.'),
+  ).toHaveCount(1 - count);
+});
+
+test('the assistant’s choice per permission is in Advanced only', async ({
+  page,
+  mode,
+}) => {
+  await page.goto('/settings?tab=assistant');
+  await expect(page.getByText('Ask first')).toBeVisible();
+  await expect(page.getByRole('radiogroup', {name: 'See modules'})).toHaveCount(
+    mode === 'advanced' ? 1 : 0,
+  );
+});
+
+test('Activity names tools and targets in Advanced only', async ({
+  page,
+  mode,
+}) => {
+  const count = mode === 'advanced' ? 1 : 0;
+  // A call of one's own, so the list has a header to read.
+  const called = await page.request.post(
+    '/api/v1/tools/core.get_system_info/calls',
+    {data: {args: {}}},
+  );
+  expect(called.ok()).toBe(true);
+  await page.goto('/activity');
+  await expect(page.getByRole('list', {name: 'Tool calls'})).toBeVisible();
+  await expect(page.getByText('Tool', {exact: true})).toHaveCount(count);
+  await expect(page.getByText('What', {exact: true})).toHaveCount(1 - count);
 });
 
 test('Settings shows endpoints and system rows in Advanced only', async ({
@@ -110,6 +161,12 @@ test('Settings shows endpoints and system rows in Advanced only', async ({
   await expect(page.getByText('Use Bloom from your tools')).toBeVisible();
   await expect(page.getByText('MCP endpoint')).toHaveCount(count);
   await expect(page.getByText('OpenAI-compatible API')).toHaveCount(count);
+  await expect(
+    page.getByText('Bloom speaks MCP and the OpenAI API.'),
+  ).toHaveCount(count);
+  await expect(
+    page.getByText('Ask Bloom, and use its models, from the apps'),
+  ).toHaveCount(1 - count);
 
   await page.goto('/settings?tab=system');
   await expect(page.getByText('Address', {exact: true})).toBeVisible();
@@ -117,6 +174,13 @@ test('Settings shows endpoints and system rows in Advanced only', async ({
     count,
   );
   await expect(page.getByText('Sandbox', {exact: true})).toHaveCount(count);
+  // Unsandboxed here: the notice is for both, how it falls short Advanced's.
+  await expect(
+    page.getByText('Modules aren’t fully isolated on this machine.'),
+  ).toBeVisible();
+  await expect(page.getByText(/Core runs outside its container/)).toHaveCount(
+    count,
+  );
 });
 
 test('Home shows the machine at a glance in Advanced only', async ({
@@ -126,7 +190,7 @@ test('Home shows the machine at a glance in Advanced only', async ({
   await page.goto('/');
   await expect(page.getByRole('textbox', {name: 'Ask Bloom'})).toBeVisible();
   // Healthy here, so Simple has nothing to say about the machine.
-  await expect(page.getByText(/\d+ modules on/)).toHaveCount(
+  await expect(page.getByText(/\d+ modules? on/)).toHaveCount(
     mode === 'advanced' ? 1 : 0,
   );
 });

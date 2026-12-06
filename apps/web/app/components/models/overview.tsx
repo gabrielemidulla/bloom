@@ -20,7 +20,7 @@ import {
   useAdvanced,
   useConfirm,
 } from '@bloom/ui';
-import {EmptyState, Notice, SectionLabel} from '@bloom/ui/page';
+import {EmptyState, ErrorState, Notice, SectionLabel} from '@bloom/ui/page';
 import {capability} from '~/components/capability';
 import {
   buildLabel,
@@ -30,6 +30,7 @@ import {
   VariantAction,
   variantName,
 } from '~/components/models/parts';
+import {recommendedFor} from '~/components/models/recommend';
 import {QueryView} from '~/components/states';
 import {
   useBindRole,
@@ -299,7 +300,8 @@ function ReadyRow({
 
 function ReadySection() {
   const roles = useRoles();
-  const loaded = useLoaded().data ?? [];
+  const loadedQuery = useLoaded();
+  const loaded = loadedQuery.data ?? [];
   const catalog = useCatalog().data;
   const modules = useModules().data ?? [];
   return (
@@ -307,6 +309,17 @@ function ReadySection() {
       <SectionLabel icon={<CircleCheckIcon />}>Ready</SectionLabel>
       <QueryView query={roles} skeleton={<SkeletonRows count={3} />}>
         {list => {
+          // Without what is loaded, every row would be a guess, and an
+          // empty list a lie.
+          if (loadedQuery.isError) {
+            return (
+              <ErrorState
+                title="Couldn’t check which models are ready"
+                error={loadedQuery.error}
+                onRetry={() => loadedQuery.refetch()}
+              />
+            );
+          }
           const system = list.filter(role => role.system && role.plan.model);
           const rows = system.map(role => ({
             key: role.role,
@@ -388,9 +401,22 @@ function ReadySection() {
 /** What is downloading, with the same cell as the library. */
 function DownloadingSection() {
   const advanced = useAdvanced();
-  const downloads = useDownloads().data ?? [];
+  const downloadsQuery = useDownloads();
+  const downloads = downloadsQuery.data ?? [];
   const catalog = useCatalog().data;
   const stateOf = useVariantStates();
+  if (downloadsQuery.isError) {
+    return (
+      <section>
+        <SectionLabel icon={<DownloadIcon />}>Downloading</SectionLabel>
+        <ErrorState
+          title="Couldn’t check the downloads"
+          error={downloadsQuery.error}
+          onRetry={() => downloadsQuery.refetch()}
+        />
+      </section>
+    );
+  }
   const running = downloads
     .filter(item => item.status === 'running')
     .flatMap(item => {
@@ -438,9 +464,18 @@ function DownloadingSection() {
 function HandPicked() {
   const manage = useCan('models:manage');
   const roles = useRoles().data ?? [];
+  const catalog = useCatalog().data;
+  const hardware = useHardware().data;
   const bind = useBindRole();
   const confirm = useConfirm();
-  const picked = roles.filter(role => role.binding?.origin === 'admin');
+  // A pick that is Bloom's own suggestion (setup's, say) changes nothing.
+  const suggested = catalog && hardware && recommendedFor(catalog, hardware);
+  const picked = roles.filter(
+    role =>
+      role.binding?.origin === 'admin' &&
+      suggested &&
+      role.binding.model !== suggested.get(role.role),
+  );
   if (!manage || picked.length === 0) return null;
 
   async function letBloomChoose() {
@@ -464,11 +499,9 @@ function HandPicked() {
           : `${picked.length} models were chosen by hand.`
       }
     >
-      {/* Its label lines up with the title's icon. */}
       <Button
-        variant="ghost"
+        variant="secondary"
         size="sm"
-        className="-ml-3"
         disabled={bind.isPending}
         onClick={() => void letBloomChoose()}
       >
