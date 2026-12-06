@@ -727,7 +727,10 @@ engines** — never another model manager, or two things would own the VRAM.
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
   The `Scheduler` reserves the plan atomically, stops victims, starts the
   engine once its devices are read to fit, and measures it; the reaper
-  keeps the ledger true. What an instance gave up is a **note** in
+  keeps the ledger true, and unloads idle instances for other programs
+  only once they take more than half a device's reserve, then until all
+  of it is free: the reserve absorbs small unattributed use, and the gap
+  keeps it from flapping. What an instance gave up is a **note** in
   `GET /loaded`. The rules are in
   [the scheduler](apps/docs/content/docs/concepts/models-and-roles.mdx).
   In `apps/models/app`, `ledger.py` is what is held and what a device may

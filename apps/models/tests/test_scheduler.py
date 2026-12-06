@@ -843,6 +843,41 @@ async def test_the_reaper_relieves_a_device_while_an_engine_works() -> None:
     scheduler.release(a)
 
 
+async def test_the_reaper_leaves_what_other_programs_take_of_half_the_reserve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"chat": 1.0, "small": 1.0, "image": 1.0})
+    clock = FakeClock()
+    scheduler = _sim_scheduler(machine, engine, clock=clock)
+    chat = await scheduler.acquire(_sim_spec("chat", 6000))
+    scheduler.release(await scheduler.acquire(_sim_spec("small", 300)))
+    clock.now += 1
+    scheduler.release(
+        await scheduler.acquire(_sim_spec("image", 8000, min_mb=2000))
+    )
+    # The image was granted every MiB the others and the reserve left.
+    assert scheduler.used_mb("cuda:0") == 12_288 - 512
+
+    # Once the image's engine runs, the driver holds a few MiB it names no
+    # process for.
+    machine.foreign["cuda:0"] = 14
+    await scheduler.reap()
+    machine.foreign["cuda:0"] = 256
+    await scheduler.reap()
+    assert [i.key for i in scheduler.instances()] == ["chat", "small", "image"]
+
+    # Past half the reserve: unloading "small" alone would leave less than
+    # all of it.
+    machine.foreign["cuda:0"] = 400
+    await scheduler.reap()
+    assert [i.key for i in scheduler.instances()] == ["chat"]
+    assert scheduler.used_mb("cuda:0") <= scheduler.capacity_mb("cuda:0")
+    assert machine.raw_ooms == []
+    scheduler.release(chat)
+
+
 async def test_a_shrunk_instance_regrows_once_its_neighbour_is_cold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
