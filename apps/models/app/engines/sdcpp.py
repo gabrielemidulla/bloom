@@ -187,26 +187,28 @@ def for_references(
     """Returns `spec` with the least a request's reference pictures need.
 
     Each past the first adds `memory.ref_mb` to the least on a GPU, up to
-    the want; an instance granted less restarts for the request.
+    the want; an instance granted less restarts for the request. What the
+    extra grant holds goes to sampling, not to weights: the RAM it keeps
+    there is the RAM it keeps at its own least (measured with references).
     """
     extra = memory.ref_mb * max(0, references - 1)
     if not extra:
         return spec
-    placements = tuple(
-        placement
-        if placement.device == "cpu"
-        else dataclasses.replace(
-            placement,
-            need=dataclasses.replace(
-                placement.need,
-                min_mb=min(
-                    placement.need.want_mb, placement.need.min_mb + extra
-                ),
-            ),
-        )
-        for placement in spec.placements
-    )
-    return dataclasses.replace(spec, placements=placements)
+    placements = []
+    for placement in spec.placements:
+        need = placement.need
+        if placement.device != "cpu":
+            least = min(need.want_mb, need.min_mb + extra)
+            short = need.short_ram_mb
+            need = dataclasses.replace(
+                need,
+                min_mb=least,
+                short_ram_mb=None
+                if short is None
+                else short + least - need.min_mb,
+            )
+        placements.append(dataclasses.replace(placement, need=need))
+    return dataclasses.replace(spec, placements=tuple(placements))
 
 
 def tiles(instance: ledger.Instance, inputs: Inputs) -> bool:

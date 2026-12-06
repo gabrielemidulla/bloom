@@ -114,6 +114,28 @@ def test_each_reference_past_the_first_raises_the_least_on_a_gpu(
     assert [p.need.min_mb for p in raised.placements] == [least, 8488]
 
 
+def test_with_references_the_ram_at_the_least_stays_reserved() -> None:
+    memory = catalog.Memory(
+        weights_mb=4888,
+        overhead_mb=3600,
+        min_mb=2560,
+        ref_mb=1000,
+        ram_mb=2816,
+        min_ram_mb=6144,
+    )
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    need = engine.need(types.SimpleNamespace(memory=memory), "cuda", 0)
+    spec = ledger.LoadSpec(
+        "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 60
+    )
+
+    [placement] = sdcpp.for_references(spec, memory, 4).placements
+
+    # The larger grant holds sampling, not more of its weights.
+    assert placement.need.min_mb == 5560
+    assert ledger.needs(placement, 5560)["cpu"] == 6144
+
+
 def test_the_least_for_references_is_never_above_the_want() -> None:
     memory = catalog.Memory(weights_mb=1000, ref_mb=5000)
     spec = ledger.LoadSpec(
