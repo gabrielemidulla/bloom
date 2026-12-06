@@ -20,7 +20,7 @@ dependencies = [
 speech = [
     # faster-whisper 1.2.1 passes `metadata_errors` to av.open, which PyAV 17
     # removed.
-    "av>=16.1,<17",
+    "av>=16.1,<20",
     "faster-whisper>=1.2.1",
     "kokoro-onnx>=0.6.1",
 ]
