@@ -1,5 +1,5 @@
 import {request} from '@playwright/test';
-import type {FrameLocator, Page} from '@playwright/test';
+import type {APIRequestContext, FrameLocator, Page} from '@playwright/test';
 
 import {ADMIN, expect, test} from './fixtures.ts';
 
@@ -73,9 +73,39 @@ test('a starter runs, and shows what it made after a reload', async ({
   await expect(lab.getByRole('dialog').getByRole('img')).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // The saved picture is in the gallery.
-  await lab.getByRole('button', {name: 'All workflows'}).click();
+  // The breadcrumb leads back; the saved picture is in the gallery.
+  await page
+    .getByRole('navigation', {name: 'Breadcrumb'})
+    .getByRole('link', {name: 'Lab'})
+    .click();
   await expect(lab.getByRole('button', {name: 'Open picture 1'})).toBeVisible();
+});
+
+test('a phone lists the steps, with the graph a tap away', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  await page.setViewportSize({width: 390, height: 844});
+  const lab = await openLab(page);
+  await lab.getByRole('button', {name: /Chat writes the prompt/}).click();
+
+  const steps = lab.getByRole('list', {
+    name: 'Steps, in the order a run takes them',
+  });
+  await expect(steps.getByRole('listitem')).toHaveCount(4);
+  await expect(steps.getByRole('listitem').first()).toContainText('idea');
+  await expect(lab.getByRole('group', {name: 'Zoom'})).toHaveCount(0);
+
+  await lab.getByRole('button', {name: 'Run', exact: true}).click();
+  await expect(
+    steps.getByRole('button', {name: /^Open the picture of “draw”/}),
+  ).toBeVisible({timeout: 30_000});
+
+  await lab.getByRole('radio', {name: 'Graph'}).click();
+  await expect(steps).toHaveCount(0);
+  await expect(lab.getByRole('group', {name: 'Zoom'})).toBeVisible();
+  await expect(lab.getByRole('group', {name: 'Chat “writer”'})).toBeVisible();
 });
 
 test('nodes are added, wired and undone from the keyboard', async ({
@@ -119,26 +149,27 @@ test('nodes are added, wired and undone from the keyboard', async ({
   ).toBeVisible();
 });
 
-test('a role that may not open the Lab is refused in either mode', async ({
-  mode,
-  baseURL,
-}) => {
+/**
+ * Signs in a person whose role may open only `modules`, in `mode`, making
+ * the role and the person the first time.
+ */
+async function personWith(
+  baseURL: string | undefined,
+  modules: string[],
+  mode: string,
+): Promise<{admin: APIRequestContext; person: APIRequestContext}> {
   const admin = await request.newContext({baseURL});
   expect((await admin.post('/api/v1/auth/login', {data: ADMIN})).ok()).toBe(
     true,
   );
   const roles = await admin.get('/api/v1/roles');
-  const name = 'Images only';
+  const name = `Only ${modules.join(', ')}`;
   let role = ((await roles.json()) as {id: string; name: string}[]).find(
     each => each.name === name,
   );
   if (!role) {
     const made = await admin.post('/api/v1/roles', {
-      data: {
-        name,
-        permissions: ['modules:read', 'modules:use'],
-        modules: ['images'],
-      },
+      data: {name, permissions: ['modules:read', 'modules:use'], modules},
     });
     expect(made.ok()).toBe(true);
     role = await made.json();
@@ -149,7 +180,7 @@ test('a role that may not open the Lab is refused in either mode', async ({
   expect(enabled.ok()).toBe(true);
 
   const person = await request.newContext({baseURL});
-  const email = `images-only-${mode}@bloom.test`;
+  const email = `only-${modules.join('-')}-${mode}@bloom.test`;
   const password = 'mode-test-password';
   if (
     !(await person.post('/api/v1/auth/login', {data: {email, password}})).ok()
@@ -159,13 +190,35 @@ test('a role that may not open the Lab is refused in either mode', async ({
     });
     const {token} = await invitation.json();
     const joined = await person.post('/api/v1/invitations/accept', {
-      data: {token, name: 'Ines Images', email, password},
+      data: {token, name: 'Ines Only', email, password},
     });
     expect(joined.ok()).toBe(true);
   }
   expect((await person.patch('/api/v1/auth/me', {data: {mode}})).ok()).toBe(
     true,
   );
+  return {admin, person};
+}
+
+test('a role that may open the Lab uses it in either mode', async ({
+  mode,
+  baseURL,
+}) => {
+  const {admin, person} = await personWith(baseURL, ['lab'], mode);
+
+  // Simple hides the Lab's page; its API answers the same as in Advanced.
+  const listed = await person.get('/api/modules/lab/workflows');
+  expect(listed.status()).toBe(200);
+  expect(await listed.json()).toEqual([]);
+  await person.dispose();
+  await admin.dispose();
+});
+
+test('a role that may not open the Lab is refused in either mode', async ({
+  mode,
+  baseURL,
+}) => {
+  const {admin, person} = await personWith(baseURL, ['images'], mode);
 
   // The same answer in Simple and Advanced: the mode only changes what
   // is shown, never what may be done.

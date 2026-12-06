@@ -97,7 +97,9 @@ export default function ModuleHost() {
   const {id = ''} = useParams();
   const module = useModule(id);
   const [title, setTitle] = useState<{id: string; text: string}>();
+  const {pathname} = useLocation();
   const name = module.data?.name ?? id;
+  const home = `/m/${id}`;
   // A page titled like the module itself adds nothing to the crumbs.
   const pageTitle =
     title?.id === id && title.text !== name ? title.text : undefined;
@@ -106,8 +108,14 @@ export default function ModuleHost() {
     ...(id === CHAT
       ? [{label: chatTitle || 'Chat'}]
       : pageTitle
-        ? [{label: name, to: `/m/${id}`}, {label: pageTitle}]
-        : [{label: name}]),
+        ? [{label: name, to: home}, {label: pageTitle}]
+        : // On an untitled page of its own, its name still leads back.
+          [
+            {
+              label: name,
+              to: pathname.replace(/\/$/, '') === home ? undefined : home,
+            },
+          ]),
   );
 
   if (module.isPending) {
