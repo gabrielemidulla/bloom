@@ -286,7 +286,6 @@ def test_qwen4_runs_in_its_peak_with_every_expert_in_ram(
     # Its own RAM, the 1 GiB prompt cache and the 858 MiB projector; the
     # experts the grant leaves out come on top.
     assert need.ram_mb == ram_mb + 1024 + 858
-    assert need.spill == 1
     assert not need.regrows
 
 

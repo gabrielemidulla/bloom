@@ -754,7 +754,7 @@ engines** — never another model manager, or two things would own the VRAM.
   experts runs in less, with as many layers' experts in RAM as the grant
   falls short by, at the same window) and is its engine's
   hard budget; on a GPU it also reserves RAM on `cpu`, the engine's own and
-  its share (`Need.spill`) of what the grant leaves out. One pure
+  what the grant leaves out. One pure
   `plan()` decides each request from the ledger and live readings: reuse
   (restarting an idle instance granted less to grow it only where its
   need `regrows`: never llama-server, whose KV cache would be lost), else
