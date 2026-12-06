@@ -1,0 +1,224 @@
+"""A run's events: saved in order, handed to readers as they happen.
+
+The log has the shape of a conversation's in the Assistant: `seq` from 1,
+replay after a `seq`, then the live tail. Progress is live only: a reader
+gets the latest of each node's when it joins, and the saved event that
+ends the node replaces it.
+"""
+
+import asyncio
+import datetime
+from typing import Annotated, Literal
+
+from bloom_sdk import db as db_lib
+import pydantic
+
+RunState = Literal[
+    "queued", "running", "done", "failed", "cancelled", "interrupted"
+]
+NodeState = Literal[
+    "running", "cached", "done", "failed", "skipped", "cancelled"
+]
+# Run states after which nothing more happens.
+ENDED = ("done", "failed", "cancelled", "interrupted")
+# How many events a reader may fall behind by before its stream ends; it
+# then resumes from the last one it has.
+_READER_BACKLOG = 1000
+
+
+class Failure(pydantic.BaseModel):
+    """Why a node or a run failed.
+
+    Attributes:
+        code: A stable code, e.g. `model_not_downloaded`.
+        detail: What happened and what to do, for people.
+    """
+
+    code: str
+    detail: str
+
+
+class TextOutput(pydantic.BaseModel):
+    """Text a node made."""
+
+    type: Literal["text"] = "text"
+    value: str
+
+
+class NumberOutput(pydantic.BaseModel):
+    """A number a node made."""
+
+    type: Literal["number"] = "number"
+    value: float
+
+
+class ImageOutput(pydantic.BaseModel):
+    """A picture a node made or read: `GET /pictures/{id}` serves it.
+
+    Attributes:
+        id: Its id, the SHA-256 of its PNG.
+        width: Width in pixels.
+        height: Height in pixels.
+    """
+
+    type: Literal["image"] = "image"
+    id: str
+    width: int
+    height: int
+
+
+Output = Annotated[
+    TextOutput | NumberOutput | ImageOutput,
+    pydantic.Field(discriminator="type"),
+]
+
+
+class RunEvent(pydantic.BaseModel):
+    """The run moved on.
+
+    Attributes:
+        state: Where it is now.
+        error: Why it failed, when it failed before any node ran.
+    """
+
+    type: Literal["run"] = "run"
+    state: RunState
+    error: Failure | None = None
+
+
+class NodeEvent(pydantic.BaseModel):
+    """A node moved on.
+
+    Attributes:
+        node: The node's id.
+        state: `running`; then `done`, `cached` (an earlier result, the
+            same inputs), `failed`, `cancelled`, or `skipped` (a node it
+            needs failed).
+        progress: How far it is, from 0 to 1, when it says.
+        text: The text it has written so far, while a model writes.
+        outputs: What it made, once `done` or `cached`.
+        error: Why it failed.
+    """
+
+    type: Literal["node"] = "node"
+    node: str
+    state: NodeState
+    progress: float | None = None
+    text: str | None = None
+    outputs: dict[str, Output] | None = None
+    error: Failure | None = None
+
+
+Event = Annotated[RunEvent | NodeEvent, pydantic.Field(discriminator="type")]
+_EVENT = pydantic.TypeAdapter(Event)
+
+
+class Entry(pydantic.BaseModel):
+    """An event of a run's log.
+
+    Attributes:
+        seq: Its place in the log, from 1. A live entry has the `seq` of
+            the last saved one.
+        at: When it happened.
+        live: Progress, not saved: the node's next saved event replaces
+            it.
+        event: What happened.
+    """
+
+    seq: int
+    at: datetime.datetime
+    live: bool = False
+    event: Event
+
+
+def now() -> datetime.datetime:
+    """The time, for an event."""
+    return datetime.datetime.now(datetime.UTC)
+
+
+class Log:
+    """A run's events, saved and handed to its readers."""
+
+    def __init__(self, db: db_lib.Database, run_id: str, last: int) -> None:
+        self.db = db
+        self.run_id = run_id
+        self.last = last
+        self.lock = asyncio.Lock()
+        self.readers: set[asyncio.Queue[Entry | None]] = set()
+        # The latest progress of each node running, for readers who join.
+        self.progress: dict[str, Entry] = {}
+        self.ended = False
+
+    async def append(self, event: RunEvent | NodeEvent) -> Entry:
+        """Saves an event and hands it to readers."""
+        async with self.lock:
+            entry = Entry(seq=self.last + 1, at=now(), event=event)
+            await self.db.execute(
+                "INSERT INTO run_events (run_id, seq, type, data, at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    self.run_id,
+                    entry.seq,
+                    event.type,
+                    event.model_dump_json(),
+                    entry.at.isoformat(),
+                ),
+            )
+            self.last = entry.seq
+            if isinstance(event, NodeEvent):
+                self.progress.pop(event.node, None)
+            if isinstance(event, RunEvent) and event.state in ENDED:
+                self.ended = True
+            self._publish(entry)
+            if self.ended:
+                self._publish(None)
+            return entry
+
+    def tell(self, event: NodeEvent) -> None:
+        """Hands readers a node's progress, without saving it."""
+        entry = Entry(seq=self.last, at=now(), live=True, event=event)
+        self.progress[event.node] = entry
+        self._publish(entry)
+
+    def _publish(self, entry: Entry | None) -> None:
+        for reader in [*self.readers]:
+            try:
+                reader.put_nowait(entry)
+            except asyncio.QueueFull:
+                # Too far behind: its stream ends, and it resumes from
+                # what it has.
+                while not reader.empty():
+                    reader.get_nowait()
+                reader.put_nowait(None)
+                self.readers.discard(reader)
+
+    def reader(self) -> asyncio.Queue[Entry | None]:
+        """A queue that gets each entry from now on; None ends it."""
+        queue: asyncio.Queue[Entry | None] = asyncio.Queue(_READER_BACKLOG)
+        self.readers.add(queue)
+        return queue
+
+    def close(self) -> None:
+        """Ends every reader's stream: the run is gone."""
+        self.ended = True
+        self._publish(None)
+        self.readers.clear()
+
+
+async def entries(
+    db: db_lib.Database, run_id: str, after: int = 0
+) -> list[Entry]:
+    """A run's saved events after `after`."""
+    rows = await db.fetchall(
+        "SELECT seq, at, data FROM run_events WHERE run_id = ? AND seq > ? "
+        "ORDER BY seq",
+        (run_id, after),
+    )
+    return [
+        Entry(
+            seq=row["seq"],
+            at=row["at"],
+            event=_EVENT.validate_json(row["data"]),
+        )
+        for row in rows
+    ]

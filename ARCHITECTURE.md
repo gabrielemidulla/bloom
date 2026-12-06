@@ -593,9 +593,69 @@ sidebar, the command palette and an "All …" dialog while the module's UI is
 not open; when they change the module says so and core sends
 `module.items_changed`. Items are data, never UI: the dashboard draws them.
 
+A page decides its own layout inside the frame: a list keeps the page's
+width and padding (`Page` of `@bloom/ui/page`), a canvas such as the Lab's
+draws edge to edge.
+
 Runtime-loaded React components and server-driven UI are deliberately out:
 the first makes React a permanent ABI and puts third-party code in the admin's
 origin; the second grows into a second framework.
+
+### The Lab
+
+The Lab (`modules/lab`, `ui.advanced`) builds and runs **workflows**:
+graphs of nodes whose typed outputs feed other nodes' inputs. It is a
+first-party module with no private doors: its model nodes use its own slots
+(`writer`, chat; `painter`, image) through `bloom-sdk`, as any module may.
+
+- **Workflows** are the person's items, saved as Bloom's own versioned
+  JSON: `{"bloom_workflow": 1, "name", "nodes": {<id>: {"type", "version",
+  "inputs": {<name>: <literal> | {"from": <node>, "output": <name>}},
+  "ui": {"x", "y"}}}}`. Inputs go by name, never by position; node ids are
+  stable names. Saving checks the shape and answers `invalid_workflow` with
+  `errors[{node, input, code, detail}]` (`unknown_node_type`,
+  `unknown_input`, `unknown_output`, `missing_node`, `invalid_value`,
+  `type_mismatch`, `cycle`, `too_large`); running also needs every
+  required input (`missing_input`).
+- **Nodes are model slots or Lab ops**, nothing else. Sockets are `text`,
+  `number` and `image`; a `number` also feeds a `text` input, anything else
+  connects only to its own type. Model nodes: `Chat` (text in, text out)
+  and `Generate image`, the whole pipeline with the settings the painter's
+  model declares. The model manager checks those settings: the Lab shows
+  only the fields the model takes and passes the manager's refusal on,
+  never checks them twice. Lab ops run in the module: Text, Template
+  (each `{field}` of its text becomes an input), Number, Seed (fixed, or
+  drawn at each run), Picture (one the person uploaded), Resize (fit, fill
+  by cropping, or stretch) and Save to gallery.
+- **Runs** belong to the module's process, not to the page: a run is a
+  snapshot of the saved workflow, whole or up to one node ("Run to here":
+  that node and what it needs), executed in topological order, one node at
+  a time, under `app.busy()`. One run works per person and up to three wait
+  (429 `too_many_waiting`). The result of a model node or Resize is cached
+  for its person for a day, under a key of its type and version, the values
+  it is given (a drawn seed as the number drawn, a picture by its SHA-256)
+  and, for a model node, the variant serving its slot; `Generate image`
+  without a seed is never cached. Other Lab ops cost less than a lookup.
+  A node that fails skips the nodes it feeds; the others go on and the run
+  ends `failed`. Cancelling stops the run at
+  once, and the model manager drops the job its stream carried. A run the
+  module's stop cut short is `interrupted`, never resumed: running again
+  reuses the cache.
+- **A run is an event log** of its own, `run_events(run_id, seq, type,
+  data, at)`: `run` (`queued`, `running`, `done`, `failed`, `cancelled`,
+  `interrupted`) and `node` (`running`, `cached`, `done`, `failed` with a
+  `{code, detail}` for people, `skipped`, `cancelled`; with its outputs),
+  served as SSE with `seq` ids and replayed after `after` or
+  `Last-Event-ID`. Progress (a fraction, a chat's text so far) comes live,
+  without an id, and is not kept. It has the shape of a conversation's
+  log, so a platform run store can replace it without changing the Lab's
+  API.
+- **Media stays inside the Lab.** Pictures (uploads, results, the gallery)
+  are files of its data directory named by their SHA-256 and listed per
+  person; only their person reads them. Uploads are decoded only under
+  40 MP and kept at most 2048 pixels on a side, as in Images. Results live
+  24 hours, those of a workflow's last run as long as the workflow, the
+  gallery's until deleted.
 
 ## Model manager (`apps/models`)
 
@@ -922,7 +982,10 @@ Masks drawn in Images (the API takes them), LoRAs, choosing an image
 model per request rather than per slot, splitting a model over
 several GPUs, AMD/Intel GPU support, a module registry and signing,
 module-to-module calls other than through tools, home-screen widgets,
-container-per-module sandboxing, remote access/VPN. For the agent: stdio and OAuth
+container-per-module sandboxing, remote access/VPN. For the Lab: tool
+nodes, runs that act with a person's delegation or a run grant, editing by
+the assistant, LoRAs and checkpoints, latent nodes, vision models (`onnx`),
+ComfyUI import and sharing workflows as apps. For the agent: stdio and OAuth
 connectors, OAuth and elicitation for Bloom's own MCP server, runs
 without a person (schedules, triggers, run grants), sub-agents, memory, embedding-based tool retrieval, per-tool "always
 allow". A typed query layer (ORM) for module databases: isolation comes from

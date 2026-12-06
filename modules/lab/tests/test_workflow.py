@@ -1,0 +1,243 @@
+"""Tests of the workflow format, the validator and the order of a run."""
+
+import pytest
+
+import starters
+import workflow
+
+
+def _workflow(**nodes: dict) -> workflow.WorkflowIn:
+    return workflow.WorkflowIn.model_validate({"name": "Test", "nodes": nodes})
+
+
+def _link(node: str, output: str) -> dict[str, str]:
+    return {"from": node, "output": output}
+
+
+def _codes(found: workflow.WorkflowIn, *, complete: bool = True) -> list:
+    return [
+        (p.node, p.input, p.code)
+        for p in workflow.validate(found, complete=complete)
+    ]
+
+
+def test_a_connected_workflow_has_no_problems() -> None:
+    found = _workflow(
+        idea={"type": "lab.text", "inputs": {"text": "a fox"}},
+        draw={
+            "type": "model.generate_image",
+            "inputs": {"prompt": _link("idea", "text"), "steps": 4},
+        },
+    )
+
+    assert workflow.validate(found, complete=True) == []
+
+
+def test_links_are_saved_by_name_with_from() -> None:
+    found = _workflow(
+        idea={"type": "lab.text", "inputs": {"text": "a fox"}},
+        ask={"type": "model.chat", "inputs": {"prompt": _link("idea", "text")}},
+    )
+
+    saved = found.model_dump(mode="json")
+
+    assert saved["nodes"]["ask"]["inputs"]["prompt"] == _link("idea", "text")
+    assert saved["bloom_workflow"] == 1
+
+
+@pytest.mark.parametrize("starter", starters.STARTERS, ids=lambda s: s.id)
+def test_starters_are_valid_workflows(starter: starters.Starter) -> None:
+    problems = workflow.validate(starter.workflow, complete=False)
+
+    assert problems == []
+
+
+def test_an_unknown_node_type_is_named() -> None:
+    found = _workflow(odd={"type": "lab.teleport"})
+
+    [problem] = workflow.validate(found, complete=True)
+
+    assert (problem.node, problem.code) == ("odd", "unknown_node_type")
+    assert "lab.teleport" in problem.detail
+
+
+def test_a_node_from_a_newer_lab_is_unknown() -> None:
+    found = _workflow(idea={"type": "lab.text", "version": 2})
+
+    assert _codes(found) == [("idea", None, "unknown_node_type")]
+
+
+def test_an_unknown_input_is_named() -> None:
+    found = _workflow(idea={"type": "lab.text", "inputs": {"txt": "x"}})
+
+    assert ("idea", "txt", "unknown_input") in _codes(found)
+
+
+def test_types_must_match() -> None:
+    found = _workflow(
+        idea={"type": "lab.text", "inputs": {"text": "x"}},
+        draw={
+            "type": "model.generate_image",
+            "inputs": {"prompt": "x", "init_image": _link("idea", "text")},
+        },
+    )
+
+    [problem] = workflow.validate(found, complete=True)
+
+    assert (problem.node, problem.input, problem.code) == (
+        "draw",
+        "init_image",
+        "type_mismatch",
+    )
+    assert problem.detail == (
+        "Starting picture takes a picture, and “idea” gives text. Connect "
+        "another output."
+    )
+
+
+def test_a_number_feeds_text() -> None:
+    found = _workflow(
+        seed={"type": "lab.seed", "inputs": {"seed": 7}},
+        ask={"type": "model.chat", "inputs": {"prompt": _link("seed", "seed")}},
+    )
+
+    assert workflow.validate(found, complete=True) == []
+
+
+def test_a_link_to_a_missing_node_or_output_is_named() -> None:
+    found = _workflow(
+        idea={"type": "lab.text", "inputs": {"text": "x"}},
+        ask={
+            "type": "model.chat",
+            "inputs": {
+                "prompt": _link("gone", "text"),
+                "instructions": _link("idea", "answer"),
+            },
+        },
+    )
+
+    assert _codes(found) == [
+        ("ask", "prompt", "missing_node"),
+        ("ask", "instructions", "unknown_output"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("inputs", "detail"),
+    [
+        ({"prompt": "x", "steps": 0}, "Steps must be from 1 to 100."),
+        ({"prompt": "x", "steps": 2.5}, "Steps must be a whole number."),
+        ({"prompt": "x", "seed": "seven"}, "Seed must be a number."),
+        ({"prompt": 3}, "Prompt must be text."),
+        ({"prompt": "x" * 20_001}, "Prompt may be at most 20,000 characters."),
+        (
+            {"prompt": "x", "init_image": "a" * 64},
+            "Starting picture must be connected to a picture.",
+        ),
+        (
+            {"prompt": "x", "sampler": _link("x", "text")},
+            "Sampler cannot be connected; set it on the node.",
+        ),
+    ],
+)
+def test_literals_are_checked(inputs: dict, detail: str) -> None:
+    found = _workflow(
+        x={"type": "lab.text", "inputs": {"text": "x"}},
+        draw={"type": "model.generate_image", "inputs": inputs},
+    )
+
+    [problem] = workflow.validate(found, complete=True)
+
+    assert problem.code == "invalid_value"
+    assert problem.detail == detail
+
+
+def test_choices_are_checked() -> None:
+    found = _workflow(
+        square={"type": "lab.resize", "inputs": {"mode": "squash"}},
+    )
+
+    assert ("square", "mode", "invalid_value") in _codes(found)
+
+
+def test_a_picture_is_named_by_its_hash() -> None:
+    found = _workflow(photo={"type": "lab.picture", "inputs": {"picture": "x"}})
+
+    assert _codes(found) == [("photo", "picture", "invalid_value")]
+
+
+def test_missing_inputs_matter_only_to_run() -> None:
+    found = _workflow(
+        draw={"type": "model.generate_image"},
+        square={"type": "lab.resize"},
+    )
+
+    assert _codes(found, complete=False) == []
+    # Width and height have defaults; the picture must be connected.
+    assert _codes(found) == [
+        ("draw", "prompt", "missing_input"),
+        ("square", "image", "missing_input"),
+    ]
+    assert workflow.validate(found, complete=True)[1].detail == (
+        "“Resize” needs its picture connected."
+    )
+
+
+def test_a_templates_fields_are_its_inputs() -> None:
+    found = _workflow(
+        idea={"type": "lab.text", "inputs": {"text": "a fox"}},
+        say={
+            "type": "lab.template",
+            "inputs": {
+                "template": "{subject} in {style}, {subject} again",
+                "subject": _link("idea", "text"),
+            },
+        },
+    )
+
+    assert workflow.template_fields(found.nodes["say"].inputs["template"]) == [
+        "subject",
+        "style",
+    ]
+    assert _codes(found) == [("say", "style", "missing_input")]
+
+
+def test_a_loop_is_refused() -> None:
+    found = _workflow(
+        a={"type": "model.chat", "inputs": {"prompt": _link("b", "text")}},
+        b={"type": "model.chat", "inputs": {"prompt": _link("a", "text")}},
+        c={"type": "lab.text", "inputs": {"text": "x"}},
+    )
+
+    assert _codes(found) == [("a", None, "cycle"), ("b", None, "cycle")]
+
+
+def test_too_many_nodes_are_refused() -> None:
+    found = _workflow(**{f"n{i}": {"type": "lab.number"} for i in range(201)})
+
+    assert _codes(found) == [("", None, "too_large")]
+
+
+def test_order_puts_each_node_after_what_feeds_it() -> None:
+    found = _workflow(
+        draw={
+            "type": "model.generate_image",
+            "inputs": {
+                "prompt": _link("ask", "text"),
+                "seed": _link("s", "seed"),
+            },
+        },
+        ask={"type": "model.chat", "inputs": {"prompt": _link("idea", "text")}},
+        idea={"type": "lab.text"},
+        s={"type": "lab.seed"},
+        other={"type": "lab.text"},
+    )
+
+    everything = workflow.order(found)
+    to_ask = workflow.order(found, "ask")
+
+    assert everything.index("idea") < everything.index("ask")
+    assert everything.index("ask") < everything.index("draw")
+    assert everything.index("s") < everything.index("draw")
+    assert set(everything) == set(found.nodes)
+    assert to_ask == ["idea", "ask"]
