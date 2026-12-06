@@ -564,7 +564,6 @@ function ComposerTools({
   const models = useChatModels();
   const bind = useBindRole();
   const confirm = useConfirm();
-  const remote = models?.current?.remote;
 
   async function choose(variant: string) {
     const cloud = models?.choices.find(m => m.variant === variant)?.remote;
@@ -587,14 +586,6 @@ function ComposerTools({
             onManage={() => void navigate('/models', {viewTransition: true})}
           />
         </Advanced>
-      )}
-      {/* Consent is never Advanced-only: both modes say where it goes. */}
-      {remote && (
-        <LeavesMachine
-          provider={remote.provider}
-          host={remote.host}
-          className="px-1"
-        />
       )}
       {models?.current?.features.includes('reasoning') && (
         <ThinkToggle on={thinking} onChange={onThinking} />
@@ -625,6 +616,7 @@ export default function Home() {
   const modules = useModules();
   const stage = useChatStage();
   const hasChatModel = useHasChatModel();
+  const remote = useChatModels()?.current?.remote;
   const navigate = useNavigate();
   const location = useLocation();
   const [draft, setDraft] = useState('');
@@ -774,6 +766,17 @@ export default function Home() {
             away ? 'Tell Bloom what to change' : 'Ask, or tell Bloom what to do'
           }
           notice={hasChatModel === false && <NoChatModel />}
+          // Consent is never Advanced-only: both modes say where it goes.
+          note={
+            can(me, 'models:read') &&
+            remote && (
+              <LeavesMachine
+                provider={remote.provider}
+                host={remote.host}
+                className={fade}
+              />
+            )
+          }
           tools={
             can(me, 'models:read') || can(me, 'connectors:use') ? (
               <div className={cn('flex min-w-0 items-center gap-1', fade)}>

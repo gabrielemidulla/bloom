@@ -581,6 +581,15 @@ export function App() {
                 ? () => setEditing(true)
                 : undefined
             }
+            // Consent is never Advanced-only: both modes say it.
+            note={
+              models?.current?.remote && (
+                <LeavesMachine
+                  provider={models.current.remote.provider}
+                  host={models.current.remote.host}
+                />
+              )
+            }
             tools={
               <>
                 {models && (
@@ -607,14 +616,6 @@ export function App() {
                       onManage={() => bloom.navigate('/models', {host: true})}
                     />
                   </Advanced>
-                )}
-                {/* Consent is never Advanced-only: both modes say it. */}
-                {models?.current?.remote && (
-                  <LeavesMachine
-                    provider={models.current.remote.provider}
-                    host={models.current.remote.host}
-                    className="px-1"
-                  />
                 )}
                 {thinking !== null && (
                   <ThinkToggle on={thinking} onChange={setThinking} />
