@@ -316,7 +316,7 @@ def test_image_model_runs_in_less_next_to_a_chat_model_in_use(
     notes = response.json()["notes"]
     assert [note["code"] for note in notes] == ["shared", "tiled"]
     assert notes[0]["message"] == (
-        "Runs in 5.9 GB of the 6.3 GB it wants on cuda:0, next to tiny-q8, "
+        "Runs in 5.9 GB of the 6.3 GB it wants on the GPU, next to Tiny Chat, "
         "so it is slower."
     )
     assert json.loads(last.removeprefix("data: "))["notes"] == notes
@@ -753,7 +753,7 @@ def test_a_pinned_model_in_the_way_is_named_with_what_to_do(
 
     assert response.status_code == 503
     assert response.json()["detail"] == (
-        "Painter cannot load: it needs at least 2.0 GB on cuda:0, where "
+        "Painter cannot load: it needs at least 2.0 GB on the GPU, where "
         "pinned models hold 2.9 GB, leaving 1.0 GB. Unpin a model, or bind "
         "a smaller model."
     )
@@ -780,6 +780,6 @@ def test_a_gpu_the_driver_cannot_read_is_named_with_what_to_do(
 
     assert response.status_code == 503
     assert response.json()["detail"] == (
-        "Painter cannot load: Bloom cannot read cuda:0 (the driver did not "
+        "Painter cannot load: Bloom cannot read the GPU (the driver did not "
         "answer). Check the GPU driver with `nvidia-smi`, then try again."
     )

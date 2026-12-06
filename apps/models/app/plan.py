@@ -109,6 +109,7 @@ def plan(
     now: float,
     *,
     warm_for: float,
+    names: Mapping[str, str] | None = None,
 ) -> Plan:
     """Decides how to serve a request for `spec`; changes no state.
 
@@ -123,13 +124,18 @@ def plan(
         now: Clock time.
         warm_for: Seconds an idle instance counts as in use after its last
             request: next to it, others are granted less instead.
+        names: What people call each device (`hardware.called`), for
+            the reasons and notes it gives.
 
     Returns:
         The plan.
     """
+    called = _namer(names)
     existing = next((i for i in instances if i.key == spec.key), None)
     if existing is not None:
-        return _keep_or_restart(existing, instances, readings, now, warm_for)
+        return _keep_or_restart(
+            existing, instances, readings, now, warm_for, called
+        )
     reasons = []
     causes = set()
     wait = False
@@ -140,8 +146,8 @@ def plan(
             unknown = [d for d in devices if readings[d] is None]
             if unknown:
                 reasons.append(
-                    f"Bloom cannot read {unknown[0]} (the driver did not "
-                    "answer)"
+                    f"Bloom cannot read {called(unknown[0])} (the driver did "
+                    "not answer)"
                 )
                 causes.add("unreadable")
                 continue
@@ -151,7 +157,7 @@ def plan(
                 continue
             shortfalls = _never_fits(placement, instances, readings)
             if shortfalls:
-                reasons.append(_refusal(shortfalls))
+                reasons.append(_refusal(shortfalls, called))
                 causes.update(c for s in shortfalls for c in s.held_mb)
             else:
                 wait = True
@@ -174,7 +180,11 @@ def plan(
 
 
 def failed_on(device: str) -> ledger.Note:
-    """Says that an instance runs on the CPU because it failed on `device`."""
+    """Says that an instance runs on the CPU because it failed on `device`.
+
+    Args:
+        device: What people call the device (`hardware.called`).
+    """
     return ledger.Note(
         "cpu",
         f"Runs on the CPU, slowly: it failed on {device}. "
@@ -198,6 +208,7 @@ def reloaded(by: str | None) -> ledger.Note:
 
 def shared(
     instance: ledger.Instance,
+    device: str,
     neighbours: Sequence[str],
     reading: ledger.Reading | None,
     cap_mb: int | None,
@@ -206,7 +217,8 @@ def shared(
 
     Args:
         instance: The instance.
-        neighbours: The keys of the other instances on its device.
+        device: What people call its device (`hardware.called`).
+        neighbours: The names of the other models on its device.
         reading: Its device's reading now, None if it cannot be read.
         cap_mb: An admin's cap on its device.
 
@@ -214,7 +226,7 @@ def shared(
         Other models, other programs, an admin's cap; or, if nothing is
         there any more, that it was all the device had when it loaded.
     """
-    need, device = instance.placement.need, instance.placement.device
+    need = instance.placement.need
     sharing = list(neighbours)
     if reading is not None and reading.others_mb >= _NOTABLE_MB:
         sharing.append("other programs")
@@ -288,6 +300,7 @@ def _keep_or_restart(
     readings: Mapping[str, ledger.Reading | None],
     now: float,
     warm_for: float,
+    called: Callable[[str], str],
 ) -> Plan:
     """Reuses a ready instance, unless it should restart elsewhere or larger.
 
@@ -331,8 +344,8 @@ def _keep_or_restart(
                 best,
                 existing,
                 f"{best.placement.device} can hold it",
-                f"Restarting on {best.placement.device}, which has room for "
-                "it again, so that it runs faster.",
+                f"Restarting on {called(best.placement.device)}, which has "
+                "room for it again, so that it runs faster.",
             )
     if not (existing.short and existing.placement.need.regrows):
         return keep
@@ -567,14 +580,18 @@ def _never_fits(
     return shortfalls
 
 
-def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
+def _refusal(
+    shortfalls: Sequence[_Shortfall], called: Callable[[str], str]
+) -> str:
     """Says why devices can never hold a placement, one clause each."""
     clauses = []
     for shortfall in shortfalls:
         need, room = _amounts(shortfall.need_mb, shortfall.room_mb)
         amount = ("at least " if shortfall.least else "") + need
         where = (
-            "of RAM" if shortfall.device == "cpu" else f"on {shortfall.device}"
+            "of RAM"
+            if shortfall.device == "cpu"
+            else f"on {called(shortfall.device)}"
         )
         if shortfall.held_mb:
             by = " and ".join(
@@ -589,6 +606,11 @@ def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
                 f"it needs {amount} {where}, which has {room} for models"
             )
     return "; ".join(clauses)
+
+
+def _namer(names: Mapping[str, str] | None) -> Callable[[str], str]:
+    """Returns what people call a device, as named or as its kind says."""
+    return lambda device: (names or {}).get(device) or hardware.called(device)
 
 
 def _amounts(need_mb: int, room_mb: int) -> tuple[str, str]:

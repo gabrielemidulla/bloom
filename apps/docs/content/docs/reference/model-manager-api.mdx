@@ -159,8 +159,10 @@ A slot has `role` and `capability`, and optionally `features`, `required` and `t
 | `reloaded` | Only while it loads: it loads again because it was unloaded for another model (which the message names) or for other programs, before its keep-alive would have unloaded it anyway. |
 | `restarted` | Only while it loads: it restarts to run faster, with more memory or on a faster device. |
 
+Messages name models by their names and devices as people say them: "the GPU", "GPU 2 (RTX 3060)" where there are several, "RAM".
+
 ```json
-{"code": "shared", "message": "Runs in 5.6 GB of the 8.3 GB it wants on cuda:0, next to qwen3-8b-q4_k_m, so it is slower."}
+{"code": "shared", "message": "Runs in 5.6 GB of the 8.3 GB it wants on the GPU, next to Qwen3 8B, so it is slower."}
 ```
 
 **`POST /loaded/{instance_id}/pin`** takes `{"pinned": true}` or `{"pinned": false}`.

@@ -142,6 +142,7 @@ class Scheduler:
             given processes holds there; None if it cannot be read.
         reserve_mb: Memory kept free per device id; the devices to use.
         cap_mb: Admin caps on what Bloom may use, per device id.
+        names: What people call each device id (`hardware.called`).
         warm_for: Seconds an idle instance counts as in use after its last
             request: others are granted less next to it rather than evict
             it.
@@ -153,13 +154,14 @@ class Scheduler:
         load_timeout: Seconds an engine may take to become healthy.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 (each device's settings, and the clock)
         self,
         engines: dict[str, ledger.Engine],
         read_usage: ReadUsage,
         *,
         reserve_mb: dict[str, int],
         cap_mb: dict[str, int] | None = None,
+        names: dict[str, str] | None = None,
         warm_for: float = 60,
         clock: Callable[[], float] = time.monotonic,
         on_event: OnEvent = _no_event,
@@ -171,6 +173,7 @@ class Scheduler:
         self._read_usage = read_usage
         self._reserve_mb = dict(reserve_mb)
         self._cap_mb = dict(cap_mb or {})
+        self._names = dict(names or {})
         self._warm_for = warm_for
         self._clock = clock
         self._on_event = on_event
@@ -240,14 +243,18 @@ class Scheduler:
             return notes
         device = instance.placement.device
         neighbours = [
-            other.key
+            other.spec.name or other.key
             for other in self._instances.values()
             if other is not instance
             and other.state is not ledger.State.STOPPING
             and ledger.held(other, device)
         ]
         note = plan.shared(
-            instance, neighbours, self._read(device), self._cap_mb.get(device)
+            instance,
+            self._called(device),
+            neighbours,
+            self._read(device),
+            self._cap_mb.get(device),
         )
         return (*notes, note)
 
@@ -309,7 +316,12 @@ class Scheduler:
             _Readings(self._read),
             self._clock(),
             warm_for=self._warm_for,
+            names=self._names,
         )
+
+    def _called(self, device: str) -> str:
+        """Returns what people call `device`."""
+        return self._names.get(device) or hardware.called(device)
 
     @contextlib.asynccontextmanager
     async def use(
@@ -730,7 +742,7 @@ class Scheduler:
             # Why it loads again is as true of the second try.
             notes = [n for n in instance.notes if n.code == "reloaded"]
             if decided.placement.device == "cpu":
-                notes.append(plan.failed_on(device))
+                notes.append(plan.failed_on(self._called(device)))
             decided = dataclasses.replace(
                 decided, notes=(*notes, *decided.notes)
             )

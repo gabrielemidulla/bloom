@@ -277,7 +277,7 @@ async def test_pinned_instances_are_not_evicted() -> None:
 
     with pytest.raises(
         sched.InsufficientMemoryError,
-        match="needs 5.9 GB on cuda:0, where pinned models hold 5.9 GB, "
+        match="needs 5.9 GB on the GPU, where pinned models hold 5.9 GB, "
         "leaving 3.9 GB",
     ) as raised:
         await scheduler.acquire(_spec("b", 6000))
@@ -1396,7 +1396,7 @@ async def test_an_engine_that_does_not_stop_is_named_and_asked_again() -> None:
     assert raised.value.causes == {"stray"}
     async with scheduler.use(_sim_spec("c", 8000, min_mb=2000)) as c:
         assert [note.message for note in scheduler.notes(c)] == [
-            "Runs in 5.6 GB of the 7.8 GB it wants on cuda:0, next to a "
+            "Runs in 5.6 GB of the 7.8 GB it wants on the GPU, next to a "
             "model Bloom could not stop, so it is slower."
         ]
 
@@ -1416,7 +1416,7 @@ async def test_a_shrunk_instance_says_what_it_shares_its_device_with() -> None:
     b = await scheduler.acquire(_spec("b", 6000, min_mb=1000))
 
     assert [note.message for note in scheduler.notes(b)] == [
-        "Runs in 2.0 GB of the 5.9 GB it wants on cuda:0, next to a and "
+        "Runs in 2.0 GB of the 5.9 GB it wants on the GPU, next to a and "
         "other programs, so it is slower."
     ]
     scheduler.release(a)
@@ -1425,15 +1425,15 @@ async def test_a_shrunk_instance_says_what_it_shares_its_device_with() -> None:
     await _turns()
     # A model on its way out is no longer next to it.
     assert [note.message for note in scheduler.notes(b)] == [
-        "Runs in 2.0 GB of the 5.9 GB it wants on cuda:0, next to other "
+        "Runs in 2.0 GB of the 5.9 GB it wants on the GPU, next to other "
         "programs, so it is slower."
     ]
     engine.slow["a"].set()
     await unloading
     devices.foreign["cuda:0"] = 0
     assert [note.message for note in scheduler.notes(b)] == [
-        "Runs in 2.0 GB of the 5.9 GB it wants on cuda:0, which was all "
-        "cuda:0 had for it when it loaded, so it is slower."
+        "Runs in 2.0 GB of the 5.9 GB it wants on the GPU, which was all "
+        "the GPU had for it when it loaded, so it is slower."
     ]
     scheduler.release(b)
 
@@ -1450,7 +1450,7 @@ async def test_a_shrunk_instance_names_an_admin_cap() -> None:
     b = await scheduler.acquire(_spec("b", 6000, min_mb=1000))
 
     assert [note.message for note in scheduler.notes(b)] == [
-        "Runs in 2.0 GB of the 5.9 GB it wants on cuda:0, next to a, within "
+        "Runs in 2.0 GB of the 5.9 GB it wants on the GPU, next to a, within "
         "the 4.9 GB an admin allows models there, so it is slower."
     ]
     scheduler.release(a)
@@ -1571,7 +1571,7 @@ async def test_a_device_unreadable_when_a_load_starts_has_no_room(
 
     # Planned while it could be read; not started, then planned again.
     with pytest.raises(
-        sched.InsufficientMemoryError, match="Bloom cannot read cuda:0"
+        sched.InsufficientMemoryError, match="Bloom cannot read the GPU"
     ) as raised:
         await asyncio.wait_for(scheduler.acquire(_spec("m", 4000)), 1)
     assert raised.value.causes == {"unreadable"}

@@ -263,3 +263,20 @@ def test_cpu_name_is_none_when_unknown(tmp_path: pathlib.Path) -> None:
 
     assert hardware._cpu_name("linux", tmp_path / "cpuinfo") is None
     assert hardware._cpu_name("linux", tmp_path / "missing") is None
+
+
+def test_a_device_is_called_as_people_tell_it_apart() -> None:
+    gpus = [
+        hardware.Gpu(
+            index=0, name="NVIDIA GeForce RTX 3060", total_mb=1, free_mb=1
+        ),
+        hardware.Gpu(index=1, name="NVIDIA RTX A4000", total_mb=1, free_mb=1),
+    ]
+
+    assert hardware.called("cpu", gpus) == "RAM"
+    assert hardware.called("cuda:0", gpus[:1]) == "the GPU"
+    assert hardware.called("metal") == "the GPU"
+    assert [hardware.called(d, gpus) for d in ("cuda:0", "cuda:1")] == [
+        "GPU 1 (RTX 3060)",
+        "GPU 2 (RTX A4000)",
+    ]

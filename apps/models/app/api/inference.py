@@ -400,10 +400,11 @@ def _image_error(
             502,
             "generation_failed",
             "Picture failed",
-            f"{instance.key} could not make the picture: {error}. Try "
+            f"{instance.spec.name or instance.key} could not make the "
+            f"picture: {error}. Try "
             "another prompt or size.",
         )
-    return _engine_error(instance.key, error)
+    return _engine_error(instance.spec.name or instance.key, error)
 
 
 def _ensure_tools(
@@ -584,7 +585,7 @@ async def _forward(
         reply = await _send(rt, instance, path, payload, form, files)
     except httpx.HTTPError as error:
         await stack.aclose()
-        raise _engine_error(spec.key, error) from None
+        raise _engine_error(rt.name(spec.key), error) from None
     except BaseException:
         await stack.aclose()
         raise
@@ -600,7 +601,7 @@ async def _forward(
     try:
         content = await reply.aread()
     except httpx.HTTPError as error:
-        raise _engine_error(spec.key, error) from None
+        raise _engine_error(rt.name(spec.key), error) from None
     finally:
         await stack.aclose()
     return responses.Response(
@@ -698,7 +699,7 @@ async def _after_load(
             yield _error(error.problem.code, error.problem.detail, retry)
             return
         except httpx.HTTPError as error:
-            problem = _engine_error(key, error).problem
+            problem = _engine_error(rt.name(key), error).problem
             yield _error(problem.code, problem.detail)
             return
         stack.push_async_callback(reply.aclose)
@@ -706,7 +707,7 @@ async def _after_load(
             content = (await reply.aread()).decode(errors="replace")
             yield _error(
                 "engine_error",
-                f"The engine serving {key!r} refused the request: "
+                f"The engine serving {rt.name(key)} refused the request: "
                 f"{content[:500]}",
             )
             return
@@ -770,11 +771,12 @@ async def _relay(
         await stack.aclose()
 
 
-def _engine_error(key: str, error: Exception) -> problems.ProblemError:
+def _engine_error(name: str, error: Exception) -> problems.ProblemError:
+    """Says that the engine serving the model `name` failed to answer."""
     return problems.ProblemError(
         502,
         "engine_error",
         "Engine error",
-        f"The engine serving {key!r} failed to answer: {error}. It may have "
-        "crashed; see its log in the data directory.",
+        f"The engine serving {name} failed to answer: {error}. It may "
+        "have crashed; see its log in the data directory.",
     )

@@ -109,6 +109,10 @@ class Runtime:
                 for device in hw.devices
             },
             cap_mb=caps,
+            names={
+                device.id: hardware.called(device.id, hw.gpus)
+                for device in hw.devices
+            },
             warm_for=settings.warm_for,
             on_event=self._on_instance_event,
             queue_max=settings.queue_max,

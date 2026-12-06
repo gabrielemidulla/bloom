@@ -4,7 +4,7 @@ Every probe degrades instead of failing: no NVIDIA driver means no GPUs, an
 unreadable cgroup means the host's RAM.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 import contextlib
 import dataclasses
 import logging
@@ -324,6 +324,26 @@ def _nvidia_gpus() -> list[Gpu]:
 def kind(device: str) -> str:
     """Returns a device id's kind: `cuda`, `metal` or `cpu`."""
     return device.partition(":")[0]
+
+
+def called(device: str, gpus: Sequence[Gpu] = ()) -> str:
+    """Returns what people call a device in a sentence.
+
+    Args:
+        device: `cuda:<index>`, `metal` or `cpu`.
+        gpus: This machine's GPUs, to tell one of several apart.
+
+    Returns:
+        "RAM", "the GPU", or "GPU 2 (RTX 3060)" when there are several.
+    """
+    if kind(device) == "cpu":
+        return "RAM"
+    index = int(device.partition(":")[2] or 0)
+    gpu = next((g for g in gpus if g.index == index), None)
+    if gpu is None or len(gpus) == 1:
+        return "the GPU"
+    model = gpu.name.removeprefix("NVIDIA ").removeprefix("GeForce ")
+    return f"GPU {index + 1} ({model})"
 
 
 def usage(device: str, pids: Collection[int] = ()) -> Usage | None:
