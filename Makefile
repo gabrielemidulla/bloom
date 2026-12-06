@@ -17,7 +17,7 @@ install:
 lint: lint-python lint-node
 
 lint-python:
-	for p in $(PYTHON_PROJECTS); do (cd $$p && uv run ruff check . && uv run ruff format --check .) || exit 1; done
+	for p in $(PYTHON_PROJECTS) $(MODULES); do (cd $$p && uv run ruff check . && uv run ruff format --check .) || exit 1; done
 
 # Every project of the pnpm workspace: @bloom/ui, the dashboard, module UIs.
 lint-node:
