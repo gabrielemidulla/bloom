@@ -5594,6 +5594,11 @@
           "free_mb": {
             "type": "integer",
             "title": "Free Mb"
+          },
+          "reserved_mb": {
+            "type": "integer",
+            "title": "Reserved Mb",
+            "default": 0
           }
         },
         "type": "object",
@@ -5604,7 +5609,7 @@
           "free_mb"
         ],
         "title": "Gpu",
-        "description": "An NVIDIA GPU."
+        "description": "An NVIDIA GPU.\n\nAttributes:\n    reserved_mb: Memory its driver keeps for itself."
       },
       "Hardware": {
         "properties": {
@@ -6253,11 +6258,6 @@
               }
             ],
             "title": "Ram Mb"
-          },
-          "mapped_mb": {
-            "type": "integer",
-            "title": "Mapped Mb",
-            "default": 0
           }
         },
         "type": "object",
@@ -6265,7 +6265,7 @@
           "weights_mb"
         ],
         "title": "Memory",
-        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nAttributes:\n    ram_mb: RAM it holds of its own beside a GPU.\n    mapped_mb: RAM it reads its weights from, never reserved."
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nAttributes:\n    ram_mb: RAM it holds beside a GPU besides its prompt cache,\n        projector and experts."
       },
       "Model": {
         "properties": {
@@ -9175,14 +9175,6 @@
             ],
             "title": "Kv Cache"
           },
-          "cpu_tensors": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Cpu Tensors",
-            "default": []
-          },
           "downloaded": {
             "type": "boolean",
             "title": "Downloaded"
@@ -9208,7 +9200,7 @@
           "fit"
         ],
         "title": "Variant",
-        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    context: The context window it always runs with, in tokens.\n    kv_cache: The type its KV cache is quantized to.\n    cpu_tensors: Tensor patterns kept in RAM whatever the grant.\n    downloaded: Whether all its files are in the store.\n    missing_bytes: Bytes still to fetch; what is on disk does not count.\n    fit: How it fits this machine."
+        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    context: The context window it always runs with, in tokens.\n    kv_cache: The type its KV cache is quantized to.\n    downloaded: Whether all its files are in the store.\n    missing_bytes: Bytes still to fetch; what is on disk does not count.\n    fit: How it fits this machine."
       },
       "VariantFit": {
         "properties": {

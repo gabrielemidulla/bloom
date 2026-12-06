@@ -150,12 +150,10 @@ class Memory(_Strict):
             decoded in one piece; otherwise always in tiles.
         experts: `llamacpp` only: expert layers that may run from RAM, so
             that on a GPU it runs, more slowly, in its total less theirs.
-        ram_mb: `llamacpp` only: the RAM it holds of its own next to a GPU,
-            prompt cache included, where the engine's default is too small.
-        mapped_mb: `llamacpp` only: RAM its weights are read from, mapped
-            from their files. The kernel can reclaim it, so it is never
-            reserved; but a machine whose RAM cannot hold it beside
-            `ram_mb` would read them from disk, so it is not offered there.
+        ram_mb: `llamacpp` only: the RAM it holds next to a GPU besides
+            its prompt cache, its projector and its experts: the process
+            and the tensors it keeps in RAM, where the engine's default
+            (the process alone) is too small.
     """
 
     weights_mb: pydantic.NonNegativeInt
@@ -165,7 +163,6 @@ class Memory(_Strict):
     one_piece: bool = False
     experts: Experts | None = None
     ram_mb: pydantic.PositiveInt | None = None
-    mapped_mb: pydantic.NonNegativeInt = 0
 
     @pydantic.model_validator(mode="after")
     def _least_below_total(self) -> Self:
@@ -197,9 +194,6 @@ class Variant(_Strict):
             has all of it. It is never shrunk to fit: where it does not
             fit, the variant does not load.
         kv_cache: `llamacpp` only: the type its KV cache is quantized to.
-        cpu_tensors: `llamacpp` only: patterns of tensors kept in RAM
-            whatever the grant, as llama-server's `--override-tensor` reads
-            them.
     """
 
     id: Id
@@ -210,7 +204,6 @@ class Variant(_Strict):
     quality: int
     context: pydantic.PositiveInt | None = None
     kv_cache: Literal["q4_0"] | None = None
-    cpu_tensors: list[str] = []
 
     @pydantic.model_validator(mode="after")
     def _for_its_engine(self) -> Self:
@@ -227,10 +220,8 @@ class Variant(_Strict):
             for name, value in (
                 ("context", self.context),
                 ("kv_cache", self.kv_cache),
-                ("cpu_tensors", self.cpu_tensors),
                 ("memory.experts", self.memory.experts),
                 ("memory.ram_mb", self.memory.ram_mb),
-                ("memory.mapped_mb", self.memory.mapped_mb),
             )
             if value
         ]

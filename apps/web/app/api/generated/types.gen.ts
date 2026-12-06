@@ -673,6 +673,9 @@ export type FieldError = {
  * Gpu
  *
  * An NVIDIA GPU.
+ *
+ * Attributes:
+ * reserved_mb: Memory its driver keeps for itself.
  */
 export type Gpu = {
     /**
@@ -691,6 +694,10 @@ export type Gpu = {
      * Free Mb
      */
     free_mb: number;
+    /**
+     * Reserved Mb
+     */
+    reserved_mb?: number;
 };
 
 /**
@@ -1146,8 +1153,8 @@ export type Me = {
  * Prior estimate of the memory a loaded variant needs, in MiB.
  *
  * Attributes:
- * ram_mb: RAM it holds of its own beside a GPU.
- * mapped_mb: RAM it reads its weights from, never reserved.
+ * ram_mb: RAM it holds beside a GPU besides its prompt cache,
+ * projector and experts.
  */
 export type Memory = {
     /**
@@ -1175,10 +1182,6 @@ export type Memory = {
      * Ram Mb
      */
     ram_mb?: number | null;
-    /**
-     * Mapped Mb
-     */
-    mapped_mb?: number;
 };
 
 /**
@@ -3128,7 +3131,6 @@ export type UserUpdate = {
  * Attributes:
  * context: The context window it always runs with, in tokens.
  * kv_cache: The type its KV cache is quantized to.
- * cpu_tensors: Tensor patterns kept in RAM whatever the grant.
  * downloaded: Whether all its files are in the store.
  * missing_bytes: Bytes still to fetch; what is on disk does not count.
  * fit: How it fits this machine.
@@ -3160,10 +3162,6 @@ export type Variant = {
      * Kv Cache
      */
     kv_cache?: 'q4_0' | null;
-    /**
-     * Cpu Tensors
-     */
-    cpu_tensors?: Array<string>;
     /**
      * Downloaded
      */

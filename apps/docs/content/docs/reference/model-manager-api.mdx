@@ -217,7 +217,7 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 | `llamacpp` | `chat_template_kwargs.enable_thinking`, merged into any `chat_template_kwargs` the caller sent; `thinking` wins over a caller's `enable_thinking`. The chat templates of reasoning models, such as Qwen 3, read it; other templates ignore it. |
 | (cloud model) | For a [cloud model](/concepts/cloud-models) with the `reasoning` feature only, by its provider's kind: `openai`, `reasoning_effort` `medium` or `none`; `gemini`, `reasoning_effort` `medium` or `low` (Gemini 3 cannot stop thinking); `openrouter`, `reasoning.enabled`; `anthropic`, a thinking budget of 4,096 tokens when on, nothing when off; `openai_compatible`, `chat_template_kwargs.enable_thinking`. Without the feature, nothing. |
 
-A local model whose catalog entry declares [`sampling`](/reference/model-catalog#a-model) gets its `non_thinking` set when `thinking` is false, its `thinking` set otherwise, for each field the request does not set itself.
+A local model whose catalog entry declares [`sampling`](/reference/model-catalog#a-model) gets its `non_thinking` set when `thinking` is false, its `thinking` set otherwise (a model such as Qwen4 thinks when a request does not say), for each field the request does not set itself: a request that sets only `temperature` gets the rest of the set.
 
 ### What happens to a request
 

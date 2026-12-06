@@ -161,27 +161,32 @@ models:
         devices: [cuda, metal, cpu]
         quality: 1
 
-  # Qwen4 35B-A3B, UD-IQ4_XS, on an RTX 3060 12 GB with llama-server b13004
-  # (the process's own memory: the GPU's peak less the 379 MiB the driver
-  # keeps; q4_0 KV cache, one slot):
+  # Qwen4 35B-A3B, UD-IQ4_XS, on an RTX 3060 12 GB with llama-server b13004,
+  # through the model manager (q4_0 KV cache, one slot). VRAM is the
+  # process's own, as NVML attributes it: nvidia-smi's `memory.used` less
+  # the few MiB the driver attributes to no process (it never includes the
+  # 379 MiB the driver keeps for itself).
   #
-  #   window   experts in RAM   VRAM peak
-  #   32,768   25 layers        8,532
-  #   32,768   22               9,782
-  #   32,768   19               11,050
-  #   262,144  25               11,380
+  #   window  experts in RAM  after load  working peak  RAM held
+  #   32k     20 of 26        11,092      11,192        2.7 GiB
+  #   131k    23 of 26        11,156      11,256        2.2 GiB
+  #   131k    26 of 26         9,908      10,008        2.4 GiB
   #
-  # - The window costs 12.41 MiB per 1,000 tokens (2,846 MiB from 32,768 to
-  #   262,144 at load) and is allocated at load. With every movable expert
-  #   in RAM the least is 8,126 + 12.41 per 1,000 tokens: 11,380 at its
-  #   window, which a 12 GB card holds alone with 17 MiB to spare.
-  # - Each layer's experts take 420 MiB on the GPU (+1,250 and +1,268 MiB per
-  #   three layers, peaks), so weights = 8,126 + 25 × 420.
-  # - RAM of its own: 1.2 GiB idle, 3.7 GiB with its 2 GiB prompt cache full,
-  #   the projector (858 MiB, on the CPU) included; 3,072 beside the
-  #   projector, which the engine adds. Its weights are mapped from their
-  #   files: 18.9 GiB of page cache after a load, 22.2 GiB at 218k tokens,
-  #   which the kernel can reclaim (then it reads them from disk).
+  # Working peaks are the most over a 0.85-window prefill, a 1024x1024
+  # picture and 2,000 tokens of reasoning. RAM held is the process's own
+  # (RssAnon, its 1 GiB prompt cache included); the weights it maps from
+  # their files (19 GB) are page cache besides. Each layer of experts moved
+  # to the GPU adds 416 MiB (counted 420), so the least each window runs in
+  # is its peak with all 26 layers in RAM: weights_mb is that peak at 131k
+  # less its KV cache (8,400) plus the 26 layers (10,920). The n-gram table,
+  # read row by row, stays in RAM by llama-server's default: it is larger
+  # than its lazy-loading threshold. ram_mb adds to the measured process the
+  # share of that table a long conversation keeps hot (2 GiB at 85k
+  # tokens, 3.2 GiB at 218k). Decode runs at 35 to 42 tokens a second and
+  # prefill at 770 to 940; it reasons when a request leaves thinking unset.
+  #
+  # The same files serve three windows; each is fixed, so a window is chosen
+  # by binding a variant, never at load time.
   - id: qwen4-35b-a3b
     name: Qwen4 35B-A3B
     maker: {id: alibaba, name: Alibaba}
@@ -199,13 +204,15 @@ models:
          presence_penalty: 1.5}
     description: Mixture of experts with vision and a 262k-token window.
     details: >-
-      A 35B mixture of experts that activates 3B per token, with vision. It
-      runs on a 12 GB GPU with its experts in RAM, faster the more of them
-      a larger GPU holds, and needs about 24 GB of RAM beside it.
+      A 35B mixture of experts that activates 3B per token, with vision. Its
+      262,144-token window needs a 16 GB GPU; on a 12 GB GPU it runs with a
+      131,072- or 32,768-token window. Its experts run from RAM when the GPU
+      cannot hold them all, more slowly, so it needs up to 16 GB of RAM
+      beside the GPU.
     variants:
       - id: qwen4-35b-a3b-ud-iq4_xs
         engine: llamacpp
-        source:
+        source: &qwen4-files
           hf_repo: unsloth/Qwen4-35B-A3B-GGUF
           revision: 85a51187d937d87d799be9a10fa30732ee31432c
           files:
@@ -220,19 +227,28 @@ models:
               bytes: 899283200
               sha256: 3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6
               component: mmproj
-        memory:
-          weights_mb: 18626
+        memory: &qwen4-memory
+          weights_mb: 19320
           per_1k_ctx_mb: 12.41
-          experts: {layers: 25, layer_mb: 420}
-          ram_mb: 3072
-          mapped_mb: 20480
+          experts: {layers: 26, layer_mb: 420}
+          ram_mb: 5120
         devices: [cuda]
-        quality: 1
+        quality: 3
         context: 262144
         kv_cache: q4_0
-        # The n-gram table stays off the GPU, and layer 25's up and down
-        # experts stay in RAM at every grant, as measured: llama-server has
-        # no trait for either, only tensor patterns.
-        cpu_tensors:
-          - per_layer_token_embd
-          - blk\.25\.ffn_(up|down)_exps\.weight
+      - id: qwen4-35b-a3b-ud-iq4_xs-131k
+        engine: llamacpp
+        source: *qwen4-files
+        memory: {<<: *qwen4-memory, ram_mb: 4352}
+        devices: [cuda]
+        quality: 2
+        context: 131072
+        kv_cache: q4_0
+      - id: qwen4-35b-a3b-ud-iq4_xs-32k
+        engine: llamacpp
+        source: *qwen4-files
+        memory: {<<: *qwen4-memory, ram_mb: 2816}
+        devices: [cuda]
+        quality: 1
+        context: 32768
+        kv_cache: q4_0

@@ -21,7 +21,7 @@ def _bind(client: testclient.TestClient, role: str = "notes.seer") -> None:
     assert client.put(f"/roles/{role}", json={"variant": "seer-q4"}).is_success
 
 
-def test_every_shard_and_the_projector_download_and_go_as_one_variant(
+def test_shards_and_projector_download_once_for_every_window(
     client: testclient.TestClient, data_dir: pathlib.Path
 ) -> None:
     result = conftest.download(client, "seer-q4")
@@ -31,11 +31,16 @@ def test_every_shard_and_the_projector_download_and_go_as_one_variant(
     assert result["bytes_total"] == sum(
         len(content) for content in conftest.FILES["org/seer"].values()
     )
-    assert len(list(blobs.iterdir())) == 3
+    assert len(list(blobs.iterdir())) == 4
     for path in conftest.FILES["org/seer"]:
         assert (data_dir / "models" / "seer-q4" / path).is_symlink()
 
+    # The smaller window uses the same files: deleting one variant frees
+    # nothing while the other is complete.
     assert client.delete("/storage/seer-q4").is_success
+    assert len(list(blobs.iterdir())) == 4
+    # Reclaiming deletes what no role uses.
+    assert client.post("/storage/reclaim").is_success
     assert list(blobs.iterdir()) == []
 
 
@@ -55,8 +60,6 @@ def test_llama_server_gets_the_first_shard_the_projector_and_the_traits(
     assert engine_config.one_window
     assert engine_config.kv_cache == "q4_0"
     assert engine_config.experts.layers == 4
-    assert engine_config.cpu_tensors == (r"blk\.3\.ffn_up_exps",)
-    assert engine_config.mapped
 
 
 @pytest.mark.parametrize(
@@ -117,6 +120,26 @@ def test_a_window_no_device_can_hold_is_refused_saying_so(
     )
 
 
+def test_a_window_no_device_can_hold_names_a_smaller_one(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client)
+    rt = client.app.state.runtime
+    # Room for the 1,024-token window (7,024 MiB), not the 2,048 (8,048).
+    rt.hardware = conftest.make_hardware(gpu_budget_mb=7500)
+
+    response = client.post(
+        "/v1/chat/completions", json={**_CHAT, "model": "notes.seer"}
+    )
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Seer does not fit on any device of this machine with its fixed "
+        "2,048-token context window. Bind its 1,024-token variant "
+        "(seer-q4-1k) or a smaller model to the role."
+    )
+
+
 def test_a_window_the_gpu_cannot_hold_now_is_refused_saying_so(
     client: testclient.TestClient,
 ) -> None:
@@ -138,7 +161,7 @@ def test_a_window_the_gpu_cannot_hold_now_is_refused_saying_so(
     assert response.status_code == 503
     assert response.json()["detail"].startswith(
         "Seer cannot load with its fixed 2,048-token context window: it "
-        "needs 5.9 GB on cuda:0, where other programs use 7.8 GB"
+        "needs 7.9 GB on cuda:0, where other programs use 7.8 GB"
     )
 
 

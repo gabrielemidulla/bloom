@@ -10,10 +10,11 @@ from app.engines import process
 
 # llama-server keeps recent prompts in RAM to reuse them, 8 GiB of it by
 # default: bounded, so that Bloom can account for it. A long prompt of a
-# hybrid model takes 0.5–1.1 GiB there (Qwen4, measured), so this keeps two.
-_CACHE_RAM_MB = 2048
-# System RAM an instance on a GPU holds: that cache and the process itself.
-_RAM_MB = _CACHE_RAM_MB + 300
+# hybrid model takes 0.5–1.1 GiB there (Qwen4, measured): this keeps one,
+# and the conversation going on stays in the slot's KV cache anyway.
+_CACHE_RAM_MB = 1024
+# System RAM the process itself holds next to a model on a GPU.
+_PROCESS_MB = 300
 _MIB = 1024 * 1024
 # With experts in RAM, each physical batch streams their weights to the GPU:
 # larger batches stream them fewer times per prompt.
@@ -35,9 +36,6 @@ class Config:
         kv_cache: The type its KV cache is quantized to.
         experts: Expert layers that may run from RAM, as many as the grant
             leaves out.
-        cpu_tensors: Tensor patterns kept in RAM whatever the grant.
-        mapped: Read the weights mapped from their files, and large tables
-            row by row as needed, as its memory was measured.
     """
 
     model_path: pathlib.Path
@@ -47,8 +45,6 @@ class Config:
     one_window: bool = False
     kv_cache: str | None = None
     experts: catalog.Experts | None = None
-    cpu_tensors: tuple[str, ...] = ()
-    mapped: bool = False
 
 
 class LlamaCpp:
@@ -80,8 +76,11 @@ class LlamaCpp:
         runs, so the kind does not change the total. On a GPU it also
         holds its prompt cache, itself and a vision projector in RAM; it
         runs in nothing less than its want, but for a mixture of experts,
-        whose expert layers may run from RAM: from the file they are mapped
-        from, when its weights are (then they take no RAM of its own).
+        whose expert layers may run from RAM. Those are read for every
+        token, so they are reserved there even when they are mapped from
+        their file: page cache the kernel reclaimed would be read from disk
+        again at each token. It is never restarted to grow: that would lose
+        the conversation in its KV cache to gain a few layers.
         """
         memory = variant.memory
         want = learned_mb or memory.estimate_mb(context)
@@ -96,9 +95,8 @@ class LlamaCpp:
         return ledger.Need(
             want,
             want - (experts.layers * experts.layer_mb if experts else 0),
-            (memory.ram_mb or _RAM_MB) + projector,
-            spill=0 if memory.mapped_mb else 1,
-            mapped_mb=memory.mapped_mb,
+            (memory.ram_mb or _PROCESS_MB) + _CACHE_RAM_MB + projector,
+            regrows=False,
         )
 
     def learns(self, instance: ledger.Instance) -> bool:
@@ -133,7 +131,8 @@ class LlamaCpp:
             spec.key,
             "--no-webui",
             "--cache-ram",
-            str(_CACHE_RAM_MB),
+            # Embeddings never reuse a prompt.
+            "0" if config.embedding else str(_CACHE_RAM_MB),
         ]
         if config.embedding:
             # A whole input must fit in one physical batch to be embedded.
@@ -153,16 +152,8 @@ class LlamaCpp:
         if config.experts and on_gpu:
             need = next(p for p in spec.placements if p.device == device).need
             moved = (grant_mb - need.min_mb) // config.experts.layer_mb
-            in_ram = max(0, config.experts.layers - moved)
-            command += ["--n-cpu-moe", str(in_ram)]
+            command += ["--n-cpu-moe", str(config.experts.layers - moved)]
             command += ["--ubatch-size", str(_EXPERTS_UBATCH)]
-        if config.cpu_tensors:
-            command += [
-                "--override-tensor",
-                ",".join(f"{pattern}=CPU" for pattern in config.cpu_tensors),
-            ]
-        if config.mapped:
-            command += ["--load-mode", "mmap", "--lazy-mode", "on"]
         try:
             return await process.start(
                 command,

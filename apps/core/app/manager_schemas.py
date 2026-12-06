@@ -69,8 +69,8 @@ class Memory(pydantic.BaseModel):
     """Prior estimate of the memory a loaded variant needs, in MiB.
 
     Attributes:
-        ram_mb: RAM it holds of its own beside a GPU.
-        mapped_mb: RAM it reads its weights from, never reserved.
+        ram_mb: RAM it holds beside a GPU besides its prompt cache,
+            projector and experts.
     """
 
     weights_mb: int
@@ -80,7 +80,6 @@ class Memory(pydantic.BaseModel):
     one_piece: bool = False
     experts: Experts | None = None
     ram_mb: int | None = None
-    mapped_mb: int = 0
 
 
 class VariantFit(pydantic.BaseModel):
@@ -106,7 +105,6 @@ class Variant(pydantic.BaseModel):
     Attributes:
         context: The context window it always runs with, in tokens.
         kv_cache: The type its KV cache is quantized to.
-        cpu_tensors: Tensor patterns kept in RAM whatever the grant.
         downloaded: Whether all its files are in the store.
         missing_bytes: Bytes still to fetch; what is on disk does not count.
         fit: How it fits this machine.
@@ -120,7 +118,6 @@ class Variant(pydantic.BaseModel):
     quality: int
     context: int | None = None
     kv_cache: Literal["q4_0"] | None = None
-    cpu_tensors: list[str] = []
     downloaded: bool
     missing_bytes: int
     fit: VariantFit
@@ -213,12 +210,17 @@ class CatalogOut(pydantic.BaseModel):
 
 
 class Gpu(pydantic.BaseModel):
-    """An NVIDIA GPU."""
+    """An NVIDIA GPU.
+
+    Attributes:
+        reserved_mb: Memory its driver keeps for itself.
+    """
 
     index: int
     name: str
     total_mb: int
     free_mb: int
+    reserved_mb: int = 0
 
 
 class ComputeDevice(pydantic.BaseModel):

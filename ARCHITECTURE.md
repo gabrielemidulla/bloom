@@ -233,10 +233,11 @@ tools plus the best lexical matches of the question plus `find_tools`, one
 call per turn, one repair turn for bad arguments (arguments that are not
 JSON are never sent back to the engine, which parses the whole history),
 one nudge after an empty answer, results cut in the middle keeping their
-end (where a tool says how to get the rest), a step cap. The cut is at
-half as many characters as its slot's context window has tokens, which it
-asks core for at the start of each run (`GET /module/models`), and never
-below 4,000. It yields `delta`, `tool_call`, `approval_required`, `tool_result`,
+end (where a tool says how to get the rest), a step cap. The cut lets a
+whole run of maximal results fill half its slot's context window at three
+characters a token (`window × 3 ÷ (2 × max_steps)`), never below 4,000;
+the agent asks core for the window at the start of each run
+(`GET /module/models`). It yields `delta`, `tool_call`, `approval_required`, `tool_result`,
 `done` and `error` events. A slot whose catalog model lacks the `tools`
 feature answers `tools_unsupported`, and the agent falls back to plain
 chat with a `tools_unavailable` notice. The first-party Assistant (module
@@ -681,11 +682,11 @@ engines** — never another model manager, or two things would own the VRAM.
   (`component: mmproj`, run on the CPU), and declare what Bloom computes
   its placement from: a fixed `context` (never shrunk; refused with a
   sentence where it cannot fit), a `kv_cache` type, `memory.experts`
-  (layers whose experts may run from RAM, and what one takes on a GPU),
-  `memory.ram_mb` (its own RAM beside a GPU) and `memory.mapped_mb`
-  (weights read from page cache, which the kernel can reclaim: never
-  reserved, only checked against the machine's RAM at resolution), and
-  `cpu_tensors`, the one raw engine setting (tensor patterns kept in RAM).
+  (layers whose experts may run from RAM, and what one takes on a GPU;
+  those in RAM are reserved there, as they are read every token) and
+  `memory.ram_mb` (its own RAM beside a GPU). A model that runs at
+  several windows offers one variant per window over the same files: a
+  window is chosen by binding, never at load time.
   A chat model may declare `sampling` for thinking and non-thinking
   requests, applied to what a local request leaves unset. A field an
   engine ignores is refused. Admins
@@ -714,7 +715,9 @@ engines** — never another model manager, or two things would own the VRAM.
   license), which is what the install dialog shows.
 - **Hardware**: NVML for GPUs, psutil + cgroup limits for RAM. A device's
   capacity is live: its size, minus what other programs use now, minus a
-  fixed reserve (512 MiB per GPU, 1 GiB of RAM), at most the admin's cap
+  fixed reserve (512 MiB per GPU, 1 GiB of RAM), at most the admin's cap.
+  A GPU's size leaves out what its driver keeps for itself (NVML's
+  `reserved`), which every reading counts as used
   (`BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB`). It is read before every
   load and on the reaper's 5 s tick. Other programs' memory is `used − ours`.
   NVML attributes memory to our engines' PIDs, also inside the models
@@ -738,8 +741,10 @@ engines** — never another model manager, or two things would own the VRAM.
   falls short by, at the same window) and is its engine's
   hard budget; on a GPU it also reserves RAM on `cpu`, the engine's own and
   its share (`Need.spill`) of what the grant leaves out. One pure
-  `plan()` decides each request from the ledger and live readings: reuse,
-  else the highest rung of a ladder (free, evict cold, grant less, evict
+  `plan()` decides each request from the ledger and live readings: reuse
+  (restarting an idle instance granted less to grow it only where its
+  need `regrows`: never llama-server, whose KV cache would be lost), else
+  the highest rung of a ladder (free, evict cold, grant less, evict
   warm) that any device of the fastest kind offers, else wait in a bounded
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
   The `Scheduler` reserves the plan atomically, stops victims, starts the

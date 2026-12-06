@@ -153,8 +153,13 @@ def test_a_variant_with_every_llamacpp_trait_loads(
     assert variant.context == 2048
     assert variant.kv_cache == "q4_0"
     assert variant.memory.experts == catalog.Experts(layers=4, layer_mb=1000)
-    assert (variant.memory.ram_mb, variant.memory.mapped_mb) == (500, 1000)
-    assert [f.component for f in variant.source.files] == [None, None, "mmproj"]
+    assert variant.memory.ram_mb == 500
+    assert [f.component for f in variant.source.files] == [
+        None,
+        None,
+        "mmproj",
+        None,
+    ]
     assert model.sampling.non_thinking.presence_penalty == 1.5
 
 
@@ -163,12 +168,10 @@ def test_a_variant_with_every_llamacpp_trait_loads(
     [
         {"context": 2048},
         {"kv_cache": "q4_0"},
-        {"cpu_tensors": ["token_embd"]},
         {"memory": {"weights_mb": 200, "experts": _ONE_LAYER}},
         {"memory": {"weights_mb": 200, "ram_mb": 500}},
-        {"memory": {"weights_mb": 200, "mapped_mb": 500}},
     ],
-    ids=["context", "kv_cache", "cpu_tensors", "experts", "ram", "mapped"],
+    ids=["context", "kv_cache", "experts", "ram"],
 )
 def test_only_llamacpp_takes_its_traits(
     tmp_path: pathlib.Path, field: dict[str, object]

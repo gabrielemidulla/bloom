@@ -463,8 +463,10 @@ def _shipped_facts(
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
     )
+    # The 379 MiB an RTX 3060's driver keeps, as on the machine measured.
     machine = conftest.make_hardware(
-        gpu_total_mb=gpu_mb, gpu_budget_mb=gpu_mb - hardware.GPU_RESERVE_MB
+        gpu_total_mb=gpu_mb,
+        gpu_budget_mb=gpu_mb - 379 - hardware.GPU_RESERVE_MB,
     )
     machine = machine.model_copy(update={"ram_total_mb": ram_mb})
     engine = llamacpp.LlamaCpp("llama-server", process.Ports(1), tmp_path)
@@ -475,66 +477,118 @@ def _shipped_facts(
     )
 
 
-def _qwen4(facts: resolve.Facts) -> resolve.Fit:
-    model, variant = facts.catalog.variant("qwen4-35b-a3b-ud-iq4_xs")
+_QWEN4 = "qwen4-35b-a3b-ud-iq4_xs"
+_QWEN4_TIER = [{"model": "qwen4-35b-a3b"}]
+
+
+def _qwen4(facts: resolve.Facts, window: str = "") -> resolve.Fit:
+    model, variant = facts.catalog.variant(_QWEN4 + window)
     return resolve.fit(facts, model, variant)
 
 
-def test_qwen4_runs_on_a_12_gb_gpu_with_31_gb_of_ram(
-    tmp_path: pathlib.Path,
-) -> None:
-    fit = _qwen4(_shipped_facts(tmp_path, 12_288, 31 * 1024))
+def test_qwen4_takes_131k_on_a_12_gb_gpu(tmp_path: pathlib.Path) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 31 * 1024)
 
-    assert (fit.kind, fit.device) == ("gpu", "cuda:0")
-    assert fit.reason == (
-        "Runs on the Fake GPU in less than the 21.4 GB it wants for full "
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert (plan.variant, plan.device) == (f"{_QWEN4}-131k", "cuda:0")
+    assert (plan.context, plan.memory_mb) == (131_072, 20_947)
+    assert _qwen4(facts, "-131k").reason == (
+        "Runs on the Fake GPU in less than the 20.5 GB it wants for full "
         "speed, more slowly."
     )
 
 
-def test_qwen4_is_refused_on_an_8_gb_gpu_for_its_window(
+def test_qwen4_262k_is_refused_on_a_12_gb_gpu_naming_its_smaller_window(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 31 * 1024)
+    model, variant = facts.catalog.variant(_QWEN4)
+
+    assert _qwen4(facts).reason == (
+        "Needs 11.4 GB of VRAM with its fixed 262,144-token context window; "
+        "Bloom may use 11.1 GB of this machine's 12 GB."
+    )
+    assert resolve.instead(facts, model, variant) == (
+        f"its 131,072-token variant ({_QWEN4}-131k) or a smaller model"
+    )
+
+
+def test_qwen4_262k_is_offered_on_a_16_gb_gpu(tmp_path: pathlib.Path) -> None:
+    facts = _shipped_facts(tmp_path, 16_384, 31 * 1024)
+
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert _qwen4(facts).kind == "gpu"
+    assert (plan.variant, plan.context) == (_QWEN4, 262_144)
+
+
+def test_qwen4_is_refused_on_an_8_gb_gpu_for_its_smallest_window(
     tmp_path: pathlib.Path,
 ) -> None:
     facts = _shipped_facts(tmp_path, 8192, 31 * 1024)
 
-    fit = _qwen4(facts)
-    plan = resolve.resolve(facts, _slot(tiers=[{"model": "qwen4-35b-a3b"}]))
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
 
-    assert fit.kind == "none"
-    assert fit.reason == (
-        "Needs 11.1 GB of VRAM with its fixed 262,144-token context window; "
-        "this machine has 8 GB."
-    )
+    assert _qwen4(facts, "-32k").kind == "none"
     assert plan.reason == (
-        "Qwen4 35B-A3B needs 11.1 GB on the Fake GPU with its fixed "
-        "262,144-token context window, which has 7.5 GB free for models."
+        "Qwen4 35B-A3B needs 8.6 GB on the Fake GPU with its fixed "
+        "32,768-token context window, which has 7.1 GB free for models."
     )
 
 
-def test_qwen4_is_refused_where_ram_cannot_hold_its_mapped_weights(
+@pytest.mark.parametrize(
+    ("ram_mb", "variant"),
+    [
+        # 131k granted 11,397 MiB keeps 4,352 + 1,024 + 858 MiB and the
+        # 9,550 of experts the grant leaves out: 15,784, plus the reserve.
+        (15_784 + hardware.RAM_RESERVE_MB, f"{_QWEN4}-131k"),
+        (15_784 + hardware.RAM_RESERVE_MB - 1, f"{_QWEN4}-32k"),
+    ],
+)
+def test_qwen4_takes_the_largest_window_whose_experts_ram_holds(
+    tmp_path: pathlib.Path, ram_mb: int, variant: str
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, ram_mb)
+
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert plan.variant == variant
+
+
+def test_qwen4_is_refused_where_ram_cannot_hold_its_experts(
     tmp_path: pathlib.Path,
 ) -> None:
-    facts = _shipped_facts(tmp_path, 12_288, 16 * 1024)
-    model, _ = facts.catalog.variant("qwen4-35b-a3b-ud-iq4_xs")
+    facts = _shipped_facts(tmp_path, 12_288, 12 * 1024)
 
-    fit = _qwen4(facts)
-    plan = resolve.resolve(facts, _slot(tiers=[{"model": "qwen4-35b-a3b"}]))
+    fit = _qwen4(facts, "-32k")
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
 
     assert fit.kind == "none"
     assert fit.reason == (
-        "Needs 23.8 GB of RAM beside the GPU to keep its weights at hand; "
-        "this machine has 16 GB."
+        "Needs 12.7 GB of RAM beside the GPU to keep its weights at hand; "
+        "this machine has 12 GB."
     )
     assert plan.status == "unsatisfied"
-    assert plan.reason.startswith(f"{model.name} needs 23.8 GB of RAM")
+    assert plan.reason.startswith("Qwen4 35B-A3B needs 12.7 GB of RAM")
+
+
+def test_a_refusal_gives_mib_where_gb_would_read_the_same(
+    tmp_path: pathlib.Path,
+) -> None:
+    # 10,027 MiB needed, 10,000 there: both 9.8 GB.
+    facts = _shipped_facts(tmp_path, 10_000 + 379 + 512, 31 * 1024)
+
+    assert _qwen4(facts, "-131k").reason == (
+        "Needs 10,027 MiB of VRAM with its fixed 131,072-token context "
+        "window; Bloom may use 10,000 MiB of this machine's 10.6 GB."
+    )
 
 
 def test_a_fixed_window_is_the_context_whatever_the_setting(
     tmp_path: pathlib.Path,
 ) -> None:
     facts = _shipped_facts(tmp_path, 12_288, 31 * 1024)
+    model, variant = facts.catalog.variant(f"{_QWEN4}-32k")
 
-    plan = resolve.resolve(facts, _slot(tiers=[{"model": "qwen4-35b-a3b"}]))
-
-    assert plan.context == 262_144
-    assert plan.memory_mb == 11_380 + 25 * 420
+    assert resolve.context_for(facts, model, variant) == 32_768

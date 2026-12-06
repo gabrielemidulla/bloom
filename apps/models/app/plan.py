@@ -274,7 +274,7 @@ def _keep_or_restart(
     when that needs no wait: on a faster kind of device that can hold it,
     as a new load would be (another device of its own kind is no faster),
     or where it is when that grants it at least `_REGROW` times as much
-    without evicting a warm instance.
+    without evicting a warm instance, if its need `regrows`.
     """
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
     if existing.busy or existing.pinned:
@@ -304,7 +304,7 @@ def _keep_or_restart(
             return _restart(
                 best, existing, f"{best.placement.device} can hold it"
             )
-    if not existing.short:
+    if not (existing.short and existing.placement.need.regrows):
         return keep
     found = _ladder(
         existing.placement,
@@ -498,9 +498,8 @@ def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
     """Says why devices can never hold a placement, one clause each."""
     clauses = []
     for shortfall in shortfalls:
-        amount = ("at least " if shortfall.least else "") + _gb(
-            shortfall.need_mb
-        )
+        need, room = _amounts(shortfall.need_mb, shortfall.room_mb)
+        amount = ("at least " if shortfall.least else "") + need
         where = (
             "of RAM" if shortfall.device == "cpu" else f"on {shortfall.device}"
         )
@@ -510,15 +509,23 @@ def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
                 for cause, mb in shortfall.held_mb.items()
             )
             clauses.append(
-                f"it needs {amount} {where}, where {by}, leaving "
-                f"{_gb(shortfall.room_mb)}"
+                f"it needs {amount} {where}, where {by}, leaving {room}"
             )
         else:
             clauses.append(
-                f"it needs {amount} {where}, which has "
-                f"{_gb(shortfall.room_mb)} for models"
+                f"it needs {amount} {where}, which has {room} for models"
             )
     return "; ".join(clauses)
+
+
+def _amounts(need_mb: int, room_mb: int) -> tuple[str, str]:
+    """Says what is needed and what there is, in MiB if GB reads the same.
+
+    Ten MiB short must not read as needing 11.1 GB where there is 11.1 GB.
+    """
+    if _gb(need_mb) == _gb(room_mb):
+        return f"{need_mb:,} MiB", f"{room_mb:,} MiB"
+    return _gb(need_mb), _gb(room_mb)
 
 
 def _gb(mb: int) -> str:

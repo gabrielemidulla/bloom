@@ -13,6 +13,7 @@ from app.engines import llamacpp
 from app.engines import process
 
 _QWEN4 = "qwen4-35b-a3b-ud-iq4_xs"
+_WINDOWS = {262_144: _QWEN4, 131_072: f"{_QWEN4}-131k", 32_768: f"{_QWEN4}-32k"}
 # A 12 GB card alone: 12,288 MiB less the 379 its driver keeps and Bloom's
 # 512 reserve.
 _ALONE_12_GB = 12_288 - 379 - 512
@@ -40,11 +41,11 @@ def _variant(**fields: object) -> catalog.Variant:
     )
 
 
-def _qwen4() -> catalog.Variant:
+def _qwen4(window: int) -> catalog.Variant:
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
     )
-    found = shipped.variant(_QWEN4)
+    found = shipped.variant(_WINDOWS[window])
     assert found is not None
     return found[1]
 
@@ -95,21 +96,22 @@ def _flags(command: list[str]) -> dict[str, str | None]:
 
 
 def _qwen4_command(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, grant_mb: int
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    window: int,
+    grant_mb: int,
 ) -> dict[str, str | None]:
-    variant = _qwen4()
-    need = _engine(tmp_path).need(variant, "cuda", 262_144)
+    variant = _qwen4(window)
+    need = _engine(tmp_path).need(variant, "cuda", window)
     shards = tmp_path / "UD-IQ4_XS"
     engine_config = llamacpp.Config(
         model_path=shards / "Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
-        context=262_144,
+        context=window,
         embedding=False,
         projector=tmp_path / "mmproj-F16.gguf",
         one_window=True,
         kv_cache=variant.kv_cache,
         experts=variant.memory.experts,
-        cpu_tensors=tuple(variant.cpu_tensors),
-        mapped=True,
     )
     command = _command(
         monkeypatch, tmp_path, "cuda:0", engine_config, need, grant_mb
@@ -130,10 +132,10 @@ def test_llama_server_has_a_bounded_prompt_cache(
 
     assert command[command.index("--n-gpu-layers") + 1] == layers
     # Its default is 8 GiB of RAM, which Bloom would not account for.
-    assert command[command.index("--cache-ram") + 1] == "2048"
+    assert command[command.index("--cache-ram") + 1] == "1024"
     need = _engine(tmp_path).need(_variant(), device.partition(":")[0], 4096)
     # The cache and the process, in RAM next to a model on a GPU.
-    assert need.ram_mb == (0 if device == "cpu" else 2048 + 300)
+    assert need.ram_mb == (0 if device == "cpu" else 1024 + 300)
     # It runs in nothing less than its want.
     assert need.min_mb == need.want_mb == 2000
 
@@ -149,8 +151,6 @@ def test_a_plain_model_gets_no_trait_of_another(
         "--cache-type-k",
         "--flash-attn",
         "--n-cpu-moe",
-        "--override-tensor",
-        "--load-mode",
     ):
         assert flag not in flags
 
@@ -198,7 +198,7 @@ def test_a_vision_projector_is_counted_in_ram_next_to_a_gpu(
     gpu = _engine(tmp_path).need(variant, "cuda", 4096)
     cpu = _engine(tmp_path).need(variant, "cpu", 4096)
 
-    assert gpu.ram_mb == 2048 + 300 + 100
+    assert gpu.ram_mb == 1024 + 300 + 100
     assert gpu.want_mb == cpu.want_mb == 2000
 
 
@@ -210,25 +210,20 @@ def test_mixture_of_experts_runs_in_its_want_less_its_experts(
             "weights_mb": 5000,
             "experts": {"layers": 4, "layer_mb": 500},
             "ram_mb": 1000,
-            "mapped_mb": 3000,
         }
     )
 
     need = _engine(tmp_path).need(variant, "cuda", 4096)
     learned = _engine(tmp_path).need(variant, "cuda", 4096, learned_mb=6000)
 
-    assert (need.want_mb, need.min_mb, need.ram_mb) == (5000, 3000, 1000)
-    # What it maps is never reserved, nor the experts it reads from there.
-    assert need.mapped_mb == 3000
-    assert ledger.needs(ledger.Placement("cuda:0", need), 3000) == {
-        "cuda:0": 3000,
-        "cpu": 1000,
-    }
+    # Its own RAM, beside the prompt cache.
+    assert (need.want_mb, need.min_mb, need.ram_mb) == (5000, 3000, 2024)
     assert (learned.want_mb, learned.min_mb) == (6000, 4000)
 
 
-def test_experts_it_copies_into_ram_are_reserved_there(
-    tmp_path: pathlib.Path,
+@pytest.mark.parametrize(("grant_mb", "ram_mb"), [(3000, 2000), (5000, 0)])
+def test_experts_left_in_ram_are_reserved_there(
+    tmp_path: pathlib.Path, grant_mb: int, ram_mb: int
 ) -> None:
     variant = _variant(
         memory={"weights_mb": 5000, "experts": {"layers": 4, "layer_mb": 500}}
@@ -236,32 +231,74 @@ def test_experts_it_copies_into_ram_are_reserved_there(
 
     need = _engine(tmp_path).need(variant, "cuda", 4096)
 
-    assert ledger.needs(ledger.Placement("cuda:0", need), 3000) == {
-        "cuda:0": 3000,
-        "cpu": 2348 + 2000,
+    # Read for every token, even mapped from their file: page cache the
+    # kernel takes back would be read from disk at each one.
+    assert ledger.needs(ledger.Placement("cuda:0", need), grant_mb) == {
+        "cuda:0": grant_mb,
+        "cpu": 1324 + ram_mb,
     }
 
 
-def test_qwen4_on_a_12_gb_card_runs_at_its_window_with_25_layers_in_ram(
+def test_a_short_instance_is_not_restarted_to_grow(
+    tmp_path: pathlib.Path,
+) -> None:
+    variant = _variant(
+        memory={"weights_mb": 5000, "experts": {"layers": 4, "layer_mb": 500}}
+    )
+
+    # A restart would lose the conversation in its KV cache.
+    assert not _engine(tmp_path).need(variant, "cuda", 4096).regrows
+
+
+def test_embeddings_keep_no_prompt_cache(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
-    need = _engine(tmp_path).need(_qwen4(), "cuda", 262_144)
+    engine_config = llamacpp.Config(
+        model_path=tmp_path / "m.gguf", context=512, embedding=True
+    )
 
-    # Measured: 11,380 MiB at the least, whole-card peaks of 11,659 to
-    # 11,779 with the driver's 379; 420 MiB more per layer of experts.
-    assert need.min_mb == 11_380
-    assert need.want_mb == 11_380 + 25 * 420
-    assert need.min_mb <= _ALONE_12_GB < need.want_mb
-    # 3.7 GiB measured, its 858 MiB projector included; 20 GiB mapped.
-    assert need.ram_mb == 3072 + 858
-    assert (need.spill, need.mapped_mb) == (0, 20_480)
+    flags = _flags(_command(monkeypatch, tmp_path, "cuda:0", engine_config))
 
-    flags = _qwen4_command(monkeypatch, tmp_path, _ALONE_12_GB)
+    assert flags["--cache-ram"] == "0"
 
-    # The measured command, but for Bloom's own flags (port, alias, no web
-    # UI), b13004's defaults it repeated (`--jinja`, `-b 2048`), `-ngl 99`
-    # for every layer (999 here), and sampling and `--reasoning on`, which
-    # each request sets instead.
+
+@pytest.mark.parametrize(
+    ("window", "least_mb", "want_mb", "ram_mb"),
+    [
+        (262_144, 11_654, 22_574, 5120),
+        (131_072, 10_027, 20_947, 4352),
+        (32_768, 8_807, 19_727, 2816),
+    ],
+)
+def test_qwen4_runs_in_its_peak_with_every_expert_in_ram(
+    tmp_path: pathlib.Path,
+    window: int,
+    least_mb: int,
+    want_mb: int,
+    ram_mb: int,
+) -> None:
+    need = _engine(tmp_path).need(_qwen4(window), "cuda", window)
+
+    # Measured at 131k with all 26 layers of experts in RAM: a working
+    # peak of 10,008 MiB; 416 MiB more per layer on the GPU (counted 420).
+    assert (need.min_mb, need.want_mb) == (least_mb, want_mb)
+    assert need.want_mb - need.min_mb == 26 * 420
+    # Its own RAM, the 1 GiB prompt cache and the 858 MiB projector; the
+    # experts the grant leaves out come on top.
+    assert need.ram_mb == ram_mb + 1024 + 858
+    assert need.spill == 1
+    assert not need.regrows
+
+
+def test_qwen4_131k_on_a_12_gb_card_runs_as_measured(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    flags = _qwen4_command(monkeypatch, tmp_path, 131_072, _ALONE_12_GB)
+
+    # The command measured at a working peak of 11,256 MiB, but for
+    # Bloom's own flags (port, alias, no web UI). b13004's defaults keep
+    # the n-gram table in RAM, map the weights, and set `--jinja` and
+    # `-b 2048`; each request sets its sampling and reasoning.
     for own in ("--host", "--port", "--alias", "--no-webui"):
         del flags[own]
     assert flags == {
@@ -270,14 +307,10 @@ def test_qwen4_on_a_12_gb_card_runs_at_its_window_with_25_layers_in_ram(
         ),
         "--mmproj": str(tmp_path / "mmproj-F16.gguf"),
         "--no-mmproj-offload": None,
-        "--load-mode": "mmap",
-        "--lazy-mode": "on",
-        "--cache-ram": "2048",
-        "--override-tensor": "per_layer_token_embd=CPU,"
-        r"blk\.25\.ffn_(up|down)_exps\.weight=CPU",
+        "--cache-ram": "1024",
         "--n-gpu-layers": "999",
-        "--n-cpu-moe": "25",
-        "--ctx-size": "262144",
+        "--n-cpu-moe": "23",
+        "--ctx-size": "131072",
         "--flash-attn": "on",
         "--parallel": "1",
         "--cache-type-k": "q4_0",
@@ -287,21 +320,24 @@ def test_qwen4_on_a_12_gb_card_runs_at_its_window_with_25_layers_in_ram(
 
 
 @pytest.mark.parametrize(
-    ("grant_mb", "in_ram"),
+    ("window", "grant_mb", "in_ram"),
     [
-        # 16 GB: 4,113 MiB above the least is 9 layers' experts.
-        (16_384 - 379 - 512, "16"),
-        # 24 GB: all it wants.
-        (11_380 + 25 * 420, "0"),
+        # Measured at a working peak of 11,192 MiB.
+        (32_768, _ALONE_12_GB, "20"),
+        # A 16 GB card: 3,839 MiB above the least is 9 layers.
+        (262_144, 16_384 - 379 - 512, "17"),
+        # A 24 GB card: all it wants.
+        (262_144, 22_574, "0"),
     ],
 )
 def test_a_larger_grant_moves_experts_to_the_gpu_and_keeps_the_window(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: pathlib.Path,
+    window: int,
     grant_mb: int,
     in_ram: str,
 ) -> None:
-    flags = _qwen4_command(monkeypatch, tmp_path, grant_mb)
+    flags = _qwen4_command(monkeypatch, tmp_path, window, grant_mb)
 
     assert flags["--n-cpu-moe"] == in_ram
-    assert flags["--ctx-size"] == "262144"
+    assert flags["--ctx-size"] == str(window)

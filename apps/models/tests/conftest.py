@@ -44,6 +44,7 @@ FILES = {
         "seer-00001-of-00002.gguf": b"seer one " * 100,
         "seer-00002-of-00002.gguf": b"seer two " * 100,
         "mmproj.gguf": b"projector " * 100,
+        "chat_template.jinja": b"{{ messages }}",
     },
     "org/embedder": {"embedder.gguf": b"embedder " * 100},
     "org/other-embedder": {"other.gguf": b"other " * 100},
@@ -106,6 +107,30 @@ def _model(
         **extra,
     }
 
+
+# A mixture of experts with vision, split in two shards.
+_SEER = {
+    **_variant("seer-q4", "org/seer", [], 6000, ["cuda"]),
+    "source": {
+        "hf_repo": "org/seer",
+        "revision": REVISION,
+        "files": [
+            _file("org/seer", "seer-00002-of-00002.gguf"),
+            _file("org/seer", "seer-00001-of-00002.gguf"),
+            _file("org/seer", "mmproj.gguf", component="mmproj"),
+            # A sidecar llama-server must never be given as the model.
+            _file("org/seer", "chat_template.jinja"),
+        ],
+    },
+    "memory": {
+        "weights_mb": 6000,
+        "per_1k_ctx_mb": 1000,
+        "experts": {"layers": 4, "layer_mb": 1000},
+        "ram_mb": 500,
+    },
+    "context": 2048,
+    "kv_cache": "q4_0",
+}
 
 CATALOG = {
     "models": [
@@ -244,29 +269,9 @@ CATALOG = {
             "seer",
             "chat",
             [
-                {
-                    **_variant("seer-q4", "org/seer", [], 6000, ["cuda"]),
-                    "source": {
-                        "hf_repo": "org/seer",
-                        "revision": REVISION,
-                        "files": [
-                            _file("org/seer", "seer-00002-of-00002.gguf"),
-                            _file("org/seer", "seer-00001-of-00002.gguf"),
-                            _file(
-                                "org/seer", "mmproj.gguf", component="mmproj"
-                            ),
-                        ],
-                    },
-                    "memory": {
-                        "weights_mb": 6000,
-                        "experts": {"layers": 4, "layer_mb": 1000},
-                        "ram_mb": 500,
-                        "mapped_mb": 1000,
-                    },
-                    "context": 2048,
-                    "kv_cache": "q4_0",
-                    "cpu_tensors": [r"blk\.3\.ffn_up_exps"],
-                }
+                _SEER,
+                # The same files with a smaller window.
+                {**_SEER, "id": "seer-q4-1k", "context": 1024, "quality": 0},
             ],
             features=["tools", "vision"],
             context_max=4096,

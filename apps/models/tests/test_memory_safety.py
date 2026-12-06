@@ -5,10 +5,10 @@ programs growing and shrinking, engines dying, pins, reaper ticks and the
 clock moving on, on a simulated machine (`tests/sim.py`): one or two GPUs,
 sometimes an admin's cap, a driver that attributes memory to processes or
 one that cannot. Some models run in less than they want: granted less,
-they hold no more than the grant and work more slowly (some keeping what
-it leaves out in RAM, some, like a mixture of experts whose experts are
-mapped from their file, no more RAM than at their want), and they are
-restarted larger once they could have 15 % more. Engines take a few
+they hold no more than the grant and work more slowly, keeping what it
+leaves out in RAM, and they are restarted larger once they could have
+15 % more, but for a mixture of experts, which keeps its grant until it
+loads again. Engines take a few
 event-loop turns to start, answer and stop, and a stop now and then many;
 they sometimes fail to start, sometimes fail to stop (and then sometimes
 keep running), return their memory a little after they stopped, hold more
@@ -432,11 +432,10 @@ def _specs(
         key = f"m{index}"
         mb = rng.randint(300, 14_000)
         # RAM at its want, and below it besides what the grant leaves out;
-        # or, for a mixture of experts whose experts in RAM are mapped from
-        # their file, only its own whatever the grant.
-        ram, short, spill = rng.choice(
-            [(0, None, 1), (600, None, 1), (2348, None, 1)] * 2
-            + [(2560, 600, 1), (3930, None, 0)]
+        # a mixture of experts is never restarted to grow.
+        ram, short, regrows = rng.choice(
+            [(0, None, True), (600, None, True), (1324, None, True)] * 2
+            + [(2560, 600, True), (6234, None, False)]
         )
         # Half run in as little as a quarter of what they want, off the CPU.
         least = rng.choice([mb, rng.randint(mb // 4, mb)])
@@ -449,7 +448,9 @@ def _specs(
                         d,
                         ledger.Need(mb, mb)
                         if d == "cpu"
-                        else ledger.Need(mb, least, ram, short, spill),
+                        else ledger.Need(
+                            mb, least, ram, short, regrows=regrows
+                        ),
                     )
                     for d in rng.choice(orders)
                 ),

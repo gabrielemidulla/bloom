@@ -248,14 +248,19 @@ class Runtime:
                 "insufficient_memory",
                 "Not enough memory",
                 f"{model.name} does not fit on any device of this machine"
-                f"{resolve.window(variant)}. Bind a smaller model to the role.",
+                f"{resolve.window(variant)}. Bind "
+                f"{resolve.instead(facts, model, variant)} to the role.",
             )
         directory = self.store.variant_dir(variant)
         if variant.engine == "llamacpp":
             files = variant.source.files
             # The first of a split model's shards: llama-server finds the
             # rest next to it.
-            gguf = min(f.path for f in files if f.component is None)
+            gguf = min(
+                f.path
+                for f in files
+                if f.component is None and f.path.endswith(".gguf")
+            )
             projector = next(
                 (f.path for f in files if f.component == "mmproj"), None
             )
@@ -267,8 +272,6 @@ class Runtime:
                 one_window=variant.context is not None,
                 kv_cache=variant.kv_cache,
                 experts=variant.memory.experts,
-                cpu_tensors=tuple(variant.cpu_tensors),
-                mapped=bool(variant.memory.mapped_mb),
             )
         elif variant.engine == "sdcpp":
             assert model.image is not None
@@ -322,11 +325,17 @@ class Runtime:
             found = self.catalog.variant(spec.key)
             name = found[0].name if found else spec.key
             window = resolve.window(found[1]) if found else ""
+            instead = (
+                resolve.instead(self.facts(), *found)
+                if found
+                else "a smaller model"
+            )
             raise problems.ProblemError(
                 503,
                 "insufficient_memory",
                 "Not enough memory",
-                f"{name} cannot load{window}: {error}. {_advice(error.causes)}",
+                f"{name} cannot load{window}: {error}. "
+                f"{_advice(error.causes, instead)}",
             ) from None
         except sched.LoadFailedError as error:
             log = self.settings.data_dir / "logs" / f"{spec.key}.log"
@@ -435,16 +444,21 @@ class Runtime:
         ]
 
 
-def _advice(causes: frozenset[str]) -> str:
-    """Says what a person can do about what keeps a model from loading."""
+def _advice(causes: frozenset[str], instead: str) -> str:
+    """Says what a person can do about what keeps a model from loading.
+
+    Args:
+        causes: What keeps it from loading (`Plan.causes`).
+        instead: What to bind in its place (`resolve.instead`).
+    """
     actions = [action for cause, action in _ACTIONS.items() if cause in causes]
     if not actions:
-        return "Bind a smaller model to the role."
+        return f"Bind {instead} to the role."
     said = " or ".join(actions)
     said = said[0].upper() + said[1:]
     if causes == {"unreadable"}:
         return f"{said}."
-    return f"{said}, or bind a smaller model."
+    return f"{said}, or bind {instead}."
 
 
 def _now() -> datetime.datetime:

@@ -215,8 +215,8 @@ def test_what_a_grant_leaves_out_must_fit_in_ram() -> None:
 
 
 def _experts() -> ledger.LoadSpec:
-    """Qwen4 35B-A3B at its window: its experts may run from mapped RAM."""
-    need = ledger.Need(21_880, 11_380, 3930, spill=0, mapped_mb=20_480)
+    """Qwen4 35B-A3B at 131,072 tokens: its experts may run from RAM."""
+    need = ledger.Need(20_947, 10_027, 6234, regrows=False)
     return ledger.LoadSpec(
         key="qwen4",
         engine="fake",
@@ -233,7 +233,7 @@ def _experts() -> ledger.LoadSpec:
         # 12 GB: not even its least fits next to it, so the model goes.
         ({"last_used": _WARM}, 11_397, plan.Step.EVICT_WARM, 11_397),
         ({"busy": 1}, 11_397, plan.Step.WAIT, 0),
-        ({}, 24_064, plan.Step.EVICT, 21_880),
+        ({}, 24_064, plan.Step.EVICT, 20_947),
     ],
     ids=["shrink", "evict-warm", "wait", "evict-cold"],
 )
@@ -242,13 +242,25 @@ def test_a_mixture_of_experts_shares_a_gpu_by_the_ladder(
 ) -> None:
     chat = _instance("chat", 4000, **neighbour)
 
-    decided = _plan(_experts(), [chat], _readings(gpu=gpu, cpu=8000))
+    decided = _plan(_experts(), [chat], _readings(gpu=gpu, cpu=30_000))
 
     assert (decided.step, decided.grant_mb) == (step, grant)
     if grant:
-        # Its experts in RAM are mapped from their file: only its own RAM
-        # is reserved, whatever the grant.
-        assert ledger.needs(decided.placement, grant)["cpu"] == 3930
+        # The experts the grant leaves out are reserved in RAM.
+        assert ledger.needs(decided.placement, grant)["cpu"] == (
+            6234 + 20_947 - grant
+        )
+
+
+def test_an_instance_that_would_lose_its_state_is_not_regrown() -> None:
+    spec = _experts()
+    short = _instance("qwen4", 11_397, spec=spec)
+
+    # Room for all it wants, but a restart would lose its KV cache.
+    decided = _plan(spec, [short], _readings(gpu=24_064, cpu=30_000))
+
+    assert decided.step is plan.Step.REUSE
+    assert decided.grant_mb == 11_397
 
 
 def test_a_free_second_gpu_beats_shrinking_on_the_first() -> None:
@@ -381,6 +393,19 @@ def test_a_refusal_names_even_a_small_pinned_model() -> None:
     assert decided.reason == (
         "it needs 3.8 GB on cuda:0, where pinned models hold 0.3 GB, "
         "leaving 3.6 GB"
+    )
+
+
+def test_a_refusal_gives_mib_where_gb_would_read_the_same() -> None:
+    pinned = _instance("p", 400, pinned=True)
+
+    decided = _plan(_spec("b", 11_000), [pinned], _readings(gpu=11_397))
+
+    # Both read 10.7 GB, which would say nothing of the shortfall.
+    assert decided.step is plan.Step.REFUSE
+    assert decided.reason == (
+        "it needs 11,000 MiB on cuda:0, where pinned models hold 0.4 GB, "
+        "leaving 10,997 MiB"
     )
 
 

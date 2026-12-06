@@ -45,10 +45,9 @@ class Need:
         spill: The share of what the grant leaves out of its want that its
             engine then holds in RAM of its own: 1 for weights it copies
             there, 0 for weights it maps from their file.
-        mapped_mb: RAM its weights are read from, mapped from their files:
-            page cache the kernel may reclaim, so never reserved. Only a
-            machine whose RAM can hold it beside `ram_mb` is offered the
-            device (`resolve.placements`).
+        regrows: Whether an idle instance granted less than its want is
+            worth a restart to grow: not where a restart throws away what
+            earlier requests built, such as a conversation's KV cache.
     """
 
     want_mb: int
@@ -56,7 +55,7 @@ class Need:
     ram_mb: int = 0
     short_ram_mb: int | None = None
     spill: float = 1.0
-    mapped_mb: int = 0
+    regrows: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
