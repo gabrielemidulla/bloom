@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { CreateGenerationErrors, CreateGenerationResponses, DeleteGenerationErrors, DeleteGenerationResponses, GenerationIn, GetGenerationErrors, GetGenerationImageErrors, GetGenerationImageResponses, GetGenerationResponses, GetGenerationThumbnailErrors, GetGenerationThumbnailResponses, ListGenerationsResponses } from './types.gen';
+import type { CreateGenerationErrors, CreateGenerationResponses, CreateInputErrors, CreateInputResponses, DeleteGenerationErrors, DeleteGenerationResponses, GenerationIn, GetGenerationErrors, GetGenerationImageErrors, GetGenerationImageResponses, GetGenerationResponses, GetGenerationThumbnailErrors, GetGenerationThumbnailResponses, GetInputErrors, GetInputResponses, GetPainterResponses, InputIn, ListGenerationsResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -117,6 +117,58 @@ export const getGenerationThumbnail = <ThrowOnError extends boolean = true>(para
     return (options?.client ?? client).get<GetGenerationThumbnailResponses, GetGenerationThumbnailErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
         url: '/generations/{generation_id}/thumbnail',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Get Painter
+ *
+ * Says what the painter's model can do; null when none serves it.
+ */
+export const getPainter = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<GetPainterResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<GetPainterResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/painter',
+    ...options
+});
+
+/**
+ * Create Input
+ *
+ * Keeps a picture to start from or take after, as PNG.
+ *
+ * The same picture given twice is kept once, with the same id.
+ */
+export const createInput = <ThrowOnError extends boolean = true>(parameters: {
+    inputIn: InputIn;
+}, options?: Options<never, ThrowOnError>): RequestResult<CreateInputResponses, CreateInputErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ key: 'inputIn', map: 'body' }] }]);
+    return (options?.client ?? client).post<CreateInputResponses, CreateInputErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/inputs',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Get Input
+ *
+ * Returns an input of the user's, as PNG.
+ */
+export const getInput = <ThrowOnError extends boolean = true>(parameters: {
+    input_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<GetInputResponses, GetInputErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'input_id' }] }]);
+    return (options?.client ?? client).get<GetInputResponses, GetInputErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/inputs/{input_id}',
         ...options,
         ...params
     });

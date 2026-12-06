@@ -62,6 +62,8 @@ def test_only_admins_choose_models_by_default(
 _REVEALED = [
     ("POST", "/api/v1/modules", {"source": "/nowhere"}),
     ("GET", "/api/v1/modules/chat/logs", None),
+    # Images' model chip, which rebinds its painter for everyone.
+    ("PUT", "/api/v1/models/roles/images.painter", {"variant": "tiny-q4"}),
 ]
 
 

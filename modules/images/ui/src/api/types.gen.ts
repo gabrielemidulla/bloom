@@ -23,6 +23,7 @@ export type ClientOptions = {
  * model: The catalog id of the model that made it, once ready.
  * duration_ms: How long it took, once ready.
  * error: Why it failed, when it did.
+ * recipe: Everything that made it.
  * created_at: When it was asked for.
  */
 export type Generation = {
@@ -71,6 +72,7 @@ export type Generation = {
      */
     duration_ms: number;
     error: GenerationError | null;
+    recipe: Recipe;
     /**
      * Created At
      */
@@ -100,7 +102,7 @@ export type GenerationError = {
 /**
  * GenerationIn
  *
- * What to draw.
+ * What to draw: a recipe's settings, or only a prompt.
  */
 export type GenerationIn = {
     /**
@@ -115,6 +117,42 @@ export type GenerationIn = {
      * Seed
      */
     seed?: number | null;
+    /**
+     * Negative Prompt
+     */
+    negative_prompt?: string | null;
+    /**
+     * Steps
+     */
+    steps?: number | null;
+    /**
+     * Cfg Scale
+     */
+    cfg_scale?: number | null;
+    /**
+     * Guidance
+     */
+    guidance?: number | null;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+    /**
+     * Init Image
+     */
+    init_image?: string | null;
+    /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
+     * Ref Images
+     */
+    ref_images?: Array<string>;
 };
 
 /**
@@ -125,6 +163,233 @@ export type HttpValidationError = {
      * Detail
      */
     detail?: Array<ValidationError>;
+};
+
+/**
+ * Input
+ *
+ * A picture given to start from or take after.
+ *
+ * Attributes:
+ * id: Its id, the SHA-256 of the PNG it is kept as.
+ * width: Width in pixels.
+ * height: Height in pixels.
+ */
+export type Input = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Width
+     */
+    width: number;
+    /**
+     * Height
+     */
+    height: number;
+};
+
+/**
+ * InputIn
+ *
+ * A picture to keep as an input.
+ *
+ * Attributes:
+ * data: A PNG, JPEG or WebP, in base64 or as a `data:` URL.
+ */
+export type InputIn = {
+    /**
+     * Data
+     */
+    data: string;
+};
+
+/**
+ * Painter
+ *
+ * What the painter's model can do: the settings worth showing.
+ *
+ * A setting without a range or a list is fixed for this model.
+ *
+ * Attributes:
+ * model: Its catalog id.
+ * model_name: Its name.
+ * variant: The catalog id of its variant.
+ * size: The side of its native square, in pixels.
+ * steps: Its default steps; `max_steps` the most.
+ * cfg_scale: Its default guidance; `max_cfg_scale` the most.
+ * distilled_guidance: Its default distilled guidance, if it takes
+ * one; `max_distilled_guidance` the most.
+ * negative_prompt: Whether a negative prompt does something.
+ * samplers: Sampling methods to choose from; `sampler` the default.
+ * schedulers: Sigma schedulers to choose from; `scheduler` the
+ * default.
+ * init_image: Whether it starts from a picture.
+ * ref_images: How many pictures it takes after; 0 for none.
+ * max_count: The most pictures worth asking for at once.
+ */
+export type Painter = {
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Model Name
+     */
+    model_name: string | null;
+    /**
+     * Variant
+     */
+    variant: string;
+    /**
+     * Size
+     */
+    size: number;
+    /**
+     * Steps
+     */
+    steps: number;
+    /**
+     * Max Steps
+     */
+    max_steps?: number | null;
+    /**
+     * Cfg Scale
+     */
+    cfg_scale?: number;
+    /**
+     * Max Cfg Scale
+     */
+    max_cfg_scale?: number | null;
+    /**
+     * Distilled Guidance
+     */
+    distilled_guidance?: number | null;
+    /**
+     * Max Distilled Guidance
+     */
+    max_distilled_guidance?: number | null;
+    /**
+     * Negative Prompt
+     */
+    negative_prompt?: boolean;
+    /**
+     * Samplers
+     */
+    samplers?: Array<string>;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Schedulers
+     */
+    schedulers?: Array<string>;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+    /**
+     * Init Image
+     */
+    init_image?: boolean;
+    /**
+     * Ref Images
+     */
+    ref_images?: number;
+    /**
+     * Max Count
+     */
+    max_count?: number;
+};
+
+/**
+ * Recipe
+ *
+ * Everything that made a picture, to make it again.
+ *
+ * As asked until the picture is ready, then as made, with the model's
+ * defaults filled in. Its settings, sent back as a `GenerationIn`, make
+ * the picture again on the same model; `version` says how to read it,
+ * and changes only when a field changes meaning.
+ *
+ * Attributes:
+ * version: The format, 1.
+ * model: The catalog id of the model that made it, once ready.
+ * variant: The catalog id of its variant, once ready.
+ * width: Width in pixels, once ready.
+ * height: Height in pixels, once ready.
+ */
+export type Recipe = {
+    /**
+     * Prompt
+     */
+    prompt: string;
+    /**
+     * Aspect
+     */
+    aspect?: 'square' | 'portrait' | 'landscape' | 'wide' | 'tall';
+    /**
+     * Seed
+     */
+    seed?: number | null;
+    /**
+     * Negative Prompt
+     */
+    negative_prompt?: string | null;
+    /**
+     * Steps
+     */
+    steps?: number | null;
+    /**
+     * Cfg Scale
+     */
+    cfg_scale?: number | null;
+    /**
+     * Guidance
+     */
+    guidance?: number | null;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+    /**
+     * Init Image
+     */
+    init_image?: string | null;
+    /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
+     * Ref Images
+     */
+    ref_images?: Array<string>;
+    /**
+     * Version
+     */
+    version?: 1;
+    /**
+     * Model
+     */
+    model?: string | null;
+    /**
+     * Variant
+     */
+    variant?: string | null;
+    /**
+     * Width
+     */
+    width?: number;
+    /**
+     * Height
+     */
+    height?: number;
 };
 
 /**
@@ -308,6 +573,77 @@ export type GetGenerationThumbnailErrors = {
 export type GetGenerationThumbnailError = GetGenerationThumbnailErrors[keyof GetGenerationThumbnailErrors];
 
 export type GetGenerationThumbnailResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type GetPainterData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/painter';
+};
+
+export type GetPainterResponses = {
+    /**
+     * Response Get Painter
+     *
+     * Successful Response
+     */
+    200: Painter | null;
+};
+
+export type GetPainterResponse = GetPainterResponses[keyof GetPainterResponses];
+
+export type CreateInputData = {
+    body: InputIn;
+    path?: never;
+    query?: never;
+    url: '/inputs';
+};
+
+export type CreateInputErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateInputError = CreateInputErrors[keyof CreateInputErrors];
+
+export type CreateInputResponses = {
+    /**
+     * Successful Response
+     */
+    201: Input;
+};
+
+export type CreateInputResponse = CreateInputResponses[keyof CreateInputResponses];
+
+export type GetInputData = {
+    body?: never;
+    path: {
+        /**
+         * Input Id
+         */
+        input_id: string;
+    };
+    query?: never;
+    url: '/inputs/{input_id}';
+};
+
+export type GetInputErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetInputError = GetInputErrors[keyof GetInputErrors];
+
+export type GetInputResponses = {
     /**
      * Successful Response
      */

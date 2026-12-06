@@ -207,6 +207,108 @@
           }
         }
       }
+    },
+    "/painter": {
+      "get": {
+        "summary": "Get Painter",
+        "description": "Says what the painter's model can do; null when none serves it.",
+        "operationId": "get_painter",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Painter"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Painter"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/inputs": {
+      "post": {
+        "summary": "Create Input",
+        "description": "Keeps a picture to start from or take after, as PNG.\n\nThe same picture given twice is kept once, with the same id.",
+        "operationId": "create_input",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InputIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Input"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/inputs/{input_id}": {
+      "get": {
+        "summary": "Get Input",
+        "description": "Returns an input of the user's, as PNG.",
+        "operationId": "get_input",
+        "parameters": [
+          {
+            "name": "input_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Input Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/png": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -286,6 +388,9 @@
               }
             ]
           },
+          "recipe": {
+            "$ref": "#/components/schemas/Recipe"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -306,10 +411,11 @@
           "model",
           "duration_ms",
           "error",
+          "recipe",
           "created_at"
         ],
         "title": "Generation",
-        "description": "A picture of the signed-in user, made or being made.\n\nAttributes:\n    id: Its id.\n    status: `generating`, then `ready`; or `failed`, with `error`.\n    progress: How far it is, from 0 to 1.\n    prompt: What it shows.\n    aspect: Its shape.\n    seed: The seed that makes it again; until it is ready, the one\n        asked for, if any.\n    width: Width in pixels, once ready.\n    height: Height in pixels, once ready.\n    steps: Sampling steps, once ready.\n    model: The catalog id of the model that made it, once ready.\n    duration_ms: How long it took, once ready.\n    error: Why it failed, when it did.\n    created_at: When it was asked for."
+        "description": "A picture of the signed-in user, made or being made.\n\nAttributes:\n    id: Its id.\n    status: `generating`, then `ready`; or `failed`, with `error`.\n    progress: How far it is, from 0 to 1.\n    prompt: What it shows.\n    aspect: Its shape.\n    seed: The seed that makes it again; until it is ready, the one\n        asked for, if any.\n    width: Width in pixels, once ready.\n    height: Height in pixels, once ready.\n    steps: Sampling steps, once ready.\n    model: The catalog id of the model that made it, once ready.\n    duration_ms: How long it took, once ready.\n    error: Why it failed, when it did.\n    recipe: Everything that made it.\n    created_at: When it was asked for."
       },
       "GenerationError": {
         "properties": {
@@ -362,6 +468,116 @@
               }
             ],
             "title": "Seed"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
+          },
+          "cfg_scale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfg Scale"
+          },
+          "guidance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidance"
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          },
+          "init_image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Init Image"
+          },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
+          },
+          "ref_images": {
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Ref Images",
+            "default": []
           }
         },
         "additionalProperties": false,
@@ -370,7 +586,7 @@
           "prompt"
         ],
         "title": "GenerationIn",
-        "description": "What to draw."
+        "description": "What to draw: a recipe's settings, or only a prompt."
       },
       "HTTPValidationError": {
         "properties": {
@@ -384,6 +600,382 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "Input": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width"
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "width",
+          "height"
+        ],
+        "title": "Input",
+        "description": "A picture given to start from or take after.\n\nAttributes:\n    id: Its id, the SHA-256 of the PNG it is kept as.\n    width: Width in pixels.\n    height: Height in pixels."
+      },
+      "InputIn": {
+        "properties": {
+          "data": {
+            "type": "string",
+            "maxLength": 16000000,
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "title": "InputIn",
+        "description": "A picture to keep as an input.\n\nAttributes:\n    data: A PNG, JPEG or WebP, in base64 or as a `data:` URL."
+      },
+      "Painter": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "steps": {
+            "type": "integer",
+            "title": "Steps"
+          },
+          "max_steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Steps"
+          },
+          "cfg_scale": {
+            "type": "number",
+            "title": "Cfg Scale",
+            "default": 1.0
+          },
+          "max_cfg_scale": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cfg Scale"
+          },
+          "distilled_guidance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distilled Guidance"
+          },
+          "max_distilled_guidance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Distilled Guidance"
+          },
+          "negative_prompt": {
+            "type": "boolean",
+            "title": "Negative Prompt",
+            "default": false
+          },
+          "samplers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Samplers",
+            "default": []
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler"
+          },
+          "schedulers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Schedulers",
+            "default": []
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          },
+          "init_image": {
+            "type": "boolean",
+            "title": "Init Image",
+            "default": false
+          },
+          "ref_images": {
+            "type": "integer",
+            "title": "Ref Images",
+            "default": 0
+          },
+          "max_count": {
+            "type": "integer",
+            "title": "Max Count",
+            "default": 4
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "model_name",
+          "variant",
+          "size",
+          "steps"
+        ],
+        "title": "Painter",
+        "description": "What the painter's model can do: the settings worth showing.\n\nA setting without a range or a list is fixed for this model.\n\nAttributes:\n    model: Its catalog id.\n    model_name: Its name.\n    variant: The catalog id of its variant.\n    size: The side of its native square, in pixels.\n    steps: Its default steps; `max_steps` the most.\n    cfg_scale: Its default guidance; `max_cfg_scale` the most.\n    distilled_guidance: Its default distilled guidance, if it takes\n        one; `max_distilled_guidance` the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods to choose from; `sampler` the default.\n    schedulers: Sigma schedulers to choose from; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture.\n    ref_images: How many pictures it takes after; 0 for none.\n    max_count: The most pictures worth asking for at once."
+      },
+      "Recipe": {
+        "properties": {
+          "prompt": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Prompt"
+          },
+          "aspect": {
+            "type": "string",
+            "enum": [
+              "square",
+              "portrait",
+              "landscape",
+              "wide",
+              "tall"
+            ],
+            "title": "Aspect",
+            "default": "square"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
+          },
+          "cfg_scale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfg Scale"
+          },
+          "guidance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidance"
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          },
+          "init_image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Init Image"
+          },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
+          },
+          "ref_images": {
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Ref Images",
+            "default": []
+          },
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "variant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant"
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width",
+            "default": 0
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "prompt"
+        ],
+        "title": "Recipe",
+        "description": "Everything that made a picture, to make it again.\n\nAs asked until the picture is ready, then as made, with the model's\ndefaults filled in. Its settings, sent back as a `GenerationIn`, make\nthe picture again on the same model; `version` says how to read it,\nand changes only when a field changes meaning.\n\nAttributes:\n    version: The format, 1.\n    model: The catalog id of the model that made it, once ready.\n    variant: The catalog id of its variant, once ready.\n    width: Width in pixels, once ready.\n    height: Height in pixels, once ready."
       },
       "ValidationError": {
         "properties": {
