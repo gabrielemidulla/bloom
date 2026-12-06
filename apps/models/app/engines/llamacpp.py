@@ -103,6 +103,10 @@ class LlamaCpp:
         # it is still to be restored.
         self._slots: dict[int, pathlib.Path] = {}
         self._restore: set[int] = set()
+        if models_dir is not None:
+            # Halves of saves a crash cut short.
+            for partial in models_dir.glob("*/kv/*.partial"):
+                partial.unlink(missing_ok=True)
 
     def need(
         self,
@@ -198,7 +202,7 @@ class LlamaCpp:
             command += ["--ubatch-size", str(_EXPERTS_UBATCH)]
         slot = self._slot_file(spec)
         if slot is not None:
-            slot.parent.mkdir(parents=True, exist_ok=True)
+            slot.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             command += ["--slot-save-path", str(slot.parent)]
         try:
             handle = await process.start(
@@ -248,18 +252,22 @@ class LlamaCpp:
         """Returns where an instance's conversation is saved, if it is.
 
         Only for one conversation at a time (a fixed window), never for
-        embeddings. The name changes with the model's file and the window,
-        so that no file is restored into what it was not made with.
+        embeddings. The name changes with the model's file, the window, its
+        cache's type and the build of `llama-server`, so that no file is
+        restored into what it was not made with.
         """
         config: Config = spec.config
         if not self._models_dir or config.embedding or not config.one_window:
             return None
+        binary = shutil.which(self._binary)
+        build = pathlib.Path(binary).resolve().stat() if binary else None
         made_with = "|".join(
             (
                 str(config.model_path.resolve()),
                 str(config.context),
                 str(config.kv_cache),
                 str(config.projector and config.projector.resolve()),
+                f"{build.st_size}:{build.st_mtime_ns}" if build else "",
             )
         )
         digest = hashlib.sha256(made_with.encode()).hexdigest()[:16]
@@ -282,8 +290,11 @@ class LlamaCpp:
             return
         partial = slot.with_suffix(".partial")
         try:
+            # It holds the conversation's text: for its owner only.
+            # llama-server truncates what it finds, keeping its mode.
+            os.close(os.open(partial, os.O_WRONLY | os.O_CREAT, 0o600))
             await self._slot_action(handle, "save", partial.name)
-        except (httpx.HTTPError, RuntimeError) as error:
+        except (OSError, httpx.HTTPError, RuntimeError) as error:
             partial.unlink(missing_ok=True)
             _LOG.warning(
                 "Could not save the conversation of %s: %s",
@@ -340,7 +351,7 @@ class LlamaCpp:
             if other != kept:
                 other.unlink(missing_ok=True)
         files = sorted(
-            self._models_dir.glob("*/kv/*.bin"),
+            self._models_dir.glob("*/kv/*"),
             key=lambda path: path.stat().st_mtime,
             reverse=True,
         )

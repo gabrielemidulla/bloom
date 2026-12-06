@@ -608,9 +608,11 @@ engines** — never another model manager, or two things would own the VRAM.
   `llamacpp` (one `llama-server` per loaded model: chat, embeddings;
   a variant with a fixed window saves its one conversation's KV cache on
   stop to `<variant>/kv/` and restores it at its next load, so that a
-  restart or a reload costs no re-reading: keyed by model file, window
-  and KV type, within 4 GiB of disk, least recently used out, deleted
-  with the variant; a save or restore that fails only starts it afresh),
+  restart or a reload costs no re-reading: keyed by model file, window,
+  KV type and `llama-server` build, mode 0600, within 4 GiB of disk with
+  saves under way, least recently used out, deleted with the variant;
+  half a save never stays; a save or restore that fails only starts it
+  afresh),
   `speech` (Bloom worker: faster-whisper STT, Kokoro TTS),
   `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images).
 - **Providers** (cloud models): `{id, kind, name, base_url}` and a key,

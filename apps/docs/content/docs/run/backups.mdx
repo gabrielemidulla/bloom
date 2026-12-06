@@ -11,7 +11,7 @@ Bloom keeps everything in three Docker volumes and one file, `.env`. Back those 
 | --- | --- | --- |
 | Volume `postgres` | Users, sessions, invitations, paired devices, installed modules, module settings. | Small. |
 | Volume `core` at `/data` | `modules/` (module source), `venvs/`, `module-data/<id>/module.sqlite3` (each module's own data), `logs/`, and caches. | Modest. |
-| Volume `models` at `/data` | `blobs/` (downloaded model files), `models/` (links to them), `state.sqlite3` (role bindings, and [cloud providers](/concepts/cloud-models) with their encrypted keys), `logs/`. | Gigabytes. |
+| Volume `models` at `/data` | `blobs/` (downloaded model files), `models/` (links to them), `state.sqlite3` (role bindings, and [cloud providers](/concepts/cloud-models) with their encrypted keys), `logs/`, and under `models/<variant>/kv/` the last conversation a chat model saved as it stopped ([what a local model keeps](/concepts/security#what-a-local-model-keeps)). | Gigabytes. |
 | `.env` | The database password, `BLOOM_SECRET_KEY` (which also encrypts connector secrets and cloud providers' keys) and `BLOOM_MODELS_TOKEN`, and any settings you added, such as `BLOOM_MODELS_HF_TOKEN` or `BLOOM_TRUSTED_PROXIES`. | Tiny. |
 
 The volumes are named with the Compose project name as a prefix, `bloom_postgres`, `bloom_core` and `bloom_models` when you run from the `bloom` checkout. Check with `docker volume ls`.

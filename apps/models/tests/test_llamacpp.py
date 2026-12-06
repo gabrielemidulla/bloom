@@ -263,10 +263,12 @@ def test_a_short_instance_whose_conversation_is_saved_regrows(
     assert _saving(tmp_path).need(variant, "cuda", 4096).regrows is regrows
 
 
-def _saving(tmp_path: pathlib.Path) -> llamacpp.LlamaCpp:
+def _saving(
+    tmp_path: pathlib.Path, binary: str = "llama-server"
+) -> llamacpp.LlamaCpp:
     """An engine that saves conversations under `tmp_path / "models"`."""
     return llamacpp.LlamaCpp(
-        "llama-server", process.Ports(4310), tmp_path, tmp_path / "models"
+        binary, process.Ports(4310), tmp_path, tmp_path / "models"
     )
 
 
@@ -282,6 +284,7 @@ class _Server:
         self.slot = b"the conversation"
         self.restored: bytes | None = None
         self.save_path: str | None = None
+        self.exited = False
         self._log = tmp_path / "log"
         monkeypatch.setattr(llamacpp.process, "start", self._start)
         monkeypatch.setattr(llamacpp.process, "health", self._health)
@@ -293,7 +296,9 @@ class _Server:
         self.save_path = _flags(command).get("--slot-save-path")
         return process.ProcessHandle(
             base_url="http://127.0.0.1:4310/v1",
-            process=types.SimpleNamespace(pid=7, returncode=None),
+            process=types.SimpleNamespace(
+                pid=7, returncode=1 if self.exited else None
+            ),
             log_path=self._log,
             device="cuda:0",
         )
@@ -308,10 +313,12 @@ class _Server:
     async def action(self, handle: object, action: str, filename: str) -> None:
         del handle  # Unused.
         self.actions.append(f"{action} {filename}")
-        if action in self.refuse:
-            raise RuntimeError("Unable to restore slot")
         assert self.save_path is not None
         file = pathlib.Path(self.save_path) / filename
+        if action in self.refuse:
+            if action == "save":
+                file.write_bytes(self.slot[:3])  # Cut short.
+            raise RuntimeError(f"Unable to {action} slot")
         if action == "save":
             file.write_bytes(self.slot)
         else:
@@ -400,18 +407,76 @@ def test_only_one_conversation_at_a_time_is_saved(
     assert server.actions == []
 
 
+@pytest.mark.parametrize("fields", [{"context": 16_384}, {"kv_cache": "q8_0"}])
 def test_a_conversation_is_not_restored_into_another_window(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    fields: dict[str, object],
 ) -> None:
     engine = _saving(tmp_path)
     server = _Server(monkeypatch, tmp_path)
 
     _run(engine, server, _spec(tmp_path), monkeypatch)
-    _run(engine, server, _spec(tmp_path, context=16_384), monkeypatch)
+    _run(engine, server, _spec(tmp_path, **fields), monkeypatch)
 
     assert [action.split()[0] for action in server.actions] == ["save", "save"]
     # The old window's file goes: it would never be restored again.
     assert len(_saved(tmp_path)) == 1
+
+
+def test_a_conversation_is_not_restored_by_another_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    binary = tmp_path / "llama-server"
+    binary.write_bytes(b"build 1")
+    binary.chmod(0o700)
+    engine = _saving(tmp_path, str(binary))
+    server = _Server(monkeypatch, tmp_path)
+
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+    binary.write_bytes(b"build 22")
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+
+    assert [action.split()[0] for action in server.actions] == ["save", "save"]
+
+
+def test_a_conversation_is_kept_for_its_owner_only(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    server = _Server(monkeypatch, tmp_path)
+
+    _run(_saving(tmp_path), server, _spec(tmp_path), monkeypatch)
+
+    [saved] = (tmp_path / "models").glob("*/kv/*")
+    assert saved.stat().st_mode & 0o777 == 0o600
+    assert saved.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_an_engine_that_exited_saves_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    server = _Server(monkeypatch, tmp_path)
+    server.exited = True
+
+    _run(_saving(tmp_path), server, _spec(tmp_path), monkeypatch)
+
+    assert server.actions == []
+
+
+def test_half_a_save_is_never_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    server = _Server(monkeypatch, tmp_path)
+    server.refuse = {"save"}
+    _run(_saving(tmp_path), server, _spec(tmp_path), monkeypatch)
+    assert _saved(tmp_path) == []
+    # One a crash left is gone at the next start.
+    left = tmp_path / "models" / "chat-q4" / "kv" / "0123.partial"
+    left.write_bytes(b"half")
+
+    _saving(tmp_path)
+
+    assert _saved(tmp_path) == []
 
 
 def test_a_conversation_that_does_not_restore_is_deleted_and_it_loads(
@@ -449,6 +514,26 @@ def test_saved_conversations_keep_within_their_disk_least_used_out(
             os.utime(path, (stat.st_atime - 1, stat.st_mtime - 1))
 
     assert [path.split("/")[0] for path in _saved(tmp_path)] == ["a", "c", "d"]
+
+
+def test_half_saves_count_against_the_disk_conversations_take(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(llamacpp, "_CACHE_MB", 2)
+    engine = _saving(tmp_path)
+    server = _Server(monkeypatch, tmp_path)
+    server.slot = b"x" * (900 * 1024)
+    _run(engine, server, _spec(tmp_path, key="a"), monkeypatch)
+    # Another instance's save, under way.
+    busy = tmp_path / "models" / "b" / "kv" / "0123.partial"
+    busy.parent.mkdir(parents=True)
+    busy.write_bytes(b"x" * (900 * 1024))
+    path = next((tmp_path / "models").glob("a/kv/*"))
+    os.utime(path, (0, 0))
+
+    _run(engine, server, _spec(tmp_path, key="c"), monkeypatch)
+
+    assert [path.split("/")[0] for path in _saved(tmp_path)] == ["b", "c"]
 
 
 def test_no_conversation_is_saved_on_a_nearly_full_disk(
