@@ -10,9 +10,6 @@ const SIZES = {
   16: 'size-4 p-[0.1875rem] text-tiny',
 };
 
-// A mark too pale for the light plate sits on a dark one; dark's is dark.
-const PALE = new Set<string>(['gemma']);
-
 /**
  * A model's mark: its family's or maker's logo, in its own colours, on a
  * muted plate; the maker's first letter on the same plate when the catalog
@@ -53,10 +50,7 @@ function ModelMark({
       role="img"
       aria-label={!maker || maker === label ? label : `${label}, by ${maker}`}
       data-mark={face.mark}
-      className={cn(
-        plate,
-        PALE.has(face.mark) && 'bg-foreground dark:bg-muted',
-      )}
+      className={plate}
     >
       <Mark aria-hidden className="size-full" />
     </span>

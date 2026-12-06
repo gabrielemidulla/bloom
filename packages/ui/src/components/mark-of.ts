@@ -6,7 +6,6 @@
 export const MAKER_MARKS = [
   'bfl',
   'gemini',
-  'gemma',
   'google',
   'meta',
   'mistral',

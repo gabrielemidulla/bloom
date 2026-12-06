@@ -173,7 +173,6 @@ const MAKERS = [
   {name: 'Stable Diffusion', logo: 'stability', maker: {name: 'Stability AI'}},
   {name: 'Llama', logo: 'meta', maker: {name: 'Meta'}},
   {name: 'Mistral', logo: 'mistral', maker: {name: 'Mistral AI'}},
-  {name: 'Gemma (40 px up)', logo: 'gemma', maker: {name: 'Google'}},
   {name: 'Gemini (external)', logo: 'gemini', maker: {name: 'Google'}},
   {name: 'GPT-5', logo: 'openai', maker: {name: 'OpenAI'}},
   {name: 'OpenRouter', logo: 'openrouter', maker: {name: 'OpenRouter'}},

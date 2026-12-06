@@ -29,7 +29,7 @@ The shipped files are `chat.yaml`, `embed.yaml`, `image.yaml`, `speech.yaml` and
 | `dimensions` | embed only | The embedding size. Required for `embed` models, and not allowed on others. |
 | `image` | image only | What a request that does not say gets: `size` (the side of the native square, in pixels, a multiple of 16; larger requests are scaled down to this area), `steps`, and `cfg_scale` (1 for distilled models). Required for `image` models, and not allowed on others. |
 | `maker` | no | Who made it: `id` and `name`, such as `{id: alibaba, name: Alibaba}`. Shown under the name and searched. |
-| `logo` | no | The family's or maker's mark that [`ModelMark`](/build/module-ui#model-marks) shows beside it, such as `qwen`: `bfl`, `gemini`, `gemma`, `google`, `meta`, `mistral`, `nomic`, `nvidia`, `openai`, `qwen` or `stability`. Defaults to `huggingface`, which, like any other name, shows the first letter of the maker's name instead. Marks are shown as their owners publish them. |
+| `logo` | no | The family's or maker's mark that [`ModelMark`](/build/module-ui#model-marks) shows beside it, such as `qwen`: `bfl`, `gemini`, `google`, `meta`, `mistral`, `nomic`, `nvidia`, `openai`, `qwen` or `stability`. Defaults to `huggingface`, which, like any other name, shows the first letter of the maker's name instead. Marks are shown as their owners publish them. |
 | `description` | yes | One clause for the person choosing, at most 70 characters, such as `Tiny and quick; for short replies and tagging.` |
 | `details` | no | Longer notes: strengths, limits, where it came from. Shown when the model's row is opened. |
 | `variants` | yes | One or more runnable forms. |
