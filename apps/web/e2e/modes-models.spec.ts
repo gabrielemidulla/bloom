@@ -54,3 +54,29 @@ test('the overview names what holds memory in Advanced only', async ({
     {simple: 0, advanced: 1}[mode],
   );
 });
+
+test('the overview says it could not check, not that nothing is ready', async ({
+  page,
+}) => {
+  const failure = {
+    status: 502,
+    contentType: 'application/problem+json',
+    json: {
+      type: 'about:blank',
+      title: 'Bad Gateway',
+      status: 502,
+      code: 'models_unreachable',
+      detail: 'The model manager did not answer. Try again in a moment.',
+    },
+  };
+  await page.route('**/api/v1/models/loaded', route => route.fulfill(failure));
+  await page.route('**/api/v1/models/downloads', route =>
+    route.fulfill(failure),
+  );
+  await page.goto('/models');
+  await expect(
+    page.getByText('Couldn’t check which models are ready'),
+  ).toBeVisible();
+  await expect(page.getByText('Couldn’t check the downloads')).toBeVisible();
+  await expect(page.getByText('No models yet')).toHaveCount(0);
+});

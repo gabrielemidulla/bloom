@@ -20,7 +20,7 @@ import {
   useAdvanced,
   useConfirm,
 } from '@bloom/ui';
-import {EmptyState, Notice, SectionLabel} from '@bloom/ui/page';
+import {EmptyState, ErrorState, Notice, SectionLabel} from '@bloom/ui/page';
 import {capability} from '~/components/capability';
 import {
   buildLabel,
@@ -299,7 +299,8 @@ function ReadyRow({
 
 function ReadySection() {
   const roles = useRoles();
-  const loaded = useLoaded().data ?? [];
+  const loadedQuery = useLoaded();
+  const loaded = loadedQuery.data ?? [];
   const catalog = useCatalog().data;
   const modules = useModules().data ?? [];
   return (
@@ -307,6 +308,17 @@ function ReadySection() {
       <SectionLabel icon={<CircleCheckIcon />}>Ready</SectionLabel>
       <QueryView query={roles} skeleton={<SkeletonRows count={3} />}>
         {list => {
+          // Without what is loaded, every row would be a guess, and an
+          // empty list a lie.
+          if (loadedQuery.isError) {
+            return (
+              <ErrorState
+                title="Couldn’t check which models are ready"
+                error={loadedQuery.error}
+                onRetry={() => loadedQuery.refetch()}
+              />
+            );
+          }
           const system = list.filter(role => role.system && role.plan.model);
           const rows = system.map(role => ({
             key: role.role,
@@ -388,9 +400,22 @@ function ReadySection() {
 /** What is downloading, with the same cell as the library. */
 function DownloadingSection() {
   const advanced = useAdvanced();
-  const downloads = useDownloads().data ?? [];
+  const downloadsQuery = useDownloads();
+  const downloads = downloadsQuery.data ?? [];
   const catalog = useCatalog().data;
   const stateOf = useVariantStates();
+  if (downloadsQuery.isError) {
+    return (
+      <section>
+        <SectionLabel icon={<DownloadIcon />}>Downloading</SectionLabel>
+        <ErrorState
+          title="Couldn’t check the downloads"
+          error={downloadsQuery.error}
+          onRetry={() => downloadsQuery.refetch()}
+        />
+      </section>
+    );
+  }
   const running = downloads
     .filter(item => item.status === 'running')
     .flatMap(item => {
