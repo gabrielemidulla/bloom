@@ -268,7 +268,7 @@ def test_code_is_fetched_in_the_sandbox(admin: httpx.Client) -> None:
     )
 
     # git reached github.com through the proxy; the checkout is no module.
-    assert response.json()["code"] == "install_failed"
+    assert response.json()["code"] == "not_a_module"
     assert "no [tool.bloom] table" in response.json()["detail"]
 
 
@@ -277,7 +277,7 @@ def test_code_is_fetched_over_https_only(admin: httpx.Client) -> None:
         "/api/v1/modules", json={"source": "git://example.com/module.git"}
     )
 
-    assert response.json()["code"] == "install_failed"
+    assert response.json()["code"] == "https_only"
     assert "over HTTPS only" in response.json()["detail"]
 
 
