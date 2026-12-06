@@ -1,15 +1,20 @@
 """Tests of users, invitations and paired devices."""
 
+from concurrent import futures
 import json
+import threading
 
 import httpx
+import pytest
 import sqlalchemy
+from sqlalchemy import orm
 
 from app import config
 from app import db
 from app import main
 from app import permissions
 from app import security
+from app.api.v1 import identity
 from app.api.v1 import people
 from tests import conftest
 
@@ -117,6 +122,45 @@ def test_invitation_cannot_take_existing_email(admin: httpx.Client) -> None:
 
     assert response.json()["code"] == "email_taken"
     assert admin.get(f"/api/v1/invitations/lookup/{token}").is_success
+
+
+def test_racing_invitations_cannot_share_an_email(
+    admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokens = [
+        admin.post("/api/v1/invitations", json={}).json()["token"]
+        for _ in range(2)
+    ]
+    # Both find the email free before either creates its account.
+    both_checked = threading.Barrier(2, timeout=10)
+    check = identity.ensure_email_free
+
+    def check_together(session: orm.Session, email: str) -> None:
+        check(session, email)
+        both_checked.wait()
+
+    monkeypatch.setattr(identity, "ensure_email_free", check_together)
+
+    def accept(token: str) -> httpx.Response:
+        with httpx.Client(base_url=conftest.CORE_URL, timeout=30) as client:
+            return client.post(
+                "/api/v1/invitations/accept",
+                json={
+                    "token": token,
+                    "name": "Grace",
+                    "email": "grace@example.com",
+                    "password": conftest.PASSWORD,
+                },
+            )
+
+    with futures.ThreadPoolExecutor(2) as pool:
+        responses = pool.map(accept, tokens)
+    created, refused = sorted(responses, key=lambda r: r.status_code)
+
+    assert created.status_code == httpx.codes.CREATED
+    assert refused.status_code == httpx.codes.CONFLICT
+    assert refused.headers["content-type"] == "application/problem+json"
+    assert refused.json()["code"] == "email_taken"
 
 
 def test_deleted_invitation_stops_working(admin: httpx.Client) -> None:

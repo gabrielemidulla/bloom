@@ -5,6 +5,7 @@ import http
 
 import fastapi
 import sqlalchemy
+from sqlalchemy import exc
 
 from app import deps
 from app import models
@@ -152,11 +153,34 @@ def ensure_email_free(session: sqlalchemy.orm.Session, email: str) -> None:
     if session.scalar(
         sqlalchemy.select(models.User.id).where(models.User.email == email)
     ):
-        raise problems.ApiError(
-            http.HTTPStatus.CONFLICT,
-            "email_taken",
-            "An account already uses this email. Use another one.",
-        )
+        raise _email_taken()
+
+
+def commit_email(session: sqlalchemy.orm.Session) -> None:
+    """Commits an account's new email, checked with `ensure_email_free`.
+
+    Two requests may both find the email free; the database lets one have
+    it, and the other is answered as if it had come second.
+
+    Raises:
+        problems.ApiError: An account took the email meanwhile.
+    """
+    try:
+        session.commit()
+    except exc.IntegrityError as error:
+        session.rollback()
+        diag = getattr(error.orig, "diag", None)
+        if getattr(diag, "constraint_name", None) != "users_email_key":
+            raise
+        raise _email_taken() from None
+
+
+def _email_taken() -> problems.ApiError:
+    return problems.ApiError(
+        http.HTTPStatus.CONFLICT,
+        "email_taken",
+        "An account already uses this email. Use another one.",
+    )
 
 
 @router.patch("/auth/me", tags=["auth"])
@@ -173,7 +197,7 @@ def update_me(
         user.name = body.name
     if body.mode is not None:
         user.mode = body.mode
-    session.commit()
+    commit_email(session)
     return schemas.User.of(user)
 
 
