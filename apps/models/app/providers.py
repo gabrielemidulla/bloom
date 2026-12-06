@@ -138,19 +138,16 @@ def host(base_url: str) -> str:
 def logo(kind: state.Kind, base_url: str) -> str:
     """Returns the mark shown for a provider.
 
-    OpenAI's, OpenRouter's and Gemini's marks are shown (Bloom already
-    shows Gemini's for the Gemini models of its catalog); Anthropic's needs
-    its approval, so Claude is named in text beside a neutral mark. A
-    server of one's own shows its host's mark when it is a known one.
+    Each kind with an address of its own shows its maker's mark. A server
+    of one's own shows its host's mark when it is a known one.
     """
-    if kind in (state.Kind.OPENAI, state.Kind.OPENROUTER, state.Kind.GEMINI):
+    if kind != state.Kind.OPENAI_COMPATIBLE:
         return kind.value
-    if kind == state.Kind.OPENAI_COMPATIBLE:
-        name = host(base_url)
-        if name.endswith((".runpod.ai", ".runpod.net")):
-            return "runpod"
-        if name.endswith((".modal.run", ".modal.direct")):
-            return "modal"
+    name = host(base_url)
+    if name.endswith((".runpod.ai", ".runpod.net")):
+        return "runpod"
+    if name.endswith((".modal.run", ".modal.direct")):
+        return "modal"
     return "cloud"
 
 
@@ -296,6 +293,9 @@ def headers(kind: state.Kind, api_key: str | None) -> dict[str, str]:
     if kind == state.Kind.ANTHROPIC:
         # Its model list is the native API's, which reads these.
         sent |= {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+    if kind == state.Kind.GEMINI:
+        # Likewise, for its native model list.
+        sent["x-goog-api-key"] = api_key
     return sent
 
 
@@ -308,7 +308,9 @@ async def list_models(
 
     OpenRouter lists its models to anyone, so its key is checked first.
     OpenRouter's list says what each model can do; elsewhere features are
-    the kind's defaults, for people to correct.
+    the kind's defaults, for people to correct. Only chat models are
+    listed where the list says which they are: OpenRouter's and Gemini's
+    (its native list, as its OpenAI one does not say).
 
     Raises:
         problems.ProblemError: The provider is unreachable, refused the
@@ -317,11 +319,15 @@ async def list_models(
     sent = headers(provider.kind, api_key)
     if provider.kind == state.Kind.OPENROUTER:
         await _get(client, provider, f"{provider.base_url}/key", sent, api_key)
+    url = f"{provider.base_url}/models"
+    field = "data"
     params = {"limit": "1000"} if provider.kind == state.Kind.ANTHROPIC else {}
-    body = await _get(
-        client, provider, f"{provider.base_url}/models", sent, api_key, params
-    )
-    entries = body.get("data") if isinstance(body, dict) else None
+    if provider.kind == state.Kind.GEMINI:
+        url = f"{provider.base_url.removesuffix('/openai')}/models"
+        field = "models"
+        params = {"pageSize": "1000"}
+    body = await _get(client, provider, url, sent, api_key, params)
+    entries = body.get(field) if isinstance(body, dict) else None
     if not isinstance(entries, list):
         raise problems.ProblemError(
             502,
@@ -333,17 +339,39 @@ async def list_models(
         )
     found: dict[str, state.RemoteModel] = {}
     for entry in entries:
-        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+        if not isinstance(entry, dict):
             continue
-        model_id = entry["id"].removeprefix("models/")
+        model_id = entry.get("id") or entry.get("name")
+        if not isinstance(model_id, str) or not _chats(provider.kind, entry):
+            continue
+        model_id = model_id.removeprefix("models/")
         found[model_id] = _listed(provider.kind, model_id, entry)
     return sorted(found.values(), key=lambda model: model.model)
+
+
+def _chats(kind: state.Kind, entry: dict[str, Any]) -> bool:
+    """Whether a listed model answers chat requests, where the list says.
+
+    OpenAI's list and a server's own do not: they are taken whole.
+    """
+    if kind == state.Kind.OPENROUTER:
+        architecture = entry.get("architecture") or {}
+        return "text" in architecture.get("output_modalities", ["text"])
+    if kind == state.Kind.GEMINI:
+        methods = entry.get("supportedGenerationMethods") or []
+        return "generateContent" in methods
+    return True
 
 
 def _listed(
     kind: state.Kind, model_id: str, entry: dict[str, Any]
 ) -> state.RemoteModel:
-    name = entry.get("display_name") or entry.get("name") or model_id
+    name = (
+        entry.get("display_name")
+        or entry.get("displayName")
+        or entry.get("name")
+        or model_id
+    )
     if kind != state.Kind.OPENROUTER:
         return state.RemoteModel(
             model=model_id,

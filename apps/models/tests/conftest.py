@@ -546,7 +546,8 @@ class FakeCloud:
     """An OpenAI-compatible provider at `upstream.test`, not always kind.
 
     Attributes:
-        models: The model ids it lists.
+        models: The model ids it lists, as chat models.
+        others: More entries its model list has, as they are.
         key: The key it wants; None takes requests without one.
         failure: A status every chat completion answers with, if set.
         headers: Headers of that failure.
@@ -560,6 +561,7 @@ class FakeCloud:
 
     def __init__(self) -> None:
         self.models = ["gpt-x", "models/gem-y"]
+        self.others: list[dict] = []
         self.key: str | None = UPSTREAM_KEY
         self.failure: int | None = None
         self.headers: dict[str, str] = {}
@@ -585,10 +587,19 @@ class FakeCloud:
                 json={"error": {"message": f"Incorrect API key: {sent}"}},
             )
         path = request.url.path
+        if path.endswith("/models") and "pageSize" in request.url.params:
+            # Gemini's native list.
+            entries = [
+                {
+                    "name": model,
+                    "supportedGenerationMethods": ["generateContent"],
+                }
+                for model in self.models
+            ]
+            return httpx.Response(200, json={"models": entries + self.others})
         if path.endswith("/models"):
-            return httpx.Response(
-                200, json={"data": [{"id": model} for model in self.models]}
-            )
+            entries = [{"id": model} for model in self.models]
+            return httpx.Response(200, json={"data": entries + self.others})
         if path.endswith("/key"):
             return httpx.Response(200, json={"data": {"label": "test"}})
         return self._chat(request)

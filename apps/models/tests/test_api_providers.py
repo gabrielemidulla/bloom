@@ -974,6 +974,45 @@ def test_a_key_across_the_cut_is_still_hidden() -> None:
     assert _KEY[:5] not in said
 
 
-def test_gemini_shows_its_mark() -> None:
-    assert providers.logo(state.Kind.GEMINI, _URL) == "gemini"
-    assert providers.logo(state.Kind.ANTHROPIC, _URL) == "cloud"
+@pytest.mark.parametrize(
+    ("kind", "mark"),
+    [
+        (state.Kind.GEMINI, "gemini"),
+        (state.Kind.ANTHROPIC, "anthropic"),
+        (state.Kind.OPENAI_COMPATIBLE, "cloud"),
+    ],
+)
+def test_a_provider_shows_its_makers_mark(kind: state.Kind, mark: str) -> None:
+    assert providers.logo(kind, _URL) == mark
+
+
+@pytest.mark.parametrize(
+    ("kind", "other"),
+    [
+        (
+            "openrouter",
+            {
+                "id": "img/draw",
+                "architecture": {"output_modalities": ["image"]},
+            },
+        ),
+        (
+            "gemini",
+            {
+                "name": "models/embed-z",
+                "supportedGenerationMethods": ["embedContent"],
+            },
+        ),
+    ],
+)
+def test_a_model_that_does_not_chat_is_not_offered(
+    client: testclient.TestClient,
+    network: conftest.FakeNetwork,
+    kind: str,
+    other: dict,
+) -> None:
+    network.cloud.others = [other]
+
+    available = _add(client, kind)["available"]
+
+    assert [m["model"] for m in available] == ["gem-y", "gpt-x"]
