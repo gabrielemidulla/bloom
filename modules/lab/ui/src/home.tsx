@@ -301,10 +301,10 @@ export function Home() {
   async function rename(workflow: WorkflowSummary, name: string) {
     setRenaming(null);
     try {
-      const {nodes} = await getWorkflow({workflow_id: workflow.id});
+      const {nodes, revision} = await getWorkflow({workflow_id: workflow.id});
       await updateWorkflow({
         workflow_id: workflow.id,
-        workflowIn: {name, nodes},
+        workflowUpdate: {name, nodes, revision},
       });
       setWorkflows(list =>
         list?.map(each => (each.id === workflow.id ? {...each, name} : each)),

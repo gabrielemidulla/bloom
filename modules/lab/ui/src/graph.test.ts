@@ -7,6 +7,8 @@ import {
   connect,
   duplicate,
   inputsOf,
+  limits,
+  order,
   refusal,
   removeNodes,
   supported,
@@ -171,4 +173,39 @@ void test('model features show only where the model takes them', () => {
   assert.equal(supported(init, painter), true);
   assert.equal(supported(second, painter), false);
   assert.equal(supported(init, null), false);
+});
+
+void test('steps are listed in the order a run takes them', () => {
+  const later: WorkflowIn = {
+    name: 'Later',
+    nodes: {
+      draw: {
+        type: 'model.generate_image',
+        inputs: {
+          seed: {from: 'seed', output: 'seed'},
+          prompt: {from: 'ask', output: 'text'},
+        },
+      },
+      ask: {
+        type: 'model.chat',
+        inputs: {prompt: {from: 'idea', output: 'text'}},
+      },
+      idea: {type: 'lab.text'},
+      seed: {type: 'lab.seed'},
+    },
+  };
+  assert.deepEqual(order(later), ['idea', 'ask', 'seed', 'draw']);
+});
+
+void test('model settings take the painter’s ranges', () => {
+  const steps = {name: 'steps', label: 'Steps', feature: 'steps'};
+  const painter = {max_steps: 8} as Painter;
+  assert.deepEqual(limits(steps, painter), {minimum: 1, maximum: 8});
+  assert.deepEqual(limits(steps, null), {minimum: 1, maximum: undefined});
+  const width = {
+    name: 'width',
+    label: 'Width',
+    field: {kind: 'number' as const, minimum: 16, maximum: 4096},
+  };
+  assert.deepEqual(limits(width, painter), {minimum: 16, maximum: 4096});
 });

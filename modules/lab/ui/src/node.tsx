@@ -39,6 +39,7 @@ import {
   connect,
   inputsOf,
   isLink,
+  limits,
   refusal,
   setInput,
   type Socket,
@@ -264,6 +265,7 @@ function Field({
       <NumberField
         id={id}
         input={input}
+        painter={painter}
         value={typeof value === 'number' ? value : undefined}
         invalid={invalid}
         onChange={set}
@@ -290,22 +292,26 @@ function Field({
 
 /**
  * A number, kept as typed while it is not one yet (`-`, `1.`, out of
- * range): only a number the module takes is saved.
+ * range): only a number in range is saved. A model's setting takes the
+ * range its model declares.
  */
 function NumberField({
   id,
   input,
+  painter,
   value,
   invalid,
   onChange,
 }: {
   id: string;
   input: InputSpec;
+  painter: Painter | null;
   value: number | undefined;
   invalid: boolean;
   onChange: (value: number | undefined) => void;
 }) {
   const field = input.field!;
+  const {minimum, maximum} = limits(input, painter);
   const [text, setText] = useState(value === undefined ? '' : String(value));
   useEffect(() => {
     setText(now =>
@@ -315,15 +321,18 @@ function NumberField({
   const fits = (number: number) =>
     Number.isFinite(number) &&
     (!field.integer || Number.isInteger(number)) &&
-    !(given(field.minimum) && number < field.minimum) &&
-    !(given(field.maximum) && number > field.maximum);
+    !(given(minimum) && number < minimum) &&
+    !(given(maximum) && number > maximum);
   const wrong = text !== '' && !fits(Number(text));
+  const whole = field.integer ? ', whole' : '';
   const range =
-    given(field.minimum) && given(field.maximum)
-      ? `From ${field.minimum} to ${field.maximum}${field.integer ? ', whole' : ''}.`
-      : field.integer
-        ? 'A whole number.'
-        : 'A number.';
+    given(minimum) && given(maximum)
+      ? `From ${minimum} to ${maximum}${whole}.`
+      : given(minimum)
+        ? `At least ${minimum}${whole}.`
+        : field.integer
+          ? 'A whole number.'
+          : 'A number.';
   return (
     <>
       <Input
@@ -358,11 +367,13 @@ function InputRow({
   data,
   input,
   invalid,
+  sockets,
 }: {
   node: string;
   data: Node;
   input: InputSpec;
   invalid: boolean;
+  sockets: boolean;
 }) {
   const {painter, change} = useLab();
   const id = useId();
@@ -370,7 +381,7 @@ function InputRow({
   const link = isLink(value) ? value : null;
   return (
     <div className="relative px-4 py-1.5">
-      {input.type && (
+      {sockets && input.type && (
         <Socket
           kind="target"
           name={input.name}
@@ -429,6 +440,8 @@ function Status({run}: {run: NodeRun | undefined}) {
   switch (run?.state) {
     case 'running':
       return <StatusDot state="progress" label="Running" />;
+    case 'waiting':
+      return <StatusDot state="pending" label="Waiting for the model" />;
     case 'cached':
       return <StatusDot state="off" label="Reused" />;
     case 'failed':
@@ -521,7 +534,19 @@ function Made({
   );
 }
 
-export function NodeCard({id, selected}: NodeProps) {
+/**
+ * A node: on the canvas with its sockets, or as a step of the phone's list
+ * without them, where the "from" chips and Connect are its connections.
+ */
+export function NodeCard({
+  id,
+  selected = false,
+  sockets = true,
+}: {
+  id: NodeProps['id'];
+  selected?: NodeProps['selected'];
+  sockets?: boolean;
+}) {
   const lab = useLab();
   const [more, setMore] = useState(false);
   const data = lab.doc.nodes?.[id];
@@ -560,9 +585,10 @@ export function NodeCard({id, selected}: NodeProps) {
   return (
     <div
       className={cn(
-        'w-72 rounded-(--radius-card) border bg-card text-card-foreground shadow-(--shadow-raised) transition-colors duration-(--duration-fast)',
-        selected && 'border-foreground',
-        run?.state === 'running' && 'border-foreground',
+        'rounded-(--radius-card) border bg-card text-card-foreground shadow-(--shadow-raised) transition-colors duration-(--duration-fast) ease-out',
+        sockets ? 'w-72' : 'w-full',
+        (selected || run?.state === 'running' || run?.state === 'waiting') &&
+          'border-input',
         (run?.state === 'failed' || problems.length > 0) &&
           'border-destructive',
       )}
@@ -570,7 +596,7 @@ export function NodeCard({id, selected}: NodeProps) {
       <header className="flex items-center gap-2 py-2 pr-2 pl-4">
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-medium">{type.title}</h3>
-          <p className="truncate font-mono text-tiny text-muted-foreground">
+          <p className="truncate font-mono text-caption text-muted-foreground">
             {id}
           </p>
         </div>
@@ -615,6 +641,7 @@ export function NodeCard({id, selected}: NodeProps) {
               data={data}
               input={input}
               invalid={problems.some(problem => problem.input === input.name)}
+              sockets={sockets}
             />
           ))}
           {folding && (
@@ -629,7 +656,7 @@ export function NodeCard({id, selected}: NodeProps) {
           )}
         </div>
       )}
-      {(type.outputs ?? []).length > 0 && (
+      {sockets && (type.outputs ?? []).length > 0 && (
         <div className="flex flex-col border-t py-1.5">
           {type.outputs!.map(output => (
             <div

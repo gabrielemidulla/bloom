@@ -7,3 +7,9 @@ export function say(error: unknown, otherwise: string): string {
   const detail = (error as {detail?: unknown} | undefined)?.detail;
   return typeof detail === 'string' && detail ? detail : otherwise;
 }
+
+/** A failed request's stable code, if the Lab sent one. */
+export function codeOf(error: unknown): string | undefined {
+  const code = (error as {code?: unknown} | undefined)?.code;
+  return typeof code === 'string' ? code : undefined;
+}

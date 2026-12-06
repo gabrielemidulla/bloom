@@ -4,28 +4,17 @@
 /* A committed build is not a source: its classes would leak into the next. */
 @source not '../dist';
 
-/* The canvas on Bloom's tokens, which follow the theme themselves: grey
-   lines, the foreground when chosen. */
+/* The canvas on Bloom's tokens, which follow the theme themselves: the
+   frame under the cards, grey lines, the foreground when chosen. */
 .react-flow,
 .dark .react-flow {
-  --xy-background-color: var(--background);
+  --xy-background-color: var(--frame);
   --xy-background-pattern-color: var(--border);
   --xy-edge-stroke: var(--muted-foreground);
   --xy-edge-stroke-selected: var(--foreground);
   --xy-edge-stroke-width: 1.5;
   --xy-connectionline-stroke: var(--foreground);
   --xy-connectionline-stroke-width: 1.5;
-  --xy-controls-button-background-color: var(--card);
-  --xy-controls-button-background-color-hover: var(--accent);
-  --xy-controls-button-color: var(--foreground);
-  --xy-controls-button-color-hover: var(--foreground);
-  --xy-controls-button-border-color: var(--border);
-  --xy-controls-box-shadow: var(--shadow-raised);
-}
-
-.react-flow__controls {
-  overflow: hidden;
-  border-radius: var(--radius-control);
 }
 
 .react-flow__node:focus-visible {
@@ -37,4 +26,12 @@
 /* While connecting, an input that refuses dims, so those that fit stand out. */
 .react-flow__handle.connectingto:not(.valid) {
   opacity: 0.3;
+}
+
+/* A running connection's dashes stand still for those who ask for less
+   motion. */
+@media (prefers-reduced-motion: reduce) {
+  .react-flow__edge.animated path {
+    animation: none;
+  }
 }

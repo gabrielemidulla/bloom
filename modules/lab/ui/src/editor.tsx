@@ -1,7 +1,8 @@
 /**
  * A workflow open on the canvas: edited in place, saved as it changes,
  * run whole or up to a node, and followed while it runs, here or after
- * the page was closed and opened again.
+ * the page was closed and opened again. On a phone its nodes are a list of
+ * steps first, and the canvas a second view.
  */
 
 import {
@@ -11,6 +12,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  Segmented,
   StatusDot,
   Tooltip,
 } from '@bloom/ui';
@@ -18,25 +20,37 @@ import {usePhoneWidth} from '@bloom/ui/chat';
 import {useBloom} from '@bloom/ui/react';
 import {
   Background,
-  Controls,
   type Edge,
+  getViewportForBounds,
   type IsValidConnection,
   type Node as FlowNode,
   type OnNodesChange,
+  Panel,
   ReactFlow,
   ReactFlowProvider,
+  useNodesInitialized,
   useReactFlow,
 } from '@xyflow/react';
 import {
-  ArrowLeftIcon,
   LayoutListIcon,
+  ListIcon,
+  MaximizeIcon,
+  MinusIcon,
   PlayIcon,
   PlusIcon,
   Redo2Icon,
   SquareIcon,
   Undo2Icon,
+  WorkflowIcon,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import {AddNode} from './add';
 import {
@@ -58,6 +72,7 @@ import {
   connect,
   duplicate,
   move,
+  order,
   refusal,
   removeNodes,
   setInput,
@@ -66,11 +81,21 @@ import {
 import {type Change, type Lab, LabContext} from './lab';
 import {NodeCard} from './node';
 import {dataUrlOf, Picture} from './picture';
-import {say} from './problems';
+import {codeOf, say} from './problems';
 import {ACTIVE, apply, type RunView, started} from './run';
 import {readEntries} from './stream';
 
 const NODE_TYPES = {lab: NodeCard};
+/** A node's width on the canvas, `w-72`. */
+const NODE_WIDTH = 288;
+/** How far apart nodes added one after another land. */
+const STAGGER = 24;
+/** The canvas's margin around the graph, in screen pixels. */
+const MARGIN = 32;
+/** Smaller than this, a node's text is hard to read: the graph opens at 1. */
+const LEAST_FITTED_ZOOM = 0.9;
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 1.5;
 const SAVE_AFTER_MS = 600;
 const MERGE_MS = 1500;
 const RECONNECT_MS = 1000;
@@ -179,6 +204,8 @@ function useRunView(run: Run | null): RunView | null {
         if (left) return;
         reading = new AbortController();
         try {
+          // By hand rather than the generated `streamRunEvents`: this
+          // resumes after the last saved event and backs off between tries.
           const response = await bloom.fetch(
             `/runs/${id}/events?after=${current.seq}`,
             {signal: reading.signal, headers: {Accept: 'text/event-stream'}},
@@ -354,16 +381,94 @@ function RunStatus({view}: {view: RunView | null}) {
   }
 }
 
+/**
+ * Places the graph once, when its nodes are measured: fitted when it fits
+ * at a readable size, else at full size from its top-left corner. Later
+ * growth leaves the view where the person put it.
+ */
+function Placement({box}: {box: RefObject<HTMLDivElement | null>}) {
+  const flow = useReactFlow();
+  const measured = useNodesInitialized();
+  const placed = useRef(false);
+  useEffect(() => {
+    if (placed.current || !measured || !box.current) return;
+    placed.current = true;
+    const nodes = flow.getNodes();
+    if (!nodes.length) return;
+    const {width, height} = box.current.getBoundingClientRect();
+    const bounds = flow.getNodesBounds(nodes);
+    const fitted = getViewportForBounds(
+      bounds,
+      width,
+      height,
+      MIN_ZOOM,
+      1,
+      `${MARGIN}px`,
+    );
+    void flow.setViewport(
+      fitted.zoom >= LEAST_FITTED_ZOOM
+        ? fitted
+        : {x: MARGIN - bounds.x, y: MARGIN - bounds.y, zoom: 1},
+    );
+  }, [box, flow, measured]);
+  return null;
+}
+
+/** Zoom in, out and to fit: the canvas's own controls, in a pill. */
+function Zoom() {
+  const flow = useReactFlow();
+  const buttons = [
+    {label: 'Zoom in', Icon: PlusIcon, act: () => flow.zoomIn()},
+    {label: 'Zoom out', Icon: MinusIcon, act: () => flow.zoomOut()},
+    {
+      label: 'Fit to screen',
+      Icon: MaximizeIcon,
+      act: () => flow.fitView({padding: `${MARGIN}px`, maxZoom: 1}),
+    },
+  ];
+  return (
+    <Panel
+      position="bottom-left"
+      role="group"
+      aria-label="Zoom"
+      className="flex gap-0.5 rounded-full border bg-card p-1 shadow-(--shadow-raised)"
+    >
+      {buttons.map(({label, Icon, act}) => (
+        <Tooltip key={label} label={label}>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={label}
+            onClick={() => void act()}
+          >
+            <Icon />
+          </Button>
+        </Tooltip>
+      ))}
+    </Panel>
+  );
+}
+
+type View = 'steps' | 'graph';
+const VIEWS = [
+  {value: 'steps', label: 'Steps', icon: ListIcon},
+  {value: 'graph', label: 'Graph', icon: WorkflowIcon},
+] as const;
+
 function Canvas({
   id,
   initial,
+  revision: initialRevision,
   lastRun,
   types,
+  onReload,
 }: {
   id: string;
   initial: WorkflowIn;
+  revision: number;
   lastRun: Run | null;
   types: NodeType[];
+  onReload: () => void;
 }) {
   const bloom = useBloom();
   const phone = usePhoneWidth(document.documentElement);
@@ -379,6 +484,16 @@ function Canvas({
   );
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set());
   const [painter, setPainter] = useState<Painter | null>(null);
+  // The graph is drawn once the painter says which rows its nodes have,
+  // so it is placed at its full height.
+  const [painterKnown, setPainterKnown] = useState(false);
+  const [phoneView, setPhoneView] = useState<View>('steps');
+  const graph = !phone || phoneView === 'graph';
+  const box = useRef<HTMLDivElement>(null);
+  const revision = useRef(initialRevision);
+  // Saved elsewhere since this page loaded: nothing more is saved here.
+  const [changedElsewhere, setChangedElsewhere] = useState(false);
+  const stale = useRef(false);
   const [run, setRun] = useState<Run | null>(lastRun);
   const view = useRunView(run);
   const [problems, setProblems] = useState<Record<string, Problem[]>>({});
@@ -390,10 +505,11 @@ function Canvas({
   const made = madeBy(doc, view);
 
   useEffect(() => {
-    getPainter().then(setPainter, () => setPainter(null));
+    getPainter()
+      .then(setPainter, () => setPainter(null))
+      .finally(() => setPainterKnown(true));
   }, []);
 
-  useEffect(() => bloom.setTitle(doc.name), [bloom, doc.name]);
   useEffect(() => {
     bloom.setStatus(
       view?.state === 'running'
@@ -420,28 +536,40 @@ function Canvas({
   const latest = useRef(doc);
   latest.current = doc;
   const queue = useRef<Promise<boolean>>(Promise.resolve(true));
+  const changed = useCallback(() => {
+    stale.current = true;
+    setChangedElsewhere(true);
+  }, []);
   const save = useCallback((): Promise<boolean> => {
     queue.current = queue.current.then(async () => {
       const next = latest.current;
+      if (stale.current) return false;
       if (next === saved.current) return true;
       try {
-        await updateWorkflow({workflow_id: id, workflowIn: next});
+        const found = await updateWorkflow({
+          workflow_id: id,
+          workflowUpdate: {...next, revision: revision.current},
+        });
+        revision.current = found.revision;
         saved.current = next;
         return true;
       } catch (error) {
-        bloom.toast(
-          say(error, 'Could not save the workflow. Try again.'),
-          'error',
-        );
+        if (codeOf(error) === 'workflow_changed') changed();
+        else {
+          bloom.toast(
+            say(error, 'Could not save the workflow. Try again.'),
+            'error',
+          );
+        }
         return false;
       } finally {
         setSaving(latest.current !== saved.current);
       }
     });
     return queue.current;
-  }, [bloom, id]);
+  }, [bloom, id, changed]);
   useEffect(() => {
-    if (doc === saved.current) return;
+    if (doc === saved.current || stale.current) return;
     setSaving(true);
     const timer = setTimeout(() => void save(), SAVE_AFTER_MS);
     return () => clearTimeout(timer);
@@ -452,8 +580,14 @@ function Canvas({
   async function start(to?: string) {
     if (!(await save())) return;
     try {
-      setRun(await startRun({workflow_id: id, runIn: {to: to ?? null}}));
+      setRun(
+        await startRun({
+          workflow_id: id,
+          runIn: {to: to ?? null, revision: revision.current},
+        }),
+      );
     } catch (error) {
+      if (codeOf(error) === 'workflow_changed') return changed();
       const invalid = error as Partial<InvalidWorkflow> | undefined;
       const byNode: Record<string, Problem[]> = {};
       for (const problem of invalid?.errors ?? []) {
@@ -475,26 +609,40 @@ function Canvas({
 
   function add(type: NodeType) {
     setAdding(false);
-    const box = document.querySelector('.react-flow')?.getBoundingClientRect();
-    const centre = flow.screenToFlowPosition({
-      x: (box?.left ?? 0) + (box?.width ?? 0) / 2,
-      y: (box?.top ?? 0) + (box?.height ?? 0) / 3,
-    });
-    const crowd = Object.keys(doc.nodes ?? {}).length % 5;
+    const crowd = (Object.keys(doc.nodes ?? {}).length % 5) * STAGGER;
+    // On the canvas, a third of the way down its middle; under the list of
+    // steps, below the lowest node.
+    const area = box.current?.getBoundingClientRect();
+    const at = graph
+      ? flow.screenToFlowPosition({
+          x: (area?.left ?? 0) + (area?.width ?? 0) / 2,
+          y: (area?.top ?? 0) + (area?.height ?? 0) / 3,
+        })
+      : {
+          x: NODE_WIDTH / 2,
+          y: Math.max(
+            0,
+            ...Object.values(doc.nodes ?? {}).map(node => node.ui?.y ?? 0),
+          ),
+        };
     let made = '';
     change(now => {
       const [next, nodeId] = addNode(now, type, {
-        x: centre.x - 144 + crowd * 24,
-        y: centre.y + crowd * 24,
+        x: at.x - NODE_WIDTH / 2 + crowd,
+        y: at.y + crowd,
       });
       made = nodeId;
       return next;
     });
-    requestAnimationFrame(() =>
-      document
-        .querySelector<HTMLElement>(`.react-flow__node[data-id="${made}"]`)
-        ?.focus(),
-    );
+    requestAnimationFrame(() => {
+      const added = document.querySelector<HTMLElement>(
+        graph
+          ? `.react-flow__node[data-id="${made}"]`
+          : `[data-step="${made}"]`,
+      );
+      added?.scrollIntoView({block: 'nearest'});
+      added?.focus();
+    });
   }
 
   const lab: Lab = {
@@ -559,7 +707,8 @@ function Canvas({
       const key = event.key.toLowerCase();
       if (key === 'z' && !event.shiftKey) undo();
       else if ((key === 'z' && event.shiftKey) || key === 'y') redo();
-      else if (key === 'enter') void start();
+      // One run at a time from here: the page follows the one it started.
+      else if (key === 'enter' && !running) void start();
       else return;
       event.preventDefault();
     }
@@ -568,18 +717,21 @@ function Canvas({
   });
 
   const empty = Object.keys(doc.nodes ?? {}).length === 0;
+  const runButton = running ? (
+    <Button variant="secondary" onClick={() => void cancel()}>
+      <SquareIcon />
+      Stop
+    </Button>
+  ) : (
+    <Button disabled={empty || changedElsewhere} onClick={() => void start()}>
+      <PlayIcon />
+      Run
+    </Button>
+  );
   return (
     <LabContext.Provider value={lab}>
       <div className="flex h-dvh flex-col bg-background">
         <header className="flex shrink-0 items-center gap-1 border-b px-2 py-2 sm:gap-2 sm:px-4">
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="All workflows"
-            onClick={() => bloom.navigate('/')}
-          >
-            <ArrowLeftIcon />
-          </Button>
           <input
             aria-label="Workflow name"
             value={doc.name}
@@ -598,7 +750,7 @@ function Canvas({
             className="shrink-0 text-caption text-muted-foreground max-sm:sr-only"
             aria-live="polite"
           >
-            {saving ? 'Saving…' : 'Saved'}
+            {changedElsewhere ? 'Not saved' : saving ? 'Saving…' : 'Saved'}
           </span>
           <RunStatus view={view} />
           <Tooltip label="Undo">
@@ -625,7 +777,7 @@ function Canvas({
               <Redo2Icon />
             </Button>
           </Tooltip>
-          {made.length > 0 && (
+          {made.length > 0 && graph && (
             <Button
               variant="ghost"
               size={phone ? 'icon' : 'default'}
@@ -651,89 +803,97 @@ function Canvas({
               {!phone && 'Add a node'}
             </Button>
           </AddNode>
-          {running ? (
-            <Button variant="secondary" onClick={() => void cancel()}>
-              <SquareIcon />
-              Stop
-            </Button>
-          ) : (
-            <Button disabled={empty} onClick={() => void start()}>
-              <PlayIcon />
-              Run
-            </Button>
-          )}
+          {!phone && runButton}
         </header>
-        <div className="relative min-h-0 flex-1">
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            nodeTypes={NODE_TYPES}
-            onNodesChange={onNodesChange}
-            onEdgesChange={changes => {
-              const select = changes.getByType('select');
-              if (!select.length) return;
-              setSelectedEdges(before => {
-                const next = new Set(before);
-                for (const each of select) {
-                  if (each.selected) next.add(each.id);
-                  else next.delete(each.id);
-                }
-                return next;
-              });
-            }}
-            onNodeDragStop={(_, __, dragged) =>
-              change(now =>
-                move(
-                  now,
-                  dragged.map(node => [node.id, node.position]),
-                ),
-              )
-            }
-            onConnect={connection =>
-              change(now =>
-                connect(now, {
-                  from: connection.source,
-                  output: connection.sourceHandle ?? '',
-                  to: connection.target,
-                  input: connection.targetHandle ?? '',
-                }),
-              )
-            }
-            onDelete={({nodes: gone, edges: cut}) =>
-              change(now =>
-                cut.reduce(
-                  (next, edge) =>
-                    setInput(
-                      next,
-                      edge.target,
-                      edge.targetHandle ?? '',
-                      undefined,
+        <div ref={box} className="relative min-h-0 flex-1 bg-frame">
+          {!graph ? (
+            <ol
+              aria-label="Steps, in the order a run takes them"
+              className="flex h-full flex-col gap-3 overflow-y-auto p-4"
+            >
+              {order(doc).map(nodeId => (
+                <li
+                  key={nodeId}
+                  data-step={nodeId}
+                  tabIndex={-1}
+                  className="rounded-(--radius-card) outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <NodeCard id={nodeId} sockets={false} />
+                </li>
+              ))}
+            </ol>
+          ) : (
+            painterKnown && (
+              <ReactFlow
+                nodes={nodes}
+                edges={edges}
+                nodeTypes={NODE_TYPES}
+                onNodesChange={onNodesChange}
+                onEdgesChange={changes => {
+                  const select = changes.getByType('select');
+                  if (!select.length) return;
+                  setSelectedEdges(before => {
+                    const next = new Set(before);
+                    for (const each of select) {
+                      if (each.selected) next.add(each.id);
+                      else next.delete(each.id);
+                    }
+                    return next;
+                  });
+                }}
+                onNodeDragStop={(_, __, dragged) =>
+                  change(now =>
+                    move(
+                      now,
+                      dragged.map(node => [node.id, node.position]),
                     ),
-                  removeNodes(
-                    now,
-                    gone.map(node => node.id),
-                  ),
-                ),
-              )
-            }
-            isValidConnection={isValidConnection}
-            deleteKeyCode={['Backspace', 'Delete']}
-            fitView
-            fitViewOptions={{padding: '32px', maxZoom: 1}}
-            minZoom={0.2}
-            maxZoom={1.5}
-            proOptions={{hideAttribution: true}}
-            ariaLabelConfig={{
-              'node.a11yDescription.default':
-                'Press Enter or Space to select a node, Delete to remove it. Arrows move it.',
-              'edge.a11yDescription.default':
-                'Press Enter or Space to select a connection, Delete to remove it.',
-              'controls.ariaLabel': 'Canvas controls',
-            }}
-          >
-            <Background gap={24} size={1.5} />
-            <Controls showInteractive={false} position="bottom-left" />
-          </ReactFlow>
+                  )
+                }
+                onConnect={connection =>
+                  change(now =>
+                    connect(now, {
+                      from: connection.source,
+                      output: connection.sourceHandle ?? '',
+                      to: connection.target,
+                      input: connection.targetHandle ?? '',
+                    }),
+                  )
+                }
+                onDelete={({nodes: gone, edges: cut}) =>
+                  change(now =>
+                    cut.reduce(
+                      (next, edge) =>
+                        setInput(
+                          next,
+                          edge.target,
+                          edge.targetHandle ?? '',
+                          undefined,
+                        ),
+                      removeNodes(
+                        now,
+                        gone.map(node => node.id),
+                      ),
+                    ),
+                  )
+                }
+                isValidConnection={isValidConnection}
+                deleteKeyCode={['Backspace', 'Delete']}
+                minZoom={MIN_ZOOM}
+                maxZoom={MAX_ZOOM}
+                proOptions={{hideAttribution: true}}
+                ariaLabelConfig={{
+                  'node.a11yDescription.default':
+                    'Press Enter or Space to select a node, Delete to remove it. Arrows move it.',
+                  'edge.a11yDescription.default':
+                    'Press Enter or Space to select a connection, Delete to remove it.',
+                }}
+              >
+                <Background gap={STAGGER} size={1.5} />
+                <Placement box={box} />
+                <Zoom />
+              </ReactFlow>
+            )
+          )}
           {empty && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
               <div className="pointer-events-auto max-w-xs text-center">
@@ -744,15 +904,43 @@ function Canvas({
               </div>
             </div>
           )}
-          {view?.state === 'failed' && view.error && (
-            <p
+          {changedElsewhere ? (
+            <div
               role="alert"
-              className="absolute inset-x-4 bottom-4 z-10 mx-auto max-w-md rounded-(--radius-card) border bg-card px-4 py-3 text-destructive shadow-(--shadow-raised) sm:left-auto"
+              className="absolute inset-x-4 top-4 z-10 mx-auto flex max-w-md flex-col gap-3 rounded-(--radius-card) border bg-card px-4 py-3 shadow-(--shadow-raised)"
             >
-              {view.error.detail}
-            </p>
+              <p>
+                This workflow was changed elsewhere, in another tab or on the
+                list of workflows. What you changed here since is not saved.
+              </p>
+              <Button className="self-start" onClick={onReload}>
+                Load the newer one
+              </Button>
+            </div>
+          ) : (
+            view?.state === 'failed' &&
+            view.error && (
+              <p
+                role="alert"
+                className="absolute inset-x-4 bottom-4 z-10 mx-auto max-w-md rounded-(--radius-card) border bg-card px-4 py-3 text-destructive shadow-(--shadow-raised) sm:left-auto"
+              >
+                {view.error.detail}
+              </p>
+            )
           )}
         </div>
+        {phone && (
+          <div className="flex shrink-0 items-center gap-2 border-t bg-background px-4 pt-3 pb-[max(--spacing(3),env(safe-area-inset-bottom))]">
+            <Segmented
+              aria-label="View"
+              options={VIEWS}
+              value={phoneView}
+              onChange={setPhoneView}
+              className="flex-1"
+            />
+            {runButton}
+          </div>
+        )}
         <Results
           open={results}
           made={made}
@@ -768,14 +956,21 @@ function Canvas({
   );
 }
 
+interface Loaded {
+  doc: WorkflowIn;
+  revision: number;
+  run: Run | null;
+}
+
 export function Editor({id, types}: {id: string; types: NodeType[]}) {
   const bloom = useBloom();
-  const [loaded, setLoaded] = useState<{doc: WorkflowIn; run: Run | null}>();
-  useEffect(() => {
+  const [loaded, setLoaded] = useState<Loaded>();
+  const load = useCallback(() => {
     getWorkflow({workflow_id: id}).then(
       found =>
         setLoaded({
           doc: {name: found.name, nodes: found.nodes ?? {}},
+          revision: found.revision,
           run: found.last_run,
         }),
       () => {
@@ -784,10 +979,20 @@ export function Editor({id, types}: {id: string; types: NodeType[]}) {
       },
     );
   }, [bloom, id]);
+  useEffect(load, [load]);
   if (!loaded) return null;
   return (
     <ReactFlowProvider>
-      <Canvas id={id} initial={loaded.doc} lastRun={loaded.run} types={types} />
+      <Canvas
+        // A newer revision loaded is a new canvas, its history its own.
+        key={loaded.revision}
+        id={id}
+        initial={loaded.doc}
+        revision={loaded.revision}
+        lastRun={loaded.run}
+        types={types}
+        onReload={load}
+      />
     </ReactFlowProvider>
   );
 }

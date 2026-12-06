@@ -229,3 +229,47 @@ export function move(
   }
   return {...doc, nodes};
 }
+
+/**
+ * The nodes in the order a run takes them, each after those feeding it:
+ * the module's order, so the phone's list of steps reads as a run goes.
+ */
+export function order(doc: WorkflowIn): string[] {
+  const nodes = doc.nodes ?? {};
+  const done: string[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    if (seen.has(id) || !nodes[id]) return;
+    seen.add(id);
+    const fed = Object.entries(nodes[id].inputs ?? {}).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    for (const [, value] of fed) if (isLink(value)) visit(value.from);
+    done.push(id);
+  };
+  for (const id of Object.keys(nodes)) visit(id);
+  return done;
+}
+
+/**
+ * The range a number input takes: the painter's model's own for its
+ * settings, which the model manager checks; the node type's for the rest.
+ */
+export function limits(
+  input: InputSpec,
+  painter: Painter | null,
+): {minimum?: number; maximum?: number} {
+  switch (input.feature) {
+    case 'steps':
+      return {minimum: 1, maximum: painter?.max_steps ?? undefined};
+    case 'cfg_scale':
+      return {minimum: 0, maximum: painter?.max_cfg_scale ?? undefined};
+    case 'guidance':
+      return {minimum: 0, maximum: painter?.max_guidance ?? undefined};
+    default:
+      return {
+        minimum: input.field?.minimum ?? undefined,
+        maximum: input.field?.maximum ?? undefined,
+      };
+  }
+}
