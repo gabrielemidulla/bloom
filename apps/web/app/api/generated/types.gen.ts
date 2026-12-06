@@ -1035,6 +1035,10 @@ export type Loaded = {
      * Roles
      */
     roles: Array<string>;
+    /**
+     * Notes
+     */
+    notes: Array<Note>;
 };
 
 /**
@@ -1138,6 +1142,14 @@ export type Memory = {
      * Overhead Mb
      */
     overhead_mb?: number;
+    /**
+     * Min Mb
+     */
+    min_mb?: number | null;
+    /**
+     * One Piece
+     */
+    one_piece?: boolean;
 };
 
 /**
@@ -1701,6 +1713,22 @@ export type ModuleSlotPlan = {
  * becomes `idle` when they are downloaded, or `blocked` if one fails.
  */
 export type ModuleStatus = 'installing' | 'disabled' | 'downloading' | 'blocked' | 'idle' | 'starting' | 'running' | 'crashed' | 'failed';
+
+/**
+ * Note
+ *
+ * Something a model gave up to run, said for people.
+ */
+export type Note = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Message
+     */
+    message: string;
+};
 
 /**
  * PairRequest

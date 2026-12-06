@@ -2467,7 +2467,7 @@
           "inference"
         ],
         "summary": "Create Image",
-        "description": "Draws pictures with the role's model.\n\nThe role's instance stays busy until the last picture is done. A\nstreamed request that goes away cancels its job.",
+        "description": "Draws pictures with the role's model.\n\nThe role's instance stays busy until the last picture is done. A\nstreamed request that goes away cancels its job. A model granted less\nmemory than it wants decodes in tiles, as does one whose catalog entry\nhas no measured one-piece decode; `notes` say what was given up.",
         "operationId": "create_image",
         "requestBody": {
           "content": {
@@ -3348,6 +3348,14 @@
           "model": {
             "type": "string",
             "title": "Model"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array",
+            "title": "Notes",
+            "default": []
           }
         },
         "type": "object",
@@ -3359,7 +3367,7 @@
           "model"
         ],
         "title": "ImagesOut",
-        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    model: The catalog model."
+        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    model: The catalog model.\n    notes: What the model gave up to make them."
       },
       "Kind": {
         "type": "string",
@@ -3503,6 +3511,13 @@
             },
             "type": "array",
             "title": "Roles"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array",
+            "title": "Notes"
           }
         },
         "type": "object",
@@ -3521,10 +3536,11 @@
           "keep_alive",
           "unloads_in",
           "loaded_at",
-          "roles"
+          "roles",
+          "notes"
         ],
         "title": "Loaded",
-        "description": "A loaded (or loading) instance.\n\nAttributes:\n    id: Instance id: the variant id.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    engine: Engine running it.\n    device: Device it runs on.\n    state: `loading`, `ready` or `stopping`.\n    estimate_mb: Memory expected before loading.\n    measured_mb: Memory measured after loading.\n    reserved_mb: Memory held in the ledger.\n    pinned: Never unloaded automatically.\n    busy: Requests in flight.\n    keep_alive: Seconds it stays loaded when idle.\n    unloads_in: Seconds until the keep-alive unloads it, if idle.\n    loaded_at: When it became ready.\n    roles: Roles bound to it."
+        "description": "A loaded (or loading) instance.\n\nAttributes:\n    id: Instance id: the variant id.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    engine: Engine running it.\n    device: Device it runs on.\n    state: `loading`, `ready` or `stopping`.\n    estimate_mb: Memory it wants on its device, for full speed.\n    measured_mb: Memory measured after loading.\n    reserved_mb: Memory granted to it in the ledger: its engine's\n        budget, less than `estimate_mb` when it runs in less.\n    pinned: Never unloaded automatically.\n    busy: Requests in flight.\n    keep_alive: Seconds it stays loaded when idle.\n    unloads_in: Seconds until the keep-alive unloads it, if idle.\n    loaded_at: When it became ready.\n    roles: Roles bound to it.\n    notes: What it gave up to run."
       },
       "Maker": {
         "properties": {
@@ -3565,6 +3581,23 @@
             "minimum": 0.0,
             "title": "Overhead Mb",
             "default": 0
+          },
+          "min_mb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Mb"
+          },
+          "one_piece": {
+            "type": "boolean",
+            "title": "One Piece",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3573,7 +3606,7 @@
           "weights_mb"
         ],
         "title": "Memory",
-        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak. What llama-server holds\nafter a load replaces it on the next, within bounds; other engines'\nmemory after a load is less than a request needs, so they keep it."
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak at full speed and quality,\nits want. What llama-server holds after a load replaces it on the next,\nwithin bounds; other engines' memory after a load is less than a\nrequest needs, so they keep it.\n\nAttributes:\n    weights_mb: The weights.\n    per_1k_ctx_mb: Grows with the context, per 1000 tokens.\n    overhead_mb: Compute buffers and the engine's own.\n    min_mb: `sdcpp` only: the least it runs in on a GPU, more slowly;\n        absent when it cannot run in less than its want.\n    one_piece: `sdcpp` only: whether `overhead_mb` was measured for a\n        picture decoded in one piece. Only then is one granted its want\n        decoded in one piece; otherwise always in tiles."
       },
       "ModelEntry": {
         "properties": {
@@ -3737,6 +3770,25 @@
         ],
         "title": "ModelOut",
         "description": "A catalog model whose variants say how they fit this machine."
+      },
+      "Note": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Note",
+        "description": "Something a model gave up to run, said for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles).\n    message: A sentence saying what and why."
       },
       "PinIn": {
         "properties": {

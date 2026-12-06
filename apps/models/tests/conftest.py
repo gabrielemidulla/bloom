@@ -86,7 +86,9 @@ def _variant(
     }
 
 
-def _model(model_id: str, capability: str, variants: list, **extra) -> dict:
+def _model(
+    model_id: str, capability: str, variants: list, **extra: object
+) -> dict:
     return {
         "id": model_id,
         "name": model_id.replace("-", " ").title(),
@@ -197,6 +199,11 @@ CATALOG = {
                         "painter-q4", "org/painter", [], 6500, ["cuda", "cpu"]
                     ),
                     "engine": "sdcpp",
+                    "memory": {
+                        "weights_mb": 6500,
+                        "min_mb": 2000,
+                        "one_piece": True,
+                    },
                     "source": {
                         "hf_repo": "org/painter",
                         "revision": REVISION,
@@ -253,7 +260,7 @@ def make_hardware(
     gpu_total_mb: int = 12288,
     gpu_budget_mb: int = 9000,
     cpu_budget_mb: int = 20000,
-):
+) -> hardware.Hardware:
     """Returns a machine with one GPU (none if `gpu_total_mb` is 0)."""
     devices = []
     gpus = []
@@ -319,36 +326,47 @@ class FakeEngine:
     """Pretends to start servers at `http://engine/<key>/v1`.
 
     Attributes:
-        host_ram_mb: RAM an instance on a GPU holds; none.
+        ram_mb: RAM an instance on a GPU holds; none.
         spawned: Key and device of every start.
-        placements: Placement of every start.
+        grants: Memory granted to every start.
         stopped: Key of every stop.
         generations: Arguments of every `generate`.
         failure: When set, `generate` fails with it.
         gate: When set, `generate` waits for it before finishing.
     """
 
-    host_ram_mb = 0
+    ram_mb = 0
 
     def __init__(self) -> None:
         self.spawned: list[tuple[str, str]] = []
-        self.placements: list[scheduler.Placement] = []
+        self.grants: list[int] = []
         self.stopped: list[str] = []
         self.generations: list[dict] = []
         self.failure: str | None = None
         self.gate: threading.Event | None = None
 
-    def estimate(
-        self, variant: catalog.Variant, kind: str, context: int
-    ) -> int:
-        del kind
-        return variant.memory.estimate_mb(context)
+    def need(
+        self,
+        variant: catalog.Variant,
+        kind: str,
+        context: int,
+        learned_mb: int | None = None,
+    ) -> scheduler.Need:
+        want = learned_mb or variant.memory.estimate_mb(context)
+        least = want if kind == "cpu" else variant.memory.min_mb or want
+        return scheduler.Need(
+            want, min(least, want), 0 if kind == "cpu" else self.ram_mb
+        )
+
+    def learns(self, instance: scheduler.Instance) -> bool:
+        """Learns as the engine it stands in for would: only llama-server."""
+        return instance.spec.engine == "llamacpp"
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, placement: scheduler.Placement
+        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
     ) -> FakeHandle:
-        self.spawned.append((spec.key, placement.device))
-        self.placements.append(placement)
+        self.spawned.append((spec.key, device))
+        self.grants.append(grant_mb)
         return FakeHandle(f"http://engine/{spec.key}/v1")
 
     async def health(self, handle: FakeHandle) -> bool:

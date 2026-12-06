@@ -25,20 +25,20 @@ class FakeEngine:
     def __init__(self, fail_on: tuple[str, ...] = ()) -> None:
         self.fail_on = fail_on
         self.spawned: list[tuple[str, str]] = []
+        self.grants: list[int] = []
         self.stopped: list[str] = []
         self.gate: asyncio.Event | None = None
         self.stop_gate: asyncio.Event | None = None
         self._pids = itertools.count(1)
 
     async def spawn(
-        self, spec: sched.LoadSpec, placement: sched.Placement
+        self, spec: sched.LoadSpec, device: str, grant_mb: int
     ) -> FakeHandle:
-        if placement.device in self.fail_on:
+        if device in self.fail_on:
             raise RuntimeError("no CUDA libraries")
-        self.spawned.append((spec.key, placement.device))
-        return FakeHandle(
-            f"http://{spec.key}", placement.device, next(self._pids)
-        )
+        self.spawned.append((spec.key, device))
+        self.grants.append(grant_mb)
+        return FakeHandle(f"http://{spec.key}", device, next(self._pids))
 
     async def health(self, handle: FakeHandle) -> bool:
         if self.gate is not None:
@@ -85,12 +85,18 @@ def _spec(
     devices: tuple[str, ...] = ("cuda:0",),
     keep_alive: float = 300,
     ram_mb: int = 0,
+    min_mb: int | None = None,
 ) -> sched.LoadSpec:
     return sched.LoadSpec(
         key=key,
         engine="fake",
         placements=tuple(
-            sched.Placement(device, mb, 0 if device == "cpu" else ram_mb)
+            sched.Placement(
+                device,
+                sched.Need(mb, mb, 0)
+                if device == "cpu"
+                else sched.Need(mb, min_mb or mb, ram_mb),
+            )
             for device in devices
         ),
         keep_alive=keep_alive,
@@ -98,9 +104,14 @@ def _spec(
 
 
 def _sim_spec(
-    key: str, mb: int, devices: tuple[str, ...] = ("cuda:0",)
+    key: str,
+    mb: int,
+    devices: tuple[str, ...] = ("cuda:0",),
+    min_mb: int | None = None,
 ) -> sched.LoadSpec:
-    return dataclasses.replace(_spec(key, mb, devices), engine="sim")
+    return dataclasses.replace(
+        _spec(key, mb, devices, min_mb=min_mb), engine="sim"
+    )
 
 
 def _sim_scheduler(
@@ -269,8 +280,7 @@ async def test_pinned_instances_are_not_evicted() -> None:
         "leaving 3.9 GB",
     ) as raised:
         await scheduler.acquire(_spec("b", 6000))
-    assert raised.value.pinned
-    assert not raised.value.others
+    assert raised.value.causes == {"pinned"}
     assert engine.stopped == []
 
 
@@ -400,7 +410,10 @@ async def test_queue_wait_times_out() -> None:
     )
     held = await scheduler.acquire(_spec("a", 10_000))
 
-    with pytest.raises(sched.QueueFullError, match="Timed out"):
+    with pytest.raises(
+        sched.QueueFullError,
+        match="Waited 0.05 s for a model to finish or load",
+    ):
         await scheduler.acquire(_spec("b", 10_000))
     scheduler.release(held)
 
@@ -465,7 +478,7 @@ async def test_capacity_is_read_again_before_every_load() -> None:
         match="where other programs use 6.8 GB, leaving 2.9 GB",
     ) as raised:
         await scheduler.acquire(_spec("a", 4000))
-    assert raised.value.others
+    assert raised.value.causes == {"others"}
 
     devices.foreign["cuda:0"] = 0
     async with scheduler.use(_spec("a", 4000)) as instance:
@@ -513,7 +526,7 @@ async def test_a_gpu_instance_needs_room_for_its_ram_too() -> None:
     )
 
     with pytest.raises(
-        sched.InsufficientMemoryError, match="needs 1.3 GB on cpu"
+        sched.InsufficientMemoryError, match="needs 1.3 GB of RAM"
     ):
         await scheduler.acquire(_spec("a", 4000, ram_mb=1324))
 
@@ -614,7 +627,10 @@ async def test_a_request_for_a_load_that_never_ends_times_out() -> None:
     first = asyncio.create_task(scheduler.acquire(_spec("a", 1000)))
     await _turns()
 
-    with pytest.raises(sched.QueueFullError, match="Timed out"):
+    with pytest.raises(
+        sched.QueueFullError,
+        match="Waited 0.05 s for a model to finish or load",
+    ):
         await scheduler.acquire(_spec("a", 1000))
     first.cancel()
 
@@ -782,7 +798,7 @@ async def test_a_load_waits_until_its_victims_memory_is_back() -> None:
     assert machine.raw_ooms == []
 
 
-async def test_a_load_fails_when_other_programs_keep_its_memory(
+async def test_a_load_whose_memory_others_took_is_planned_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(sched, "_ROOM_POLL", 0)
@@ -795,13 +811,16 @@ async def test_a_load_fails_when_other_programs_keep_its_memory(
 
     b = asyncio.create_task(scheduler.acquire(_sim_spec("b", 8000)))
     await _turns()
+    # Another program takes what "a" gave back before "b" could start.
+    machine.foreign["cuda:0"] = 6000
+    engine.free()
     clock.now += 31
 
     with pytest.raises(
-        sched.InsufficientMemoryError, match="other programs took"
+        sched.InsufficientMemoryError, match="other programs use 5.9 GB"
     ) as raised:
         await asyncio.wait_for(b, 1)
-    assert raised.value.others
+    assert raised.value.causes == {"others"}
     assert scheduler.instances() == []
     assert machine.raw_ooms == []
 
@@ -821,3 +840,611 @@ async def test_the_reaper_relieves_a_device_while_an_engine_works() -> None:
 
     assert [i.key for i in scheduler.instances()] == ["a"]
     scheduler.release(a)
+
+
+async def test_a_shrunk_instance_regrows_once_its_neighbour_is_cold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0})
+    grants = []
+    engine.on_spawn = lambda device, grant: grants.append(grant)
+    clock = FakeClock()
+    scheduler = _sim_scheduler(machine, engine, clock=clock)
+    scheduler.release(await scheduler.acquire(_sim_spec("a", 6000)))
+    shrunk = await scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
+    scheduler.release(shrunk)
+    assert [note.code for note in scheduler.notes(shrunk)] == ["shared"]
+    longer = dataclasses.replace(
+        _sim_spec("b", 8000, min_mb=2000), keep_alive=900
+    )
+    scheduler.release(await scheduler.acquire(longer))
+
+    clock.now += 61
+    engine.free_late = True
+    regrown = asyncio.create_task(
+        scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
+    )
+    await _turns()
+    # Not before its own memory, and its neighbour's, is back.
+    assert not regrown.done()
+    engine.free()
+    instance = await asyncio.wait_for(regrown, 1)
+
+    assert grants == [6000, 5776, 8000]
+    assert instance.reserved_mb == 8000
+    # A restart keeps the longest keep-alive any request asked for.
+    assert instance.keep_alive == 900
+    assert scheduler.notes(instance) == ()
+    assert [i.key for i in scheduler.instances()] == ["b"]
+    assert machine.raw_ooms == []
+    scheduler.release(instance)
+
+
+async def test_capacity_wavering_less_than_15_percent_restarts_nothing() -> (
+    None
+):
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0})
+    grants = []
+    engine.on_spawn = lambda device, grant: grants.append(grant)
+    scheduler = _sim_scheduler(machine, engine)
+    scheduler.release(await scheduler.acquire(_sim_spec("a", 6000)))
+    scheduler.pin("a", True)
+
+    for step in range(20):
+        machine.foreign["cuda:0"] = 700 * ((step + 1) % 2)
+        async with scheduler.use(_sim_spec("b", 8000, min_mb=2000)):
+            pass
+
+    # 5776 would be 13 % more than 5076.
+    assert grants == [6000, 5076]
+
+
+async def test_a_load_is_busy_before_a_waiting_request_can_evict_it() -> None:
+    engine = FakeEngine()
+    engine.gate = asyncio.Event()
+    scheduler = _scheduler(engine, FakeClock())
+    first = asyncio.create_task(scheduler.acquire(_spec("a", 6000)))
+    await _turns()
+    second = asyncio.create_task(scheduler.acquire(_spec("b", 6000)))
+    await _turns()
+
+    engine.gate.set()
+    a = await asyncio.wait_for(first, 1)
+
+    assert a.state is sched.State.READY
+    assert a.busy == 1
+    assert engine.stopped == []
+    scheduler.release(a)
+    scheduler.release(await asyncio.wait_for(second, 1))
+    assert engine.stopped == ["a"]
+
+
+async def test_a_regrow_that_meets_less_memory_is_granted_what_is_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0})
+    clock = FakeClock()
+    scheduler = _sim_scheduler(machine, engine, clock=clock)
+    scheduler.release(await scheduler.acquire(_sim_spec("a", 6000)))
+    shrunk = await scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
+    scheduler.release(shrunk)
+    assert shrunk.reserved_mb == 5776
+
+    clock.now += 61  # "a" is cold: "b" regrows at its next request.
+    engine.free_late = True
+    regrow = asyncio.create_task(
+        scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
+    )
+    await _turns()
+    # Another program takes 5 GB of what "a" and "b" gave back: 6.6 GB is
+    # left, more than the 5.6 GB "b" was running in.
+    machine.foreign["cuda:0"] = 5000
+    engine.free()
+    await _turns()
+    clock.now += 31
+    instance = await asyncio.wait_for(regrow, 1)
+
+    assert instance.placement.device == "cuda:0"
+    assert instance.reserved_mb == 12_288 - 512 - 5000
+    assert machine.raw_ooms == []
+    scheduler.release(instance)
+
+
+async def test_an_elastic_load_whose_memory_was_taken_runs_in_less(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0})
+    clock = FakeClock()
+    scheduler = _sim_scheduler(machine, engine, clock=clock)
+    scheduler.release(await scheduler.acquire(_sim_spec("a", 8000)))
+    clock.now += 61
+    engine.free_late = True
+    b = asyncio.create_task(
+        scheduler.acquire(_sim_spec("b", 8000, min_mb=2000))
+    )
+    await _turns()
+    machine.foreign["cuda:0"] = 4000
+    engine.free()
+    await _turns()
+    clock.now += 31
+    instance = await asyncio.wait_for(b, 1)
+
+    assert 2000 <= instance.reserved_mb <= 12_288 - 512 - 4000
+    assert machine.raw_ooms == []
+    scheduler.release(instance)
+
+
+class _FailsAbove(FakeEngine):
+    """Fails to start "b" with a grant above `most`."""
+
+    def __init__(self, most: int) -> None:
+        super().__init__()
+        self.most = most
+
+    async def spawn(
+        self, spec: sched.LoadSpec, device: str, grant_mb: int
+    ) -> FakeHandle:
+        if spec.key == "b" and grant_mb > self.most:
+            raise RuntimeError("out of memory")
+        return await super().spawn(spec, device, grant_mb)
+
+
+async def test_a_regrow_that_fails_to_start_starts_again_in_its_grant() -> None:
+    engine = _FailsAbove(3000)
+    clock = FakeClock()
+    events = []
+    scheduler = _scheduler(
+        engine,
+        clock,
+        sizes={"cuda:0": 10_000, "cpu": 50_000},
+        on_event=lambda kind, instance: events.append((kind, instance.key)),
+    )
+    spec = _spec("b", 6000, ("cuda:0", "cpu"), min_mb=2000)
+    scheduler.release(await scheduler.acquire(_spec("a", 7000)))
+    scheduler.release(await scheduler.acquire(spec))
+    clock.now += 61  # "a" is cold: "b" regrows at its next request.
+
+    async with scheduler.use(spec) as instance:
+        assert instance.placement.device == "cuda:0"
+        assert instance.reserved_mb == 3000
+
+    assert engine.grants == [7000, 3000, 3000]
+    # One `loading` per attempt; never `unloaded` while its key is loading.
+    assert [kind for kind, key in events if key == "b"] == [
+        "loading",
+        "loaded",
+        "loading",
+        "loading",
+        "loaded",
+    ]
+
+
+async def test_a_load_waiting_for_room_does_not_hold_up_other_devices() -> None:
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0, "c": 1.0})
+    scheduler = _sim_scheduler(machine, engine)
+    scheduler.release(await scheduler.acquire(_sim_spec("a", 8000)))
+    engine.free_late = True
+    b = asyncio.create_task(scheduler.acquire(_sim_spec("b", 8000)))
+    await _turns()
+    assert not b.done()  # Waiting for the memory of "a".
+
+    c = asyncio.create_task(
+        scheduler.acquire(_sim_spec("c", 1000, devices=("cpu",)))
+    )
+    await _turns()
+
+    assert c.done()
+    engine.free()
+    for task in (b, c):
+        scheduler.release(await asyncio.wait_for(task, 1))
+
+
+async def test_a_busy_first_gpu_does_not_leave_the_second_idle() -> None:
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cuda:1": 10_000, "cpu": 50_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    both = ("cuda:0", "cuda:1", "cpu")
+    a = await scheduler.acquire(_spec("a", 8000, both))
+
+    b = await asyncio.wait_for(scheduler.acquire(_spec("b", 8000, both)), 1)
+
+    assert b.placement.device == "cuda:1"
+    assert scheduler.notes(b) == ()
+    scheduler.release(a)
+    scheduler.release(b)
+
+
+async def test_an_instance_on_the_second_gpu_stays_there() -> None:
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cuda:1": 10_000, "cpu": 50_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    both = ("cuda:0", "cuda:1")
+    a = await scheduler.acquire(_spec("a", 8000, both))
+    scheduler.release(await scheduler.acquire(_spec("b", 8000, both)))
+    scheduler.release(a)
+    await scheduler.unload("a")
+
+    async with scheduler.use(_spec("b", 8000, both)) as b:
+        # As fast on cuda:1 as on cuda:0: not worth a restart.
+        assert b.placement.device == "cuda:1"
+    assert engine.spawned == [("a", "cuda:0"), ("b", "cuda:1")]
+
+
+async def test_a_pinned_unmeasured_instance_is_counted_once() -> None:
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=False)
+    engine = sim.Engine(machine, {"p": 0.5, "q": 1.0, "r": 1.0})
+    scheduler = _sim_scheduler(machine, engine)
+    q = await scheduler.acquire(_sim_spec("q", 4000))
+    engine.work(q)  # "q" works while "p" loads: no measure of "p".
+    p = await scheduler.acquire(_sim_spec("p", 4000))
+    assert p.measured_mb is None
+    scheduler.release(p)
+    scheduler.pin("p", True)
+
+    # Once "q" is done, 11,776 - 4,000 ("p") = 7,776 >= 5,000: "r" waits.
+    r = asyncio.create_task(
+        scheduler.acquire(_sim_spec("r", 5000, devices=("cuda:0", "cpu")))
+    )
+    await _turns()
+    assert not r.done()
+    engine.rest(q)
+    scheduler.release(q)
+    instance = await asyncio.wait_for(r, 1)
+
+    assert instance.placement.device == "cuda:0"
+    scheduler.release(instance)
+
+
+async def test_a_pinned_instance_above_its_grant_never_makes_room() -> None:
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"p": 1.0, "r": 1.0})
+    engine.idle_mb["p"] = 5000
+    scheduler = _sim_scheduler(machine, engine)
+    scheduler.release(await scheduler.acquire(_sim_spec("p", 4000)))
+    scheduler.pin("p", True)
+
+    # 11,776 less the 5,000 "p" keeps leaves 6,776 < 7,000, for good.
+    r = await asyncio.wait_for(
+        scheduler.acquire(_sim_spec("r", 7000, devices=("cuda:0", "cpu"))), 1
+    )
+
+    assert r.placement.device == "cpu"
+    scheduler.release(r)
+
+
+async def test_a_restart_whose_need_changed_and_failed_ends_cleanly() -> None:
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 9000
+    old = _spec("m", 4000, ("cuda:0", "cpu"))
+    async with scheduler.use(old) as instance:
+        assert instance.placement.device == "cpu"
+    devices.foreign["cuda:0"] = 0
+    engine.fail_on = ("cuda:0",)
+    new = dataclasses.replace(
+        old,
+        placements=(
+            sched.Placement("cuda:0", sched.Need(4100, 4100)),
+            old.placements[1],
+        ),
+    )
+
+    # Planned and run with its own spec: it fails on the GPU and comes
+    # back to the CPU.
+    instance = await asyncio.wait_for(scheduler.acquire(new), 1)
+
+    assert instance.placement.device == "cpu"
+    assert [note.code for note in instance.notes] == ["cpu"]
+    scheduler.release(instance)
+
+
+async def test_one_failed_reading_does_not_send_a_gpu_model_to_the_cpu() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    failures = iter([True])
+
+    def flaky(device: str, pids: object) -> hardware.Usage | None:
+        if device == "cuda:0" and next(failures, False):
+            return None
+        return devices(device, pids)
+
+    scheduler = sched.Scheduler(
+        {"fake": engine},
+        flaky,
+        reserve_mb={"cuda:0": 0, "cpu": 0},
+        clock=FakeClock(),
+    )
+
+    async with scheduler.use(_spec("m", 4000, ("cuda:0", "cpu"))) as m:
+        assert m.placement.device == "cuda:0"
+
+
+async def test_an_unreadable_gpu_stands_on_its_last_reading_for_a_while() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    clock = FakeClock()
+    broken = set()
+
+    def reads(device: str, pids: object) -> hardware.Usage | None:
+        return None if device in broken else devices(device, pids)
+
+    scheduler = sched.Scheduler(
+        {"fake": engine},
+        reads,
+        reserve_mb={"cuda:0": 0, "cpu": 0},
+        clock=clock,
+    )
+    assert scheduler.capacity_mb("cuda:0") == 10_000
+    broken.add("cuda:0")
+    clock.now += 10
+
+    async with scheduler.use(_spec("m", 4000, ("cuda:0", "cpu"))) as m:
+        assert m.placement.device == "cuda:0"
+    clock.now += 1
+
+    assert scheduler.capacity_mb("cuda:0") is None
+
+
+class _SlowStop(FakeEngine):
+    """Stops of chosen keys wait for a gate."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.slow: dict[str, asyncio.Event] = {}
+
+    async def stop(self, handle: FakeHandle) -> None:
+        key = handle.base_url.removeprefix("http://")
+        if key in self.slow:
+            await self.slow[key].wait()
+        self.stopped.append(key)
+
+
+async def test_a_reaper_tick_during_an_eviction_unloads_nobody_else() -> None:
+    engine = _SlowStop()
+    clock = FakeClock()
+    scheduler = _scheduler(
+        engine, clock, sizes={"cuda:0": 10_000, "cpu": 50_000}
+    )
+    scheduler.release(await scheduler.acquire(_spec("a", 3000)))
+    clock.now += 100
+    scheduler.release(await scheduler.acquire(_spec("chat", 4000)))
+    clock.now += 5  # "a" is cold, "chat" warm.
+    engine.slow["a"] = asyncio.Event()
+    b = asyncio.create_task(scheduler.acquire(_spec("b", 6000)))
+    await _turns()
+    assert not b.done()
+
+    await scheduler.reap()  # The tick lands while "a" stops.
+    engine.slow["a"].set()
+    scheduler.release(await asyncio.wait_for(b, 1))
+
+    assert engine.stopped == ["a"]
+
+
+async def test_an_engine_that_does_not_stop_is_named_and_asked_again() -> None:
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0, "c": 1.0})
+    scheduler = _sim_scheduler(machine, engine)
+    scheduler.release(await scheduler.acquire(_sim_spec("a", 6000)))
+    engine.stuck.add("a")
+    await scheduler.unload("a")
+
+    with pytest.raises(
+        sched.InsufficientMemoryError,
+        match="a model Bloom could not stop holds 5.9 GB",
+    ) as raised:
+        await scheduler.acquire(_sim_spec("b", 8000))
+    assert raised.value.causes == {"stray"}
+    async with scheduler.use(_sim_spec("c", 8000, min_mb=2000)) as c:
+        assert [note.message for note in scheduler.notes(c)] == [
+            "Runs in 5.6 GB of the 7.8 GB it wants on cuda:0, next to a "
+            "model Bloom could not stop, so it is slower."
+        ]
+
+    engine.stuck.clear()
+    await scheduler.reap()
+    async with scheduler.use(_sim_spec("b", 8000)) as b:
+        assert b.placement.device == "cuda:0"
+    assert machine.raw_ooms == []
+
+
+async def test_a_shrunk_instance_says_what_it_shares_its_device_with() -> None:
+    engine = _SlowStop()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 50_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    a = await scheduler.acquire(_spec("a", 4000))
+    devices.foreign["cuda:0"] = 4000
+    b = await scheduler.acquire(_spec("b", 6000, min_mb=1000))
+
+    assert [note.message for note in scheduler.notes(b)] == [
+        "Runs in 2.0 GB of the 5.9 GB it wants on cuda:0, next to a and "
+        "other programs, so it is slower."
+    ]
+    scheduler.release(a)
+    engine.slow["a"] = asyncio.Event()
+    unloading = asyncio.create_task(scheduler.unload("a"))
+    await _turns()
+    # A model on its way out is no longer next to it.
+    assert [note.message for note in scheduler.notes(b)] == [
+        "Runs in 2.0 GB of the 5.9 GB it wants on cuda:0, next to other "
+        "programs, so it is slower."
+    ]
+    engine.slow["a"].set()
+    await unloading
+    devices.foreign["cuda:0"] = 0
+    assert [note.message for note in scheduler.notes(b)] == [
+        "Runs in 2.0 GB of the 5.9 GB it wants on cuda:0, which was all "
+        "cuda:0 had for it when it loaded, so it is slower."
+    ]
+    scheduler.release(b)
+
+
+async def test_a_shrunk_instance_names_an_admin_cap() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(
+        engine,
+        FakeClock(),
+        sizes={"cuda:0": 10_000, "cpu": 50_000},
+        cap_mb={"cuda:0": 5000},
+    )
+    a = await scheduler.acquire(_spec("a", 3000))
+    b = await scheduler.acquire(_spec("b", 6000, min_mb=1000))
+
+    assert [note.message for note in scheduler.notes(b)] == [
+        "Runs in 2.0 GB of the 5.9 GB it wants on cuda:0, next to a, within "
+        "the 4.9 GB an admin allows models there, so it is slower."
+    ]
+    scheduler.release(a)
+    scheduler.release(b)
+
+
+async def test_loads_on_one_device_start_one_at_a_time() -> None:
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=False)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0})
+    engine.gates["a"] = asyncio.Event()
+    scheduler = _sim_scheduler(machine, engine)
+    a = asyncio.create_task(scheduler.acquire(_sim_spec("a", 3000)))
+    b = asyncio.create_task(scheduler.acquire(_sim_spec("b", 4000)))
+    await _turns()
+
+    # "b" starts once "a" is loaded, so "a"'s growth is its own.
+    assert [process.key for process in machine.processes] == ["a"]
+    engine.gates["a"].set()
+    a, b = await asyncio.wait_for(asyncio.gather(a, b), 1)
+    assert a.measured_mb == 3000
+    scheduler.release(a)
+    scheduler.release(b)
+
+
+async def test_a_measurement_taken_while_another_engine_stops_is_dropped() -> (
+    None
+):
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=False)
+    engine = sim.Engine(machine, {"a": 1.0, "b": 1.0})
+    scheduler = _sim_scheduler(machine, engine)
+    scheduler.release(await scheduler.acquire(_sim_spec("a", 3000)))
+    engine.gates["b"] = asyncio.Event()
+    b = asyncio.create_task(scheduler.acquire(_sim_spec("b", 4000)))
+    await _turns()
+
+    # "a" frees 3000 while "b" loads: "b"'s growth would read 1000.
+    await scheduler.unload("a")
+    engine.gates["b"].set()
+    b = await asyncio.wait_for(b, 1)
+
+    assert b.measured_mb is None
+    scheduler.release(b)
+
+
+class _SlowSimStop(sim.Engine):
+    """Simulated engines whose stops of chosen keys wait for a gate."""
+
+    def __init__(
+        self, machine: sim.Machine, resident: dict[str, float]
+    ) -> None:
+        super().__init__(machine, resident)
+        self.slow: dict[str, asyncio.Event] = {}
+
+    async def stop(self, handle: sim.Process) -> None:
+        if handle.key in self.slow:
+            await self.slow[handle.key].wait()
+        await super().stop(handle)
+
+
+async def test_a_restarts_old_engine_counts_as_ours_while_it_stops(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = _SlowSimStop(machine, {"x": 1.0, "a": 1.0, "c": 1.0})
+    scheduler = _sim_scheduler(machine, engine)
+    scheduler.release(await scheduler.acquire(_sim_spec("x", 6000)))
+    a = _sim_spec("a", 8000, min_mb=2000)
+    scheduler.release(await scheduler.acquire(a))
+    await scheduler.unload("x")
+    engine.slow["a"] = asyncio.Event()
+    regrown = asyncio.create_task(scheduler.acquire(a))
+    await _turns()
+
+    # The old "a" holds 5.6 GB until it has stopped: Bloom's, not another
+    # program's, so "c" waits for it rather than being refused.
+    c = asyncio.create_task(scheduler.acquire(_sim_spec("c", 7000)))
+    await _turns()
+    assert not c.done()
+    engine.slow["a"].set()
+    regrown = await asyncio.wait_for(regrown, 1)
+    assert regrown.reserved_mb == 8000
+    scheduler.release(regrown)
+    c = await asyncio.wait_for(c, 1)
+
+    assert c.placement.device == "cuda:0"
+    assert machine.raw_ooms == []
+    scheduler.release(c)
+
+
+async def test_a_device_unreadable_when_a_load_starts_has_no_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    clock = FakeClock()
+    broken = set()
+
+    def reads(device: str, pids: object) -> hardware.Usage | None:
+        if device in broken:
+            clock.now += 10
+            return None
+        return devices(device, pids)
+
+    def on_event(kind: str, instance: sched.Instance) -> None:
+        del instance  # Any.
+        if kind == "loading":
+            broken.add("cuda:0")
+
+    scheduler = sched.Scheduler(
+        {"fake": engine},
+        reads,
+        reserve_mb={"cuda:0": 0, "cpu": 0},
+        clock=clock,
+        on_event=on_event,
+    )
+
+    # Planned while it could be read; not started, then planned again.
+    with pytest.raises(
+        sched.InsufficientMemoryError, match="Bloom cannot read cuda:0"
+    ) as raised:
+        await asyncio.wait_for(scheduler.acquire(_spec("m", 4000)), 1)
+    assert raised.value.causes == {"unreadable"}
+    assert engine.spawned == []
+
+
+async def test_unpinning_lets_a_waiting_load_evict_the_model() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    scheduler.release(await scheduler.acquire(_spec("p", 5000)))
+    scheduler.pin("p", True)
+    busy = await scheduler.acquire(_spec("x", 4000))
+    r = asyncio.create_task(scheduler.acquire(_spec("r", 5000)))
+    await _turns()
+    assert not r.done()
+
+    scheduler.pin("p", False)
+    r = await asyncio.wait_for(r, 1)
+
+    assert engine.stopped == ["p"]
+    scheduler.release(r)
+    scheduler.release(busy)

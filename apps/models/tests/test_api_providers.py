@@ -32,7 +32,9 @@ def _fixed_urls(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _add(
-    client: testclient.TestClient, kind: str = "openai_compatible", **extra
+    client: testclient.TestClient,
+    kind: str = "openai_compatible",
+    **extra: object,
 ) -> dict:
     url = {"base_url": _URL} if kind == "openai_compatible" else {}
     response = client.post(

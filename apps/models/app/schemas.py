@@ -149,6 +149,20 @@ class RoleOut(pydantic.BaseModel):
     plan: resolve.SlotPlan
 
 
+class Note(pydantic.BaseModel):
+    """Something a model gave up to run, said for people.
+
+    Attributes:
+        code: Stable identifier: `shared` (less memory than it wants, next
+            to other models or programs), `cpu` (on the CPU, slowly) or,
+            on a picture, `tiled` (decoded in tiles).
+        message: A sentence saying what and why.
+    """
+
+    code: str
+    message: str
+
+
 class Loaded(pydantic.BaseModel):
     """A loaded (or loading) instance.
 
@@ -159,15 +173,17 @@ class Loaded(pydantic.BaseModel):
         engine: Engine running it.
         device: Device it runs on.
         state: `loading`, `ready` or `stopping`.
-        estimate_mb: Memory expected before loading.
+        estimate_mb: Memory it wants on its device, for full speed.
         measured_mb: Memory measured after loading.
-        reserved_mb: Memory held in the ledger.
+        reserved_mb: Memory granted to it in the ledger: its engine's
+            budget, less than `estimate_mb` when it runs in less.
         pinned: Never unloaded automatically.
         busy: Requests in flight.
         keep_alive: Seconds it stays loaded when idle.
         unloads_in: Seconds until the keep-alive unloads it, if idle.
         loaded_at: When it became ready.
         roles: Roles bound to it.
+        notes: What it gave up to run.
     """
 
     id: str
@@ -185,6 +201,7 @@ class Loaded(pydantic.BaseModel):
     unloads_in: float | None
     loaded_at: datetime.datetime | None
     roles: list[str]
+    notes: list[Note]
 
 
 class PinIn(pydantic.BaseModel):
@@ -357,6 +374,7 @@ class ImagesOut(pydantic.BaseModel):
         size: The size generated, `WxH`.
         steps: The sampling steps used.
         model: The catalog model.
+        notes: What the model gave up to make them.
     """
 
     created: int
@@ -365,6 +383,7 @@ class ImagesOut(pydantic.BaseModel):
     size: str
     steps: int
     model: str
+    notes: list[Note] = []
 
 
 class ProviderIn(pydantic.BaseModel):

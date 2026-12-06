@@ -368,14 +368,14 @@ def _listed(
     )
 
 
-async def _get(  # noqa: PLR0913 (a request and what explains its failure)
+async def _get(
     client: httpx.AsyncClient,
     provider: state.Provider,
     url: str,
     sent: dict[str, str],
     api_key: str | None,
     params: dict[str, str] | None = None,
-) -> Any:
+) -> object:
     await check_base_url(provider.base_url)
     try:
         reply = await client.get(

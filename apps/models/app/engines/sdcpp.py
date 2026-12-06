@@ -39,8 +39,19 @@ _WARM_UP = {"prompt": "warm-up", "width": 64, "height": 64, "seed": 0}
 _DONE = ("completed", "failed", "cancelled")
 # What sd-server holds beyond its `--max-vram`: the budget covers weights
 # and the buffers it registers, not the CUDA context (docs/guides/backend.md
-# at f036d77). Measured 0.24-0.28 GB over on an RTX 3060.
+# at f036d77). Measured at most 234 MiB over a budget that binds when it
+# decodes in tiles, on an RTX 3060; up to 662 MiB over in one piece, which
+# is why a grant below the want decodes in tiles (see `catalog/image.yaml`).
 _OUTSIDE_BUDGET_MB = 512
+# System RAM an instance on a GPU holds at a full grant: 1,406 to 2,386 MiB
+# resident for FLUX.2 klein, the most for q8 in one piece (see
+# `catalog/image.yaml`).
+_RAM_MB = 2560
+# Below its want it decodes in tiles: at most 1,584 MiB resident near its
+# want, which `_RAM_MB` covers; at its least, 6,861 for q8, which this plus
+# the 7,683 its grant leaves out covers (see `catalog/image.yaml`). It is
+# reserved the larger.
+_SHORT_RAM_MB = 600
 # Where a pass spends its time, as fractions of it: encoding the prompt,
 # sampling, then decoding and encoding the picture.
 _SAMPLING_STARTS = 0.1
@@ -56,12 +67,15 @@ class Config:
         files: Path of each component's file, e.g. `diffusion_model`.
         steps: Default sampling steps.
         cfg_scale: Default guidance scale.
+        one_piece: Whether the catalog's want was measured decoding in one
+            piece (`Memory.one_piece`).
     """
 
     model_dir: pathlib.Path
     files: dict[str, pathlib.Path]
     steps: int
     cfg_scale: float
+    one_piece: bool = False
 
 
 class GenerationError(Exception):
@@ -92,6 +106,18 @@ def fit_size(size: str, native: int) -> tuple[int, int]:
     )
 
 
+def tiles(instance: scheduler.Instance) -> bool:
+    """Whether an instance's pictures decode in tiles.
+
+    In one piece only granted all it wants, and only where that want was
+    measured decoding in one piece: such a decode is not bound by
+    `--max-vram`, and one that cannot allocate crashes `sd-server` rather
+    than fall back to tiles.
+    """
+    config: Config = instance.spec.config
+    return not config.one_piece or instance.short
+
+
 def _progress(job: dict[str, Any], images: int) -> tuple[float, str]:
     """Returns how far a job is, from 0 to 1, and its current stage."""
     progress = job.get("progress") or {}
@@ -116,12 +142,7 @@ class SdCpp:
         log_dir: Where each instance's log goes.
         client: HTTP client for warm-ups and jobs.
 
-    Attributes:
-        host_ram_mb: System RAM an instance on a GPU also holds, given
-            `--max-vram` of its estimate.
     """
-
-    host_ram_mb = 600
 
     def __init__(
         self,
@@ -138,17 +159,34 @@ class SdCpp:
         self._warm_ups: dict[int, str] = {}
         self._directories: dict[int, pathlib.Path] = {}
 
-    def estimate(
-        self, variant: catalog.Variant, kind: str, context: int
-    ) -> int:
-        """Returns the catalog's estimate; image models have no context."""
-        del kind, context  # Unused.
-        return variant.memory.estimate_mb(0)
+    def need(
+        self,
+        variant: catalog.Variant,
+        kind: str,
+        context: int,
+        learned_mb: int | None = None,
+    ) -> scheduler.Need:
+        """Returns the catalog's need; image models have no context.
+
+        On a GPU it runs in as little as the catalog's `min_mb`: it keeps
+        in RAM the weights its budget leaves out, and decodes in tiles.
+        """
+        del context, learned_mb  # No context; it never learns.
+        want = variant.memory.estimate_mb(0)
+        if kind == "cpu":
+            return scheduler.Need(want, want)
+        least = variant.memory.min_mb or want
+        return scheduler.Need(want, min(least, want), _RAM_MB, _SHORT_RAM_MB)
+
+    def learns(self, instance: scheduler.Instance) -> bool:
+        """False: sd-server draws its buffers per picture, after its load."""
+        del instance  # No instance.
+        return False
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, placement: scheduler.Placement
+        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
     ) -> process.ProcessHandle:
-        """Starts `sd-server` for `spec` on `placement.device`."""
+        """Starts `sd-server` for `spec` on `device` within `grant_mb`."""
         config: Config = spec.config
         directory = pathlib.Path(tempfile.mkdtemp(prefix="sd-server-"))
         port = self._ports.take()
@@ -176,29 +214,23 @@ class SdCpp:
             str(config.steps),
             "--cfg-scale",
             str(config.cfg_scale),
-            # Decoding in one piece is not bound by `--max-vram` and needs
-            # 2.3 GB more at 1024² (FLUX.2 klein, measured); tiles keep it
-            # within the catalog's estimate for a barely visible seam risk.
-            "--vae-tiling",
         ]
         for component, path in sorted(config.files.items()):
             command += [
                 f"--{component.replace('_', '-')}",
                 str(path.absolute()),
             ]
-        if placement.device == "cpu":
+        if device == "cpu":
             command += ["--backend", "cpu"]
         else:
-            # It offloads weights rather than exceed its budget, so the
-            # reservation is the budget plus what the budget leaves out.
-            budget = max(
-                placement.estimate_mb - _OUTSIDE_BUDGET_MB, _OUTSIDE_BUDGET_MB
-            )
+            # It keeps weights in RAM rather than exceed its budget, so the
+            # grant is the budget plus what the budget leaves out.
+            budget = max(grant_mb - _OUTSIDE_BUDGET_MB, _OUTSIDE_BUDGET_MB)
             command += ["--max-vram", f"{budget / 1024:.2f}"]
         # It needs none of our settings, and has no business with our secrets.
         env = {
             name: value
-            for name, value in process.device_env(placement.device).items()
+            for name, value in process.device_env(device).items()
             if not name.startswith("BLOOM_")
         }
         # Its own ggml libraries, before any other on the path (the image's
@@ -211,7 +243,7 @@ class SdCpp:
             handle = await process.start(
                 command,
                 port=port,
-                device=placement.device,
+                device=device,
                 log_path=self._log_dir / f"{spec.key}.log",
                 env=env,
                 cwd=directory,
@@ -262,7 +294,7 @@ class SdCpp:
         if directory is not None:
             shutil.rmtree(directory, ignore_errors=True)
 
-    async def generate(  # noqa: PLR0913 (one request's every setting)
+    async def generate(
         self,
         handle: process.ProcessHandle,
         *,
@@ -272,11 +304,15 @@ class SdCpp:
         seed: int,
         steps: int,
         n: int,
+        tiled: bool,
     ) -> AsyncIterator[dict[str, Any]]:
         """Generates pictures, reporting progress on the way.
 
         Image *i* uses `seed + i`. If the caller stops iterating, the job
-        is cancelled.
+        is cancelled. Decoding in tiles takes longer and may leave faint
+        seams, but needs much less memory: decoding in one piece is not
+        bound by `--max-vram` (2.3 GB more at 1024² for FLUX.2 klein);
+        `tiles()` says which an instance does.
 
         Yields:
             `{"progress": <0 to 1>, "stage": ...}` while it works, then
@@ -296,6 +332,7 @@ class SdCpp:
                 "batch_count": n,
                 "output_format": "png",
                 "sample_params": {"sample_steps": steps},
+                "vae_tiling_params": {"enabled": tiled},
             },
         )
         finished = False

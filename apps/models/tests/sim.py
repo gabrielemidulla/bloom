@@ -7,11 +7,17 @@ records it as a raw OOM: what the scheduler exists to prevent.
 
 Its driver either attributes GPU memory to processes (`per_pid`) or, as
 where it cannot, reports only each GPU's total; RAM is always attributed.
+
+Engines honour their grant as real ones do: one granted less than it wants
+keeps the rest in RAM and works more slowly, and never holds more than its
+grant on its device, but for a modelled overshoot. Idle, a process holds
+part of its RAM reservation; working, all of it.
 """
 
 import asyncio
 import dataclasses
 import itertools
+import math
 import random
 
 from app import hardware
@@ -112,20 +118,23 @@ class Machine:
 
 
 class Engine:
-    """Engines whose processes hold part of their estimate when idle.
+    """Engines whose processes hold part of their grant when idle.
 
-    An idle process holds `resident` (a share of its estimate, per key) on
-    its device and, on a GPU, its `ram_mb` in RAM; working, it holds its
-    whole estimate and `over` more (per key; a too-small estimate).
+    An idle process holds `resident` (a share of what it wants, per key, at
+    most its grant) on its device and, on a GPU, its `ram_mb` and what its
+    grant falls short of its want in RAM; working, it holds its whole grant
+    and `over` more (per key; a too-small estimate).
 
     With an `rng`, starting, answering and stopping each take a few event
-    loop turns, a stop sometimes fails, and the driver returns a stopped
-    process's memory a few turns after the stop. Without, everything is
-    immediate unless a test says otherwise.
+    loop turns, and a stop now and then takes many; a start sometimes
+    fails, a stop sometimes fails, and then the process sometimes keeps
+    running; the driver returns a stopped process's memory a few turns
+    after the stop. Without, everything is immediate unless a test says
+    otherwise.
 
     Args:
         machine: Where processes run.
-        resident: Share of its estimate a process holds idle, per key.
+        resident: Share of its want a process holds idle, per key.
         over: MiB a working process holds beyond its estimate, per key.
         rng: Source of delays and failures.
 
@@ -133,12 +142,12 @@ class Engine:
         gates: Per key, an event a load's health check waits for.
         idle_mb: Per key, MiB held idle instead of the resident share.
         stop_fails: Keys whose stop raises (the process still ends).
+        stuck: Keys whose stop raises and whose process keeps running.
+        chaos: Whether, with an `rng`, starts and stops fail at random.
         free_late: Whether a stopped process's memory comes back only when
             the test calls `free`.
-        on_spawn: Called with each placement as a spawn starts.
+        on_spawn: Called with each device and grant as a spawn starts.
     """
-
-    host_ram_mb = 0
 
     def __init__(
         self,
@@ -152,24 +161,35 @@ class Engine:
         self._over = over or {}
         self._rng = rng
         self._pids = itertools.count(100)
-        self._placements: dict[int, scheduler.Placement] = {}
+        self._grants: dict[int, tuple[scheduler.Placement, int]] = {}
         self._tasks: set[asyncio.Task] = set()
         self.gates: dict[str, asyncio.Event] = {}
         self.idle_mb: dict[str, int] = {}
         self.stop_fails: set[str] = set()
+        self.stuck: set[str] = set()
+        self.chaos = rng is not None
         self.free_late = False
-        self.on_spawn = lambda placement: None
+        self.on_spawn = lambda device, grant: None
+
+    def need(self, variant: object, kind: str, context: int) -> None:
+        """Unused: the tests' specs carry their needs."""
+        raise NotImplementedError
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, placement: scheduler.Placement
+        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
     ) -> Process:
         """Starts a process; it allocates while it loads."""
-        self.on_spawn(placement)
+        self.on_spawn(device, grant_mb)
+        placement = next(p for p in spec.placements if p.device == device)
+        need = placement.need
+        assert need.min_mb <= grant_mb <= need.want_mb, (spec.key, grant_mb)
+        if self.chaos and self._rng.random() < 0.03:
+            raise RuntimeError("the engine failed to start")
         process = Process(
-            next(self._pids), spec.key, f"http://{spec.key}", placement.device
+            next(self._pids), spec.key, f"http://{spec.key}", device
         )
         self._machine.processes.append(process)
-        self._placements[process.pid] = placement
+        self._grants[process.pid] = (placement, grant_mb)
         await self._turns()
         return process
 
@@ -177,11 +197,11 @@ class Engine:
         """Loads on the first call; raises if the process died."""
         await self._turns()
         if handle.loading and not handle.exited:
-            placement = self._placements[handle.pid]
-            ram = placement.ram_mb if placement.device != "cpu" else 0
-            idle = self._idle(handle.key, placement)
+            placement, grant = self._grants[handle.pid]
+            idle = self._idle(handle.key, placement.need, grant)
+            ram = self._ram(handle) * self._resident[handle.key]
             if self._machine.hold(handle, handle.device, idle) and ram:
-                self._machine.hold(handle, "cpu", ram)
+                self._machine.hold(handle, "cpu", int(ram))
         gate = self.gates.get(handle.key)
         if gate is not None:
             await gate.wait()
@@ -193,6 +213,13 @@ class Engine:
     async def stop(self, handle: Process) -> None:
         """Ends the process; its memory comes back now or a little later."""
         await self._turns()
+        if self.chaos and self._rng.random() < 0.1:
+            for _ in range(self._rng.randint(20, 60)):
+                await asyncio.sleep(0)
+        if handle.key in self.stuck or (
+            self.chaos and self._rng.random() < 0.025
+        ):
+            raise RuntimeError("stop failed; the engine still runs")
         handle.exited = True
         if self._rng is not None:
             task = asyncio.create_task(self._free_later(handle))
@@ -201,7 +228,7 @@ class Engine:
         elif not self.free_late:
             handle.held.clear()
         if handle.key in self.stop_fails or (
-            self._rng is not None and self._rng.random() < 0.05
+            self.chaos and self._rng.random() < 0.025
         ):
             raise RuntimeError("stop failed")
 
@@ -215,30 +242,51 @@ class Engine:
         """Waits until every stopped process's memory is back."""
         await asyncio.gather(*self._tasks)
 
-    def work(self, instance: scheduler.Instance) -> None:
-        """A request starts: the process grows to its whole estimate."""
+    def work(self, instance: scheduler.Instance) -> int:
+        """A request starts: the process grows to its whole grant.
+
+        Returns:
+            How many units of work the request takes: more, the less of
+            what it wants it was granted.
+        """
         process = instance.handle
-        if not process.exited:
-            self._machine.hold(
-                process,
-                process.device,
-                instance.placement.estimate_mb + self._over.get(process.key, 0),
-            )
+        if not process.exited and self._machine.hold(
+            process,
+            process.device,
+            instance.reserved_mb + self._over.get(process.key, 0),
+        ):
+            ram = self._ram(process)
+            if ram:
+                self._machine.hold(process, "cpu", ram)
+        return math.ceil(
+            instance.placement.need.want_mb / max(1, instance.reserved_mb)
+        )
 
     def rest(self, instance: scheduler.Instance) -> None:
         """The request ended: the process goes back to its idle memory."""
         process = instance.handle
         if not process.exited:
+            placement, grant = self._grants[process.pid]
             self._machine.hold(
                 process,
                 process.device,
-                self._idle(process.key, instance.placement),
+                self._idle(process.key, placement.need, grant),
             )
+            ram = self._ram(process) * self._resident[process.key]
+            if ram:
+                self._machine.hold(process, "cpu", int(ram))
 
-    def _idle(self, key: str, placement: scheduler.Placement) -> int:
+    def _ram(self, process: Process) -> int:
+        """Returns the RAM a GPU process holds working: its reservation."""
+        placement, grant = self._grants[process.pid]
+        if process.device == "cpu":
+            return 0
+        return scheduler._needs(placement, grant).get("cpu", 0)
+
+    def _idle(self, key: str, need: scheduler.Need, grant: int) -> int:
         if key in self.idle_mb:
             return self.idle_mb[key]
-        return int(placement.estimate_mb * self._resident[key])
+        return min(grant, int(need.want_mb * self._resident[key]))
 
     async def _turns(self) -> None:
         for _ in range(self._rng.randint(0, 3) if self._rng else 0):

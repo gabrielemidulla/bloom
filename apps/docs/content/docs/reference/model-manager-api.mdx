@@ -150,6 +150,17 @@ A slot has `role` and `capability`, and optionally `features`, `required` and `t
 
 **`POST /downloads`** takes `{"variant": "<id>"}` and answers `202` with the download. It is idempotent: a download already running for that variant is returned.
 
+**`GET /loaded`** gives, for each instance, `estimate_mb` (what it wants on its device for full speed), `reserved_mb` (its grant: what the ledger holds for it, and its engine's budget, less than `estimate_mb` when it runs in less), `measured_mb` and `notes`: what it gave up to run, each a stable `code` and a `message` for people:
+
+| `code` | Meaning |
+| --- | --- |
+| `shared` | It runs in less memory than it wants, so it is slower. The message says what it shares the device with as things are when asked: other models, other programs, a model Bloom could not stop, an admin's cap; or, with none of those, that it was all the device had when it loaded. It is started again with more at a later request once it could have 15 % more. |
+| `cpu` | It runs on the CPU, slowly: the GPU can never hold it next to pinned models and other programs, cannot be read, or its engine failed there (then it stays on the CPU until it is unloaded). |
+
+```json
+{"code": "shared", "message": "Runs in 5.6 GB of the 8.3 GB it wants on cuda:0, next to qwen3-8b-q4_k_m, so it is slower."}
+```
+
 **`POST /loaded/{instance_id}/pin`** takes `{"pinned": true}` or `{"pinned": false}`.
 
 ## Events
@@ -186,14 +197,16 @@ The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `cha
 `POST /v1/images/generations` answers in the OpenAI shape, with each picture as a PNG in `b64_json`, and Bloom's own `seed`, `size`, `steps` and `model` beside it:
 
 ```json
-{"created": 1796492094, "data": [{"b64_json": "iVBORw0…", "seed": 7}], "size": "512x512", "steps": 1, "model": "sdxs-512", "output_format": "png"}
+{"created": 1796492094, "data": [{"b64_json": "iVBORw0…", "seed": 7}], "size": "512x512", "steps": 1, "model": "sdxs-512", "output_format": "png", "notes": []}
 ```
+
+`notes` say what the pictures gave up, as on [`GET /loaded`](#routes), and also `tiled`: decoded in tiles to fit in less memory than the model wants, which takes a few seconds longer. A model with all it wants decodes in one piece if its catalog entry says `memory.one_piece`; one without always decodes in tiles, and that is not a note.
 
 A model draws best near its native size, so `size` is a wish: `auto` is the native square, and a larger size keeps its shape but is scaled down to the native area, with sides rounded to multiples of 16. Without `seed` the manager picks one; picture *i* of `n` uses `seed + i`, so a seed makes the same pictures again. Without `steps`, the model's own default is used.
 
-With `"stream": true`, the answer is Server-Sent Events: `image_generation.progress` with `progress` (0 to 1, over all `n` pictures) and `stage` (`preparing`, `sampling` or `vae_decode`), then one `image_generation.completed` per picture, carrying what an item of `data` carries. A failure after the stream began arrives as an `error` event with `code` and `detail`.
+With `"stream": true`, the answer is Server-Sent Events: `image_generation.progress` with `progress` (0 to 1, over all `n` pictures) and `stage` (`preparing`, `sampling` or `vae_decode`), then one `image_generation.completed` per picture, carrying what an item of `data` carries and the `notes`. A failure after the stream began arrives as an `error` event with `code` and `detail`.
 
-A picture is one request on the same ledger as chat: it loads the model when needed, may unload idle models to make room, and waits in the same queue (`queue_full` when it is long). A prompt the engine refuses fails with `generation_failed`.
+A picture is one request on the same ledger as chat: it loads the model when needed, may unload idle models to make room, and waits in the same queue (`queue_full` when it is long). Next to a chat model in use, an image model runs in less memory rather than unload it. A prompt the engine refuses fails with `generation_failed`.
 
 ### Thinking [#thinking]
 
@@ -207,7 +220,7 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 ### What happens to a request
 
 1. The manager finds the role's binding. A model that is not downloaded fails with `model_not_downloaded`, and one that fits no device with `insufficient_memory`.
-2. If the model is not loaded, the scheduler loads it, evicting the least recently used idle model to make room. A pinned or busy instance is never evicted. A model that can never fit next to pinned models and what other programs use now fails with `insufficient_memory`, whose `detail` names which of the two stands in the way and what to do; so does a load whose memory other programs keep for 30 seconds after it was reserved.
+2. If the model is not loaded, the scheduler loads it: from free memory, else unloading idle models unused for a minute, least recently used first, else (an image model) in less memory next to models in use, else unloading the other idle models too; it takes the best of these any GPU offers. A pinned or busy instance is never evicted. See [the scheduler](/concepts/models-and-roles#the-scheduler). A model that can never fit fails with `insufficient_memory`, whose `detail` names what stands in the way (pinned models, other programs, a model Bloom could not stop, a GPU that cannot be read, or the device's size) and what to do. A load whose memory other programs keep for 30 seconds after it was reserved is planned again with what is there: smaller, elsewhere, or refused that way.
 3. A request that must wait for busy models joins a queue of 8, and waits up to 300 seconds. A full queue answers `429` with `queue_full` and a `Retry-After` header. A model that also runs on the CPU waits for its GPU rather than load on the CPU.
 4. An engine that fails to start answers `503` with `engine_failed`; one that fails to answer answers `502` with `engine_error`. An engine that exited is started again by the next request.
 

@@ -6,6 +6,7 @@ from fastapi import testclient
 import pytest
 
 from app import hardware
+from app import resolve
 from tests import conftest
 
 _CHAT = {
@@ -101,7 +102,7 @@ def test_an_idle_picture_engine_never_shrinks_its_next_budget(
     client.post("/v1/images/generations", json=picture)
 
     assert (loaded["measured_mb"], loaded["reserved_mb"]) == (4433, 6500)
-    assert [p.estimate_mb for p in engine.placements] == [6500, 6500]
+    assert engine.grants == [6500, 6500]
 
 
 @pytest.mark.parametrize(
@@ -134,7 +135,31 @@ def test_a_chat_model_learns_its_footprint_within_bounds(
     client.post("/v1/chat/completions", json=_CHAT)
 
     assert reserved == 1000
-    assert [p.estimate_mb for p in engine.placements] == [1000, next_mb]
+    assert engine.grants == [1000, next_mb]
+
+
+def test_nothing_is_learned_from_a_load_granted_less_than_its_want(
+    client: testclient.TestClient,
+) -> None:
+    _load_chat(client)
+    rt = client.app.state.runtime
+    loaded = rt.scheduler.get("tiny-q4")
+    need = dataclasses.replace(loaded.placement.need, min_mb=500)
+    short = dataclasses.replace(
+        loaded,
+        placement=dataclasses.replace(loaded.placement, need=need),
+        reserved_mb=800,
+        measured_mb=800,
+        measured_exactly=True,
+    )
+
+    context = resolve.context_for(rt.facts(), rt.catalog.variant("tiny-q4")[0])
+
+    # What it holds in less says nothing of what it wants.
+    rt._learn(short)
+    assert rt.state.footprint_mb("tiny-q4", "cuda", context) is None
+    rt._learn(dataclasses.replace(short, reserved_mb=1000))
+    assert rt.state.footprint_mb("tiny-q4", "cuda", context) == 800
 
 
 def test_a_speech_model_never_learns_its_footprint(
@@ -155,7 +180,7 @@ def test_a_speech_model_never_learns_its_footprint(
     client.post("/loaded/whisper-ct2/unload")
     client.post("/v1/audio/transcriptions", **form)
 
-    assert [p.estimate_mb for p in engine.placements] == [200, 200]
+    assert engine.grants == [200, 200]
 
 
 def test_a_chat_model_on_a_gpu_reserves_ram_too(
@@ -163,7 +188,7 @@ def test_a_chat_model_on_a_gpu_reserves_ram_too(
     client: testclient.TestClient,
     engine: conftest.FakeEngine,
 ) -> None:
-    monkeypatch.setattr(engine, "host_ram_mb", 1324, raising=False)
+    monkeypatch.setattr(engine, "ram_mb", 1324)
     _load_chat(client)
 
     rt = client.app.state.runtime

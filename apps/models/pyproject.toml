@@ -47,6 +47,8 @@ select = [
     "B",            # common bugs
     "SIM",          # simplifications
     "PL",           # pylint subset
+    "ANN",          # annotations
+    "RUF100",       # unused suppressions
 ]
 ignore = [
     "D104",  # empty package __init__ files need no docstring

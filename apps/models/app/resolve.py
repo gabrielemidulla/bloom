@@ -107,8 +107,7 @@ class Facts:
         bindings: Current role bindings.
         context: Context size chat models run with (before model caps).
         embed_context: Context size embedding models run with.
-        estimate: MiB a variant needs on a device kind at a context size:
-            measured usage if known, else the engine's estimate.
+        need: Memory a variant needs on a device kind at a context size.
         store: The blob store, for download state.
         remote: Providers' models by variant id.
     """
@@ -118,7 +117,7 @@ class Facts:
     bindings: dict[str, state.Binding]
     context: int
     embed_context: int
-    estimate: Callable[[catalog.Variant, str, int], int]
+    need: Callable[[catalog.Variant, str, int], scheduler.Need]
     store: store.BlobStore
     remote: dict[str, providers.Remote] = dataclasses.field(
         default_factory=dict
@@ -143,7 +142,8 @@ def placements(
     """Lists the devices a variant could load on, preferred first.
 
     Devices of a preferred kind come first and, within a kind, the largest
-    budget first. Only devices whose budget can hold the variant are listed.
+    budget first. Only devices whose budget can hold at least the least the
+    variant runs in are listed.
 
     Args:
         facts: The world.
@@ -152,26 +152,23 @@ def placements(
         kind: Restrict to this device kind.
 
     Returns:
-        Placements with the memory estimate on each device.
+        Placements with the memory need on each device.
     """
     context = context_for(facts, model)
     candidates = []
     for device in facts.hardware.devices:
         if device.kind not in variant.devices or (kind and device.kind != kind):
             continue
-        estimate = facts.estimate(variant, device.kind, context)
-        if estimate <= device.budget_mb:
-            candidates.append((device, estimate))
+        need = facts.need(variant, device.kind, context)
+        if need.min_mb <= device.budget_mb:
+            candidates.append((device, need))
     candidates.sort(
         key=lambda item: (
             variant.devices.index(catalog.DeviceKind(item[0].kind)),
             -item[0].budget_mb,
         )
     )
-    return [
-        scheduler.Placement(device.id, estimate)
-        for device, estimate in candidates
-    ]
+    return [scheduler.Placement(device.id, need) for device, need in candidates]
 
 
 class Fit(pydantic.BaseModel):
@@ -194,28 +191,32 @@ class Fit(pydantic.BaseModel):
 def fit(facts: Facts, model: catalog.Model, variant: catalog.Variant) -> Fit:
     """Says where a variant would load on an empty machine, or why nowhere.
 
-    Uses the same estimates and device budgets as resolution and the
+    Uses the same needs and device budgets as resolution and the
     scheduler, but ignores what is loaded now.
     """
     hw = facts.hardware
     fits = placements(facts, model, variant)
     if fits:
         device = next(d for d in hw.devices if d.id == fits[0].device)
-        need = _round_gb(fits[0].estimate_mb / 1024)
+        want = fits[0].need.want_mb
+        need = _round_gb(want / 1024)
         if device.kind == catalog.DeviceKind.CPU:
             return Fit(
                 kind="cpu",
                 device=device.id,
-                memory_mb=fits[0].estimate_mb,
+                memory_mb=want,
                 reason=f"Runs on CPU; needs {need} GB of RAM.",
             )
+        total = _round_gb(device.total_mb / 1024)
         return Fit(
             kind="gpu",
             device=device.id,
-            memory_mb=fits[0].estimate_mb,
+            memory_mb=want,
             reason=(
-                f"Fits on {_gpu_name(hw, device)} ({need} GB of "
-                f"{_round_gb(device.total_mb / 1024)} GB)."
+                f"Fits on {_gpu_name(hw, device)} ({need} GB of {total} GB)."
+                if want <= device.budget_mb
+                else f"Runs on {_gpu_name(hw, device)} in less than the "
+                f"{need} GB it wants for full speed, more slowly."
             ),
         )
     usable = sorted(
@@ -232,7 +233,9 @@ def fit(facts: Facts, model: catalog.Model, variant: catalog.Variant) -> Fit:
             reason=f"Needs {wanted}; this machine has none.",
         )
     closest = usable[0]
-    need_mb = facts.estimate(variant, closest.kind, context_for(facts, model))
+    need_mb = facts.need(
+        variant, closest.kind, context_for(facts, model)
+    ).min_mb
     need = _round_gb(need_mb / 1024)
     memory = "RAM" if closest.kind == catalog.DeviceKind.CPU else "VRAM"
     total = _round_gb(closest.total_mb / 1024)
@@ -324,7 +327,8 @@ def _best_fit(
     A tier's device kind is the only one it may use. Without one, the
     preferred kind is the first the model's best variant prefers that this
     machine has (a GPU, usually), and only when no variant fits a device of
-    that kind do other kinds count.
+    that kind do other kinds count. A variant that gets all it wants there
+    beats a better one that would run in less.
     """
     variants = sorted(model.variants, key=lambda v: -v.quality)
     restricts: tuple[catalog.DeviceKind | None, ...] = (kind,)
@@ -333,21 +337,38 @@ def _best_fit(
         preferred = next((k for k in variants[0].devices if k in present), None)
         restricts = (preferred, None)
     for restrict in restricts:
-        for variant in variants:
-            fits = placements(facts, model, variant, restrict)
-            if fits:
-                return variant, fits[0]
+        found = [
+            (variant, fits[0])
+            for variant in variants
+            if (fits := placements(facts, model, variant, restrict))
+        ]
+        whole = [
+            (variant, placement)
+            for variant, placement in found
+            if placement.need.want_mb <= _budget(facts, placement)
+        ]
+        if found:
+            return (whole or found)[0]
     return None
 
 
-def _fits(facts: Facts, placement: scheduler.Placement) -> str:
-    budget = next(
+def _budget(facts: Facts, placement: scheduler.Placement) -> int:
+    return next(
         device.budget_mb
         for device in facts.hardware.devices
         if device.id == placement.device
     )
-    need = _round_gb(placement.estimate_mb / 1024)
+
+
+def _fits(facts: Facts, placement: scheduler.Placement) -> str:
+    budget = _budget(facts, placement)
+    need = _round_gb(placement.need.want_mb / 1024)
     have = _round_gb(budget / 1024)
+    if placement.need.want_mb > budget:
+        return (
+            f"Runs on {placement.device} in the {have} GB Bloom may use "
+            f"there, less than the {need} GB it wants, so more slowly."
+        )
     return (
         f"Fits {placement.device}: needs {need} GB of the {have} GB "
         "Bloom may use there."
@@ -417,7 +438,7 @@ def _plan(
         engine=variant.engine,
         downloaded=missing == 0,
         download_bytes=missing,
-        memory_mb=placement.estimate_mb if placement else None,
+        memory_mb=placement.need.want_mb if placement else None,
         license=model.license,
         dimensions=model.dimensions,
         required=slot.required,
@@ -483,19 +504,29 @@ def _too_big(
     kind: catalog.DeviceKind | None,
     variant: catalog.Variant | None = None,
 ) -> str:
+    """Says how far the device closest to holding a model falls short."""
     variants = [variant] if variant else model.variants
     context = context_for(facts, model)
-    smallest = min(v.memory.estimate_mb(context) for v in variants)
-    allowed = {k for v in variants for k in v.devices}
-    budgets = [
-        device.budget_mb
+    shortfalls = [
+        (facts.need(v, device.kind, context).min_mb, device)
         for device in facts.hardware.devices
-        if device.kind in allowed and (kind is None or device.kind == kind)
+        if kind is None or device.kind == kind
+        for v in variants
+        if device.kind in v.devices
     ]
-    largest = max(budgets, default=0)
+    if not shortfalls:
+        return f"No device of this machine can run {model.name}."
+    need_mb, device = min(shortfalls, key=lambda s: s[0] - s[1].budget_mb)
+    need = _round_gb(need_mb / 1024)
+    free = _round_gb(device.budget_mb / 1024)
+    if device.kind == catalog.DeviceKind.CPU:
+        return (
+            f"{model.name} needs {need} GB of RAM; models may use {free} GB "
+            "of it."
+        )
     return (
-        f"{model.name} needs {_round_gb(smallest / 1024)} GB; the largest "
-        f"device it can use has {_round_gb(largest / 1024)} GB free for models."
+        f"{model.name} needs {need} GB on {_gpu_name(facts.hardware, device)}, "
+        f"which has {free} GB free for models."
     )
 
 

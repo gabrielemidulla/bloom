@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from collections.abc import AsyncIterator, Callable
 import json
 import pathlib
 import threading
@@ -65,7 +66,7 @@ def _painter(data: dict) -> dict:
     ],
 )
 def test_catalog_checks_image_models(
-    tmp_path: pathlib.Path, change, message: str
+    tmp_path: pathlib.Path, change: Callable[[dict], object], message: str
 ) -> None:
     broken = json.loads(json.dumps(conftest.CATALOG))
     change(_painter(broken))
@@ -145,8 +146,10 @@ def test_generation_returns_pictures_with_their_seeds(
             "seed": 7,
             "steps": 2,
             "n": 2,
+            "tiled": False,
         }
     ]
+    assert body["notes"] == []
     assert client.get("/loaded").json()[0]["busy"] == 0
 
 
@@ -238,7 +241,7 @@ def test_not_downloaded_image_model_is_409(
     "machine",
     [
         conftest.make_hardware(
-            gpu_total_mb=4096, gpu_budget_mb=3000, cpu_budget_mb=4000
+            gpu_total_mb=2048, gpu_budget_mb=1500, cpu_budget_mb=4000
         )
     ],
 )
@@ -271,9 +274,12 @@ def test_unknown_fields_are_rejected(client: testclient.TestClient) -> None:
     assert response.status_code == 422
 
 
-def test_image_model_evicts_an_idle_chat_model(
-    client: testclient.TestClient, engine: conftest.FakeEngine
+def test_image_model_evicts_a_chat_model_nobody_used_lately(
+    monkeypatch: pytest.MonkeyPatch,
+    client: testclient.TestClient,
+    engine: conftest.FakeEngine,
 ) -> None:
+    monkeypatch.setattr(client.app.state.runtime.scheduler, "_warm_for", 0)
     _bind(client, "chat.default", "tiny-q8")
     _bind(client, "image.default", "painter-q4")
     client.post("/v1/chat/completions", json=_CHAT)
@@ -284,6 +290,41 @@ def test_image_model_evicts_an_idle_chat_model(
     assert engine.stopped == ["tiny-q8"]
     assert engine.spawned == [("tiny-q8", "cuda:0"), ("painter-q4", "cuda:0")]
     assert [i["id"] for i in client.get("/loaded").json()] == ["painter-q4"]
+    # All it wants: decoded in one piece, nothing given up.
+    assert engine.grants[-1] == 6500
+    assert engine.generations[0]["tiled"] is False
+    assert response.json()["notes"] == []
+
+
+def test_image_model_runs_in_less_next_to_a_chat_model_in_use(
+    client: testclient.TestClient, engine: conftest.FakeEngine
+) -> None:
+    _bind(client, "chat.default", "tiny-q8")
+    _bind(client, "image.default", "painter-q4")
+    client.post("/v1/chat/completions", json=_CHAT)
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+    with client.stream(
+        "POST", "/v1/images/generations", json={**_IMAGE, "stream": True}
+    ) as streamed:
+        last = [line for line in streamed.iter_lines() if line][-1]
+
+    # The chat model keeps its place; the picture gets the 9000 - 3000 left.
+    assert engine.stopped == []
+    assert engine.grants == [3000, 6000]
+    assert [g["tiled"] for g in engine.generations] == [True, True]
+    notes = response.json()["notes"]
+    assert [note["code"] for note in notes] == ["shared", "tiled"]
+    assert notes[0]["message"] == (
+        "Runs in 5.9 GB of the 6.3 GB it wants on cuda:0, next to tiny-q8, "
+        "so it is slower."
+    )
+    assert json.loads(last.removeprefix("data: "))["notes"] == notes
+    loaded = {i["id"]: i for i in client.get("/loaded").json()}
+    assert loaded["painter-q4"]["reserved_mb"] == 6000
+    assert loaded["painter-q4"]["estimate_mb"] == 6500
+    assert loaded["painter-q4"]["notes"] == notes[:1]
+    assert loaded["tiny-q8"]["notes"] == []
 
 
 @pytest.mark.parametrize(
@@ -351,7 +392,7 @@ def _engine(server: _Server) -> sdcpp.SdCpp:
     return sdcpp.SdCpp("sd-server", None, pathlib.Path("."), client)
 
 
-async def _collect(events) -> list[dict]:
+async def _collect(events: AsyncIterator[dict]) -> list[dict]:
     return [event async for event in events]
 
 
@@ -393,6 +434,7 @@ def test_sdcpp_reports_progress_and_returns_pictures_in_order(
                 seed=3,
                 steps=2,
                 n=2,
+                tiled=True,
             )
         )
     )
@@ -411,8 +453,27 @@ def test_sdcpp_reports_progress_and_returns_pictures_in_order(
             "batch_count": 2,
             "output_format": "png",
             "sample_params": {"sample_steps": 2},
+            "vae_tiling_params": {"enabled": True},
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("one_piece", "grant", "tiled"),
+    [(True, 6000, False), (True, 5999, True), (False, 6000, True)],
+)
+def test_sdcpp_decodes_in_one_piece_only_with_all_of_a_measured_want(
+    one_piece: bool, grant: int, tiled: bool
+) -> None:
+    config = sdcpp.Config(pathlib.Path("."), {}, 4, 1.0, one_piece=one_piece)
+    placement = scheduler.Placement("cuda:0", scheduler.Need(6000, 2000))
+    instance = scheduler.Instance(
+        spec=scheduler.LoadSpec("m", "sdcpp", (placement,), 300, config),
+        placement=placement,
+        reserved_mb=grant,
+    )
+
+    assert sdcpp.tiles(instance) is tiled
 
 
 def test_sdcpp_failed_job_raises_with_its_message(
@@ -421,7 +482,14 @@ def test_sdcpp_failed_job_raises_with_its_message(
     monkeypatch.setattr(sdcpp, "_POLL", 0)
     server = _Server([{"status": "failed", "error": {"message": "bad size"}}])
     events = _engine(server).generate(
-        _Handle(), prompt="x", width=64, height=64, seed=0, steps=1, n=1
+        _Handle(),
+        prompt="x",
+        width=64,
+        height=64,
+        seed=0,
+        steps=1,
+        n=1,
+        tiled=False,
     )
 
     with pytest.raises(sdcpp.GenerationError, match="bad size"):
@@ -436,7 +504,14 @@ def test_sdcpp_cancels_a_job_nobody_waits_for(
 
     async def first_then_leave() -> None:
         events = _engine(server).generate(
-            _Handle(), prompt="x", width=64, height=64, seed=0, steps=1, n=1
+            _Handle(),
+            prompt="x",
+            width=64,
+            height=64,
+            seed=0,
+            steps=1,
+            n=1,
+            tiled=False,
         )
         await anext(events)
         await events.aclose()
@@ -447,7 +522,10 @@ def test_sdcpp_cancels_a_job_nobody_waits_for(
 
 
 def _spawn(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path, device: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    device: str,
+    grant: int = 2048,
 ) -> tuple[sdcpp.SdCpp, dict]:
     """Spawns `sd-server` with a fake `process.start`; returns its call."""
     started = {}
@@ -483,9 +561,7 @@ def _spawn(
             cfg_scale=1.0,
         ),
     )
-    started["handle"] = asyncio.run(
-        engine.spawn(spec, scheduler.Placement(device, 2048))
-    )
+    started["handle"] = asyncio.run(engine.spawn(spec, device, grant))
     return engine, started
 
 
@@ -508,7 +584,24 @@ def test_sdcpp_command_names_components_and_device_budget(
     )
     assert command[command.index("--llm") + 1] == str(tmp_path / "l.gguf")
     assert command[-2:] == flags
+    # Tiles are a request's choice, from the grant.
+    assert "--vae-tiling" not in command
     assert started["env"]["LD_LIBRARY_PATH"].startswith("/opt/sd")
+
+
+@pytest.mark.parametrize(
+    ("grant", "budget"),
+    [(10_043, "9.31"), (5000, "4.38"), (2560, "2.00"), (700, "0.50")],
+)
+def test_sdcpp_budget_is_its_grant_less_the_cuda_context(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    grant: int,
+    budget: str,
+) -> None:
+    _, started = _spawn(monkeypatch, tmp_path, "cuda:0", grant)
+
+    assert started["command"][-2:] == ["--max-vram", budget]
 
 
 def test_sdcpp_runs_keyed_on_loopback_in_a_private_directory(
@@ -587,7 +680,7 @@ def test_sdcpp_spawn_failure_removes_the_directory(
     )
 
     with pytest.raises(RuntimeError, match="BLOOM_MODELS_SD_SERVER"):
-        asyncio.run(engine.spawn(spec, scheduler.Placement("cpu", 2048)))
+        asyncio.run(engine.spawn(spec, "cpu", 2048))
 
     assert not directories[0].exists()
 
@@ -595,11 +688,17 @@ def test_sdcpp_spawn_failure_removes_the_directory(
 @pytest.mark.parametrize(
     ("machine", "variant", "device"),
     [
-        (conftest.make_hardware(), "flux.2-klein-4b-q8_0", "cuda:0"),
-        # The GPU is big enough but others use it: never klein on the CPU.
+        (
+            conftest.make_hardware(gpu_budget_mb=11_776),
+            "flux.2-klein-4b-q8_0",
+            "cuda:0",
+        ),
+        # Where q8 would always run in less, q4 gets all it wants.
+        (conftest.make_hardware(), "flux.2-klein-4b-q4_0", "cuda:0"),
+        # Capped below what either wants: in less on the GPU, never the CPU.
         (
             conftest.make_hardware(gpu_budget_mb=3000),
-            "sdxs-512-dreamshaper",
+            "flux.2-klein-4b-q8_0",
             "cuda:0",
         ),
         (
@@ -625,7 +724,7 @@ def test_shipped_image_default_runs_klein_only_on_a_gpu(
         bindings={},
         context=4096,
         embed_context=512,
-        estimate=lambda v, kind, context: v.memory.estimate_mb(context),
+        need=sdcpp.SdCpp("sd-server", None, tmp_path, None).need,
         store=store.BlobStore(tmp_path),
     )
     slot = resolve.SlotIn(role="image.default", capability="image")
@@ -636,7 +735,7 @@ def test_shipped_image_default_runs_klein_only_on_a_gpu(
 
 
 @pytest.mark.parametrize(
-    "machine", [conftest.make_hardware(gpu_budget_mb=9000, cpu_budget_mb=2000)]
+    "machine", [conftest.make_hardware(gpu_budget_mb=4000, cpu_budget_mb=5000)]
 )
 def test_a_pinned_model_in_the_way_is_named_with_what_to_do(
     client: testclient.TestClient,
@@ -654,7 +753,33 @@ def test_a_pinned_model_in_the_way_is_named_with_what_to_do(
 
     assert response.status_code == 503
     assert response.json()["detail"] == (
-        "painter-q4 cannot load: it needs 6.3 GB on cuda:0, where pinned "
-        "models hold 2.9 GB, leaving 5.9 GB. Unpin a model, or bind a "
-        "smaller model."
+        "Painter cannot load: it needs at least 2.0 GB on cuda:0, where "
+        "pinned models hold 2.9 GB, leaving 1.0 GB. Unpin a model, or bind "
+        "a smaller model."
+    )
+
+
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(cpu_budget_mb=1000)]
+)
+def test_a_gpu_the_driver_cannot_read_is_named_with_what_to_do(
+    monkeypatch: pytest.MonkeyPatch, client: testclient.TestClient
+) -> None:
+    rt = client.app.state.runtime
+    reads = rt.scheduler._read_usage
+    monkeypatch.setattr(
+        rt.scheduler,
+        "_read_usage",
+        lambda device, pids: (
+            None if device == "cuda:0" else reads(device, pids)
+        ),
+    )
+    _bind(client, "image.default", "painter-q4")
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Painter cannot load: Bloom cannot read cuda:0 (the driver did not "
+        "answer). Check the GPU driver with `nvidia-smi`, then try again."
     )

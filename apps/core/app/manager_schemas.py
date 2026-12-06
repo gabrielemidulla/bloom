@@ -61,6 +61,8 @@ class Memory(pydantic.BaseModel):
     weights_mb: int
     per_1k_ctx_mb: float = 0
     overhead_mb: int = 0
+    min_mb: int | None = None
+    one_piece: bool = False
 
 
 class VariantFit(pydantic.BaseModel):
@@ -366,6 +368,13 @@ class RoleOut(pydantic.BaseModel):
     plan: SlotPlan
 
 
+class Note(pydantic.BaseModel):
+    """Something a model gave up to run, said for people."""
+
+    code: str
+    message: str
+
+
 class Loaded(pydantic.BaseModel):
     """A loaded (or loading) instance."""
 
@@ -384,6 +393,7 @@ class Loaded(pydantic.BaseModel):
     unloads_in: float | None
     loaded_at: datetime.datetime | None
     roles: list[str]
+    notes: list[Note]
 
 
 class PinIn(_Request):

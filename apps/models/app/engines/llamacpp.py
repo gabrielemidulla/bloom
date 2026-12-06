@@ -10,6 +10,8 @@ from app.engines import process
 # llama-server keeps recent prompts in RAM to reuse them, 8 GiB of it by
 # default: bounded, so that Bloom can account for it.
 _CACHE_RAM_MB = 1024
+# System RAM an instance on a GPU holds: that cache and the process itself.
+_RAM_MB = _CACHE_RAM_MB + 300
 
 
 @dataclasses.dataclass(frozen=True)
@@ -34,13 +36,7 @@ class LlamaCpp:
         binary: Path or name of `llama-server`.
         ports: Port allocator.
         log_dir: Where each instance's log goes.
-
-    Attributes:
-        host_ram_mb: System RAM an instance on a GPU also holds: its prompt
-            cache and the process itself.
     """
-
-    host_ram_mb = _CACHE_RAM_MB + 300
 
     def __init__(
         self, binary: str, ports: process.Ports, log_dir: pathlib.Path
@@ -49,24 +45,36 @@ class LlamaCpp:
         self._ports = ports
         self._log_dir = log_dir
 
-    def estimate(
-        self, variant: catalog.Variant, kind: str, context: int
-    ) -> int:
-        """Returns the catalog's estimate, the same on every device kind.
+    def need(
+        self,
+        variant: catalog.Variant,
+        kind: str,
+        context: int,
+        learned_mb: int | None = None,
+    ) -> scheduler.Need:
+        """Returns the catalog's need, or what it learned, on any kind.
 
         llama.cpp holds weights, KV cache and compute buffers wherever it
-        runs, so the kind does not change the total.
+        runs, so the kind does not change the total. It runs in nothing
+        less: with part of a model on the CPU it is several times slower.
+        On a GPU it also holds its prompt cache and itself in RAM.
         """
-        del kind  # Unused.
-        return variant.memory.estimate_mb(context)
+        want = learned_mb or variant.memory.estimate_mb(context)
+        return scheduler.Need(want, want, 0 if kind == "cpu" else _RAM_MB)
+
+    def learns(self, instance: scheduler.Instance) -> bool:
+        """True: llama-server allocates at load all it will hold."""
+        del instance  # Every instance.
+        return True
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, placement: scheduler.Placement
+        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
     ) -> process.ProcessHandle:
-        """Starts `llama-server` for `spec` on `placement.device`."""
+        """Starts `llama-server` for `spec` on `device`; it needs its want."""
+        del grant_mb  # Always its want.
         config: Config = spec.config
         port = self._ports.take()
-        on_gpu = placement.device != "cpu"
+        on_gpu = device != "cpu"
         command = [
             self._binary,
             "--model",
@@ -94,9 +102,9 @@ class LlamaCpp:
             return await process.start(
                 command,
                 port=port,
-                device=placement.device,
+                device=device,
                 log_path=self._log_dir / f"{spec.key}.log",
-                env=process.device_env(placement.device),
+                env=process.device_env(device),
             )
         except OSError as error:
             self._ports.give_back(port)

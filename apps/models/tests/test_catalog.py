@@ -7,6 +7,8 @@ import pytest
 
 from app import catalog
 from app import config
+from app import scheduler
+from app.engines import sdcpp
 from tests import conftest
 
 
@@ -41,6 +43,98 @@ def test_shipped_catalog_names_makers_and_describes_in_one_clause() -> None:
         assert model.maker is not None, model.id
         assert len(model.description) <= 70, model.id
         assert model.details, model.id
+
+
+def test_shipped_shrinkable_models_fit_whole_alone_on_a_12_gb_card() -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    # 12,288 MiB less what the driver keeps and Bloom's default reserve.
+    alone = 12_288 - 379 - 512
+    shrinkable = [
+        variant
+        for model in shipped.models.values()
+        for variant in model.variants
+        if variant.memory.min_mb is not None
+    ]
+
+    assert {v.id for v in shrinkable} == {
+        "flux.2-klein-4b-q4_0",
+        "flux.2-klein-4b-q8_0",
+    }
+    for variant in shrinkable:
+        assert variant.memory.estimate_mb(0) <= alone, variant.id
+        # The least budget a picture completes in, 1.5 GiB, and the CUDA
+        # context outside it.
+        assert variant.memory.min_mb >= 1536 + 512, variant.id
+
+
+@pytest.mark.parametrize(
+    ("variant_id", "peak", "rss_whole", "rss_least"),
+    [
+        ("flux.2-klein-4b-q4_0", 7756, 1508, 4701),
+        ("flux.2-klein-4b-q8_0", 9516, 2386, 6861),
+    ],
+)
+def test_shipped_image_needs_cover_what_was_measured(
+    variant_id: str, peak: int, rss_whole: int, rss_least: int
+) -> None:
+    """Against E3's figures, quoted in `catalog/image.yaml`."""
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant(variant_id)
+    need = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None).need(
+        variant, "cuda", 0
+    )
+    gpu = scheduler.Placement("cuda:0", need)
+
+    assert variant.memory.one_piece
+    # The budget never binds a one-piece decode, with 200 MiB to spare.
+    assert need.want_mb - 512 >= peak + 200
+    assert scheduler._needs(gpu, need.want_mb)["cpu"] >= rss_whole
+    # In tiles just below its want, 1,584 MiB resident at most.
+    assert scheduler._needs(gpu, need.want_mb - 1)["cpu"] >= 1584
+    assert scheduler._needs(gpu, need.min_mb)["cpu"] >= rss_least
+
+
+def test_only_measured_image_models_decode_in_one_piece() -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+
+    assert {
+        variant.id
+        for model in shipped.models.values()
+        for variant in model.variants
+        if variant.memory.one_piece
+    } == {"flux.2-klein-4b-q4_0", "flux.2-klein-4b-q8_0"}
+
+
+def test_min_mb_above_the_estimate_is_rejected(tmp_path: pathlib.Path) -> None:
+    broken = json.loads(json.dumps(conftest.CATALOG))
+    painter = next(m for m in broken["models"] if m["id"] == "painter")
+    painter["variants"][0]["memory"]["min_mb"] = 1_000_000
+    _write(tmp_path, "bad.yaml", broken)
+
+    with pytest.raises(catalog.CatalogError, match="more than the whole"):
+        catalog.load([tmp_path])
+
+
+@pytest.mark.parametrize(
+    "field", [{"min_mb": 500}, {"one_piece": True}], ids=["min_mb", "one_piece"]
+)
+def test_only_sdcpp_takes_a_least_or_a_one_piece_measurement(
+    tmp_path: pathlib.Path, field: dict[str, object]
+) -> None:
+    broken = json.loads(json.dumps(conftest.CATALOG))
+    chat = broken["models"][0]["variants"][0]
+    assert chat["engine"] == "llamacpp"
+    chat["memory"].update(field)
+    _write(tmp_path, "bad.yaml", broken)
+
+    with pytest.raises(catalog.CatalogError, match="only `sdcpp` takes"):
+        catalog.load([tmp_path])
 
 
 def _write(directory: pathlib.Path, name: str, data: object) -> None:

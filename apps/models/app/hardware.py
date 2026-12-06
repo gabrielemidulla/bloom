@@ -306,6 +306,11 @@ def _nvidia_gpus() -> list[Gpu]:
         _shutdown()
 
 
+def kind(device: str) -> str:
+    """Returns a device id's kind: `cuda`, `metal` or `cpu`."""
+    return device.partition(":")[0]
+
+
 def usage(device: str, pids: Collection[int] = ()) -> Usage | None:
     """Reads what a device holds now; cheap enough to call before each load.
 
@@ -316,12 +321,11 @@ def usage(device: str, pids: Collection[int] = ()) -> Usage | None:
     Returns:
         The usage, or None if the device cannot be read.
     """
-    kind, _, index = device.partition(":")
-    if kind == "cuda":
-        return _gpu_usage(int(index), pids)
+    if kind(device) == "cuda":
+        return _gpu_usage(int(device.partition(":")[2]), pids)
     total, available = _ram_mb()
     metal_share = total * 3 // 4 if _has_metal() else 0
-    if kind == "metal":
+    if kind(device) == "metal":
         # Unified memory, and no Mac to test a live reading on: Metal keeps
         # its fixed share of RAM.
         return Usage(total_mb=metal_share, used_mb=0, held_mb={})

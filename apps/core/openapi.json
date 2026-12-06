@@ -5993,6 +5993,13 @@
             },
             "type": "array",
             "title": "Roles"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/Note"
+            },
+            "type": "array",
+            "title": "Notes"
           }
         },
         "type": "object",
@@ -6011,7 +6018,8 @@
           "keep_alive",
           "unloads_in",
           "loaded_at",
-          "roles"
+          "roles",
+          "notes"
         ],
         "title": "Loaded",
         "description": "A loaded (or loading) instance."
@@ -6147,6 +6155,22 @@
             "type": "integer",
             "title": "Overhead Mb",
             "default": 0
+          },
+          "min_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Mb"
+          },
+          "one_piece": {
+            "type": "boolean",
+            "title": "One Piece",
+            "default": false
           }
         },
         "type": "object",
@@ -6978,6 +7002,25 @@
         ],
         "title": "ModuleStatus",
         "description": "Where a module is in its lifecycle.\n\n`downloading` is an enabled module waiting for its required models; it\nbecomes `idle` when they are downloaded, or `blocked` if one fails."
+      },
+      "Note": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Note",
+        "description": "Something a model gave up to run, said for people."
       },
       "PairRequest": {
         "properties": {

@@ -118,14 +118,33 @@ class Memory(_Strict):
     """Prior estimate of the memory a loaded variant needs, in MiB.
 
     Total = weights + per_1k_ctx * context / 1000 + overhead: what a
-    request at the native size holds at its peak. What llama-server holds
-    after a load replaces it on the next, within bounds; other engines'
-    memory after a load is less than a request needs, so they keep it.
+    request at the native size holds at its peak at full speed and quality,
+    its want. What llama-server holds after a load replaces it on the next,
+    within bounds; other engines' memory after a load is less than a
+    request needs, so they keep it.
+
+    Attributes:
+        weights_mb: The weights.
+        per_1k_ctx_mb: Grows with the context, per 1000 tokens.
+        overhead_mb: Compute buffers and the engine's own.
+        min_mb: `sdcpp` only: the least it runs in on a GPU, more slowly;
+            absent when it cannot run in less than its want.
+        one_piece: `sdcpp` only: whether `overhead_mb` was measured for a
+            picture decoded in one piece. Only then is one granted its want
+            decoded in one piece; otherwise always in tiles.
     """
 
     weights_mb: pydantic.NonNegativeInt
     per_1k_ctx_mb: pydantic.NonNegativeFloat = 0
     overhead_mb: pydantic.NonNegativeInt = 0
+    min_mb: pydantic.PositiveInt | None = None
+    one_piece: bool = False
+
+    @pydantic.model_validator(mode="after")
+    def _least_below_total(self) -> Self:
+        if self.min_mb is not None and self.min_mb > self.estimate_mb(0):
+            raise ValueError("`min_mb` is more than the whole estimate")
+        return self
 
     def estimate_mb(self, context: int) -> int:
         """Returns the estimated MiB for a context of `context` tokens."""
@@ -158,6 +177,12 @@ class Variant(_Strict):
         if self.engine != "sdcpp":
             if named:
                 raise ValueError("only `sdcpp` files name a `component`")
+            if self.memory.min_mb is not None or self.memory.one_piece:
+                raise ValueError(
+                    "only `sdcpp` takes `memory.min_mb` and "
+                    f"`memory.one_piece`: `{self.engine}` runs in nothing "
+                    "less than its whole estimate"
+                )
             return self
         if len(named) != len(self.source.files) or len(set(named)) != len(
             named

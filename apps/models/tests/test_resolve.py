@@ -11,6 +11,7 @@ from app import catalog
 from app import hardware
 from app import providers
 from app import resolve
+from app import scheduler
 from app import state
 from app import store
 from tests import conftest
@@ -33,9 +34,7 @@ def _facts(
         bindings=bindings or {},
         context=4096,
         embed_context=512,
-        estimate=lambda variant, kind, context: variant.memory.estimate_mb(
-            context
-        ),
+        need=conftest.FakeEngine().need,
         store=store.BlobStore(tmp_path / "data"),
     )
 
@@ -164,7 +163,27 @@ def test_too_big_for_every_device(
     )
 
     assert plan.status == "unsatisfied"
-    assert plan.reason.startswith("Big Chat needs 19.5 GB; the largest device")
+    assert plan.reason == (
+        "Big Chat needs 19.5 GB on the Fake GPU, which has 8.8 GB free for "
+        "models."
+    )
+
+
+def test_too_big_counts_the_least_a_device_can_run_it_in(
+    the_catalog: catalog.Catalog, tmp_path: pathlib.Path
+) -> None:
+    # Only a GPU runs it in less than its want: on the CPU it needs it all.
+    machine = conftest.make_hardware(gpu_total_mb=0, cpu_budget_mb=5000)
+
+    plan = resolve.resolve(
+        _facts(the_catalog, tmp_path, machine),
+        _slot(capability="image", tiers=[{"model": "painter"}]),
+    )
+
+    assert plan.status == "unsatisfied"
+    assert plan.reason == (
+        "Painter needs 6.3 GB of RAM; models may use 4.9 GB of it."
+    )
 
 
 def test_admin_binding_wins_even_against_features(
@@ -416,7 +435,8 @@ def test_fit_ignores_what_is_loaded_but_uses_measured_usage(
 ) -> None:
     model, variant = the_catalog.variant("tiny-q8")
     facts = dataclasses.replace(
-        _facts(the_catalog, tmp_path), estimate=lambda *_: 9500
+        _facts(the_catalog, tmp_path),
+        need=lambda *_: scheduler.Need(9500, 9500),
     )
 
     fit = resolve.fit(facts, model, variant)

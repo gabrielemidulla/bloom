@@ -217,7 +217,9 @@ async def create_image(
     """Draws pictures with the role's model.
 
     The role's instance stays busy until the last picture is done. A
-    streamed request that goes away cancels its job.
+    streamed request that goes away cancels its job. A model granted less
+    memory than it wants decodes in tiles, as does one whose catalog entry
+    has no measured one-piece decode; `notes` say what was given up.
     """
     binding = rt.binding(body.model, catalog.Capability.IMAGE)
     spec = rt.spec(binding)
@@ -228,6 +230,7 @@ async def create_image(
     steps = body.steps or model.image.steps
     stack = contextlib.AsyncExitStack()
     instance = await stack.enter_async_context(rt.acquire(spec))
+    tiled = sdcpp.tiles(instance)
     events = rt.engines[spec.engine].generate(
         instance.handle,
         prompt=body.prompt,
@@ -236,9 +239,24 @@ async def create_image(
         seed=seed,
         steps=steps,
         n=body.n,
+        tiled=tiled,
     )
     stack.push_async_callback(events.aclose)
-    done = {"size": f"{width}x{height}", "steps": steps, "model": model.id}
+    notes = rt.notes(instance)
+    if tiled and instance.short:
+        notes.append(
+            schemas.Note(
+                code="tiled",
+                message="Decoded in tiles to fit in less memory, which "
+                "takes a few seconds longer.",
+            )
+        )
+    done = {
+        "size": f"{width}x{height}",
+        "steps": steps,
+        "model": model.id,
+        "notes": notes,
+    }
     if body.stream:
         return responses.StreamingResponse(
             _image_events(rt, instance, events, stack, seed, done),
@@ -267,7 +285,7 @@ async def create_image(
     )
 
 
-async def _image_events(  # noqa: PLR0913 (one stream's every part)
+async def _image_events(
     rt: runtime.Runtime,
     instance: scheduler.Instance,
     events: AsyncIterator[dict[str, Any]],
@@ -291,6 +309,7 @@ async def _image_events(  # noqa: PLR0913 (one stream's every part)
                         "output_format": "png",
                         "created_at": int(time.time()),
                         **done,
+                        "notes": [note.model_dump() for note in done["notes"]],
                     }
                 )
     except (sdcpp.GenerationError, httpx.HTTPError) as error:

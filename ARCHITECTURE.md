@@ -579,8 +579,9 @@ origin; the second grows into a second framework.
 Bloom owns the files, the catalog and the scheduler, and wraps only **leaf
 engines** — never another model manager, or two things would own the VRAM.
 
-- **Engines** implement `estimate`, `spawn`, `health`, `stop` and declare
-  `host_ram_mb` (RAM an instance on a GPU keeps):
+- **Engines** implement `need` (for a variant on a kind of device: the
+  memory it wants for full speed, the least it runs in, and the RAM it keeps
+  next to a GPU), `spawn` (given its grant), `health` and `stop`:
   `llamacpp` (one `llama-server` per loaded model: chat, embeddings),
   `speech` (Bloom worker: faster-whisper STT, Kokoro TTS),
   `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images).
@@ -638,10 +639,17 @@ engines** — never another model manager, or two things would own the VRAM.
   quantized weights on a CPU. `sd-server` reads the weights on its first
   job, so a load ends with a 64-pixel warm-up job: a load is then measured
   like any other, and a model that cannot run on a device fails there and
-  falls back. Its `--max-vram` is its ledger reservation less 512 MiB,
-  since the budget leaves out the CUDA context (measured 0.24–0.28 GB
-  over); it offloads weights rather than exceed it. It always decodes in
-  tiles: untiled decoding is not bound by `--max-vram` (+2.3 GB at 1024²).
+  falls back. Its `--max-vram` is its grant less 512 MiB, since the
+  budget leaves out the CUDA context (measured at most 234 MiB over a
+  budget that binds, decoding in tiles); below its weights and buffers it
+  keeps weights in RAM and works more slowly. The engine decides how a
+  request decodes: in one piece only when the grant is the whole want and
+  the catalog says the want was measured in one piece (`one_piece`), in
+  tiles otherwise: decoding in one piece is not bound by `--max-vram`
+  (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
+  cannot allocate crashes the process. Its RAM need is 2,560 MiB at a full
+  grant (1.4–2.4 GB resident measured), and below it the larger of that
+  and 600 MiB plus what the grant leaves out.
   Each
   instance listens on loopback with a random API key the manager sends,
   and runs in a private empty directory, removed when it stops, that holds
@@ -656,7 +664,12 @@ engines** — never another model manager, or two things would own the VRAM.
   `component` (`model`, `diffusion_model`, `llm` or `vae`) and may come
   from its own repo and revision (a shared text encoder or VAE), and an image
   model its generation defaults (`image`: native `size`, `steps`,
-  `cfg_scale`). Admins can add local entries in
+  `cfg_scale`). A variant's `memory` (weights, per-1k-context and overhead
+  MiB) sums to what it wants for full speed; `memory.min_mb`, only where
+  the engine can run in less (`sdcpp`), is the least it is granted on a
+  GPU; `memory.one_piece` says an image variant's want was measured
+  decoding in one piece (without it, it always decodes in tiles). Admins
+  can add local entries in
   `<data dir>/catalog/*.yaml`.
 - **Roles**: modules never name a loaded model. System roles are
   `chat.default`, `embed.default`, `stt.default`, `tts.default`,
@@ -691,35 +704,31 @@ engines** — never another model manager, or two things would own the VRAM.
   grew by during its load, a figure kept only if nothing else on the device
   started, ended or stopped meanwhile; that gives two bounds: busy and
   loading engines at that figure for what is free now, at their whole
-  reservation for whether a model could ever fit and for the reaper. RAM is
+  reservation for the reaper and, unpinned, for whether a model could ever
+  fit (a pinned one counts as it does for what is free now). RAM is
   private RSS per engine; a cgroup's inactive page cache is not use.
   Engines see their GPU with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, NVML's order.
   Resolution sizes models by each GPU's size less the reserve (what other
   programs hold at start must not fix a smaller model or the CPU for good),
   and by the RAM available at start.
-- **Scheduler**: per-device memory ledger, single-flight loads. A GPU
-  instance also reserves on `cpu` the RAM its engine keeps (llama-server's
-  prompt cache is capped with `--cache-ram 1024`). Load on demand; unload
-  after keep-alive (default 5 min); evict idle instances LRU; pinned
-  instances stay; if busy instances block, queue (bounded, then 429 +
-  `Retry-After`). A later placement (the CPU) is used only when the GPU can
-  never hold the variant next to pinned instances and other programs, or the
-  engine failed there: a busy GPU means waiting. An idle instance put on a
-  later device for want of memory is unloaded at its next request once an
-  earlier device could hold it again. After taking the spawn lock, a load
-  re-reads its devices and starts only once the ledger fits them (an
-  evicted engine's memory may take a moment to come back), or fails with
-  `insufficient_memory` after 30 s. `insufficient_memory` names the cause:
-  pinned models, other programs and how much they use, or a device too
-  small. The reaper also drops instances whose process exited and unloads
-  idle ones when other programs grow into ledger memory; a stop that fails
-  still leaves the ledger. Estimates are priors and stay the reservation:
-  what an engine holds after load is measured and shown, and llama-server's,
-  which allocates everything at load, becomes the next load's estimate, at
-  most 1.5× the catalog's and never below 0.6× (lower only when NVML
-  attributed it). sd-server's and the speech worker's are never learned:
-  after a load they hold less than a request needs (sd-server 0.9–2.8 GB
-  less, even after a picture).
+- **Scheduler**: a per-device memory ledger of **grants**, single-flight
+  loads. A grant lies between the least an instance's variant runs in and
+  what it wants (equal for chat, embeddings and speech) and is its engine's
+  hard budget; on a GPU it also reserves RAM on `cpu`, the engine's own and
+  its share (`Need.spill`) of what the grant leaves out. One pure
+  `plan()` decides each request from the ledger and live readings: reuse,
+  else the highest rung of a ladder (free, evict cold, grant less, evict
+  warm) that any device of the fastest kind offers, else wait in a bounded
+  queue, else a slower kind, else refuse with the cause (`Plan.causes`).
+  The `Scheduler` reserves the plan atomically, stops victims, starts the
+  engine once its devices are read to fit, and measures it; the reaper
+  keeps the ledger true. What an instance gave up is a **note** in
+  `GET /loaded`. The rules are in
+  [the scheduler](apps/docs/content/docs/concepts/models-and-roles.mdx);
+  the operational detail (queue, room wait, reaper, events) is in
+  `apps/models/app/scheduler.py`'s module docstring. Engines own what is
+  theirs: their need on each device kind, and whether what they hold after
+  a load is a footprint to learn (llama-server only, at a full grant).
 - **Store**: content-addressed `blobs/sha256/<hash>`; resumable downloads with
   hash verification and progress events; references are role bindings; unbound
   variants are reclaimable ("free 12 GB"), unless being downloaded. Sizes to
@@ -749,7 +758,9 @@ answer is server-sent events: `image_generation.progress` (`progress` from
 0 to 1, `stage`), one `image_generation.completed` per image, or `error`
 (`code`, `detail`). The instance is busy for the whole generation, which
 the manager drives through `sd-server`'s job API and cancels when its
-client goes away.
+client goes away. `notes` (on the answer and on each `completed` event)
+say what the pictures gave up: the instance's notes, and `tiled` when it
+decoded in tiles to fit a grant below its want.
 
 `models` trusts its caller (core) via a shared secret, `BLOOM_MODELS_TOKEN`.
 It runs on Python 3.13, the newest version its speech dependencies support, and

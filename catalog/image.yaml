@@ -3,12 +3,50 @@
 # `image` holds what a request does not say: the native square size, the
 # steps and the guidance the model was distilled for.
 #
-# Memory is in MiB: weights = file sizes; overhead = compute buffers for a
-# picture at the native size, decoded in tiles as `sd-server` always is,
-# and the CUDA context. The sum is the reservation; `sd-server` is given it
-# less 512 MiB as `--max-vram`. Measured peaks at 1024² on an RTX 3060:
-# klein q4_0 5,414 MiB and q8_0 7,174 MiB, against 6,388 and 8,143 here
-# (untiled, 7,756 and 9,516).
+# Memory is in MiB. weights = file sizes; overhead = compute buffers for a
+# picture at the native size decoded in one piece, and the CUDA context.
+# Their sum is the want. A model granted all of it decodes in one piece, at
+# full speed, only if `one_piece` says its overhead was measured doing so:
+# a one-piece decode is not bound by the budget, and one that cannot
+# allocate crashes `sd-server`; any other decodes in tiles. `sd-server` is
+# given its grant less 512 MiB as `--max-vram`, which covers weights and
+# registered buffers, not the CUDA context: decoding in tiles it went at
+# most 234 MiB over a budget that binds, in one piece up to 662. A model
+# with `min_mb` can be granted down to that next to models in use; it then
+# decodes in tiles, keeps in RAM the weights its budget leaves out, and is
+# slower. The ledger reserves in RAM 2,560 MiB, or 600 plus what its grant
+# falls short of its want if more (the engine's need; RSS measured below).
+#
+# FLUX.2 klein 4B, 1024², 4 steps, on an RTX 3060 12 GB (sd.cpp f036d77;
+# the process's own memory, peak of a fresh process's two jobs; warm job
+# time):
+#
+#                           q4_0             q8_0
+#   one piece, no budget    7,756   6.3 s    9,516   7.0 s
+#   tiles, no budget        5,414   9.6 s    7,174   9.6 s
+#   tiles, --max-vram 2.0   2,248  13.3 s    2,250  13.7 s
+#   tiles, --max-vram 1.5   1,732  13.4 s    1,736  14.8 s
+#   --max-vram 1.0          fails: one segment needs 1,542 MB
+#
+# - want = weights + 3,600: the one-piece peak is 2,868 (q4) and 2,873
+#   (q8) above the weights. The budget (grant - 512) is then 220 (q4) and
+#   215 (q8) above the whole peak, so it never binds a one-piece decode,
+#   which goes up to 662 over a budget that binds; 200 of that margin is
+#   for what one sweep at one prompt length cannot show. q4 8,488, q8
+#   10,243; alone on a 12 GB card (12,288 less 379 the driver keeps and the
+#   512 reserve leave 11,397) both get all of it.
+# - RSS (MiB) with no budget: q4 1,406 to 1,508; q8 1,572 in tiles, 2,386
+#   in one piece. In tiles at --max-vram 8.0, near its want, q8 1,584. At
+#   --max-vram 2.0, q8 6,861 and q4 4,701.
+# - min_mb = 2,560: a 2.0 GiB budget plus 512. 1.5 GiB is the least that
+#   completes, but its largest segment leaves only 4 % spare; 2.0 GiB is
+#   as fast and leaves 39 %.
+# - Between the two, tiles: sampling is at full speed from a grant of
+#   about 6.5 GB (budget 6.0 GiB) for both; below, weights wait in RAM
+#   (peak RSS 5.3 GB for q4, 7.1 GB for q8 at 1.5 GiB).
+#
+# SDXS has not been measured decoding in one piece: its 500 is a prior, so
+# it has no `one_piece` and always decodes in tiles.
 
 models:
   - id: sdxs-512
@@ -71,7 +109,11 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        memory: {weights_mb: 4888, overhead_mb: 1500}
+        memory:
+          weights_mb: 4888
+          overhead_mb: 3600
+          min_mb: 2560
+          one_piece: true
         devices: [cuda, metal, cpu]
         quality: 1
       - id: flux.2-klein-4b-q8_0
@@ -96,6 +138,10 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        memory: {weights_mb: 6643, overhead_mb: 1500}
+        memory:
+          weights_mb: 6643
+          overhead_mb: 3600
+          min_mb: 2560
+          one_piece: true
         devices: [cuda, metal, cpu]
         quality: 2

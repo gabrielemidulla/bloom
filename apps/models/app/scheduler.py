@@ -1,38 +1,66 @@
-"""Decides which model instances are loaded, where, and for how long.
+"""Decides which model instances are loaded, where, and with how much memory.
 
 The scheduler keeps a memory ledger per device and loads instances on demand:
 
 - An instance is one loaded variant; every role bound to that variant shares
   it. Loads are single-flight: concurrent requests wait for the same load.
-- A placement fits a device when its estimate fits the device's capacity
-  next to what is reserved there. Capacity is read before every placement:
-  the device's size, minus what other programs use now, minus a fixed
-  reserve, and at most an admin's cap. A placement on a GPU also reserves
-  the RAM its engine holds, on `cpu`.
-- If it does not fit, idle unpinned instances holding memory there are
-  evicted, least recently used first.
-- If busy or loading instances stand in the way, the request waits in a
-  bounded FIFO queue; past its length or its timeout the caller gets
-  `QueueFullError`. Placements are tried in order, and a later one (the CPU)
-  is used only when an earlier device can never hold the variant next to
-  pinned instances and other programs, or the engine failed to start there:
-  a model on the CPU runs many times slower than a short wait for the GPU.
-  An idle instance put on a later device for want of memory is unloaded at
-  its next request once the earlier device could hold it again.
+- Each instance holds a grant in the ledger: memory between the least its
+  variant runs in (`Need.min_mb`) and what it wants for full speed
+  (`Need.want_mb`), handed to its engine as a hard budget. Capacity is read
+  before every decision: the device's size, minus what other programs use
+  now, minus a fixed reserve, and at most an admin's cap. A placement on a
+  GPU also reserves on `cpu` the RAM its engine holds, plus its share
+  (`Need.spill`) of what of its want the grant leaves out.
+- `plan()` decides, without side effects, by walking a ladder on every
+  placement of the fastest kind of device: reuse the loaded instance;
+  grant its want out of free memory; evict idle instances that are cold
+  (unused for `warm_for`), least recently used first; grant less than its
+  want, if at least its least, next to warm, busy and pinned instances;
+  evict warm idle ones. It takes the highest rung any device of that kind
+  offers, the first device on a tie: a free second GPU before shrinking
+  on the first. Where none fits, it waits for busy or loading instances
+  rather than use a slower kind (the CPU), unless no device of the faster
+  kind can ever hold even its least next to pinned instances and other
+  programs: a model on the CPU runs many times slower than a short wait
+  for the GPU. Past the last kind it refuses, saying why.
+- What was given up is said in notes: less memory than it wants and what
+  it shares the device with, as things are when asked; or the CPU, and
+  why, as things were when it loaded.
+- An idle instance granted less than its want is restarted at its next
+  request once it could get 15 % more without evicting a warm instance;
+  one put on a slower kind of device for want of memory, once a faster one
+  could hold it again. A restart is planned and run with the instance's
+  own spec; if the larger grant fails to start, it starts again in the
+  grant it had.
+- Waiting requests form a bounded FIFO queue; past its length or its timeout
+  the caller gets `QueueFullError`.
 - Just before an engine starts, its devices are read again, and it starts
   only once the ledger fits them: an evicted engine's memory, or another
-  program's, may take a moment to come back.
+  program's, may take a moment to come back. Spawns on one device run one
+  at a time; that re-read and the spawn happen with nothing in between.
+  A device that cannot be read has no room. If the memory does not come
+  back within `_ROOM_TIMEOUT`, the reservation is dropped and the request
+  planned again, in its turn, with what is there: smaller, elsewhere, or
+  refused with the reason.
 - Idle instances unload after their keep-alive; pinned ones stay. The
   reaper also drops instances whose process exited, and unloads idle ones
-  when other programs have grown into memory the ledger holds.
+  when other programs have grown into memory the ledger holds; never on a
+  device where a load or a stop is under way, since until it ends the
+  ledger holds both the old and the new by design. An engine that does
+  not stop when asked is asked again at every reaper tick; meanwhile its
+  memory is named as such, not as other programs'.
+- Events per key: `loading`, then `loaded` or `failed`; `unloaded` when it
+  goes. A restart is `loading` then `loaded` (or `failed`) for a key that
+  was loaded, with no `unloaded` for the instance it replaces; a load
+  whose memory never came back is `unloaded` before it is planned again.
 
 What other programs use is the device's use minus our engines'. Where the
 driver attributes memory to processes, our engines' share is exact, each
-counted at most at its reservation (more than that is not ours to plan
-with). Where it cannot, each engine is taken to hold what it held after its
-load, a figure kept only if nothing else on the device changed meanwhile;
-that gives two bounds: the least our engines hold (for what is free now)
-and the most (for what could ever be free, and for the reaper).
+counted at most at its grant (more than that is not ours to plan with).
+Where it cannot, each engine is taken to hold what it held after its load, a
+figure kept only if nothing else on the device changed meanwhile; that gives
+two bounds: the least our engines hold (for what is free now) and the most
+(for what could ever be free, and for the reaper).
 
 The scheduler starts no tasks and owns no processes: engines spawn them, and
 the caller drives `reap()` periodically. That keeps it testable with fake
@@ -41,11 +69,19 @@ engines and a fake clock.
 
 import asyncio
 import collections
-from collections.abc import AsyncIterator, Callable, Collection
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Collection,
+    Mapping,
+    Sequence,
+)
 import contextlib
 import dataclasses
 import enum
+import itertools
 import logging
+import math
 import time
 from typing import Any, Protocol
 
@@ -54,28 +90,65 @@ from app import hardware
 
 _LOG = logging.getLogger(__name__)
 _HEALTH_INTERVAL = 0.25
-# How often and how long a load re-reads its devices before it starts.
+# How often and how long a load re-reads its devices before it starts;
+# past that, it is planned again with what is there.
 _ROOM_POLL = 0.25
 _ROOM_TIMEOUT = 30
+# How long the last good reading of a device stands in for one that fails:
+# a driver that errs once must not send a GPU model to the CPU.
+_STALE = 10
 # Less than this used by other programs is a desktop's own use of a GPU:
 # not worth naming as the reason a model does not fit.
 _NOTABLE_MB = 512
+# A restart costs a load; an instance granted less than it wants is
+# restarted only for at least this much more. That margin also keeps
+# capacity that wavers around a grant from restarting it back and forth.
+_REGROW = 1.15
+# Seconds a caller turned away for a full queue should wait.
+_RETRY_AFTER = 5
+_HELD_BY = {
+    "others": "other programs use {}",
+    "stray": "a model Bloom could not stop holds {}",
+    "pinned": "pinned models hold {}",
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class Need:
+    """Memory a variant needs on one device, in MiB.
+
+    Attributes:
+        want_mb: For full speed and quality.
+        min_mb: The least it runs in there, slower; `want_mb` for an engine
+            that cannot run in less.
+        ram_mb: System RAM it also holds when the device is not `cpu`, at
+            its want.
+        short_ram_mb: Granted less than its want, the RAM it holds besides
+            its share of what the grant leaves out; `ram_mb` if None. It is
+            reserved the larger of the two.
+        spill: The share of what the grant leaves out of its want that its
+            engine then holds in RAM of its own: 1 for weights it copies
+            there, 0 for weights it maps from their file.
+    """
+
+    want_mb: int
+    min_mb: int
+    ram_mb: int = 0
+    short_ram_mb: int | None = None
+    spill: float = 1.0
 
 
 @dataclasses.dataclass(frozen=True)
 class Placement:
-    """A device an instance may load on, with its memory estimate there.
+    """A device an instance may load on, with what it needs there.
 
     Attributes:
         device: Device id, e.g. `cuda:0` or `cpu`.
-        estimate_mb: Expected memory use on that device.
-        ram_mb: System RAM the engine also holds when `device` is not
-            `cpu`, reserved on `cpu`; ignored on `cpu`.
+        need: Its memory need on that device.
     """
 
     device: str
-    estimate_mb: int
-    ram_mb: int = 0
+    need: Need
 
 
 @dataclasses.dataclass(frozen=True)
@@ -97,6 +170,20 @@ class LoadSpec:
     config: Any = None
 
 
+@dataclasses.dataclass(frozen=True)
+class Note:
+    """Something an instance gave up to run, said for people.
+
+    Attributes:
+        code: Stable identifier: `shared` (less memory than it wants, next
+            to other models or programs) or `cpu` (on the CPU, slowly).
+        message: A sentence saying what and why.
+    """
+
+    code: str
+    message: str
+
+
 class Handle(Protocol):
     """A running engine process."""
 
@@ -110,34 +197,6 @@ class Handle(Protocol):
     @property
     def exited(self) -> bool:
         """Whether the process has ended."""
-        ...
-
-
-class Engine(Protocol):
-    """Starts and stops one kind of inference server.
-
-    Attributes:
-        host_ram_mb: System RAM an instance on a GPU also holds.
-    """
-
-    host_ram_mb: int
-
-    def estimate(
-        self, variant: catalog.Variant, kind: str, context: int
-    ) -> int:
-        """Returns the MiB `variant` needs on a device of `kind`."""
-        ...
-
-    async def spawn(self, spec: LoadSpec, placement: Placement) -> Handle:
-        """Starts serving `spec` on `placement.device`."""
-        ...
-
-    async def health(self, handle: Handle) -> bool:
-        """Returns whether the server answers; raises if it died."""
-        ...
-
-    async def stop(self, handle: Handle) -> None:
-        """Stops the server and frees its memory."""
         ...
 
 
@@ -157,16 +216,20 @@ class Instance:
         spec: What was loaded.
         placement: Where it was loaded.
         state: Lifecycle state.
-        reserved_mb: Memory held in the ledger on its device: the estimate.
+        reserved_mb: Its grant: memory held in the ledger on its device,
+            from its need's least to its want, and its engine's budget.
         measured_mb: Memory it held right after the load, if measurable.
         measured_exactly: Whether the driver attributed `measured_mb` to
             its process, rather than it being the device's growth.
+        notes: What it gave up to run.
         pinned: Never unloaded automatically.
         busy: Requests in flight.
         keep_alive: Seconds it stays loaded when idle.
         last_used: Clock time of the last request's end.
         loaded_at: Clock time the load finished.
         handle: The engine's handle once spawned.
+        error: Why its load failed, for the requests that waited for it.
+        settled: Set once its load has ended, however it ended.
     """
 
     spec: LoadSpec
@@ -175,6 +238,7 @@ class Instance:
     reserved_mb: int = 0
     measured_mb: int | None = None
     measured_exactly: bool = False
+    notes: tuple[Note, ...] = ()
     pinned: bool = False
     busy: int = 0
     keep_alive: float = 0
@@ -183,12 +247,57 @@ class Instance:
     handle: Handle | None = None
     error: Exception | None = None
     settled: asyncio.Event = dataclasses.field(default_factory=asyncio.Event)
-    victims: list["Instance"] = dataclasses.field(default_factory=list)
 
     @property
     def key(self) -> str:
         """The instance id."""
         return self.spec.key
+
+    @property
+    def short(self) -> bool:
+        """Whether it was granted less than its want."""
+        return self.reserved_mb < self.placement.need.want_mb
+
+
+class Engine(Protocol):
+    """Starts and stops one kind of inference server."""
+
+    def need(
+        self,
+        variant: catalog.Variant,
+        kind: str,
+        context: int,
+        learned_mb: int | None = None,
+    ) -> Need:
+        """Returns the memory `variant` needs on a device of `kind`.
+
+        Args:
+            variant: What to run.
+            kind: The device's kind.
+            context: Context size in tokens; 0 for models without one.
+            learned_mb: What it held after an earlier load at its whole
+                want, for an engine that `learns`.
+        """
+        ...
+
+    def learns(self, instance: Instance) -> bool:
+        """Whether what `instance` held after its load is its footprint.
+
+        True only for an engine that allocates at load all it will hold.
+        """
+        ...
+
+    async def spawn(self, spec: LoadSpec, device: str, grant_mb: int) -> Handle:
+        """Starts serving `spec` on `device` within `grant_mb` of memory."""
+        ...
+
+    async def health(self, handle: Handle) -> bool:
+        """Returns whether the server answers; raises if it died."""
+        ...
+
+    async def stop(self, handle: Handle) -> None:
+        """Stops the server and frees its memory."""
+        ...
 
 
 class SchedulerError(Exception):
@@ -211,16 +320,15 @@ class InsufficientMemoryError(SchedulerError):
     """No device can hold the instance.
 
     Attributes:
-        pinned: Pinned instances stand in the way.
-        others: Other programs stand in the way.
+        causes: What stands in the way, besides the devices' size (see
+            `Plan.causes`).
     """
 
     def __init__(
-        self, message: str, *, pinned: bool = False, others: bool = False
+        self, message: str, causes: frozenset[str] = frozenset()
     ) -> None:
         super().__init__(message)
-        self.pinned = pinned
-        self.others = others
+        self.causes = causes
 
 
 class LoadFailedError(SchedulerError):
@@ -240,29 +348,470 @@ OnEvent = Callable[[str, Instance], None]
 
 
 @dataclasses.dataclass(frozen=True)
-class _Reading:
+class Reading:
     """What Bloom may reserve on a device, in all, as read just now.
 
     Attributes:
         now: Capacity with our engines counted at the least they may hold:
             what fits now, for sure.
-        ever: Capacity with our engines counted at the most they may hold:
-            what could fit once they are done, and what the reaper defends.
+        ever: Capacity with our engines counted at the most they may hold
+            once the loads under way are done: what the reaper defends.
+        reach: Capacity once every unpinned instance has gone, pinned ones
+            counted as `now` counts them: the most the ladder could ever
+            see.
         others_mb: The least other programs use.
-        used_mb: The device's whole use.
-        unsure_mb: For each idle instance whose holding is not known, by
-            key, how much more it may hold than `now` counts.
+        unsure_mb: For each idle instance, by key, how much more than `now`
+            counts its going may free: what it may hold unknown to the
+            ledger, or what it is known to hold above its grant.
+        stray_mb: What engines Bloom could not stop hold; neither in the
+            ledger nor other programs'.
+        capped: Whether an admin's cap is what bounds `ever`.
     """
 
     now: int
     ever: int
+    reach: int
     others_mb: int
-    used_mb: int
     unsure_mb: dict[str, int]
+    stray_mb: int = 0
+    capped: bool = False
+
+
+class Step(enum.StrEnum):
+    """The rungs of the ladder `plan()` walks, top first."""
+
+    REUSE = "reuse"
+    RESTART = "restart"
+    FREE = "free"
+    EVICT = "evict"
+    SHRINK = "shrink"
+    EVICT_WARM = "evict_warm"
+    WAIT = "wait"
+    SLOWER = "slower"
+    REFUSE = "refuse"
+
+
+# The rungs that load, highest first: a request takes the highest any
+# device of the fastest kind that can hold it offers.
+_RUNGS = (Step.FREE, Step.EVICT, Step.SHRINK, Step.EVICT_WARM)
+
+
+@dataclasses.dataclass(frozen=True)
+class Plan:
+    """What to do for one request, decided without side effects.
+
+    Attributes:
+        step: The rung taken. `RESTART` loads the instance anew, with the
+            old one among the victims; `WAIT` waits for busy or loading
+            instances; `SLOWER` is a rung on a slower kind of device.
+        placement: Where it runs, for a load or `REUSE`.
+        grant_mb: Device memory granted.
+        victims: Idle instances to stop first.
+        notes: What the instance gives up to run, besides memory on its
+            device (`Scheduler.notes` says that as things stand).
+        reason: Why, for people (`RESTART`, `REFUSE`).
+        causes: `REFUSE` only, what stands in the way besides the devices'
+            size: `pinned` instances, `others` (other programs), a `stray`
+            (an engine Bloom could not stop), an `unreadable` device.
+        fallback_mb: A restart in place: the grant the instance ran in, to
+            start again in if the larger one fails.
+    """
+
+    step: Step
+    placement: Placement | None = None
+    grant_mb: int = 0
+    victims: tuple[Instance, ...] = ()
+    notes: tuple[Note, ...] = ()
+    reason: str = ""
+    causes: frozenset[str] = frozenset()
+    fallback_mb: int = 0
+
+
+def plan(
+    spec: LoadSpec,
+    instances: Sequence[Instance],
+    readings: Mapping[str, Reading | None],
+    now: float,
+    *,
+    warm_for: float,
+) -> Plan:
+    """Decides how to serve a request for `spec`; changes no state.
+
+    Args:
+        spec: What the request needs.
+        instances: Every instance in the ledger. One with `spec.key`, if
+            any, is ready: the caller waits out any other state first.
+        readings: Each device's reading, None where it cannot be read. Only
+            the devices the decision needs are looked up, so a mapping that
+            reads a device on first lookup (as the scheduler's does, from
+            the driver and `/proc`) reads no more than that.
+        now: Clock time.
+        warm_for: Seconds an idle instance counts as in use after its last
+            request: next to it, others are granted less instead.
+
+    Returns:
+        The plan.
+    """
+    existing = next((i for i in instances if i.key == spec.key), None)
+    if existing is not None:
+        return _keep_or_restart(existing, instances, readings, now, warm_for)
+    reasons = []
+    causes = set()
+    wait = False
+    for group in _by_kind(spec.placements):
+        found = []
+        for placement in group:
+            devices = _needs(placement, placement.need.min_mb)
+            unknown = [d for d in devices if readings[d] is None]
+            if unknown:
+                reasons.append(
+                    f"Bloom cannot read {unknown[0]} (the driver did not "
+                    "answer)"
+                )
+                causes.add("unreadable")
+                continue
+            rung = _ladder(placement, instances, readings, now, warm_for)
+            if rung is not None:
+                found.append(rung)
+                continue
+            shortfalls = _short(placement, instances, readings)
+            if shortfalls:
+                reasons.append(_refusal(shortfalls))
+                causes.update(c for s in shortfalls for c in s.held_mb)
+            else:
+                wait = True
+        if found:
+            best = min(found, key=_rung)
+            if group[0] is spec.placements[0]:
+                return best
+            notes = best.notes
+            if best.placement.device == "cpu":
+                why = "; ".join(reasons)
+                note = Note("cpu", f"Runs on the CPU, slowly: {why}.")
+                notes = (*notes, note)
+            return dataclasses.replace(best, step=Step.SLOWER, notes=notes)
+        if wait:
+            # Busy or loading instances will make room on this faster kind.
+            return Plan(Step.WAIT)
+    return Plan(
+        Step.REFUSE, reason="; ".join(reasons), causes=frozenset(causes)
+    )
+
+
+def _by_kind(placements: Sequence[Placement]) -> list[list[Placement]]:
+    """Groups placements by their device's kind, keeping their order."""
+    return [
+        list(group)
+        for _, group in itertools.groupby(
+            placements, key=lambda p: hardware.kind(p.device)
+        )
+    ]
+
+
+def _rung(found: Plan) -> int:
+    """Ranks a rung: the higher up the ladder, the smaller."""
+    return _RUNGS.index(found.step)
+
+
+def _keep_or_restart(
+    existing: Instance,
+    instances: Sequence[Instance],
+    readings: Mapping[str, Reading | None],
+    now: float,
+    warm_for: float,
+) -> Plan:
+    """Reuses a ready instance, unless it should restart elsewhere or larger.
+
+    Only an idle, unpinned one is restarted, with its own spec, and only
+    when that needs no wait: on a faster kind of device that can hold it,
+    as a new load would be (another device of its own kind is no faster),
+    or where it is when that grants it at least `_REGROW` times as much
+    without evicting a warm instance.
+    """
+    keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
+    if existing.busy or existing.pinned:
+        return keep
+    placements = existing.spec.placements
+    earlier = placements[: placements.index(existing.placement)]
+    kind = hardware.kind(existing.placement.device)
+    for group in _by_kind(earlier):
+        if hardware.kind(group[0].device) == kind:
+            continue
+        found = [
+            rung
+            for placement in group
+            if all(
+                readings[d] is not None
+                for d in _needs(placement, placement.need.min_mb)
+            )
+            and (
+                rung := _ladder(
+                    placement, instances, readings, now, warm_for, gone=existing
+                )
+            )
+            is not None
+        ]
+        if found:
+            best = min(found, key=_rung)
+            return _restart(
+                best, existing, f"{best.placement.device} can hold it"
+            )
+    if not existing.short:
+        return keep
+    found = _ladder(
+        existing.placement,
+        instances,
+        readings,
+        now,
+        warm_for,
+        gone=existing,
+    )
+    if (
+        found is None
+        or found.step is Step.EVICT_WARM
+        or found.grant_mb < _REGROW * existing.reserved_mb
+    ):
+        return keep
+    restart = _restart(
+        found,
+        existing,
+        f"it can have {_gb(found.grant_mb)} instead of "
+        f"{_gb(existing.reserved_mb)}",
+    )
+    return dataclasses.replace(restart, fallback_mb=existing.reserved_mb)
+
+
+def _restart(found: Plan, existing: Instance, reason: str) -> Plan:
+    """Returns `found` as a restart that stops `existing` first."""
+    return dataclasses.replace(
+        found,
+        step=Step.RESTART,
+        victims=(existing, *found.victims),
+        reason=reason,
+    )
+
+
+def _ladder(
+    placement: Placement,
+    instances: Sequence[Instance],
+    readings: Mapping[str, Reading | None],
+    now: float,
+    warm_for: float,
+    *,
+    gone: Instance | None = None,
+) -> Plan | None:
+    """Walks free, evict cold, shrink and evict warm on one placement.
+
+    Args:
+        placement: Where.
+        instances: Every instance in the ledger.
+        readings: Device readings; those `placement` needs are readable.
+        now: Clock time.
+        warm_for: Seconds an idle instance stays warm.
+        gone: An instance counted as stopped: what a restart of `gone`
+            could have now.
+
+    Returns:
+        The first rung that fits, or None if it must wait or never fits.
+    """
+    need, device = placement.need, placement.device
+    devices = _needs(placement, need.min_mb)
+
+    def free(victims: Sequence[Instance]) -> dict[str, int]:
+        """Returns the MiB free per device once `victims` (and `gone`) go."""
+        going = [*victims] if gone is None else [gone, *victims]
+        out = {}
+        for d in devices:
+            reading = readings[d]
+            freed = sum(reading.unsure_mb.get(i.key, 0) for i in going)
+            held = sum(_held(i, d) for i in instances if i not in going)
+            out[d] = min(reading.now + freed, reading.reach) - held
+        return out
+
+    idle = sorted(
+        (i for i in instances if _idle(i) and not i.pinned and i is not gone),
+        key=lambda i: i.last_used,
+    )
+    cold = [i for i in idle if now - i.last_used >= warm_for]
+    victims = _victims(_needs(placement, need.want_mb), free, cold)
+    if victims is not None:
+        step = Step.EVICT if victims else Step.FREE
+        return Plan(step, placement, need.want_mb, tuple(victims))
+    # Short of its want. One that runs in less first has every cold
+    # instance on its device go, since each MiB they free is speed; then
+    # idle ones go, least recently used (so cold) first, until some grant
+    # fits: on the device, and in RAM with what the device leaves out.
+    victims = []
+    if need.min_mb < need.want_mb and free([])[device] < need.want_mb:
+        victims = [i for i in cold if _held(i, device)]
+    left = [i for i in idle if i not in victims]
+    while True:
+        room = free(victims)
+        grant = max(need.min_mb, min(need.want_mb, room[device]))
+        short = [
+            d for d, mb in _needs(placement, grant).items() if mb > room[d]
+        ]
+        if short and grant < need.want_mb:
+            # More on the device also leaves less to keep in RAM.
+            short.append(device)
+        if not short:
+            warm = any(now - i.last_used < warm_for for i in victims)
+            step = Step.EVICT_WARM if warm else Step.SHRINK
+            return Plan(step, placement, grant, tuple(victims))
+        victim = next(
+            (i for i in left if any(_held(i, d) for d in short)), None
+        )
+        if victim is None:
+            return None
+        left.remove(victim)
+        victims.append(victim)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Shortfall:
+    """A device that can never hold what a placement needs there.
+
+    Attributes:
+        device: The device.
+        need_mb: What the placement needs there at the largest grant the
+            device allows, which leaves the least in RAM.
+        least: Whether `need_mb` is less than its want: the least it runs
+            in.
+        room_mb: What the device has for it for good.
+        held_mb: What stands in the way, by cause (`Plan.causes`), where
+            the device would hold it without them; else empty.
+    """
+
+    device: str
+    need_mb: int
+    least: bool
+    room_mb: int
+    held_mb: dict[str, int]
+
+
+def _short(
+    placement: Placement,
+    instances: Sequence[Instance],
+    readings: Mapping[str, Reading | None],
+) -> list[_Shortfall]:
+    """Finds the devices that can never hold a placement, if any.
+
+    Each can if some grant from its least to its want fits, next to pinned
+    instances, other programs and engines Bloom could not stop, once every
+    other instance has gone (`Reading.reach`).
+
+    Returns:
+        One shortfall per device too small; none if the placement only has
+        to wait.
+    """
+    need = placement.need
+    pinned = {
+        device: sum(_held(i, device) for i in instances if i.pinned)
+        for device in _needs(placement, need.min_mb)
+    }
+    rooms = {d: readings[d].reach - mb for d, mb in pinned.items()}
+    grant = max(need.min_mb, min(need.want_mb, rooms[placement.device]))
+    shortfalls = []
+    for device, mb in _needs(placement, grant).items():
+        room = rooms[device]
+        if mb <= room:
+            continue
+        reading = readings[device]
+        held = {
+            "others": reading.others_mb,
+            "stray": reading.stray_mb,
+            "pinned": pinned[device],
+        }
+        # Any pinned amount is worth naming: unpinning frees it.
+        held = {
+            cause: held_mb
+            for cause, held_mb in held.items()
+            if held_mb >= _NOTABLE_MB or (cause == "pinned" and held_mb)
+        }
+        shortfalls.append(
+            _Shortfall(
+                device=device,
+                need_mb=mb,
+                least=device == placement.device and mb < need.want_mb,
+                room_mb=room,
+                held_mb=held if mb <= room + sum(held.values()) else {},
+            )
+        )
+    return shortfalls
+
+
+def _refusal(shortfalls: Sequence[_Shortfall]) -> str:
+    """Says why devices can never hold a placement, one clause each."""
+    clauses = []
+    for shortfall in shortfalls:
+        amount = ("at least " if shortfall.least else "") + _gb(
+            shortfall.need_mb
+        )
+        where = (
+            "of RAM" if shortfall.device == "cpu" else f"on {shortfall.device}"
+        )
+        if shortfall.held_mb:
+            by = " and ".join(
+                _HELD_BY[cause].format(_gb(mb))
+                for cause, mb in shortfall.held_mb.items()
+            )
+            clauses.append(
+                f"it needs {amount} {where}, where {by}, leaving "
+                f"{_gb(shortfall.room_mb)}"
+            )
+        else:
+            clauses.append(
+                f"it needs {amount} {where}, which has "
+                f"{_gb(shortfall.room_mb)} for models"
+            )
+    return "; ".join(clauses)
+
+
+def _victims(
+    needs: dict[str, int],
+    free: Callable[[Sequence[Instance]], dict[str, int]],
+    candidates: Sequence[Instance],
+) -> list[Instance] | None:
+    """Picks instances to evict, in order, until `needs` fit.
+
+    Args:
+        needs: MiB to find free, per device.
+        free: Returns the MiB free per device once the given instances
+            have gone; at least the devices of `needs`.
+        candidates: Instances that may go, in the order they would.
+
+    Returns:
+        The instances to evict (possibly none), or None if evicting every
+        candidate does not make room.
+    """
+    victims = []
+    room = free(victims)
+    if all(needs[d] <= room[d] for d in needs):
+        return victims
+    for instance in candidates:
+        if not any(needs[d] > room[d] and _held(instance, d) for d in needs):
+            continue
+        victims.append(instance)
+        room = free(victims)
+        if all(needs[d] <= room[d] for d in needs):
+            return victims
+    return None
 
 
 def _no_event(kind: str, instance: Instance) -> None:
     del kind, instance  # Unused.
+
+
+class _Readings(dict):
+    """Device readings, each read on first use."""
+
+    def __init__(self, read: Callable[[str], Reading | None]) -> None:
+        super().__init__()
+        self._read = read
+
+    def __missing__(self, device: str) -> Reading | None:
+        self[device] = reading = self._read(device)
+        return reading
 
 
 class Scheduler:
@@ -274,6 +823,9 @@ class Scheduler:
             given processes holds there; None if it cannot be read.
         reserve_mb: Memory kept free per device id; the devices to use.
         cap_mb: Admin caps on what Bloom may use, per device id.
+        warm_for: Seconds an idle instance counts as in use after its last
+            request: others are granted less next to it rather than evict
+            it.
         clock: Monotonic clock in seconds; injectable for tests.
         on_event: Called with `loading` (memory reserved), `loaded`,
             `unloaded` or `failed`.
@@ -289,6 +841,7 @@ class Scheduler:
         *,
         reserve_mb: dict[str, int],
         cap_mb: dict[str, int] | None = None,
+        warm_for: float = 60,
         clock: Callable[[], float] = time.monotonic,
         on_event: OnEvent = _no_event,
         queue_max: int = 8,
@@ -299,6 +852,7 @@ class Scheduler:
         self._read_usage = read_usage
         self._reserve_mb = dict(reserve_mb)
         self._cap_mb = dict(cap_mb or {})
+        self._warm_for = warm_for
         self._clock = clock
         self._on_event = on_event
         self._queue_max = queue_max
@@ -307,11 +861,19 @@ class Scheduler:
         self._instances: dict[str, Instance] = {}
         self._queue: collections.deque[object] = collections.deque()
         self._changed = asyncio.Condition()
-        # Spawns run one at a time, so a device's growth during a load is
-        # that load's when nothing else there started, ended or stopped
+        # Spawns on a device run one at a time, so its growth during a load
+        # is that load's when nothing else there started, ended or stopped
         # (which bumps its count here) meanwhile.
-        self._spawn_lock = asyncio.Lock()
+        self._spawning: collections.defaultdict[str, asyncio.Lock] = (
+            collections.defaultdict(asyncio.Lock)
+        )
         self._activity: collections.Counter[str] = collections.Counter()
+        # Stops under way per device, a restart's old instance included,
+        # which has left the ledger already.
+        self._stopping: collections.Counter[str] = collections.Counter()
+        self._strays: list[Instance] = []
+        self._leaving: list[Instance] = []
+        self._last_usage: dict[str, tuple[float, hardware.Usage]] = {}
 
     def instances(self) -> list[Instance]:
         """Returns the instances, loaded or loading, oldest first."""
@@ -339,7 +901,43 @@ class Scheduler:
         reading = self._read(device)
         return None if reading is None else reading.now
 
-    def _read(self, device: str) -> _Reading | None:
+    def notes(self, instance: Instance) -> tuple[Note, ...]:
+        """Returns what an instance gives up to run, as things are now.
+
+        Its notes from the load, and, if it was granted less than it
+        wants, what it shares its device with now: other models, other
+        programs, an admin's cap; or, if nothing is there any more, that
+        it was all the device had when it loaded.
+        """
+        need, device = instance.placement.need, instance.placement.device
+        if not instance.short:
+            return instance.notes
+        sharing = [
+            other.key
+            for other in self._instances.values()
+            if other is not instance
+            and other.state is not State.STOPPING
+            and _held(other, device)
+        ]
+        reading = self._read(device)
+        if reading is not None and reading.others_mb >= _NOTABLE_MB:
+            sharing.append("other programs")
+        if reading is not None and reading.stray_mb >= _NOTABLE_MB:
+            sharing.append("a model Bloom could not stop")
+        why = [f"next to {' and '.join(sharing)}"] if sharing else []
+        if reading is not None and reading.capped:
+            cap = _gb(self._cap_mb[device])
+            why.append(f"within the {cap} an admin allows models there")
+        if not why:
+            why.append(f"which was all {device} had for it when it loaded")
+        note = Note(
+            "shared",
+            f"Runs in {_gb(instance.reserved_mb)} of the {_gb(need.want_mb)} "
+            f"it wants on {device}, {', '.join(why)}, so it is slower.",
+        )
+        return (*instance.notes, note)
+
+    def _read(self, device: str) -> Reading | None:
         """Reads a device and works out the capacity bounds."""
         if device not in self._reserve_mb:
             return None
@@ -348,24 +946,34 @@ class Scheduler:
             for instance in self._instances.values()
             if _held(instance, device)
         ]
-        usage = self._read_usage(
+        strays = [stray for stray in self._strays if _held(stray, device)]
+        leaving = [i for i in self._leaving if _held(i, device)]
+        usage = self._usage(
             device,
-            [i.handle.pid for i in holders if i.handle is not None],
+            [
+                i.handle.pid
+                for i in (*holders, *strays, *leaving)
+                if i.handle is not None
+            ],
         )
         if usage is None:
             return None
-        least = most = 0
+        least = most = reach = 0
         unsure = {}
         for instance in holders:
             held = _held(instance, device)
             if usage.held_mb is not None:
-                mine = (
+                actual = (
                     0
                     if instance.handle is None
-                    else min(usage.held_mb.get(instance.handle.pid, 0), held)
+                    else usage.held_mb.get(instance.handle.pid, 0)
                 )
+                mine = min(actual, held)
                 least += mine
                 most += mine
+                reach += mine if instance.pinned else actual
+                if _idle(instance) and actual > held:
+                    unsure[instance.key] = actual - held
             elif instance.handle is None or not instance.handle.exited:
                 measured = (
                     instance.measured_mb
@@ -374,24 +982,73 @@ class Scheduler:
                 )
                 known = 0 if measured is None else min(measured, held)
                 # Idle, it holds what it held after its load; working or
-                # loading, as much as its reservation.
+                # loading, as much as its grant.
                 quiet = measured is not None and _idle(instance)
                 least += known
                 most += known if quiet else held
+                # A pinned one stays counted as `now` counts it.
+                reach += known if instance.pinned or quiet else held
                 if _idle(instance) and not quiet:
                     unsure[instance.key] = held - known
+        # A restart's old engine, out of the ledger while it stops.
+        for instance in leaving:
+            mb = (
+                _held(instance, device)
+                if usage.held_mb is None
+                else usage.held_mb.get(instance.handle.pid, 0)
+            )
+            most += mb
+            reach += mb
+        stray = (
+            0
+            if usage.held_mb is None
+            else sum(usage.held_mb.get(s.handle.pid, 0) for s in strays)
+        )
+
+        def room(ours: int) -> int:
+            others = max(0, usage.used_mb - ours)
+            return usage.total_mb - others - self._reserve_mb[device]
 
         def capacity(ours: int) -> int:
-            others = max(0, usage.used_mb - ours)
-            room = usage.total_mb - others - self._reserve_mb[device]
-            return max(0, min(room, self._cap_mb.get(device, room)))
+            return max(0, min(room(ours), self._cap_mb.get(device, room(ours))))
 
-        return _Reading(
+        return Reading(
             now=capacity(least),
             ever=capacity(most),
-            others_mb=max(0, usage.used_mb - most),
-            used_mb=usage.used_mb,
+            reach=capacity(reach),
+            others_mb=max(0, usage.used_mb - most - stray),
             unsure_mb=unsure,
+            stray_mb=stray,
+            capped=self._cap_mb.get(device, room(most)) < room(most),
+        )
+
+    def _usage(
+        self, device: str, pids: Collection[int]
+    ) -> hardware.Usage | None:
+        """Reads a device, standing a recent reading in for a failed one.
+
+        A failed read is tried once more; then the last good reading stands
+        in for `_STALE` seconds. It may miss what other programs took
+        since; every engine still starts only once its devices are read
+        to fit, and processes it does not list count as other programs.
+        """
+        for _ in range(2):
+            usage = self._read_usage(device, pids)
+            if usage is not None:
+                self._last_usage[device] = (self._clock(), usage)
+                return usage
+        read_at, usage = self._last_usage.get(device, (None, None))
+        if read_at is None or self._clock() - read_at > _STALE:
+            return None
+        return usage
+
+    def _plan(self, spec: LoadSpec) -> Plan:
+        return plan(
+            spec,
+            list(self._instances.values()),
+            _Readings(self._read),
+            self._clock(),
+            warm_for=self._warm_for,
         )
 
     @contextlib.asynccontextmanager
@@ -432,31 +1089,30 @@ class Scheduler:
             while True:
                 instance = await self._live(spec.key)
                 if instance is not None:
-                    if await self._reuse(instance, deadline):
-                        instance.keep_alive = max(
-                            instance.keep_alive, spec.keep_alive
-                        )
-                        return instance
+                    reused = await self._reuse(instance, spec, deadline)
+                    if reused is not None:
+                        return reused
                     continue
                 if not self._queue or self._queue[0] is ticket:
-                    placed = self._place(spec)
-                    if isinstance(placed, Instance):
+                    decided = self._plan(spec)
+                    if decided.step is Step.REFUSE:
+                        raise InsufficientMemoryError(
+                            decided.reason, decided.causes
+                        )
+                    if decided.step is not Step.WAIT:
                         if self._queue and self._queue[0] is ticket:
                             self._queue.popleft()
-                        # Shielded: a caller that disconnects mid-load must
-                        # not leave a half-loaded instance behind.
-                        load = asyncio.ensure_future(self._load(placed, spec))
-                        load.add_done_callback(_retrieve)
-                        loaded = await asyncio.shield(load)
-                        self._start(loaded)
-                        return loaded
-                    if placed is not None:
-                        raise placed
+                        placed = await self._place(spec, decided)
+                        if placed is not None:
+                            return placed
+                        # Its memory did not come back: planned again.
+                        continue
                 if ticket not in self._queue:
                     if len(self._queue) >= self._queue_max:
                         raise QueueFullError(
-                            "Every model slot is busy and the queue is full.",
-                            retry_after=5,
+                            "Too many requests are waiting for a model to "
+                            "finish.",
+                            retry_after=_RETRY_AFTER,
                         )
                     self._queue.append(ticket)
                 await self._wait_for_change(deadline)
@@ -469,7 +1125,6 @@ class Scheduler:
         """Ends one request on `instance`."""
         instance.busy -= 1
         instance.last_used = self._clock()
-        self._activity[instance.placement.device] += 1
         if instance.busy == 0:
             self._notify_soon()
 
@@ -505,10 +1160,11 @@ class Scheduler:
     async def reap(self) -> None:
         """Keeps the ledger true; the caller runs it every few seconds.
 
-        Drops instances whose process exited, unloads idle unpinned ones
-        whose keep-alive has passed, then relieves every device other
-        programs have grown into.
+        Asks engines that did not stop to stop again, drops instances whose
+        process exited, unloads idle unpinned ones whose keep-alive has
+        passed, then relieves every device other programs have grown into.
         """
+        await self._stop_strays()
         for key in list(self._instances):
             await self._live(key)
         now = self._clock()
@@ -529,17 +1185,45 @@ class Scheduler:
         for device in sorted(devices):
             await self._relieve(device)
 
+    async def _stop_strays(self) -> None:
+        for stray in list(self._strays):
+            if not stray.handle.exited:
+                with contextlib.suppress(Exception):
+                    await self._engines[stray.spec.engine].stop(stray.handle)
+            if stray.handle.exited:
+                self._strays.remove(stray)
+                await self._notify()
+            else:
+                _LOG.warning("%s still does not stop", stray.key)
+
     async def _relieve(self, device: str) -> None:
         """Unloads idle instances until the ledger fits a device.
 
         Least recently used first, against what other programs surely
-        leave of it.
+        leave of it. Not while a load or a stop is under way there: until
+        it ends the ledger holds both what goes and what comes, and the
+        load starts only once its memory is there.
         """
+        if self._stopping[device] or any(
+            instance.state is not State.READY and _held(instance, device)
+            for instance in self._instances.values()
+        ):
+            return
         reading = self._read(device)
         if reading is None:
             return
-        victims = self._victims(
-            {device: 0}, {device: reading.ever - self.used_mb(device)}
+        room = reading.ever - self.used_mb(device)
+        victims = _victims(
+            {device: 0},
+            lambda going: {device: room + sum(_held(i, device) for i in going)},
+            sorted(
+                (
+                    i
+                    for i in self._instances.values()
+                    if _idle(i) and not i.pinned
+                ),
+                key=lambda i: i.last_used,
+            ),
         )
         if victims is None:
             _LOG.warning(
@@ -567,29 +1251,65 @@ class Scheduler:
                 if instance.state is not State.STOPPING
             )
         )
+        await self._stop_strays()
 
-    async def _reuse(self, instance: Instance, deadline: float) -> bool:
-        """Starts a request on an existing instance, if it should serve it.
+    async def _reuse(
+        self, instance: Instance, spec: LoadSpec, deadline: float
+    ) -> Instance | None:
+        """Starts a request on an existing instance, or on its restart.
 
-        Otherwise waits for it to load or stop, or unloads it from a device
-        it should no longer be on, and returns False.
+        Returns:
+            The instance serving the request; None after waiting for a
+            loading or stopping one, or after a restart whose memory did
+            not come back, to be looked up again.
 
         Raises:
             SchedulerError: Its load failed, or the wait timed out.
         """
         if instance.state is not State.READY:
             await self._settle(instance, deadline)
-            return False
-        if self._misplaced(instance):
-            _LOG.info(
-                "Unloading %s from %s: a preferred device can hold it again",
-                instance.key,
-                instance.placement.device,
+            return None
+        decided = self._plan(spec)
+        if decided.step is Step.RESTART:
+            _LOG.info("Restarting %s: %s", instance.key, decided.reason)
+            # With its own spec, which the restart was planned with.
+            restarted = await self._place(instance.spec, decided)
+            if restarted is None:
+                return None
+            restarted.keep_alive = max(
+                restarted.keep_alive, instance.keep_alive, spec.keep_alive
             )
-            await self._stop(instance)
-            return False
+            return restarted
         self._start(instance)
-        return True
+        instance.keep_alive = max(instance.keep_alive, spec.keep_alive)
+        return instance
+
+    async def _place(self, spec: LoadSpec, decided: Plan) -> Instance | None:
+        """Loads as planned, with a request started on the result.
+
+        Returns:
+            The ready instance; None if its memory did not come back.
+        """
+        placed = self._reserve(spec, decided)
+        # Shielded: a caller that disconnects mid-load must not leave a
+        # half-loaded instance behind, nor one busy for ever.
+        load = asyncio.ensure_future(
+            self._load(placed, decided.victims, decided.fallback_mb)
+        )
+        load.add_done_callback(_retrieve)
+        try:
+            return await asyncio.shield(load)
+        except asyncio.CancelledError:
+            load.add_done_callback(self._release_unclaimed)
+            raise
+
+    def _release_unclaimed(self, load: asyncio.Future) -> None:
+        if (
+            not load.cancelled()
+            and load.exception() is None
+            and load.result() is not None
+        ):
+            self.release(load.result())
 
     def _start(self, instance: Instance) -> None:
         """Begins one request on a ready instance."""
@@ -612,7 +1332,7 @@ class Scheduler:
                     instance.settled.wait(), max(0, deadline - self._clock())
                 )
             except TimeoutError:
-                raise _timed_out() from None
+                raise self._timed_out() from None
         if instance.error is not None:
             raise instance.error
 
@@ -627,202 +1347,61 @@ class Scheduler:
         await self._stop(instance)
         return None
 
-    def _misplaced(self, instance: Instance) -> bool:
-        """Whether an idle instance could now go on an earlier device.
+    def _reserve(self, spec: LoadSpec, decided: Plan) -> Instance:
+        """Puts a planned load in the ledger and marks its victims.
 
-        That is one put on a later device for want of memory, where an
-        earlier one could now hold it, after a wait at most.
+        Runs without awaiting, right after `plan()`, so decisions and
+        reservations are atomic.
         """
-        if instance.busy or instance.pinned:
-            return False
-        placements = instance.spec.placements
-        for placement in placements[: placements.index(instance.placement)]:
-            needs = _needs(placement, placement.estimate_mb)
-            readings = {device: self._read(device) for device in needs}
-            if all(readings.values()) and not self._short(needs, readings)[0]:
-                return True
-        return False
-
-    def _place(
-        self, spec: LoadSpec
-    ) -> Instance | InsufficientMemoryError | None:
-        """Reserves memory for `spec` on the first device that can take it.
-
-        Runs without awaiting, so decisions and reservations are atomic.
-
-        Returns:
-            The new, reserved instance (its victims marked for eviction);
-            None if it must wait for busy or loading instances; or why no
-            device can hold it.
-        """
-        reasons = []
-        pinned = others = False
-        for placement in spec.placements:
-            needs = _needs(placement, placement.estimate_mb)
-            readings = {device: self._read(device) for device in needs}
-            unknown = [d for d, reading in readings.items() if reading is None]
-            if unknown:
-                reasons.append(f"{unknown[0]} is not available")
-                continue
-            victims = self._victims(
-                needs,
-                {d: r.now - self.used_mb(d) for d, r in readings.items()},
-                # An evicted instance's memory counted as other programs'
-                # comes back too.
-                {d: r.unsure_mb for d, r in readings.items()},
-            )
-            if victims is not None:
-                for victim in victims:
-                    victim.state = State.STOPPING
-                instance = Instance(
-                    spec=spec,
-                    placement=placement,
-                    reserved_mb=placement.estimate_mb,
-                    keep_alive=spec.keep_alive,
-                    last_used=self._clock(),
-                    victims=victims,
-                )
-                self._instances[spec.key] = instance
-                self._on_event("loading", instance)
-                return instance
-            short, by_pinned, by_others = self._short(needs, readings)
-            if not short:
-                return None
-            reasons.extend(short)
-            pinned |= by_pinned
-            others |= by_others
-        return InsufficientMemoryError(
-            "; ".join(reasons) or "no device to run it on",
-            pinned=pinned,
-            others=others,
+        for victim in decided.victims:
+            victim.state = State.STOPPING
+        instance = Instance(
+            spec=spec,
+            placement=decided.placement,
+            reserved_mb=decided.grant_mb,
+            notes=decided.notes,
+            keep_alive=spec.keep_alive,
+            last_used=self._clock(),
         )
+        self._instances[spec.key] = instance
+        self._on_event("loading", instance)
+        return instance
 
-    def _short(
-        self, needs: dict[str, int], readings: dict[str, _Reading]
-    ) -> tuple[list[str], bool, bool]:
-        """Says where `needs` can never fit, whatever finishes or unloads.
-
-        Returns:
-            One sentence per device too small next to pinned instances and
-            other programs, and whether each of those stands in the way.
-        """
-        sentences = []
-        by_pinned = by_others = False
-        for device, need in needs.items():
-            reading = readings[device]
-            pinned = sum(
-                _held(instance, device) + reading.unsure_mb.get(instance.key, 0)
-                for instance in self._instances.values()
-                if instance.pinned
-            )
-            room = reading.ever - pinned
-            if need <= room:
-                continue
-            causes = []
-            others = (
-                reading.others_mb if reading.others_mb >= _NOTABLE_MB else 0
-            )
-            if need <= room + pinned + others:
-                if others:
-                    causes.append(f"other programs use {_gb(others)}")
-                    by_others = True
-                if pinned:
-                    causes.append(f"pinned models hold {_gb(pinned)}")
-                    by_pinned = True
-            if causes:
-                sentences.append(
-                    f"it needs {_gb(need)} on {device}, where "
-                    f"{' and '.join(causes)}, leaving {_gb(room)}"
-                )
-            else:
-                sentences.append(
-                    f"it needs {_gb(need)} on {device}, which has "
-                    f"{_gb(room)} for models"
-                )
-        return sentences, by_pinned, by_others
-
-    def _victims(
+    async def _load(
         self,
-        needs: dict[str, int],
-        free: dict[str, int],
-        unsure: dict[str, dict[str, int]] | None = None,
-    ) -> list[Instance] | None:
-        """Picks idle instances to evict so `needs` fit.
-
-        Args:
-            needs: MiB to find free, per device.
-            free: MiB free in the ledger now, per device.
-            unsure: Per device, what evicting an instance may free beyond
-                its reservation there, by key.
-
-        Returns:
-            The instances to evict (possibly none), or None if it cannot fit
-            without touching busy, loading or pinned instances.
-        """
-        free = dict(free)
-        if all(needs[d] <= free[d] for d in needs):
-            return []
-        idle = sorted(
-            (
-                instance
-                for instance in self._instances.values()
-                if _idle(instance) and not instance.pinned
-            ),
-            key=lambda instance: instance.last_used,
-        )
-        victims = []
-        for instance in idle:
-            if not any(
-                needs[d] > free[d] and _held(instance, d) for d in needs
-            ):
-                continue
-            victims.append(instance)
-            for device in needs:
-                free[device] += _held(instance, device) + (unsure or {}).get(
-                    device, {}
-                ).get(instance.key, 0)
-            if all(needs[d] <= free[d] for d in needs):
-                return victims
-        return None
-
-    async def _load(self, instance: Instance, spec: LoadSpec) -> Instance:
+        instance: Instance,
+        victims: Sequence[Instance],
+        fallback_mb: int = 0,
+    ) -> Instance | None:
         """Evicts the victims, spawns the engine and waits for its health.
 
-        If the engine fails, the next candidate device is tried; when none is
-        left, the instance is dropped and every waiter gets the error.
+        If the engine fails, a restart in place starts again in the grant
+        it had (`fallback_mb`), and anything else on the next candidate
+        device; when none is left, the instance is dropped and every
+        waiter gets the error.
 
         Returns:
-            The ready instance: `instance`, or its replacement on a fallback
-            device.
+            The ready instance, busy with one request: `instance`, or its
+            replacement; None if its memory did not come back, and it was
+            dropped.
+
+        Raises:
+            LoadFailedError: The engine failed wherever it was tried.
         """
-        victims, instance.victims = instance.victims, []
         await asyncio.gather(*(self._stop(victim) for victim in victims))
         try:
-            async with self._spawn_lock:
-                before = await self._room(instance)
-                await self._spawn(instance, before)
-        except InsufficientMemoryError as error:
-            await self._fail(instance, error)
-            raise
+            spawned = await self._spawn_in_room(instance)
         except Exception as error:  # Engines fail in many ways.
-            message = (
-                f"{instance.key!r} failed to start on "
-                f"{instance.placement.device}: {error}"
-            )
-            del self._instances[instance.key]
-            position = spec.placements.index(instance.placement)
-            fallback = dataclasses.replace(
-                spec, placements=spec.placements[position + 1 :]
-            )
-            placed = self._place(fallback) if fallback.placements else None
-            if isinstance(placed, Instance):
-                _LOG.warning("%s; trying %s", message, placed.placement.device)
-                try:
-                    return await self._load(placed, fallback)
-                finally:
-                    instance.settled.set()
-            await self._fail(instance, LoadFailedError(message))
-            raise instance.error from error
+            return await self._load_instead(instance, error, fallback_mb)
+        if not spawned:
+            self._drop(instance)
+            instance.settled.set()
+            self._on_event("unloaded", instance)
+            await self._notify()
+            return None
+        # Busy before anyone sees it ready, so that no load evicts it
+        # before its own request starts.
+        self._start(instance)
         instance.state = State.READY
         instance.loaded_at = self._clock()
         instance.last_used = instance.loaded_at
@@ -831,61 +1410,117 @@ class Scheduler:
         await self._notify()
         return instance
 
-    async def _fail(self, instance: Instance, error: SchedulerError) -> None:
-        """Drops a failed load and hands its error to every waiter."""
+    async def _load_instead(
+        self, instance: Instance, error: Exception, fallback_mb: int
+    ) -> Instance | None:
+        """Loads a failed instance in its old grant, or on a later device.
+
+        Returns:
+            As `_load`.
+
+        Raises:
+            LoadFailedError: It failed there too, or nothing was left to
+                try.
+        """
+        spec, device = instance.spec, instance.placement.device
+        message = f"{instance.key!r} failed to start on {device}: {error}"
+        self._drop(instance)
+        if fallback_mb:
+            # It ran in that grant a moment ago: likelier to start again
+            # there than anywhere else.
+            decided = Plan(Step.SHRINK, instance.placement, fallback_mb)
+        else:
+            devices = [placement.device for placement in spec.placements]
+            later = spec.placements[devices.index(device) + 1 :]
+            spec = dataclasses.replace(spec, placements=later)
+            decided = self._plan(spec) if later else None
+        if decided is not None and decided.placement is not None:
+            if decided.placement.device == "cpu":
+                note = Note(
+                    "cpu",
+                    f"Runs on the CPU, slowly: it failed on {device}. "
+                    "Unload it to try the GPU again.",
+                )
+                decided = dataclasses.replace(
+                    decided, notes=(*decided.notes, note)
+                )
+            placed = self._reserve(spec, decided)
+            _LOG.warning("%s; trying %s", message, placed.placement.device)
+            try:
+                return await self._load(placed, decided.victims)
+            finally:
+                instance.settled.set()
+        await self._fail(instance, LoadFailedError(message))
+        raise instance.error from error
+
+    def _drop(self, instance: Instance) -> None:
         if self._instances.get(instance.key) is instance:
             del self._instances[instance.key]
+
+    async def _fail(self, instance: Instance, error: SchedulerError) -> None:
+        """Drops a failed load and hands its error to every waiter."""
+        self._drop(instance)
         instance.error = error
         instance.settled.set()
         self._on_event("failed", instance)
         await self._notify()
 
-    async def _room(self, instance: Instance) -> int | None:
-        """Waits until the ledger fits every device the instance needs.
+    def _room(self, instance: Instance) -> bool:
+        """Reads whether the ledger fits every device the instance needs.
+
+        A device that cannot be read does not: `plan()` would not have
+        used it either.
+        """
+        for device in _needs(instance.placement, instance.reserved_mb):
+            reading = self._read(device)
+            if reading is None or self.used_mb(device) > reading.now:
+                return False
+        return True
+
+    async def _spawn_in_room(self, instance: Instance) -> bool:
+        """Spawns the instance once the ledger fits its devices.
+
+        It waits outside its device's lock, so loads elsewhere go on;
+        under the lock its devices are read once more and the engine
+        spawns with nothing in between.
 
         Returns:
-            The use of its own device then, None if unreadable.
-
-        Raises:
-            InsufficientMemoryError: Other programs kept the memory.
+            Whether it spawned; not if the memory did not come back within
+            `_ROOM_TIMEOUT`.
         """
-        needs = _needs(instance.placement, instance.reserved_mb)
         deadline = self._clock() + _ROOM_TIMEOUT
         while True:
-            readings = {device: self._read(device) for device in needs}
-            short = [
-                device
-                for device, reading in readings.items()
-                if reading is not None and self.used_mb(device) > reading.now
-            ]
-            if not short:
-                reading = readings[instance.placement.device]
-                return None if reading is None else reading.used_mb
+            if self._room(instance):
+                async with self._spawning[instance.placement.device]:
+                    if self._room(instance):
+                        await self._spawn(instance)
+                        return True
             if self._clock() >= deadline:
-                raise InsufficientMemoryError(
-                    f"other programs took the memory reserved for it on "
-                    f"{short[0]}; try again",
-                    others=True,
+                _LOG.warning(
+                    "The memory reserved for %s on %s did not come back; "
+                    "planning it again",
+                    instance.key,
+                    instance.placement.device,
                 )
+                return False
             await asyncio.sleep(_ROOM_POLL)
 
-    async def _spawn(self, instance: Instance, before: int | None) -> None:
+    async def _spawn(self, instance: Instance) -> None:
         """Starts the engine, waits for its health and measures it.
 
-        Args:
-            instance: What to start.
-            before: Its device's use just before, to measure the load by
-                where the driver cannot attribute memory to it.
+        Where the driver cannot attribute memory to the engine, the load is
+        measured by its device's growth meanwhile.
         """
         engine = self._engines[instance.spec.engine]
         device = instance.placement.device
+        before = self._read_usage(device, [])
         activity = self._activity[device]
         alone = not any(
             other.busy or other.state is State.STOPPING
             for other in self._instances.values()
             if other.placement.device == device
         )
-        handle = await engine.spawn(instance.spec, instance.placement)
+        handle = await engine.spawn(instance.spec, device, instance.reserved_mb)
         instance.handle = handle
         try:
             async with asyncio.timeout(self._load_timeout):
@@ -905,7 +1540,7 @@ class Scheduler:
         ):
             # Another program allocating meanwhile would be counted too;
             # nothing can tell, so a load is assumed to take seconds.
-            instance.measured_mb = max(0, after.used_mb - before)
+            instance.measured_mb = max(0, after.used_mb - before.used_mb)
 
     async def _stop_all(self, instances: list[Instance]) -> None:
         # Marked first, so that no load picks them as victims meanwhile.
@@ -916,34 +1551,50 @@ class Scheduler:
     async def _stop(self, instance: Instance) -> None:
         """Stops an instance and drops it from the ledger, whatever happens.
 
-        If the engine fails to stop, its process may still hold memory; the
-        next reading counts that as another program's.
+        If the engine fails to stop and its process still runs, it is
+        asked again at every reaper tick; meanwhile its memory counts
+        against capacity, named as an engine Bloom could not stop.
         """
-        if self._instances.get(instance.key) is not instance:
-            return
+        # A victim may have been replaced in the ledger by its own restart.
+        replaced = self._instances.get(instance.key) is not instance
         instance.state = State.STOPPING
+        devices = _needs(instance.placement, instance.reserved_mb)
+        self._stopping.update(devices.keys())
+        if replaced:
+            self._leaving.append(instance)
         try:
             if instance.handle is not None:
                 await self._engines[instance.spec.engine].stop(instance.handle)
         except Exception:  # Engines fail in many ways.
             _LOG.exception("Stopping %s failed", instance.key)
+            if not instance.handle.exited:
+                self._strays.append(instance)
         finally:
-            if self._instances.get(instance.key) is instance:
-                del self._instances[instance.key]
-            for device in _needs(instance.placement, instance.reserved_mb):
-                self._activity[device] += 1
-            self._on_event("unloaded", instance)
+            self._stopping.subtract(devices.keys())
+            if replaced:
+                self._leaving.remove(instance)
+            self._drop(instance)
+            self._activity.update(devices.keys())
+            # A restart's `loading` stands for both: its key never left.
+            if not replaced:
+                self._on_event("unloaded", instance)
             await self._notify()
 
     async def _wait_for_change(self, deadline: float) -> None:
         remaining = deadline - self._clock()
         if remaining <= 0:
-            raise _timed_out()
+            raise self._timed_out()
         async with self._changed:
             try:
                 await asyncio.wait_for(self._changed.wait(), remaining)
             except TimeoutError:
-                raise _timed_out() from None
+                raise self._timed_out() from None
+
+    def _timed_out(self) -> QueueFullError:
+        return QueueFullError(
+            f"Waited {self._queue_timeout:g} s for a model to finish or load.",
+            retry_after=_RETRY_AFTER,
+        )
 
     async def _notify(self) -> None:
         async with self._changed:
@@ -954,11 +1605,23 @@ class Scheduler:
             asyncio.get_running_loop().create_task(self._notify())
 
 
-def _needs(placement: Placement, mb: int) -> dict[str, int]:
-    """Returns the MiB a placement reserves per device, `mb` on its own."""
-    if placement.ram_mb and placement.device != "cpu":
-        return {placement.device: mb, "cpu": placement.ram_mb}
-    return {placement.device: mb}
+def _needs(placement: Placement, grant: int) -> dict[str, int]:
+    """Returns the MiB a placement holds per device, granted `grant`.
+
+    Away from the CPU, its engine also holds RAM, and keeps there whatever
+    of its want the grant leaves out.
+    """
+    if placement.device == "cpu":
+        return {"cpu": grant}
+    need = placement.need
+    ram = need.ram_mb
+    if grant < need.want_mb:
+        base = need.ram_mb if need.short_ram_mb is None else need.short_ram_mb
+        spilt = math.ceil(need.spill * (need.want_mb - grant))
+        ram = max(ram, base + spilt)
+    if ram:
+        return {placement.device: grant, "cpu": ram}
+    return {placement.device: grant}
 
 
 def _held(instance: Instance, device: str) -> int:
@@ -969,12 +1632,6 @@ def _held(instance: Instance, device: str) -> int:
 def _idle(instance: Instance) -> bool:
     """Whether an instance is loaded and serving no request."""
     return instance.state is State.READY and not instance.busy
-
-
-def _timed_out() -> QueueFullError:
-    return QueueFullError(
-        "Timed out waiting for a busy model to finish.", retry_after=5
-    )
 
 
 def _retrieve(task: asyncio.Future) -> None:

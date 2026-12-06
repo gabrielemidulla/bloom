@@ -3,7 +3,6 @@
 import asyncio
 from collections.abc import AsyncIterator
 import contextlib
-import dataclasses
 import datetime
 import logging
 import time
@@ -31,6 +30,13 @@ _REAP_INTERVAL = 5
 # A measurement this far from the catalog's prior is more likely polluted
 # (another program allocating during the load) or a broken prior than true.
 _LEARN_RANGE = (0.6, 1.5)
+# What a person can do about each cause of an `insufficient_memory`.
+_ACTIONS = {
+    "pinned": "unpin a model",
+    "others": "close programs using that memory",
+    "stray": "restart the model manager",
+    "unreadable": "check the GPU driver with `nvidia-smi`, then try again",
+}
 
 
 class Runtime:
@@ -100,6 +106,7 @@ class Runtime:
                 for device in hw.devices
             },
             cap_mb=caps,
+            warm_for=settings.warm_for,
             on_event=self._on_instance_event,
             queue_max=settings.queue_max,
             queue_timeout=settings.queue_timeout,
@@ -138,7 +145,7 @@ class Runtime:
             bindings=self.state.bindings(),
             context=self.settings.context,
             embed_context=self.settings.embed_context,
-            estimate=self.estimate,
+            need=self.need,
             store=self.store,
             remote=self.remote_models(),
         )
@@ -168,14 +175,14 @@ class Runtime:
             )
         return providers.decrypt(secret.get_secret_value(), provider, blob)
 
-    def estimate(
+    def need(
         self, variant: catalog_lib.Variant, kind: str, context: int
-    ) -> int:
-        """Returns the learned footprint, else the engine's estimate."""
+    ) -> sched.Need:
+        """Returns the engine's need, given what it learned, if anything."""
         learned = self.state.footprint_mb(variant.id, kind, context)
-        if learned is not None:
-            return learned
-        return self.engines[variant.engine].estimate(variant, kind, context)
+        return self.engines[variant.engine].need(
+            variant, kind, context, learned
+        )
 
     def binding(
         self, role: str, capability: catalog_lib.Capability
@@ -258,6 +265,7 @@ class Runtime:
             assert model.image is not None
             engine_config = sdcpp.Config(
                 model_dir=directory,
+                one_piece=variant.memory.one_piece,
                 files={
                     str(file.component): directory / file.path
                     for file in variant.source.files
@@ -269,14 +277,10 @@ class Runtime:
             engine_config = speech.Config(
                 task=model.capability.value, model_dir=directory
             )
-        ram = self.engines[variant.engine].host_ram_mb
         return sched.LoadSpec(
             key=variant.id,
             engine=variant.engine,
-            placements=tuple(
-                dataclasses.replace(placement, ram_mb=ram)
-                for placement in candidates
-            ),
+            placements=tuple(candidates),
             keep_alive=keep_alive,
             config=engine_config,
         )
@@ -289,6 +293,11 @@ class Runtime:
 
         Yields:
             The ready instance.
+
+        Raises:
+            problems.ProblemError: The queue is full or the wait timed out
+                (429), or no device can hold it or it failed to start
+                (503).
         """
         try:
             instance = await self.scheduler.acquire(spec)
@@ -297,35 +306,25 @@ class Runtime:
                 429,
                 "queue_full",
                 "Busy",
-                f"{error} Retry in {error.retry_after} s.",
+                f"{error} Try again in {error.retry_after} s.",
                 headers={"Retry-After": str(error.retry_after)},
             ) from None
         except sched.InsufficientMemoryError as error:
-            causes = " or ".join(
-                cause
-                for cause, applies in (
-                    ("unpin a model", error.pinned),
-                    ("close programs using that memory", error.others),
-                )
-                if applies
-            )
+            found = self.catalog.variant(spec.key)
+            name = found[0].name if found else spec.key
             raise problems.ProblemError(
                 503,
                 "insufficient_memory",
                 "Not enough memory",
-                f"{spec.key} cannot load: {error}. "
-                + (
-                    f"{causes.capitalize()}, or bind a smaller model."
-                    if causes
-                    else "Bind a smaller model to the role."
-                ),
+                f"{name} cannot load: {error}. {_advice(error.causes)}",
             ) from None
         except sched.LoadFailedError as error:
+            log = self.settings.data_dir / "logs" / f"{spec.key}.log"
             raise problems.ProblemError(
                 503,
                 "engine_failed",
                 "Model failed to start",
-                f"{error}. See the engine log in the data directory.",
+                f"{error}. See the engine log at {log}.",
             ) from None
         try:
             yield instance
@@ -348,28 +347,27 @@ class Runtime:
             self._loaded_at.pop(instance.key, None)
 
     def _learn(self, instance: sched.Instance) -> None:
-        """Remembers what llama-server held after its load, within bounds.
+        """Remembers what an instance held after its load, within bounds.
 
-        Only llama-server allocates at load all it ever holds. sd-server
-        draws its buffers per picture and frees them after, the speech
-        worker grows with the audio: learning from either would shrink the
-        next reservation below what a request needs. A smaller figure is
+        Only for an engine that `learns`, and only at its whole want: what
+        it holds in less says nothing of what it wants. A smaller figure is
         learnt only when the driver attributed it to the process: in a
         device's growth, another program freeing memory looks the same.
         """
         measured = instance.measured_mb
         found = self.catalog.variant(instance.key)
+        engine = self.engines[instance.spec.engine]
         if (
             measured is None
             or found is None
-            or instance.spec.engine != "llamacpp"
+            or instance.short
+            or not engine.learns(instance)
         ):
             return
-        kind = _kind(instance.placement.device)
-        context = _context(instance.spec)
-        prior = self.engines[instance.spec.engine].estimate(
-            found[1], kind, context
-        )
+        model, variant = found
+        kind = hardware.kind(instance.placement.device)
+        context = resolve.context_for(self.facts(), model)
+        prior = engine.need(variant, kind, context).want_mb
         low, high = _LEARN_RANGE
         if measured > high * prior:
             _LOG.warning(
@@ -405,7 +403,7 @@ class Runtime:
             engine=instance.spec.engine,
             device=instance.placement.device,
             state=instance.state.value,
-            estimate_mb=instance.placement.estimate_mb,
+            estimate_mb=instance.placement.need.want_mb,
             measured_mb=instance.measured_mb,
             reserved_mb=instance.reserved_mb,
             pinned=instance.pinned,
@@ -416,17 +414,27 @@ class Runtime:
             else max(0.0, instance.keep_alive - idle_for),
             loaded_at=self._loaded_at.get(instance.key),
             roles=roles,
+            notes=self.notes(instance),
         )
 
+    def notes(self, instance: sched.Instance) -> list[schemas.Note]:
+        """Says what an instance gives up to run, as things are now."""
+        return [
+            schemas.Note.model_validate(note, from_attributes=True)
+            for note in self.scheduler.notes(instance)
+        ]
 
-def _kind(device: str) -> str:
-    return device.partition(":")[0]
 
-
-def _context(spec: sched.LoadSpec) -> int:
-    return (
-        spec.config.context if isinstance(spec.config, llamacpp.Config) else 0
-    )
+def _advice(causes: frozenset[str]) -> str:
+    """Says what a person can do about what keeps a model from loading."""
+    actions = [action for cause, action in _ACTIONS.items() if cause in causes]
+    if not actions:
+        return "Bind a smaller model to the role."
+    said = " or ".join(actions)
+    said = said[0].upper() + said[1:]
+    if causes == {"unreadable"}:
+        return f"{said}."
+    return f"{said}, or bind a smaller model."
 
 
 def _now() -> datetime.datetime:

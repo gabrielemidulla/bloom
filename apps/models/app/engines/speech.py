@@ -13,6 +13,10 @@ from app import catalog
 from app import scheduler
 from app.engines import process
 
+# System RAM a worker on a GPU holds: Python, CTranslate2 or ONNX Runtime
+# and their CUDA libraries. Not measured yet; on the safe side.
+_RAM_MB = 1024
+
 
 @dataclasses.dataclass(frozen=True)
 class Config:
@@ -33,33 +37,39 @@ class Speech:
     Args:
         ports: Port allocator.
         log_dir: Where each instance's log goes.
-
-    Attributes:
-        host_ram_mb: System RAM an instance on a GPU also holds: Python,
-            CTranslate2 or ONNX Runtime and their CUDA libraries. Not
-            measured yet; on the safe side.
     """
-
-    host_ram_mb = 1024
 
     def __init__(self, ports: process.Ports, log_dir: pathlib.Path) -> None:
         self._ports = ports
         self._log_dir = log_dir
 
-    def estimate(
-        self, variant: catalog.Variant, kind: str, context: int
-    ) -> int:
-        """Returns the catalog's estimate; speech models have no context."""
-        del kind, context  # Unused.
-        return variant.memory.estimate_mb(0)
+    def need(
+        self,
+        variant: catalog.Variant,
+        kind: str,
+        context: int,
+        learned_mb: int | None = None,
+    ) -> scheduler.Need:
+        """Returns the catalog's need; speech models have no context.
+
+        The worker runs in nothing less: its libraries take no budget.
+        """
+        del context, learned_mb  # No context; it never learns.
+        want = variant.memory.estimate_mb(0)
+        return scheduler.Need(want, want, 0 if kind == "cpu" else _RAM_MB)
+
+    def learns(self, instance: scheduler.Instance) -> bool:
+        """False: the worker grows with the audio after its load."""
+        del instance  # No instance.
+        return False
 
     async def spawn(
-        self, spec: scheduler.LoadSpec, placement: scheduler.Placement
+        self, spec: scheduler.LoadSpec, device: str, grant_mb: int
     ) -> process.ProcessHandle:
-        """Starts a worker for `spec` on `placement.device`."""
+        """Starts a worker for `spec` on `device`; it needs its want."""
+        del grant_mb  # Always its want.
         config: Config = spec.config
         port = self._ports.take()
-        device = "cpu" if placement.device == "cpu" else "cuda"
         command = [
             sys.executable,
             "-m",
@@ -69,16 +79,16 @@ class Speech:
             "--model-dir",
             str(config.model_dir),
             "--device",
-            device,
+            "cpu" if device == "cpu" else "cuda",
             "--port",
             str(port),
         ]
         return await process.start(
             command,
             port=port,
-            device=placement.device,
+            device=device,
             log_path=self._log_dir / f"{spec.key}.log",
-            env=process.device_env(placement.device),
+            env=process.device_env(device),
         )
 
     async def health(self, handle: process.ProcessHandle) -> bool:

@@ -30,6 +30,9 @@ class Settings(pydantic_settings.BaseSettings):
         embed_context: Longest input (tokens) embedding models accept.
         keep_alive: Seconds an idle instance stays loaded, unless its role
             says otherwise.
+        warm_for: Seconds an idle instance counts as in use after its last
+            request: a model that needs its memory is given less of it
+            rather than unload this one (a chat model between two turns).
         queue_max: Requests that may wait for memory at once; more get 429.
         queue_timeout: Seconds a request waits for memory before giving up.
         load_timeout: Seconds an engine may take to become healthy.
@@ -55,6 +58,7 @@ class Settings(pydantic_settings.BaseSettings):
     context: int = 8192
     embed_context: int = 2048
     keep_alive: int = 300
+    warm_for: float = 60.0
     queue_max: int = 8
     queue_timeout: float = 300.0
     load_timeout: float = 300.0

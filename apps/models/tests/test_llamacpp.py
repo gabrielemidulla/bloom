@@ -6,6 +6,7 @@ import types
 
 import pytest
 
+from app import catalog
 from app import scheduler
 from app.engines import llamacpp
 from app.engines import process
@@ -36,7 +37,7 @@ def _command(
             model_path=tmp_path / "m.gguf", context=4096, embedding=False
         ),
     )
-    asyncio.run(engine.spawn(spec, scheduler.Placement(device, 2048)))
+    asyncio.run(engine.spawn(spec, device, 2048))
     return started["command"]
 
 
@@ -54,7 +55,13 @@ def test_llama_server_has_a_bounded_prompt_cache(
     assert command[command.index("--n-gpu-layers") + 1] == layers
     # Its default is 8 GiB of RAM, which Bloom would not account for.
     assert command[command.index("--cache-ram") + 1] == "1024"
-    assert llamacpp.LlamaCpp.host_ram_mb == 1024 + 300
+    engine = llamacpp.LlamaCpp("llama-server", process.Ports(4310), tmp_path)
+    variant = types.SimpleNamespace(memory=catalog.Memory(weights_mb=2000))
+    need = engine.need(variant, device.partition(":")[0], 4096)
+    # The cache and the process, in RAM next to a model on a GPU.
+    assert need.ram_mb == (0 if device == "cpu" else 1024 + 300)
+    # It runs in nothing less than its want.
+    assert need.min_mb == need.want_mb == 2000
 
 
 def test_an_engine_sees_only_its_gpu_numbered_as_nvml_numbers_it() -> None:
@@ -64,3 +71,15 @@ def test_an_engine_sees_only_its_gpu_numbered_as_nvml_numbers_it() -> None:
     assert gpu["CUDA_VISIBLE_DEVICES"] == "1"
     assert gpu["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
     assert cpu["CUDA_VISIBLE_DEVICES"] == ""
+
+
+def test_llama_server_wants_what_it_learned_it_holds(
+    tmp_path: pathlib.Path,
+) -> None:
+    engine = llamacpp.LlamaCpp("llama-server", process.Ports(4310), tmp_path)
+    variant = types.SimpleNamespace(memory=catalog.Memory(weights_mb=2000))
+
+    need = engine.need(variant, "cuda", 4096, learned_mb=2400)
+
+    assert (need.want_mb, need.min_mb) == (2400, 2400)
+    assert engine.learns(types.SimpleNamespace())
