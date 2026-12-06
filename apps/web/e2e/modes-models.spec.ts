@@ -55,6 +55,42 @@ test('the overview names what holds memory in Advanced only', async ({
   );
 });
 
+test('a loaded model’s notes are in Advanced only', async ({page, mode}) => {
+  const why =
+    'Loading again, because FLUX.2 klein needed the memory it was using.';
+  await page.route('**/api/v1/models/loaded', route =>
+    route.fulfill({
+      json: [
+        {
+          id: 'tiny-q4',
+          model: 'tiny',
+          variant: 'tiny-q4',
+          engine: 'llamacpp',
+          device: 'cuda:0',
+          state: 'loading',
+          estimate_mb: 19_727,
+          measured_mb: null,
+          reserved_mb: 8807,
+          pinned: false,
+          busy: 0,
+          keep_alive: 300,
+          unloads_in: null,
+          loaded_at: null,
+          roles: ['chat.default'],
+          notes: [{code: 'reloaded', message: why}],
+        },
+      ],
+    }),
+  );
+  await page.goto('/models');
+  await expect(page.getByText('Chat', {exact: true})).toBeVisible();
+  const count = {simple: 0, advanced: 1}[mode];
+  await expect(page.getByText(why)).toHaveCount(count);
+  await expect(page.getByText('Loading · GPU · 8.6 of 19.3 GB')).toHaveCount(
+    count,
+  );
+});
+
 test('the overview says it could not check, not that nothing is ready', async ({
   page,
 }) => {
