@@ -178,5 +178,8 @@ export const SANDBOX_TIERS: Record<
     'This kernel can’t limit a module to the hosts it declares.',
   ],
   uid: ['Users only', 'Each module gets its own user; files stay readable.'],
-  unsandboxed: ['Unsandboxed: development', 'Modules run as Bloom itself.'],
+  unsandboxed: [
+    'Unsandboxed (for development)',
+    'Modules run as Bloom itself.',
+  ],
 };
