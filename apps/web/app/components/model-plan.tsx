@@ -93,12 +93,17 @@ function SlotRow({slot}: {slot: PlanSlot}) {
     <li className="flex items-center gap-4 py-3.5">
       <Tooltip label={label}>
         {advanced && satisfied && model ? (
-          <span tabIndex={0} className="flex rounded-(--radius-item)">
+          <span
+            role="img"
+            aria-label={label}
+            className="flex rounded-(--radius-item)"
+          >
             <MakerLogo model={model} />
           </span>
         ) : (
           <span
-            tabIndex={0}
+            role="img"
+            aria-label={label}
             className={cn(
               'flex size-10 shrink-0 items-center justify-center rounded-(--radius-item) bg-muted',
               !satisfied && 'text-muted-foreground',
