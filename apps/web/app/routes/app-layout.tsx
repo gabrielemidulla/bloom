@@ -172,7 +172,7 @@ function ChatBar({pathname}: {pathname: string}) {
             variant="ghost"
             size="icon-sm"
             aria-label="Chat options"
-            className="text-muted-foreground max-md:hidden"
+            className="text-muted-foreground"
           >
             <EllipsisIcon />
           </Button>

@@ -220,7 +220,7 @@ function RecentRow({item, onNavigate}: {item: Item; onNavigate?: () => void}) {
           <DropdownMenu>
             <DropdownMenuTrigger
               aria-label={`More for ${item.title}`}
-              className="hidden size-5 items-center justify-center rounded-sm text-muted-foreground group-focus-within/recent:flex group-hover/recent:flex hover:text-foreground data-[state=open]:flex pointer-coarse:flex"
+              className="hit-area hidden size-5 items-center justify-center rounded-sm text-muted-foreground group-focus-within/recent:flex group-hover/recent:flex hover:text-foreground data-[state=open]:flex pointer-coarse:flex"
             >
               <EllipsisIcon className="size-4" />
             </DropdownMenuTrigger>
