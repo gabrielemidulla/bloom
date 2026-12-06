@@ -40,6 +40,7 @@ sandbox-test:
 # @bloom/ui, the dashboard and the module UIs; packages/ui/dist is /sdk/v1.
 web:
 	pnpm --recursive typecheck
+	pnpm --recursive test
 	pnpm --recursive build
 
 # The dashboard's e2e suite, both modes, against a Bloom of its own with a
