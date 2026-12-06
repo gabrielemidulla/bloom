@@ -25,7 +25,8 @@
   --accent: oklch(0.95 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --border: oklch(0.92 0 0);
-  --input: oklch(0.88 0 0);
+  /* A control's edge at 3:1 or more on its background (WCAG 1.4.11). */
+  --input: oklch(0.7 0 0);
   --ring: oklch(0.145 0 0);
   --overlay: oklch(0 0 0 / 0.4);
 
@@ -100,7 +101,7 @@
   --accent: oklch(0.255 0 0);
   --accent-foreground: oklch(0.97 0 0);
   --border: oklch(1 0 0 / 0.09);
-  --input: oklch(1 0 0 / 0.15);
+  --input: oklch(1 0 0 / 0.36);
   --ring: oklch(0.97 0 0);
   --overlay: oklch(0 0 0 / 0.6);
 
