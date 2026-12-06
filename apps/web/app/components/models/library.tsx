@@ -18,11 +18,12 @@ import {Link, useSearchParams} from 'react-router';
 import {
   Advanced,
   Badge,
+  BrandLogo,
   Button,
   Chip,
   cn,
   Input,
-  MakerLogo,
+  ModelMark,
   ModelFeatures,
   Progress,
   Skeleton,
@@ -165,11 +166,7 @@ function Expanded({
           rel="noreferrer"
           className="flex min-w-0 items-center gap-1.5 text-foreground underline-offset-4 hover:underline"
         >
-          <MakerLogo
-            model={{logo: 'huggingface'}}
-            variant="bare"
-            className="size-3.5"
-          />
+          <BrandLogo name="huggingface" size={20} />
           <span className="truncate">{repo}</span>
           <ArrowUpRightIcon />
         </a>
@@ -237,7 +234,7 @@ function ModelRow({
             : 'sm:grid-cols-[2.5rem_minmax(0,1fr)_12rem_15rem]',
         )}
       >
-        <MakerLogo model={model} />
+        <ModelMark model={model} />
         <div className="min-w-0">
           <p className="flex items-center gap-2">
             <span className="truncate text-body font-medium">{model.name}</span>

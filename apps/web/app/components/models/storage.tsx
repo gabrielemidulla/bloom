@@ -1,7 +1,7 @@
 import {HardDriveIcon} from 'lucide-react';
 import {toast} from 'sonner';
 
-import {Badge, Button, MakerLogo, useAdvanced, useConfirm} from '@bloom/ui';
+import {Badge, Button, ModelMark, useAdvanced, useConfirm} from '@bloom/ui';
 import {EmptyState, SectionLabel} from '@bloom/ui/page';
 import {
   DownloadProgress,
@@ -169,7 +169,7 @@ export function StorageTab() {
                         key={item.variant}
                         className="flex min-h-15 flex-wrap items-center gap-x-4 gap-y-2 py-3"
                       >
-                        <MakerLogo model={model ?? {}} size={28} />
+                        <ModelMark model={model ?? {name}} />
                         <div className="min-w-0 flex-1 basis-40">
                           <p className="line-clamp-2 font-medium sm:truncate">
                             {name}

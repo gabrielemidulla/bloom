@@ -810,7 +810,11 @@ modes say "Leaves this machine" with the provider: consent is never
 Advanced-only. Binding a role to a cloud model first confirms which
 modules will start sending data to which provider. The bridge's
 `slotModels` gives each `SlotModel` its `remote` (provider name and host)
-for the module to say so. A module with `ui.advanced`
+for the module to say so, and its `model` id, so a module can name what
+made something. Wherever a model or cloud provider is named, `ModelMark`
+(`@bloom/ui`) shows its maker's mark from the data's `logo`, never from
+its id, or the maker's first letter when `logo` names no maker's mark;
+other products' marks are `BrandLogo`. A module with `ui.advanced`
 is listed in the sidebar, ⌘K and "Jump back in" in Advanced only; its page
 opened in Simple says it is part of Advanced, with the way to turn it on.
 The switch is in Settings › Profile, the user menu and ⌘K, and takes effect

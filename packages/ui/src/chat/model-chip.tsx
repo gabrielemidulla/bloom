@@ -2,7 +2,7 @@ import {ChevronDownIcon, CloudIcon} from 'lucide-react';
 
 import type {SlotModels} from '../bridge/protocol';
 import {cn} from '../cn';
-import {MakerLogo} from '../components/brand-logo';
+import {ModelMark} from '../components/model-mark';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,7 +37,7 @@ export function ModelChip({
   if (!current) return null;
   const face = (
     <>
-      <MakerLogo model={current} variant="bare" />
+      <ModelMark model={current} size={20} />
       <span className="truncate">{current.name}</span>
     </>
   );
@@ -71,7 +71,7 @@ export function ModelChip({
               value={model.variant}
               className="h-11"
             >
-              <MakerLogo model={model} size={28} />
+              <ModelMark model={model} size={20} />
               <span className="min-w-0 flex-1 truncate">{model.name}</span>
               {model.remote && (
                 <CloudIcon

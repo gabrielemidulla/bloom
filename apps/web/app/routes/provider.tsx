@@ -23,6 +23,8 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
+  Form,
+  ModelMark,
   PasswordInput,
   Skeleton,
   Spinner,
@@ -37,7 +39,6 @@ import {ownerNames, UsedBy, useRoleOwners} from '~/components/models/parts';
 import {
   ChooseModels,
   modelIn,
-  ProviderLogo,
   ProviderStatus,
   providerFailure,
   REMOTE_FEATURES,
@@ -92,7 +93,7 @@ function KeyDialog({
       }}
     >
       <DialogContent className="max-w-md">
-        <form onSubmit={submit} className="flex flex-col gap-6">
+        <Form onSubmit={submit} className="flex flex-col gap-6">
           <DialogHeader>
             <DialogTitle>Replace the key</DialogTitle>
             <DialogDescription>
@@ -126,7 +127,7 @@ function KeyDialog({
               Check and save
             </SubmitButton>
           </DialogFooter>
-        </form>
+        </Form>
       </DialogContent>
     </Dialog>
   );
@@ -284,7 +285,7 @@ function ProviderPage({provider}: {provider: Provider}) {
     <div className="mx-auto grid w-full max-w-5xl gap-10 px-(--space-page) pt-(--space-page) pb-(--space-section) lg:grid-cols-[minmax(0,1fr)_17.5rem]">
       <div className="min-w-0">
         <header className="flex flex-wrap items-center gap-5">
-          <ProviderLogo provider={provider} size={48} />
+          <ModelMark model={provider} />
           <div className="min-w-0 flex-1 basis-60 space-y-1">
             <h1 className="flex items-center gap-3 truncate text-2xl font-semibold tracking-tight">
               {provider.name}

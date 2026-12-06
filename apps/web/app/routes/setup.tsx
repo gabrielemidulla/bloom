@@ -15,8 +15,10 @@ import {
   Button,
   cn,
   Field,
+  Form,
   FormError,
   Input,
+  ModelMark,
   PasswordInput,
   Skeleton,
   SubmitButton,
@@ -76,7 +78,7 @@ function AccountStep({onDone}: {onDone: (name: string) => void}) {
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-6">
+    <Form onSubmit={submit} className="flex flex-col gap-6">
       <Steps current={1} />
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">
@@ -142,7 +144,7 @@ function AccountStep({onDone}: {onDone: (name: string) => void}) {
       <SubmitButton size="lg" pending={setup.isPending}>
         Create account
       </SubmitButton>
-    </form>
+    </Form>
   );
 }
 
@@ -373,6 +375,7 @@ function ModelStep() {
                 onChange={() => setChoice(variant.id)}
                 className="size-4 accent-current"
               />
+              <ModelMark model={model} />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium">{model.name}</span>
                 <span className="block text-caption text-muted-foreground">

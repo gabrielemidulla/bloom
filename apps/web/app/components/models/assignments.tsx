@@ -4,7 +4,7 @@ import {useSearchParams} from 'react-router';
 import {
   Button,
   LeavesMachine,
-  MakerLogo,
+  ModelMark,
   Select,
   SelectContent,
   SelectItem,
@@ -54,7 +54,7 @@ function Named({
 }) {
   return (
     <span className="flex min-w-0 items-center gap-2.5">
-      <MakerLogo model={model} variant="bare" />
+      <ModelMark model={model} size={20} />
       <span className="truncate">{variantName(model, variant)}</span>
     </span>
   );
@@ -197,12 +197,12 @@ function AssignmentRow({
           <SelectValue>
             {remote ? (
               <span className="flex min-w-0 items-center gap-2.5">
-                <MakerLogo
+                <ModelMark
                   model={{
                     logo: remote.logo,
                     maker: {name: remote.provider_name},
                   }}
-                  variant="bare"
+                  size={20}
                 />
                 <span className="truncate">{remote.name}</span>
               </span>
@@ -210,7 +210,7 @@ function AssignmentRow({
               <Named model={running.model} variant={running.variant} />
             ) : (
               <span className="flex min-w-0 items-center gap-2.5">
-                {running && <MakerLogo model={running.model} variant="bare" />}
+                {running && <ModelMark model={running.model} size={20} />}
                 <span className="truncate">
                   {running ? `Automatic · ${running.model.name}` : 'Automatic'}
                 </span>
@@ -277,12 +277,12 @@ function AssignmentRow({
                 }
               >
                 <span className="flex min-w-0 items-center gap-2.5">
-                  <MakerLogo
+                  <ModelMark
                     model={{
                       logo: provider.logo,
                       maker: {name: provider.name},
                     }}
-                    variant="bare"
+                    size={20}
                   />
                   <span className="truncate">{model.name}</span>
                 </span>

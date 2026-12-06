@@ -19,6 +19,7 @@ export * from './components/input';
 export * from './components/label';
 export * from './components/leaves-machine';
 export * from './components/model-features';
+export * from './components/model-mark';
 export * from './components/progress';
 export * from './components/risk-mark';
 export * from './components/schema-form';
