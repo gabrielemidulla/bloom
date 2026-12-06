@@ -329,6 +329,12 @@ class SpeechIn(pydantic.BaseModel):
     speed: float = 1.0
 
 
+# A picture sent with a request: base64 or a data URL, at most 12 MB as text.
+Picture = Annotated[
+    str, pydantic.StringConstraints(min_length=1, max_length=12_000_000)
+]
+
+
 class ImagesIn(pydantic.BaseModel):
     """OpenAI image generation request; `model` is a role name.
 
@@ -340,10 +346,31 @@ class ImagesIn(pydantic.BaseModel):
             aspect kept, beyond it; `auto` is the native square.
         seed: Makes a picture repeatable; drawn at random when unset.
         steps: Sampling steps; the model's own default when unset.
+        negative_prompt: What to steer away from; only for a model that
+            declares `negative_prompt`, with guidance above 1.
+        cfg_scale: Classifier-free guidance; only within the model's
+            declared `max_cfg_scale`.
+        guidance: The guidance a distilled model such as FLUX.1 dev
+            takes as an input; only where the model declares it.
+        sampler: A sampling method the model declares.
+        scheduler: A sigma scheduler the model declares.
+        init_image: A picture to start from (image to image), base64 PNG,
+            JPEG or WebP, plain or as a data URL, at most 16 MP; cropped
+            to fill the size drawn.
+        strength: How far to move from `init_image`, from 0 (not at all)
+            to 1 (a new picture); with `init_image` only.
+        mask_image: Where to repaint over `init_image`: white is repainted,
+            black kept; with `init_image` only, cropped as it is.
+        ref_images: Pictures to condition on, as many as the model
+            declares (at most 4), shrunk to 1 MP between them.
         response_format: Only `b64_json`: Bloom keeps no pictures.
         stream: Answer with server-sent events: `image_generation.progress`
             while it works, one `image_generation.completed` per picture,
             or an `error`.
+
+    A setting the model does not declare (`image` in its catalog entry) is
+    refused with `feature_unsupported`, one beyond its range with
+    `parameter_out_of_range`: never silently ignored.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -356,6 +383,17 @@ class ImagesIn(pydantic.BaseModel):
     ] = "auto"
     seed: Annotated[int, pydantic.Field(ge=0, lt=2**31)] | None = None
     steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
+    negative_prompt: (
+        Annotated[str, pydantic.StringConstraints(max_length=2000)] | None
+    ) = None
+    cfg_scale: catalog.Guidance | None = None
+    guidance: Annotated[float, pydantic.Field(ge=0, le=30)] | None = None
+    sampler: str | None = None
+    scheduler: str | None = None
+    init_image: Picture | None = None
+    strength: Annotated[float, pydantic.Field(gt=0, le=1)] | None = None
+    mask_image: Picture | None = None
+    ref_images: Annotated[list[Picture], pydantic.Field(max_length=4)] = []
     response_format: Literal["b64_json"] = "b64_json"
     stream: bool = False
 
@@ -381,7 +419,15 @@ class ImagesOut(pydantic.BaseModel):
         output_format: Always `png`.
         size: The size generated, `WxH`.
         steps: The sampling steps used.
+        cfg_scale: The classifier-free guidance used.
+        guidance: The guidance used, for a distilled model that takes it.
+        strength: How far it moved from `init_image`, when one was sent.
+        sampler: The sampling method used; None for the engine's own
+            default for the model's architecture.
+        scheduler: The sigma scheduler used; None as for `sampler`.
         model: The catalog model.
+        variant: The catalog variant: with `model`, what makes the
+            pictures again.
         notes: What the model gave up to make them.
     """
 
@@ -390,7 +436,13 @@ class ImagesOut(pydantic.BaseModel):
     output_format: Literal["png"] = "png"
     size: str
     steps: int
+    cfg_scale: float
+    guidance: float | None = None
+    strength: float | None = None
+    sampler: str | None = None
+    scheduler: str | None = None
     model: str
+    variant: str
     notes: list[Note] = []
 
 

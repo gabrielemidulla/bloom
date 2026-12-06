@@ -80,7 +80,9 @@ A recording becomes a note in the background: it is `transcribing`, then `summar
 
 ## Images
 
-Makes pictures from a description, on this machine. Write a prompt and pick a shape (1:1, 3:4, 4:3, 16:9 or 9:16). Each picture develops in the gallery, then opens large with its prompt, shape and when it was made; in [Advanced](/concepts/modes) also its size, seed, steps, model and how long it took. Pictures are private to the person who made them.
+Makes pictures from a description, on this machine. Write a prompt and pick a shape (1:1, 3:4, 4:3, 16:9 or 9:16). Each picture develops in the gallery, then opens large with its prompt, shape and when it was made. Pictures are private to the person who made them.
+
+In [Advanced](/concepts/modes) the composer also offers what the painter's model [declares](/reference/model-catalog#image-features), and nothing it does not: the model itself (a menu of the downloaded image models, which changes it for everyone and needs `models:choose`), how many pictures to make, and under Parameters the steps, guidance or CFG scale, sampler, seed and what to avoid; `+` adds a starting picture or reference pictures, shown above the prompt. A picture opens with what made it: its model, size, steps, guidance, sampler, seed and the pictures it was given. Its recipe keeps only what the person chose, with the seed drawn: "Use these settings" puts it back in the composer to make the picture again or vary it, and it can be copied as JSON. On another model, a setting left to the model is that model's default; what the new model cannot take is left out, what is beyond its range lowered, and a quiet line above the prompt says so, and which model made it, until the next change.
 
 | Slot | Capability | Used for |
 | --- | --- | --- |

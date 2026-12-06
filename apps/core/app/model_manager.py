@@ -102,9 +102,10 @@ async def call(
 def _slot_plan(
     slot: manifest.ModelSlot,
     found: manager_schemas.SlotPlan,
-    names: dict[str, str],
+    models: dict[str, manager_schemas.Model],
     bound: dict[str, list[str]],
 ) -> schemas.ModuleSlotPlan:
+    model = models.get(found.model or "")
     if found.status != "ok":
         status = "unsatisfied"
     elif not found.downloaded:
@@ -119,7 +120,7 @@ def _slot_plan(
         status=status,
         source=found.source,
         model=found.model,
-        model_name=names.get(found.model or ""),
+        model_name=model.name if model else None,
         variant=found.variant,
         remote=found.remote,
         device=found.device,
@@ -132,6 +133,7 @@ def _slot_plan(
             for other in bound.get(found.variant or "", [])
             if other != found.role
         ],
+        image=model.image if model else None,
         reason=found.reason,
     )
 
@@ -176,8 +178,8 @@ async def plan(
         call(client, "GET", "/storage"),
     )
     result = manager_schemas.PlanOut.model_validate(planned)
-    names = {
-        model.id: model.name
+    models = {
+        model.id: model
         for model in manager_schemas.CatalogOut.model_validate(catalog).models
     }
     bound: dict[str, list[str]] = {}
@@ -193,7 +195,7 @@ async def plan(
             storage
         ).disk_free_bytes,
         slots=[
-            _slot_plan(slot, found, names, bound)
+            _slot_plan(slot, found, models, bound)
             for slot, found in zip(slots, result.slots, strict=True)
         ],
     )

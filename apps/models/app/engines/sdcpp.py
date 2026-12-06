@@ -56,6 +56,17 @@ _SHORT_RAM_MB = 600
 # sampling, then decoding and encoding the picture.
 _SAMPLING_STARTS = 0.1
 _SAMPLING_ENDS = 0.9
+# The flag that loads each component: the text encoders' keep their
+# underscores (`sd-server --help` at f036d77).
+_FLAGS = {
+    "model": "--model",
+    "diffusion_model": "--diffusion-model",
+    "llm": "--llm",
+    "clip_l": "--clip_l",
+    "clip_g": "--clip_g",
+    "t5xxl": "--t5xxl",
+    "vae": "--vae",
+}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -82,6 +93,70 @@ class GenerationError(Exception):
     """`sd-server` could not make the picture; the message says why."""
 
 
+@dataclasses.dataclass(frozen=True)
+class Inputs:
+    """What a request sets besides its prompt, size, seed, steps and count.
+
+    None leaves a setting to the model: the defaults `sd-server` was
+    started with, or its own for the architecture. Pictures are base64.
+    """
+
+    negative_prompt: str | None = None
+    cfg_scale: float | None = None
+    guidance: float | None = None
+    sampler: str | None = None
+    scheduler: str | None = None
+    init_image: str | None = None
+    strength: float | None = None
+    mask_image: str | None = None
+    ref_images: tuple[str, ...] = ()
+
+
+def job_body(
+    prompt: str,
+    width: int,
+    height: int,
+    seed: int,
+    steps: int,
+    n: int,
+    tiled: bool,
+    inputs: Inputs,
+) -> dict[str, Any]:
+    """Returns the `img_gen` job for a request, in `sd-server`'s fields."""
+    sample: dict[str, Any] = {"sample_steps": steps}
+    if inputs.sampler is not None:
+        sample["sample_method"] = inputs.sampler
+    if inputs.scheduler is not None:
+        sample["scheduler"] = inputs.scheduler
+    guidance = {
+        name: value
+        for name, value in (
+            ("txt_cfg", inputs.cfg_scale),
+            ("distilled_guidance", inputs.guidance),
+        )
+        if value is not None
+    }
+    if guidance:
+        sample["guidance"] = guidance
+    body: dict[str, Any] = {
+        "prompt": prompt,
+        "width": width,
+        "height": height,
+        "seed": seed,
+        "batch_count": n,
+        "output_format": "png",
+        "sample_params": sample,
+        "vae_tiling_params": {"enabled": tiled},
+    }
+    for name in ("negative_prompt", "init_image", "strength", "mask_image"):
+        value = getattr(inputs, name)
+        if value is not None:
+            body[name] = value
+    if inputs.ref_images:
+        body["ref_images"] = list(inputs.ref_images)
+    return body
+
+
 def fit_size(size: str, native: int) -> tuple[int, int]:
     """Returns the width and height to generate for a requested `size`.
 
@@ -106,16 +181,18 @@ def fit_size(size: str, native: int) -> tuple[int, int]:
     )
 
 
-def tiles(instance: ledger.Instance) -> bool:
-    """Whether an instance's pictures decode in tiles.
+def tiles(instance: ledger.Instance, inputs: Inputs) -> bool:
+    """Whether a request's pictures decode in tiles.
 
     In one piece only granted all it wants, and only where that want was
     measured decoding in one piece: such a decode is not bound by
     `--max-vram`, and one that cannot allocate crashes `sd-server` rather
-    than fall back to tiles.
+    than fall back to tiles. Pictures sent with the request add to what
+    sampling needs, and no one-piece run with them has been measured.
     """
     config: Config = instance.spec.config
-    return not config.one_piece or instance.short
+    pictures = inputs.init_image is not None or bool(inputs.ref_images)
+    return not config.one_piece or instance.short or pictures
 
 
 def _progress(job: dict[str, Any], images: int) -> tuple[float, str]:
@@ -216,10 +293,7 @@ class SdCpp:
             str(config.cfg_scale),
         ]
         for component, path in sorted(config.files.items()):
-            command += [
-                f"--{component.replace('_', '-')}",
-                str(path.absolute()),
-            ]
+            command += [_FLAGS[component], str(path.absolute())]
         if device == "cpu":
             command += ["--backend", "cpu"]
         else:
@@ -305,6 +379,7 @@ class SdCpp:
         steps: int,
         n: int,
         tiled: bool,
+        inputs: Inputs = Inputs(),
     ) -> AsyncIterator[dict[str, Any]]:
         """Generates pictures, reporting progress on the way.
 
@@ -324,16 +399,7 @@ class SdCpp:
         """
         job = await self._submit(
             handle,
-            {
-                "prompt": prompt,
-                "width": width,
-                "height": height,
-                "seed": seed,
-                "batch_count": n,
-                "output_format": "png",
-                "sample_params": {"sample_steps": steps},
-                "vae_tiling_params": {"enabled": tiled},
-            },
+            job_body(prompt, width, height, seed, steps, n, tiled, inputs),
         )
         finished = False
         try:

@@ -27,27 +27,38 @@ export function ModelChip({
   models,
   onChange,
   onManage,
+  compact = false,
 }: {
   models: SlotModels;
   onChange: (variant: string) => void;
   /** "Manage models": the dashboard's Models page. */
   onManage: () => void;
+  /** Only the mark, where the toolbar is crowded, as on a phone. */
+  compact?: boolean;
 }) {
   const {current} = models;
   if (!current) return null;
+  const name = `Model: ${current.name}`;
   const face = (
     <>
       <ModelMark model={current} size={20} />
-      <span className="truncate">{current.name}</span>
+      {!compact && <span className="truncate">{current.name}</span>}
     </>
   );
-  if (!models.canChange) return <span className={CHIP}>{face}</span>;
+  if (!models.canChange) {
+    return (
+      <span role="img" aria-label={name} className={CHIP}>
+        {face}
+      </span>
+    );
+  }
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label={`Model: ${current.name}`}
+        aria-label={name}
         className={cn(
           CHIP,
+          compact && 'shrink-0',
           'transition-colors duration-(--duration-fast) outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-accent data-[state=open]:text-foreground',
         )}
       >

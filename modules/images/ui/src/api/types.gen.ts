@@ -23,6 +23,9 @@ export type ClientOptions = {
  * model: The catalog id of the model that made it, once ready.
  * duration_ms: How long it took, once ready.
  * error: Why it failed, when it did.
+ * recipe: What the person chose, to make it again.
+ * made: What the model drew it with, once ready; null for pictures
+ * made before Images kept it.
  * created_at: When it was asked for.
  */
 export type Generation = {
@@ -71,6 +74,8 @@ export type Generation = {
      */
     duration_ms: number;
     error: GenerationError | null;
+    recipe: Recipe;
+    made: Made | null;
     /**
      * Created At
      */
@@ -100,7 +105,7 @@ export type GenerationError = {
 /**
  * GenerationIn
  *
- * What to draw.
+ * What to draw: a recipe's settings, or only a prompt.
  */
 export type GenerationIn = {
     /**
@@ -115,6 +120,42 @@ export type GenerationIn = {
      * Seed
      */
     seed?: number | null;
+    /**
+     * Negative Prompt
+     */
+    negative_prompt?: string | null;
+    /**
+     * Steps
+     */
+    steps?: number | null;
+    /**
+     * Cfg Scale
+     */
+    cfg_scale?: number | null;
+    /**
+     * Guidance
+     */
+    guidance?: number | null;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+    /**
+     * Init Image
+     */
+    init_image?: string | null;
+    /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
+     * Ref Images
+     */
+    ref_images?: Array<string>;
 };
 
 /**
@@ -125,6 +166,260 @@ export type HttpValidationError = {
      * Detail
      */
     detail?: Array<ValidationError>;
+};
+
+/**
+ * Input
+ *
+ * A starting or reference picture someone gave.
+ *
+ * Attributes:
+ * id: Its id, the SHA-256 of the PNG it is kept as.
+ * width: Width in pixels.
+ * height: Height in pixels.
+ */
+export type Input = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Width
+     */
+    width: number;
+    /**
+     * Height
+     */
+    height: number;
+};
+
+/**
+ * InputIn
+ *
+ * A picture to keep as an input.
+ *
+ * Attributes:
+ * data: A PNG, JPEG or WebP, in base64 or as a `data:` URL.
+ */
+export type InputIn = {
+    /**
+     * Data
+     */
+    data: string;
+};
+
+/**
+ * Made
+ *
+ * What the model drew a picture with, its defaults filled in.
+ *
+ * Attributes:
+ * cfg_scale: Classifier-free guidance (CFG scale).
+ * guidance: Guidance, for a distilled model that takes it.
+ * strength: How far it moved from the starting picture.
+ * sampler: Sampling method; null for the engine's own.
+ * scheduler: Sigma scheduler; null for the engine's own.
+ */
+export type Made = {
+    /**
+     * Cfg Scale
+     */
+    cfg_scale: number;
+    /**
+     * Guidance
+     */
+    guidance?: number | null;
+    /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+};
+
+/**
+ * Painter
+ *
+ * What the painter's model can do: the settings worth showing.
+ *
+ * A setting without a range or a list is fixed for this model. This
+ * mirrors the catalog's `image` features: change them together.
+ *
+ * Attributes:
+ * model: Its catalog id.
+ * model_name: Its name.
+ * variant: The catalog id of its variant.
+ * size: The side of its native square, in pixels.
+ * steps: Its default steps; `max_steps` the most.
+ * cfg_scale: Its default CFG scale; `max_cfg_scale` the most.
+ * guidance: Its default guidance, if it is a distilled model that
+ * takes one; `max_guidance` the most.
+ * negative_prompt: Whether a negative prompt does something.
+ * samplers: Sampling methods to choose from; `sampler` the default.
+ * schedulers: Sigma schedulers to choose from; `scheduler` the
+ * default.
+ * init_image: Whether it starts from a picture; `strength` how far
+ * it moves from it by default.
+ * ref_images: How many reference pictures it takes; 0 for none.
+ */
+export type Painter = {
+    /**
+     * Model
+     */
+    model: string;
+    /**
+     * Model Name
+     */
+    model_name: string | null;
+    /**
+     * Variant
+     */
+    variant: string;
+    /**
+     * Size
+     */
+    size: number;
+    /**
+     * Steps
+     */
+    steps: number;
+    /**
+     * Max Steps
+     */
+    max_steps?: number | null;
+    /**
+     * Cfg Scale
+     */
+    cfg_scale?: number;
+    /**
+     * Max Cfg Scale
+     */
+    max_cfg_scale?: number | null;
+    /**
+     * Guidance
+     */
+    guidance?: number | null;
+    /**
+     * Max Guidance
+     */
+    max_guidance?: number | null;
+    /**
+     * Negative Prompt
+     */
+    negative_prompt?: boolean;
+    /**
+     * Samplers
+     */
+    samplers?: Array<string>;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Schedulers
+     */
+    schedulers?: Array<string>;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+    /**
+     * Init Image
+     */
+    init_image?: boolean;
+    /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
+     * Ref Images
+     */
+    ref_images?: number;
+};
+
+/**
+ * Recipe
+ *
+ * What a person chose to make a picture: its settings, to use again.
+ *
+ * Only what they chose: a setting left to the model is null, and is that
+ * model's default when the recipe is used again, on whatever model draws
+ * it then. The seed is the one drawn, once the picture is ready, so the
+ * same model makes the same picture. `version` says how to read it, and
+ * changes only when a field changes meaning.
+ *
+ * Attributes:
+ * version: The format, 1.
+ * model: The catalog id of the model that made it, once ready.
+ * variant: The catalog id of its variant, once ready.
+ */
+export type Recipe = {
+    /**
+     * Prompt
+     */
+    prompt: string;
+    /**
+     * Aspect
+     */
+    aspect?: 'square' | 'portrait' | 'landscape' | 'wide' | 'tall';
+    /**
+     * Seed
+     */
+    seed?: number | null;
+    /**
+     * Negative Prompt
+     */
+    negative_prompt?: string | null;
+    /**
+     * Steps
+     */
+    steps?: number | null;
+    /**
+     * Cfg Scale
+     */
+    cfg_scale?: number | null;
+    /**
+     * Guidance
+     */
+    guidance?: number | null;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+    /**
+     * Init Image
+     */
+    init_image?: string | null;
+    /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
+     * Ref Images
+     */
+    ref_images?: Array<string>;
+    /**
+     * Version
+     */
+    version?: 1;
+    /**
+     * Model
+     */
+    model?: string | null;
+    /**
+     * Variant
+     */
+    variant?: string | null;
 };
 
 /**
@@ -308,6 +603,77 @@ export type GetGenerationThumbnailErrors = {
 export type GetGenerationThumbnailError = GetGenerationThumbnailErrors[keyof GetGenerationThumbnailErrors];
 
 export type GetGenerationThumbnailResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type GetPainterData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/painter';
+};
+
+export type GetPainterResponses = {
+    /**
+     * Response Get Painter
+     *
+     * Successful Response
+     */
+    200: Painter | null;
+};
+
+export type GetPainterResponse = GetPainterResponses[keyof GetPainterResponses];
+
+export type CreateInputData = {
+    body: InputIn;
+    path?: never;
+    query?: never;
+    url: '/inputs';
+};
+
+export type CreateInputErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateInputError = CreateInputErrors[keyof CreateInputErrors];
+
+export type CreateInputResponses = {
+    /**
+     * Successful Response
+     */
+    201: Input;
+};
+
+export type CreateInputResponse = CreateInputResponses[keyof CreateInputResponses];
+
+export type GetInputData = {
+    body?: never;
+    path: {
+        /**
+         * Input Id
+         */
+        input_id: string;
+    };
+    query?: never;
+    url: '/inputs/{input_id}';
+};
+
+export type GetInputErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetInputError = GetInputErrors[keyof GetInputErrors];
+
+export type GetInputResponses = {
     /**
      * Successful Response
      */

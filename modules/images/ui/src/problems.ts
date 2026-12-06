@@ -33,6 +33,30 @@ const PROBLEMS: Record<string, [string, string]> = {
     'The picture could not be made.',
     'Try another prompt or shape.',
   ],
+  feature_unsupported: [
+    'The image model cannot take one of these settings.',
+    'Reset the parameters, then try again.',
+  ],
+  parameter_out_of_range: [
+    'A setting is more than the image model takes.',
+    'Lower it in the parameters, then try again.',
+  ],
+  negative_prompt_unused: [
+    'What to avoid works only with a CFG scale above 1.',
+    'Raise the CFG scale in the parameters, or clear what to avoid.',
+  ],
+  init_image_required: [
+    'The starting picture is missing.',
+    'Add a starting picture, then try again.',
+  ],
+  invalid_image: [
+    'That picture cannot be read, or is too large.',
+    'Use a PNG, JPEG or WebP of at most 40 megapixels.',
+  ],
+  input_not_found: [
+    'A picture this used is no longer kept.',
+    'Add it again, then try again.',
+  ],
   offline: [
     'Bloom cannot be reached.',
     'Check your connection, then try again.',

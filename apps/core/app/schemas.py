@@ -604,6 +604,8 @@ class ModuleSlotPlan(pydantic.BaseModel):
         license: License of the model.
         shared_with: Other roles bound to the same variant, which share
             its loaded instance.
+        image: What its image model can do, for image slots: the
+            settings a request may change, and their ranges.
         reason: Why this model, or why none, for people.
     """
 
@@ -623,6 +625,7 @@ class ModuleSlotPlan(pydantic.BaseModel):
     download_bytes: int
     license: manager_schemas.License | None
     shared_with: list[str]
+    image: manager_schemas.ImageDefaults | None = None
     reason: str
 
 

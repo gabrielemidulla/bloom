@@ -135,14 +135,15 @@ answer = await app.models.chat("writer", "A haiku about rain.")
 | `await models.transcribe(slot, audio, filename="audio.wav", **options)` | The text, as `str`. |
 | `await models.speak(slot, text, **options)` | The audio file's bytes. |
 | `await models.context(slot)` | The context window, in tokens, of the model serving the slot: how much one request may hold, its answer included. `None` when it is not known (a cloud model whose provider does not say, or a slot nothing serves). It may change when an admin binds another model. |
-| `await models.generate_image(slot, prompt, *, size="auto", seed=None, steps=None, on_progress=None)` | A `GeneratedImage`: the PNG's `data`, and the `seed`, `width`, `height`, `steps` and `model` that made it. |
+| `await models.generate_image(slot, prompt, *, size="auto", seed=None, steps=None, cfg_scale=None, guidance=None, negative_prompt=None, sampler=None, scheduler=None, init_image=None, strength=None, mask_image=None, ref_images=(), on_progress=None)` | A `GeneratedImage`: the PNG's `data`, and the `seed`, `width`, `height`, `steps`, `cfg_scale`, `guidance`, `strength`, `sampler`, `scheduler`, `model` and `variant` that made it. Pictures are given as bytes, at most 16 MP each and 4 `ref_images`; a starting picture is cropped to the size drawn. |
+| `await models.image(slot)` | What the slot's image model can do: its catalog [`image` features](/reference/model-catalog#image-features), with `model`, `model_name` and `variant`; None when no image model serves it. |
 
 - `messages` is a list of OpenAI-style messages, or a single string, which is sent as one user message.
 - `options` are passed to the OpenAI-compatible request: `temperature`, `response_format`, `max_tokens` and so on for chat; `language` for `transcribe`; `voice`, `response_format` (`wav` or `pcm`) and `speed` for `speak`.
 - `thinking=False` keeps a reasoning model from thinking before it answers, which saves time on short tasks; `True` lets it think. `None`, the default, leaves it to the model. It is sent as Bloom's own `thinking` field, which the model manager translates for the engine; see [Thinking](/build/using-models#thinking). `chat_stream` yields only the answer, never the thinking.
 - `embed` takes one text or a list.
 - `transcribe` takes the recording as bytes. The extension of `filename` tells the format.
-- `generate_image` takes `size` as `WxH` or `auto` (the model's native square); a larger size keeps its shape but is scaled down to what the model draws well. The same `seed`, prompt, size, steps and model make the same picture. `on_progress` is called with the fraction done, from 0 to 1, and may be async. A picture takes seconds on a GPU and minutes on a CPU, so run it in the background and let people watch; see [Images](/build/using-models#images).
+- `generate_image` takes `size` as `WxH` or `auto` (the model's native square); a larger size keeps its shape but is scaled down to what the model draws well. The same `seed`, prompt, model and settings make the same picture. Settings other than size and seed work only where the slot's model declares them (`models.image`); others fail with `feature_unsupported`. `on_progress` is called with the fraction done, from 0 to 1, and may be async. A picture takes seconds on a GPU and minutes on a CPU, so run it in the background and let people watch; see [Images](/build/using-models#images).
 
 Stream an answer to the browser:
 
@@ -309,7 +310,7 @@ def test_poem(tmp_path):
 | `core.settings` | What `app.settings()` returns, as a dict. `app.save_settings` updates it. |
 | `core.contexts` | What `models.context(slot)` returns, by slot, such as `{"writer": 32768}`. A slot not in it has `None`. |
 | `testing.chat_reply(text)`, `testing.chat_stream_reply(pieces)` | Chat completion responses to return from a handler. |
-| `testing.image_reply(picture, *, seed, size, steps, model)` | A streamed image generation, as `generate_image` reads it. |
+| `testing.image_reply(picture, **made)` | A streamed image generation, as `generate_image` reads it; `made` overrides what made it (`seed`, `size`, `steps`, `model`, `variant`, `cfg_scale`, …). `FakeCore.images[slot]` sets what `models.image` returns. |
 | `testing.problem(status, code, detail)` | A problem document response, as core sends one, for testing error paths, such as `testing.problem(409, "model_not_downloaded", "Not yet.")`. |
 | `testing.headers(user)` | The `X-Bloom-User-*` headers for a user. |
 | `core.tool(name, result, risk=..., approval=..., refuse=...)` | Offers a tool on `GET /tools` and answers its calls with `result`; `approval` (`approved`, `denied`, `expired`) makes calls wait for one, and `refuse` (a code) refuses them with 403. `core.tool_calls` lists the calls. |

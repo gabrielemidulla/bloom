@@ -16,6 +16,9 @@ import pytest
 from websockets.sync import client as ws_client
 
 from app import main
+from app import manager_schemas
+from app import manifest
+from app import model_manager
 from app import registry
 from tests import conftest
 from tests import fake_models
@@ -230,6 +233,38 @@ def test_plan_is_a_dry_run(admin: httpx.Client) -> None:
     assert ears["status"] == "unsatisfied"
     assert ears["reason"] == "Nothing fits."
     assert _changes() == [("POST", "/plan")]
+
+
+def test_an_image_slot_says_what_its_model_can_do() -> None:
+    image = manager_schemas.ImageDefaults(
+        size=512, steps=4, max_steps=8, samplers=["euler"], ref_images=2
+    )
+    painter = manager_schemas.Model.model_validate(
+        {
+            **fake_models.catalog()["models"][0],
+            "id": "painter",
+            "capability": "image",
+            "image": image.model_dump(),
+        }
+    )
+    found = manager_schemas.SlotPlan(
+        role="probe.painter",
+        status="ok",
+        model="painter",
+        variant="painter-q4",
+        downloaded=True,
+        reason="Fits.",
+    )
+
+    planned = model_manager._slot_plan(
+        manifest.ModelSlot(slot="painter", capability="image"),
+        found,
+        {"painter": painter},
+        {},
+    )
+
+    assert planned.image == image
+    assert planned.model_name == "Tiny"
 
 
 def test_enable_waits_for_required_downloads(admin: httpx.Client) -> None:

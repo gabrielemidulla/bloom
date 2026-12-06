@@ -693,10 +693,16 @@ engines** — never another model manager, or two things would own the VRAM.
   a `maker` and the `logo` the dashboard shows (default `huggingface`), a
   one-clause `description` and optional longer `details`, and **variants** (engine, source repo/file/revision, sha256, size, memory
   estimate, devices, quality). Each file of an image variant names its
-  `component` (`model`, `diffusion_model`, `llm` or `vae`) and may come
-  from its own repo and revision (a shared text encoder or VAE), and an image
-  model its generation defaults (`image`: native `size`, `steps`,
-  `cfg_scale`). A variant's `memory` (weights, per-1k-context and overhead
+  `component` (`model`, `diffusion_model`, `llm`, `clip_l`, `clip_g`,
+  `t5xxl` or `vae`) and may come from its own repo and revision (a shared
+  text encoder or VAE), and an image model declares what it can do
+  (`image`): its native `size`, and each setting a request may change
+  with its default and range (`steps`/`max_steps`,
+  `cfg_scale`/`max_cfg_scale`, `guidance`/`max_guidance`,
+  `negative_prompt`, `samplers`, `schedulers`, `init_image` with
+  `strength`, `mask`, `ref_images` up to 4). A setting it does not declare is fixed: a request that sets
+  it is refused, never silently dropped, and modules show only the
+  controls that do something. A variant's `memory` (weights, per-1k-context and overhead
   MiB) sums to what it wants for full speed; `memory.min_mb`, only where
   the engine can run in less (`sdcpp`), is the least it is granted on a
   GPU; `memory.one_piece` says an image variant's want was measured
@@ -813,9 +819,29 @@ API (reached by clients through core at `/api/v1/models/*` and
 | Storage | `GET /storage`, `POST /storage/reclaim`, `DELETE /storage/{variant}` |
 
 **Images** (`POST /v1/images/generations`, OpenAI's shape): `prompt`, `n`
-(1–4), `size` (`WxH` or `auto`), `seed` and `steps`, answered with
-`b64_json` PNGs, each with its `seed` (image *i* uses `seed + i`; one is
-drawn when none is given), and the `size`, `steps` and `model` used. A
+(1–4), `size` (`WxH` or `auto`), `seed`, and what the bound model declares
+of `steps`, `cfg_scale`, `guidance` (distilled), `negative_prompt`,
+`sampler`, `scheduler`, `init_image` with `strength`, `mask_image` and
+`ref_images` (pictures as base64 PNG, JPEG or WebP, at most 16 MP; the
+manager decodes them itself and sends the engine PNGs it made, cropped to
+the size drawn or, for references, shrunk to share 1 MP, and such a
+request decodes in tiles). Anything else is
+refused before the model loads, with a sentence: `feature_unsupported`,
+`parameter_out_of_range`, `negative_prompt_unused` (CFG scale 1),
+`init_image_required`, `invalid_image`. It is answered with `b64_json`
+PNGs, each with its `seed` (image *i* uses `seed + i`; one is drawn when
+none is given), and the `size`, `steps`, `cfg_scale`, `guidance`,
+`strength`, `sampler`, `scheduler`, `model` and `variant` used, defaults filled in.
+Core's module plan (`GET /module/models`) carries each image slot's
+`image` features, so a module knows what its model can do. The Images
+module keeps with every picture its recipe, a versioned JSON of what the
+person chose (prompt, shape, the settings they set, the pictures given by
+input id) with the seed drawn and the model and variant that drew it; a
+setting left to the model stays unset, so a recipe used on another model
+takes that model's defaults. What the model used is kept apart (`made`).
+A picture given is deleted with the last picture that uses it, or after a
+day if none does; see `modules/images/README.md`. Its Advanced composer changes the painter's
+model by rebinding the slot (for everyone, with `models:choose`). A
 `size` is kept as asked up to the model's native area and scaled down,
 aspect kept, beyond it; sides are multiples of 16. With `stream: true` the
 answer is server-sent events: `image_generation.progress` (`progress` from
@@ -892,7 +918,8 @@ web-only; that is the part that must be right now.
 
 ## Deferred, on purpose
 
-Image editing and image inputs, splitting a model over
+Masks drawn in Images (the API takes them), LoRAs, choosing an image
+model per request rather than per slot, splitting a model over
 several GPUs, AMD/Intel GPU support, a module registry and signing,
 module-to-module calls other than through tools, home-screen widgets,
 container-per-module sandboxing, remote access/VPN. For the agent: stdio and OAuth

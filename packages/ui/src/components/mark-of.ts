@@ -6,8 +6,10 @@
  * provider without a mark, shows a letter.
  */
 export const MAKER_MARKS = [
+  'alibaba',
   'anthropic',
   'bfl',
+  'bytedance',
   'gemini',
   'google',
   'huggingface',
@@ -18,6 +20,7 @@ export const MAKER_MARKS = [
   'openrouter',
   'qwen',
   'runpod',
+  'stability',
 ] as const;
 
 export type MakerMark = (typeof MAKER_MARKS)[number];

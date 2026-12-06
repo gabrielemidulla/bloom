@@ -17,9 +17,13 @@ that fails is a problem document, before the stream begins.
 """
 
 import asyncio
+import base64
 from collections.abc import AsyncIterator
 import contextlib
+import dataclasses
+import io
 import json
+import math
 import secrets
 import time
 from typing import Annotated, Any
@@ -27,6 +31,8 @@ from typing import Annotated, Any
 import fastapi
 from fastapi import responses
 import httpx
+from PIL import Image
+from PIL import ImageOps
 from starlette import background
 
 from app import catalog
@@ -282,17 +288,30 @@ async def create_image(
     streamed request that goes away cancels its job. A model granted less
     memory than it wants decodes in tiles, as does one whose catalog entry
     has no measured one-piece decode; `notes` say what was given up.
+
+    A setting the bound model does not declare in its catalog `image` is
+    refused (`feature_unsupported`), as is one outside its declared range
+    (`parameter_out_of_range`) and a negative prompt at a CFG scale of 1,
+    where it does nothing (`negative_prompt_unused`), before anything
+    loads: a request is never drawn with a setting silently dropped.
+
+    Pictures sent with it are decoded here, at most 16 MP each, or refused
+    (`invalid_image`); `sd-server` gets PNGs made here, a picture to start
+    from and its mask cropped to the size drawn. Such a request decodes in
+    tiles.
     """
     binding = rt.binding(body.model, catalog.Capability.IMAGE)
     spec = rt.spec(binding)
     model, _ = rt.catalog.variant(spec.key) or (None, None)
     assert model is not None and model.image is not None
+    inputs = image_inputs(body, model.name, model.image)
     width, height = sdcpp.fit_size(body.size, model.image.size)
+    inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
     stack = contextlib.AsyncExitStack()
     instance = await stack.enter_async_context(rt.acquire(spec))
-    tiled = sdcpp.tiles(instance)
+    tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
         instance.handle,
         prompt=body.prompt,
@@ -302,6 +321,7 @@ async def create_image(
         steps=steps,
         n=body.n,
         tiled=tiled,
+        inputs=inputs,
     )
     stack.push_async_callback(events.aclose)
     notes = rt.notes(instance)
@@ -316,7 +336,13 @@ async def create_image(
     done = {
         "size": f"{width}x{height}",
         "steps": steps,
+        "cfg_scale": inputs.cfg_scale or model.image.cfg_scale,
+        "guidance": inputs.guidance,
+        "strength": inputs.strength,
+        "sampler": inputs.sampler,
+        "scheduler": inputs.scheduler,
         "model": model.id,
+        "variant": spec.key,
         "notes": notes,
     }
     if body.stream:
@@ -345,6 +371,215 @@ async def create_image(
     return responses.Response(
         out.model_dump_json(), media_type="application/json"
     )
+
+
+def image_inputs(  # noqa: PLR0912 (one check per declared feature)
+    body: schemas.ImagesIn, name: str, image: catalog.ImageDefaults
+) -> sdcpp.Inputs:
+    """Checks a request against what its model declares, and completes it.
+
+    What the request leaves unset and the model declares a default for
+    (guidance, strength, sampler, scheduler) is filled in, so the answer
+    says what made the pictures. Pictures are passed on as sent:
+    `fit_pictures` decodes them.
+
+    Args:
+        body: The request.
+        name: The model's name, for the sentence of a refusal.
+        image: What the model declares.
+
+    Returns:
+        The settings to send the engine.
+
+    Raises:
+        problems.ProblemError: The model cannot do what the request asks.
+    """
+
+    def unsupported(what: str, instead: str) -> problems.ProblemError:
+        return problems.ProblemError(
+            400,
+            "feature_unsupported",
+            "Setting not supported",
+            f"{name} cannot take {what}. {instead}",
+        )
+
+    def out_of_range(detail: str) -> problems.ProblemError:
+        return problems.ProblemError(
+            400, "parameter_out_of_range", "Setting out of range", detail
+        )
+
+    for what, asked, default, most in (
+        ("steps", body.steps, image.steps, image.max_steps),
+        ("a CFG scale", body.cfg_scale, image.cfg_scale, image.max_cfg_scale),
+        ("guidance", body.guidance, image.guidance, image.max_guidance),
+    ):
+        if asked is None or asked == default:
+            continue
+        if default is None:
+            raise unsupported(what, "Leave it out, or set its CFG scale.")
+        if most is None:
+            raise unsupported(
+                f"other {what.removeprefix('a ')}",
+                f"It always uses {default:g}; leave it out.",
+            )
+        if asked > most:
+            raise out_of_range(
+                f"{name} takes {what.removeprefix('a ')} up to {most:g}; "
+                f"{asked:g} is too much."
+            )
+    if body.negative_prompt:
+        if not image.negative_prompt:
+            raise unsupported(
+                "a negative prompt",
+                "Say what you want in the prompt instead.",
+            )
+        if (body.cfg_scale or image.cfg_scale) <= 1:
+            raise problems.ProblemError(
+                400,
+                "negative_prompt_unused",
+                "Negative prompt does nothing",
+                "A negative prompt does nothing at a CFG scale of 1. Raise "
+                "the CFG scale above 1, or leave the negative prompt out.",
+            )
+    # A model's own default is always taken, as a recipe of it repeats it.
+    for kind, asked, default, offered in (
+        ("sampler", body.sampler, image.sampler, image.samplers),
+        ("scheduler", body.scheduler, image.scheduler, image.schedulers),
+    ):
+        if asked not in {None, default, *offered}:
+            raise unsupported(
+                f"the {kind} {asked!r}",
+                f"Choose one of: {', '.join(offered)}."
+                if offered
+                else f"Leave the {kind} to the model.",
+            )
+    if body.init_image is not None and not image.init_image:
+        raise unsupported("a starting picture", "Describe the picture instead.")
+    if body.init_image is None and (
+        body.strength is not None or body.mask_image is not None
+    ):
+        raise problems.ProblemError(
+            400,
+            "init_image_required",
+            "Starting picture missing",
+            "A strength or a mask applies to a starting picture. Add "
+            "one, or leave them out.",
+        )
+    if body.mask_image is not None and not image.mask:
+        raise unsupported("a mask", "Leave it out to change the whole picture.")
+    if len(body.ref_images) > image.ref_images:
+        if not image.ref_images:
+            raise unsupported(
+                "reference pictures", "Describe what you want instead."
+            )
+        raise out_of_range(
+            f"{name} takes at most {image.ref_images} reference pictures; "
+            "send fewer."
+        )
+    started = body.init_image is not None
+    return sdcpp.Inputs(
+        negative_prompt=body.negative_prompt or None,
+        cfg_scale=body.cfg_scale,
+        guidance=body.guidance if body.guidance is not None else image.guidance,
+        sampler=body.sampler or image.sampler,
+        scheduler=body.scheduler or image.scheduler,
+        init_image=body.init_image,
+        strength=(body.strength or image.strength) if started else None,
+        mask_image=body.mask_image,
+        ref_images=tuple(body.ref_images),
+    )
+
+
+# The most pixels a picture sent with a request may have: about 64 MB
+# decoded. Pictures are decoded here, never by `sd-server`'s C decoder.
+PICTURE_PIXELS = 16_000_000
+# What reference pictures share: each adds its own tokens to what the model
+# attends to, and none larger has been measured.
+REFERENCE_PIXELS = 1024 * 1024
+_FORMATS = ("PNG", "JPEG", "WEBP")
+
+
+def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
+    """Decodes a request's pictures into the PNGs `sd-server` is sent.
+
+    A picture to start from and its mask are cropped to fill the size
+    drawn; reference pictures are shrunk to share `REFERENCE_PIXELS`.
+
+    Args:
+        inputs: The checked settings, with the pictures as sent.
+        width: Width drawn, after any scaling down.
+        height: Height drawn.
+
+    Returns:
+        The settings, with each picture a base64 PNG made here.
+
+    Raises:
+        problems.ProblemError: A picture cannot be read, or is too large.
+    """
+    size = (width, height)
+    start = mask = None
+    if inputs.init_image is not None:
+        start = _png(ImageOps.fit(_decode(inputs.init_image, "RGB"), size))
+    if inputs.mask_image is not None:
+        mask = _png(ImageOps.fit(_decode(inputs.mask_image, "L"), size))
+    share = REFERENCE_PIXELS / max(1, len(inputs.ref_images))
+    references = []
+    for sent in inputs.ref_images:
+        picture = _decode(sent, "RGB")
+        scale = min(1.0, math.sqrt(share / (picture.width * picture.height)))
+        picture.thumbnail(
+            (
+                max(16, int(picture.width * scale)),
+                max(16, int(picture.height * scale)),
+            )
+        )
+        references.append(_png(picture))
+    return dataclasses.replace(
+        inputs,
+        init_image=start,
+        mask_image=mask,
+        ref_images=tuple(references),
+    )
+
+
+def _decode(sent: str, mode: str) -> Image.Image:
+    """A base64 PNG, JPEG or WebP, or a data URL of one, upright."""
+
+    def too_large(size: str) -> problems.ProblemError:
+        return problems.ProblemError(
+            400,
+            "invalid_image",
+            "Picture too large",
+            f"A picture sent with the request is {size}more than "
+            f"{PICTURE_PIXELS // 1_000_000} MP. Send a smaller one.",
+        )
+
+    if sent.startswith("data:"):
+        header, _, sent = sent.partition(",")
+        if not header.endswith(";base64"):
+            sent = ""
+    try:
+        raw = base64.b64decode(sent, validate=True)
+        with Image.open(io.BytesIO(raw), formats=_FORMATS) as picture:
+            if picture.width * picture.height > PICTURE_PIXELS:
+                raise too_large(f"{picture.width}×{picture.height}, ")
+            return ImageOps.exif_transpose(picture).convert(mode)
+    except (Image.DecompressionBombError, MemoryError) as error:
+        raise too_large("") from error
+    except (ValueError, OSError) as error:
+        raise problems.ProblemError(
+            400,
+            "invalid_image",
+            "Not a picture",
+            "A picture sent with the request is not a base64 PNG, JPEG or "
+            "WebP. Send it again as one.",
+        ) from error
+
+
+def _png(picture: Image.Image) -> str:
+    out = io.BytesIO()
+    picture.save(out, format="PNG")
+    return base64.b64encode(out.getvalue()).decode()
 
 
 async def _image_events(
