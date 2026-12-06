@@ -461,11 +461,18 @@ def test_sdcpp_reports_progress_and_returns_pictures_in_order(
 
 
 @pytest.mark.parametrize(
-    ("one_piece", "grant", "tiled"),
-    [(True, 6000, False), (True, 5999, True), (False, 6000, True)],
+    ("one_piece", "grant", "inputs", "tiled"),
+    [
+        (True, 6000, sdcpp.Inputs(), False),
+        (True, 5999, sdcpp.Inputs(), True),
+        (False, 6000, sdcpp.Inputs(), True),
+        # Pictures sent with a request: never measured in one piece.
+        (True, 6000, sdcpp.Inputs(init_image="i"), True),
+        (True, 6000, sdcpp.Inputs(ref_images=("r",)), True),
+    ],
 )
 def test_sdcpp_decodes_in_one_piece_only_with_all_of_a_measured_want(
-    one_piece: bool, grant: int, tiled: bool
+    one_piece: bool, grant: int, inputs: sdcpp.Inputs, tiled: bool
 ) -> None:
     config = sdcpp.Config(pathlib.Path("."), {}, 4, 1.0, one_piece=one_piece)
     placement = ledger.Placement("cuda:0", ledger.Need(6000, 2000))
@@ -475,7 +482,7 @@ def test_sdcpp_decodes_in_one_piece_only_with_all_of_a_measured_want(
         reserved_mb=grant,
     )
 
-    assert sdcpp.tiles(instance) is tiled
+    assert sdcpp.tiles(instance, inputs) is tiled
 
 
 def test_sdcpp_failed_job_raises_with_its_message(

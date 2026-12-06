@@ -761,28 +761,22 @@ export type Hardware = {
  * A setting it does not declare is fixed; every model takes a seed.
  *
  * Attributes:
- * family: The architecture its weights fit, e.g. `sdxl`.
  * size: Side of its native square, in pixels.
  * steps: Sampling steps; `max_steps` the most worth asking for.
  * cfg_scale: Classifier-free guidance; `max_cfg_scale` the most.
- * distilled_guidance: The guidance a guidance-distilled model takes
- * as an input; `max_distilled_guidance` the most.
+ * guidance: The guidance a distilled model takes as an input;
+ * `max_guidance` the most.
  * negative_prompt: Whether a negative prompt does something.
  * samplers: Sampling methods a request may choose; `sampler` the
  * default.
  * schedulers: Sigma schedulers a request may choose; `scheduler` the
  * default.
  * init_image: Whether it starts from a picture.
+ * strength: How far it moves from that picture when not asked.
  * mask: Whether it repaints only a masked part of that picture.
  * ref_images: How many reference pictures it takes.
- * lora: Whether LoRAs of its family apply to it.
- * max_count: The most pictures one request may ask for.
  */
 export type ImageDefaults = {
-    /**
-     * Family
-     */
-    family?: string | null;
     /**
      * Size
      */
@@ -804,13 +798,13 @@ export type ImageDefaults = {
      */
     max_cfg_scale?: number | null;
     /**
-     * Distilled Guidance
+     * Guidance
      */
-    distilled_guidance?: number | null;
+    guidance?: number | null;
     /**
-     * Max Distilled Guidance
+     * Max Guidance
      */
-    max_distilled_guidance?: number | null;
+    max_guidance?: number | null;
     /**
      * Negative Prompt
      */
@@ -836,6 +830,10 @@ export type ImageDefaults = {
      */
     init_image?: boolean;
     /**
+     * Strength
+     */
+    strength?: number | null;
+    /**
      * Mask
      */
     mask?: boolean;
@@ -843,14 +841,6 @@ export type ImageDefaults = {
      * Ref Images
      */
     ref_images?: number;
-    /**
-     * Lora
-     */
-    lora?: boolean;
-    /**
-     * Max Count
-     */
-    max_count?: number;
 };
 
 /**

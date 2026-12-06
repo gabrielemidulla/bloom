@@ -139,42 +139,38 @@ class ImageDefaults(pydantic.BaseModel):
     A setting it does not declare is fixed; every model takes a seed.
 
     Attributes:
-        family: The architecture its weights fit, e.g. `sdxl`.
         size: Side of its native square, in pixels.
         steps: Sampling steps; `max_steps` the most worth asking for.
         cfg_scale: Classifier-free guidance; `max_cfg_scale` the most.
-        distilled_guidance: The guidance a guidance-distilled model takes
-            as an input; `max_distilled_guidance` the most.
+        guidance: The guidance a distilled model takes as an input;
+            `max_guidance` the most.
         negative_prompt: Whether a negative prompt does something.
         samplers: Sampling methods a request may choose; `sampler` the
             default.
         schedulers: Sigma schedulers a request may choose; `scheduler` the
             default.
         init_image: Whether it starts from a picture.
+        strength: How far it moves from that picture when not asked.
         mask: Whether it repaints only a masked part of that picture.
         ref_images: How many reference pictures it takes.
-        lora: Whether LoRAs of its family apply to it.
-        max_count: The most pictures one request may ask for.
     """
 
-    family: str | None = None
     size: int
     steps: int
     max_steps: int | None = None
     cfg_scale: float = 1.0
     max_cfg_scale: float | None = None
-    distilled_guidance: float | None = None
-    max_distilled_guidance: float | None = None
+    guidance: float | None = None
+    max_guidance: float | None = None
     negative_prompt: bool = False
     samplers: list[str] = []
     sampler: str | None = None
     schedulers: list[str] = []
     scheduler: str | None = None
     init_image: bool = False
+    strength: float | None = None
     mask: bool = False
     ref_images: int = 0
-    lora: bool = False
-    max_count: int = 4
 
 
 class Sampler(pydantic.BaseModel):

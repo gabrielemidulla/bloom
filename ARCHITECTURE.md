@@ -689,11 +689,11 @@ engines** — never another model manager, or two things would own the VRAM.
   `component` (`model`, `diffusion_model`, `llm`, `clip_l`, `clip_g`,
   `t5xxl` or `vae`) and may come from its own repo and revision (a shared
   text encoder or VAE), and an image model declares what it can do
-  (`image`): its `family`, native `size`, and each setting a request may
-  change with its default and range (`steps`/`max_steps`,
-  `cfg_scale`/`max_cfg_scale`, `distilled_guidance`, `negative_prompt`,
-  `samplers`, `schedulers`, `init_image`, `mask`, `ref_images`, `lora`,
-  `max_count`). A setting it does not declare is fixed: a request that sets
+  (`image`): its native `size`, and each setting a request may change
+  with its default and range (`steps`/`max_steps`,
+  `cfg_scale`/`max_cfg_scale`, `guidance`/`max_guidance`,
+  `negative_prompt`, `samplers`, `schedulers`, `init_image` with
+  `strength`, `mask`, `ref_images` up to 4). A setting it does not declare is fixed: a request that sets
   it is refused, never silently dropped, and modules show only the
   controls that do something. A variant's `memory` (weights, per-1k-context and overhead
   MiB) sums to what it wants for full speed; `memory.min_mb`, only where
@@ -809,13 +809,16 @@ API (reached by clients through core at `/api/v1/models/*` and
 (1–4), `size` (`WxH` or `auto`), `seed`, and what the bound model declares
 of `steps`, `cfg_scale`, `guidance` (distilled), `negative_prompt`,
 `sampler`, `scheduler`, `init_image` with `strength`, `mask_image` and
-`ref_images` (pictures as base64 PNG, JPEG or WebP). Anything else is
+`ref_images` (pictures as base64 PNG, JPEG or WebP, at most 16 MP; the
+manager decodes them itself and sends the engine PNGs it made, cropped to
+the size drawn or, for references, shrunk to share 1 MP, and such a
+request decodes in tiles). Anything else is
 refused before the model loads, with a sentence: `feature_unsupported`,
-`parameter_out_of_range`, `negative_prompt_unused` (guidance 1),
+`parameter_out_of_range`, `negative_prompt_unused` (CFG scale 1),
 `init_image_required`, `invalid_image`. It is answered with `b64_json`
 PNGs, each with its `seed` (image *i* uses `seed + i`; one is drawn when
 none is given), and the `size`, `steps`, `cfg_scale`, `guidance`,
-`sampler`, `scheduler`, `model` and `variant` used, defaults filled in.
+`strength`, `sampler`, `scheduler`, `model` and `variant` used, defaults filled in.
 Core's module plan (`GET /module/models`) carries each image slot's
 `image` features, so a module knows what its model can do. The Images
 module keeps with every picture its recipe, a versioned JSON of everything

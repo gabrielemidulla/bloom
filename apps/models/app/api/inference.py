@@ -7,10 +7,14 @@ server-sent event streams. A role whose model is not downloaded yields a
 bound to a provider's model is answered by the provider (see `providers`).
 """
 
+import asyncio
 import base64
 from collections.abc import AsyncIterator
 import contextlib
+import dataclasses
+import io
 import json
+import math
 import secrets
 import time
 from typing import Annotated, Any
@@ -18,6 +22,8 @@ from typing import Annotated, Any
 import fastapi
 from fastapi import responses
 import httpx
+from PIL import Image
+from PIL import ImageOps
 from starlette import background
 
 from app import catalog
@@ -235,9 +241,14 @@ async def create_image(
 
     A setting the bound model does not declare in its catalog `image` is
     refused (`feature_unsupported`), as is one outside its declared range
-    (`parameter_out_of_range`) and a negative prompt at a guidance of 1,
+    (`parameter_out_of_range`) and a negative prompt at a CFG scale of 1,
     where it does nothing (`negative_prompt_unused`), before anything
     loads: a request is never drawn with a setting silently dropped.
+
+    Pictures sent with it are decoded here, at most 16 MP each, or refused
+    (`invalid_image`); `sd-server` gets PNGs made here, a picture to start
+    from and its mask cropped to the size drawn. Such a request decodes in
+    tiles.
     """
     binding = rt.binding(body.model, catalog.Capability.IMAGE)
     spec = rt.spec(binding)
@@ -245,11 +256,12 @@ async def create_image(
     assert model is not None and model.image is not None
     inputs = image_inputs(body, model.name, model.image)
     width, height = sdcpp.fit_size(body.size, model.image.size)
+    inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
     stack = contextlib.AsyncExitStack()
     instance = await stack.enter_async_context(rt.acquire(spec))
-    tiled = sdcpp.tiles(instance)
+    tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
         instance.handle,
         prompt=body.prompt,
@@ -275,7 +287,8 @@ async def create_image(
         "size": f"{width}x{height}",
         "steps": steps,
         "cfg_scale": inputs.cfg_scale or model.image.cfg_scale,
-        "guidance": inputs.distilled_guidance,
+        "guidance": inputs.guidance,
+        "strength": inputs.strength,
         "sampler": inputs.sampler,
         "scheduler": inputs.scheduler,
         "model": model.id,
@@ -316,8 +329,9 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
     """Checks a request against what its model declares, and completes it.
 
     What the request leaves unset and the model declares a default for
-    (distilled guidance, sampler, scheduler) is filled in, so the answer
-    says what made the pictures.
+    (guidance, strength, sampler, scheduler) is filled in, so the answer
+    says what made the pictures. Pictures are passed on as sent:
+    `fit_pictures` decodes them.
 
     Args:
         body: The request.
@@ -344,41 +358,24 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
             400, "parameter_out_of_range", "Setting out of range", detail
         )
 
-    if body.n > image.max_count:
-        raise out_of_range(
-            f"{name} makes at most {image.max_count} pictures at a time; ask "
-            "for fewer."
-        )
     for what, asked, default, most in (
         ("steps", body.steps, image.steps, image.max_steps),
-        ("guidance", body.cfg_scale, image.cfg_scale, image.max_cfg_scale),
+        ("a CFG scale", body.cfg_scale, image.cfg_scale, image.max_cfg_scale),
+        ("guidance", body.guidance, image.guidance, image.max_guidance),
     ):
         if asked is None or asked == default:
             continue
+        if default is None:
+            raise unsupported(what, "Leave it out, or set its CFG scale.")
         if most is None:
             raise unsupported(
-                f"other {what}", f"It always uses {default:g}; leave it out."
+                f"other {what.removeprefix('a ')}",
+                f"It always uses {default:g}; leave it out.",
             )
         if asked > most:
             raise out_of_range(
-                f"{name} takes at most {most:g} {what}; {asked:g} is too many."
-            )
-    guidance = body.guidance
-    if guidance is not None and guidance != image.distilled_guidance:
-        if image.distilled_guidance is None:
-            raise unsupported(
-                "distilled guidance",
-                "Leave it out, or set its classifier-free guidance instead.",
-            )
-        if image.max_distilled_guidance is None:
-            raise unsupported(
-                "other distilled guidance",
-                f"It always uses {image.distilled_guidance:g}; leave it out.",
-            )
-        if guidance > image.max_distilled_guidance:
-            raise out_of_range(
-                f"{name} takes distilled guidance up to "
-                f"{image.max_distilled_guidance:g}; {guidance:g} is too much."
+                f"{name} takes {what.removeprefix('a ')} up to {most:g}; "
+                f"{asked:g} is too much."
             )
     if body.negative_prompt:
         if not image.negative_prompt:
@@ -391,8 +388,8 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
                 400,
                 "negative_prompt_unused",
                 "Negative prompt does nothing",
-                "A negative prompt does nothing at a guidance of 1. Raise "
-                "the guidance above 1, or leave the negative prompt out.",
+                "A negative prompt does nothing at a CFG scale of 1. Raise "
+                "the CFG scale above 1, or leave the negative prompt out.",
             )
     # A model's own default is always taken, as a recipe of it repeats it.
     for kind, asked, default, offered in (
@@ -431,48 +428,110 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
             f"{name} takes at most {image.ref_images} reference pictures; "
             "send fewer."
         )
-    pictures = [body.init_image, body.mask_image, *body.ref_images]
-    for picture in pictures:
-        if picture is not None and not _is_picture(picture):
-            raise problems.ProblemError(
-                400,
-                "invalid_image",
-                "Not a picture",
-                "A picture sent with the request is not a base64 PNG, JPEG "
-                "or WebP. Send it again as one.",
-            )
+    started = body.init_image is not None
     return sdcpp.Inputs(
         negative_prompt=body.negative_prompt or None,
         cfg_scale=body.cfg_scale,
-        distilled_guidance=(
-            guidance if guidance is not None else image.distilled_guidance
-        ),
+        guidance=body.guidance if body.guidance is not None else image.guidance,
         sampler=body.sampler or image.sampler,
         scheduler=body.scheduler or image.scheduler,
         init_image=body.init_image,
-        strength=body.strength,
+        strength=(body.strength or image.strength) if started else None,
         mask_image=body.mask_image,
         ref_images=tuple(body.ref_images),
     )
 
 
-# The first bytes of the pictures `sd-server` reads.
-_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"RIFF")
+# The most pixels a picture sent with a request may have: about 64 MB
+# decoded. Pictures are decoded here, never by `sd-server`'s C decoder.
+PICTURE_PIXELS = 16_000_000
+# What reference pictures share: each adds its own tokens to what the model
+# attends to, and none larger has been measured.
+REFERENCE_PIXELS = 1024 * 1024
+_FORMATS = ("PNG", "JPEG", "WEBP")
 
 
-def _is_picture(text: str) -> bool:
-    """Whether `text` is a base64 PNG, JPEG or WebP, or a data URL of one."""
-    if text.startswith("data:"):
-        header, _, text = text.partition(",")
+def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
+    """Decodes a request's pictures into the PNGs `sd-server` is sent.
+
+    A picture to start from and its mask are cropped to fill the size
+    drawn; reference pictures are shrunk to share `REFERENCE_PIXELS`.
+
+    Args:
+        inputs: The checked settings, with the pictures as sent.
+        width: Width drawn, after any scaling down.
+        height: Height drawn.
+
+    Returns:
+        The settings, with each picture a base64 PNG made here.
+
+    Raises:
+        problems.ProblemError: A picture cannot be read, or is too large.
+    """
+    size = (width, height)
+    start = mask = None
+    if inputs.init_image is not None:
+        start = _png(ImageOps.fit(_decode(inputs.init_image, "RGB"), size))
+    if inputs.mask_image is not None:
+        mask = _png(ImageOps.fit(_decode(inputs.mask_image, "L"), size))
+    share = REFERENCE_PIXELS / max(1, len(inputs.ref_images))
+    references = []
+    for sent in inputs.ref_images:
+        picture = _decode(sent, "RGB")
+        scale = min(1.0, math.sqrt(share / (picture.width * picture.height)))
+        picture.thumbnail(
+            (
+                max(16, int(picture.width * scale)),
+                max(16, int(picture.height * scale)),
+            )
+        )
+        references.append(_png(picture))
+    return dataclasses.replace(
+        inputs,
+        init_image=start,
+        mask_image=mask,
+        ref_images=tuple(references),
+    )
+
+
+def _decode(sent: str, mode: str) -> Image.Image:
+    """A base64 PNG, JPEG or WebP, or a data URL of one, upright."""
+
+    def too_large(size: str) -> problems.ProblemError:
+        return problems.ProblemError(
+            400,
+            "invalid_image",
+            "Picture too large",
+            f"A picture sent with the request is {size}more than "
+            f"{PICTURE_PIXELS // 1_000_000} MP. Send a smaller one.",
+        )
+
+    if sent.startswith("data:"):
+        header, _, sent = sent.partition(",")
         if not header.endswith(";base64"):
-            return False
+            sent = ""
     try:
-        head = base64.b64decode(text[:64], validate=True)
-    except ValueError:
-        return False
-    if head.startswith(b"RIFF"):
-        return head[8:12] == b"WEBP"
-    return head.startswith(_MAGIC)
+        raw = base64.b64decode(sent, validate=True)
+        with Image.open(io.BytesIO(raw), formats=_FORMATS) as picture:
+            if picture.width * picture.height > PICTURE_PIXELS:
+                raise too_large(f"{picture.width}×{picture.height}, ")
+            return ImageOps.exif_transpose(picture).convert(mode)
+    except (Image.DecompressionBombError, MemoryError) as error:
+        raise too_large("") from error
+    except (ValueError, OSError) as error:
+        raise problems.ProblemError(
+            400,
+            "invalid_image",
+            "Not a picture",
+            "A picture sent with the request is not a base64 PNG, JPEG or "
+            "WebP. Send it again as one.",
+        ) from error
+
+
+def _png(picture: Image.Image) -> str:
+    out = io.BytesIO()
+    picture.save(out, format="PNG")
+    return base64.b64encode(out.getvalue()).decode()
 
 
 async def _image_events(

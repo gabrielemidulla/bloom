@@ -256,7 +256,7 @@ async def test_generate_image_sends_every_setting_and_says_what_was_used(
         "POST",
         "/inference/v1/images/generations",
         lambda request: testing.image_reply(
-            variant="sdxs-512-q8", cfg_scale=2.5, sampler="euler"
+            variant="sdxs-512-q8", cfg_scale=2.5, sampler="euler", strength=0.5
         ),
     )
 
@@ -280,7 +280,11 @@ async def test_generate_image_sends_every_setting_and_says_what_was_used(
         2.5,
         "euler",
     )
-    assert (image.guidance, image.scheduler) == (None, None)
+    assert (image.guidance, image.scheduler, image.strength) == (
+        None,
+        None,
+        0.5,
+    )
     sent = conftest.json_body(core.requests[0])
     assert {k: v for k, v in sent.items() if k not in {"model", "prompt"}} == {
         "size": "auto",

@@ -327,8 +327,6 @@ class ImageDefaults(_Strict):
     refused, never silently ignored. Every model takes a seed.
 
     Attributes:
-        family: The architecture its weights fit, e.g. `sdxl` or `flux1`:
-            what LoRAs and recipes are matched by; unknown when unset.
         size: Side of its native square, in pixels; larger requests are
             scaled down to this area.
         steps: Sampling steps.
@@ -337,10 +335,10 @@ class ImageDefaults(_Strict):
         cfg_scale: Classifier-free guidance; 1 (none) for distilled models.
         max_cfg_scale: The most guidance worth asking for; without it,
             `cfg_scale` is fixed.
-        distilled_guidance: The guidance a guidance-distilled model (FLUX.1
-            dev) takes as an input, if it takes one.
-        max_distilled_guidance: The most of it worth asking for; without
-            it, `distilled_guidance` is fixed.
+        guidance: The guidance a guidance-distilled model (FLUX.1 dev)
+            takes as an input, if it takes one.
+        max_guidance: The most of it worth asking for; without it,
+            `guidance` is fixed.
         negative_prompt: Whether a negative prompt does something: only
             with classifier-free guidance above 1, so only where
             `max_cfg_scale` lets a request raise it.
@@ -352,47 +350,37 @@ class ImageDefaults(_Strict):
             engine's own default for the architecture when unset.
         init_image: Whether it starts from a picture (`init_image` and
             `strength`): image to image.
+        strength: How far it moves from a picture to start from when a
+            request does not say, above 0 up to 1; with `init_image` only.
         mask: Whether it repaints only the white of a mask over the
             starting picture: inpainting, which needs `init_image`.
         ref_images: How many reference pictures it takes as conditioning
-            (FLUX.2, Kontext-style editing); 0 for none.
-        lora: Whether LoRAs of its `family` apply to it.
-        max_count: The most pictures one request may ask for.
+            (FLUX.2, Kontext-style editing), up to 4; 0 for none.
     """
 
-    family: Id | None = None
     size: Annotated[int, pydantic.Field(ge=256, le=2048, multiple_of=16)]
     steps: Annotated[int, pydantic.Field(ge=1, le=100)]
     max_steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
     cfg_scale: Guidance = 1.0
     max_cfg_scale: Guidance | None = None
-    distilled_guidance: Annotated[float, pydantic.Field(ge=0, le=30)] | None = (
-        None
-    )
-    max_distilled_guidance: (
-        Annotated[float, pydantic.Field(ge=0, le=30)] | None
-    ) = None
+    guidance: Annotated[float, pydantic.Field(ge=0, le=30)] | None = None
+    max_guidance: Annotated[float, pydantic.Field(ge=0, le=30)] | None = None
     negative_prompt: bool = False
     samplers: list[str] = []
     sampler: str | None = None
     schedulers: list[str] = []
     scheduler: str | None = None
     init_image: bool = False
+    strength: Annotated[float, pydantic.Field(gt=0, le=1)] | None = None
     mask: bool = False
-    ref_images: Annotated[int, pydantic.Field(ge=0, le=8)] = 0
-    lora: bool = False
-    max_count: Annotated[int, pydantic.Field(ge=1, le=4)] = 4
+    ref_images: Annotated[int, pydantic.Field(ge=0, le=4)] = 0
 
     @pydantic.model_validator(mode="after")
     def _coherent(self) -> Self:
         for name, default, most in (
             ("steps", self.steps, self.max_steps),
             ("cfg_scale", self.cfg_scale, self.max_cfg_scale),
-            (
-                "distilled_guidance",
-                self.distilled_guidance,
-                self.max_distilled_guidance,
-            ),
+            ("guidance", self.guidance, self.max_guidance),
         ):
             if most is None:
                 continue
@@ -404,6 +392,11 @@ class ImageDefaults(_Strict):
             raise ValueError(
                 "`negative_prompt` does nothing without `max_cfg_scale` "
                 "above 1: it steers only classifier-free guidance"
+            )
+        if self.init_image != (self.strength is not None):
+            raise ValueError(
+                "`init_image` and `strength` go together: say how far it "
+                "moves from a picture it starts from"
             )
         if self.mask and not self.init_image:
             raise ValueError(

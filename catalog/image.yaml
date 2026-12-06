@@ -4,12 +4,20 @@
 # file for file, across models and their builds.
 #
 # `image` is what a model can do and what a request that does not say gets:
-# its `family`, native square `size`, `steps`, guidance, which settings a
-# request may change and how far (`max_*`), the samplers and schedulers it
-# offers, and whether it takes a negative prompt, a picture to start from,
-# a mask, reference pictures or LoRAs. What it does not declare, a request
-# may not set: the model manager refuses it rather than ignore it. Sampler
-# and scheduler names are those `sd-server --help` lists at f036d77.
+# its native square `size`, `steps`, `cfg_scale` and (for a distilled
+# model) `guidance`, which settings a request may change and how far
+# (`max_*`), the samplers and schedulers it offers, and whether it takes a
+# negative prompt, a picture to start from (and how far it moves from it,
+# `strength`), a mask or reference pictures (at most 4). What it does not
+# declare, a request may not set: the model manager refuses it rather than
+# ignore it. Sampler and scheduler names are those `sd-server --help`
+# lists at f036d77.
+#
+# Pictures sent with a request are decoded by the model manager, never by
+# `sd-server`: a picture to start from and a mask are cropped to the size
+# drawn, and reference pictures shrunk to 1 MP between them. A request
+# that carries pictures always decodes in tiles: its memory was NOT
+# MEASURED for any model, so the overhead below is for prompts alone.
 #
 # Memory is in MiB. weights = file sizes; overhead = compute buffers for a
 # picture at the native size decoded in one piece, and the CUDA context.
@@ -79,7 +87,6 @@ models:
     capability: image
     license: {spdx: LicenseRef-OpenRAIL++-M, commercial: true}
     image:
-      family: sdxs
       size: 512
       steps: 1
       max_steps: 4
@@ -89,8 +96,8 @@ models:
       samplers: [euler_a, euler, lcm, dpm++2m]
       schedulers: [discrete, karras]
       init_image: true
+      strength: 0.75
       mask: true
-      lora: true
     description: One-step pictures at 512 pixels; rough on hands and text.
     details: >-
       One-step pictures at 512 pixels in a few seconds, even on a CPU. Rough
@@ -117,7 +124,6 @@ models:
     capability: image
     license: {spdx: LicenseRef-OpenRAIL++-M, commercial: true}
     image:
-      family: sdxl
       size: 1024
       steps: 4
       max_steps: 8
@@ -127,8 +133,8 @@ models:
       schedulers: [sgm_uniform, discrete, simple]
       scheduler: sgm_uniform
       init_image: true
+      strength: 0.75
       mask: true
-      lora: true
     description: SDXL in four steps; the widest choice of LoRAs and styles.
     details: >-
       Stable Diffusion XL distilled to four steps: 1024-pixel pictures
@@ -163,7 +169,6 @@ models:
     # Free for people and organisations under USD 1M of yearly revenue.
     license: {spdx: LicenseRef-Stability-AI-Community, commercial: true}
     image:
-      family: sd3
       size: 1024
       steps: 28
       max_steps: 50
@@ -172,8 +177,8 @@ models:
       negative_prompt: true
       samplers: [euler, heun, dpm++2m, ipndm, res_multistep]
       init_image: true
+      strength: 0.75
       mask: true
-      lora: true
     description: Prompt-faithful pictures with guidance and a negative prompt.
     details: >-
       Stability AI's 2.5B model: follows long prompts, takes a negative
@@ -238,15 +243,14 @@ models:
     capability: image
     license: {spdx: Apache-2.0, commercial: true}
     image:
-      family: flux1
       size: 1024
       steps: 4
       max_steps: 8
       cfg_scale: 1
       samplers: [euler, heun, dpm++2m, ipndm]
       init_image: true
+      strength: 0.75
       mask: true
-      lora: true
     description: Sharp, well-composed pictures in four steps.
     details: >-
       Black Forest Labs' fast 12B model, distilled to four steps: sharp,
@@ -325,17 +329,16 @@ models:
     capability: image
     license: {spdx: LicenseRef-FLUX.1-dev-Non-Commercial, commercial: false}
     image:
-      family: flux1
       size: 1024
       steps: 20
       max_steps: 50
       cfg_scale: 1
-      distilled_guidance: 3.5
-      max_distilled_guidance: 10
+      guidance: 3.5
+      max_guidance: 10
       samplers: [euler, heun, dpm++2m, ipndm]
       init_image: true
+      strength: 0.75
       mask: true
-      lora: true
     description: Detailed, carefully lit pictures; for non-commercial use.
     details: >-
       Black Forest Labs' guidance-distilled 12B model: more detail and
@@ -411,7 +414,6 @@ models:
     capability: image
     license: {spdx: Apache-2.0, commercial: true}
     image:
-      family: flux2-klein-4b
       size: 1024
       steps: 4
       max_steps: 12
@@ -420,9 +422,9 @@ models:
       negative_prompt: true
       samplers: [euler, heun, dpm++2m]
       init_image: true
+      strength: 0.75
       mask: true
       ref_images: 4
-      lora: true
     description: Detailed, faithful pictures with legible text.
     details: >-
       Detailed, faithful pictures at up to 1024 pixels in four steps, with
@@ -497,7 +499,6 @@ models:
     # stable-diffusion.cpp's conversion, which does not.
     license: {spdx: LicenseRef-FLUX-Non-Commercial, commercial: false}
     image:
-      family: flux2-klein-9b
       size: 1024
       steps: 4
       max_steps: 12
@@ -506,9 +507,9 @@ models:
       negative_prompt: true
       samplers: [euler, heun, dpm++2m]
       init_image: true
+      strength: 0.75
       mask: true
       ref_images: 4
-      lora: true
     description: Finer detail and text than klein 4B; for non-commercial use.
     details: >-
       The 9B FLUX.2 klein: finer detail and text than the 4B, in four steps,
@@ -572,15 +573,14 @@ models:
     capability: image
     license: {spdx: Apache-2.0, commercial: true}
     image:
-      family: z-image
       size: 1024
       steps: 8
       max_steps: 16
       cfg_scale: 1
       samplers: [euler, res_multistep, dpm++2m]
       init_image: true
+      strength: 0.75
       mask: true
-      lora: true
     description: Photographic pictures and bilingual text in eight steps.
     details: >-
       Tongyi Lab's 6B model distilled to eight steps: photographic pictures,
@@ -644,7 +644,6 @@ models:
     capability: image
     license: {spdx: Apache-2.0, commercial: true}
     image:
-      family: chroma
       size: 1024
       steps: 26
       max_steps: 50
@@ -653,8 +652,8 @@ models:
       negative_prompt: true
       samplers: [euler, heun, dpm++2m, res_multistep]
       init_image: true
+      strength: 0.75
       mask: true
-      lora: true
     description: Open FLUX-based model with real guidance and negative prompts.
     details: >-
       An 8.9B model rebuilt from FLUX.1 schnell and trained in the open:
@@ -718,7 +717,6 @@ models:
     capability: image
     license: {spdx: Apache-2.0, commercial: true}
     image:
-      family: qwen-image
       size: 1024
       steps: 30
       max_steps: 50
@@ -727,8 +725,8 @@ models:
       negative_prompt: true
       samplers: [euler, res_multistep, dpm++2m]
       init_image: true
+      strength: 0.75
       mask: true
-      lora: true
     description: Posters and long text in pictures, in English and Chinese.
     details: >-
       Qwen's 20B image model: the best here at text in pictures, posters

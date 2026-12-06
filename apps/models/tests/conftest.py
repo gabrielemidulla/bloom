@@ -265,7 +265,6 @@ CATALOG = {
             ],
             # Every feature, so the endpoint's checks can be reached.
             image={
-                "family": "painter",
                 "size": 512,
                 "steps": 4,
                 "max_steps": 8,
@@ -275,9 +274,9 @@ CATALOG = {
                 "schedulers": ["discrete", "karras"],
                 "scheduler": "discrete",
                 "init_image": True,
+                "strength": 0.75,
                 "mask": True,
                 "ref_images": 2,
-                "lora": True,
             },
         ),
         _model(

@@ -6,11 +6,14 @@ and sends `sd-server` what it can.
 """
 
 import base64
+import io
 import json
 import pathlib
 from typing import Any
+import zlib
 
 from fastapi import testclient
+from PIL import Image
 import pytest
 
 from app import catalog
@@ -21,12 +24,22 @@ from app.api import inference
 from app.engines import sdcpp
 from tests import conftest
 
-_PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\0" * 32).decode()
-_JPEG = (
-    "data:image/jpeg;base64,"
-    + base64.b64encode(b"\xff\xd8\xff\xe0" * 8).decode()
-)
-_WEBP = base64.b64encode(b"RIFF\0\0\0\0WEBPVP8 " + b"\0" * 20).decode()
+
+def _picture(size: tuple[int, int], kind: str = "PNG") -> str:
+    out = io.BytesIO()
+    Image.new("RGB", size, "teal").save(out, format=kind)
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def _size(sent: str) -> tuple[int, int]:
+    with Image.open(io.BytesIO(base64.b64decode(sent))) as picture:
+        assert picture.format == "PNG"
+        return picture.size
+
+
+_PNG = _picture((64, 64))
+_JPEG = "data:image/jpeg;base64," + _picture((96, 64), "JPEG")
+_WEBP = _picture((64, 96), "WEBP")
 
 
 def _image(**declared: object) -> catalog.ImageDefaults:
@@ -41,15 +54,15 @@ _BARE = _image()
 _FULL = _image(
     max_steps=8,
     max_cfg_scale=5,
-    distilled_guidance=3.5,
-    max_distilled_guidance=10,
+    guidance=3.5,
+    max_guidance=10,
     negative_prompt=True,
     samplers=["euler", "euler_a"],
     schedulers=["discrete", "karras"],
     init_image=True,
+    strength=0.75,
     mask=True,
     ref_images=2,
-    max_count=2,
 )
 
 
@@ -68,26 +81,22 @@ def _refusal(image: catalog.ImageDefaults, **fields: object) -> tuple[str, str]:
     [
         ({"max_steps": 2}, "`max_steps` is below `steps`"),
         ({"cfg_scale": 3, "max_cfg_scale": 2}, "`max_cfg_scale` is below"),
-        ({"max_distilled_guidance": 5}, "`max_distilled_guidance` needs"),
-        (
-            {"distilled_guidance": 3.5, "max_distilled_guidance": 2},
-            "`max_distilled_guidance` is below",
-        ),
+        ({"max_guidance": 5}, "`max_guidance` needs"),
+        ({"guidance": 3.5, "max_guidance": 2}, "`max_guidance` is below"),
         ({"negative_prompt": True}, "`negative_prompt` does nothing"),
         (
             {"negative_prompt": True, "max_cfg_scale": 1},
             "`negative_prompt` does nothing",
         ),
         ({"mask": True}, "`mask` repaints a starting picture"),
+        ({"init_image": True}, "`init_image` and `strength` go together"),
+        ({"strength": 0.5}, "`init_image` and `strength` go together"),
         ({"samplers": ["euler", "warp"]}, "knows no sampler 'warp'"),
         ({"schedulers": ["sideways"]}, "knows no scheduler 'sideways'"),
         ({"samplers": ["euler"], "sampler": "lcm"}, "`sampler` is not one"),
         ({"scheduler": "karras"}, "`scheduler` is not one"),
-        ({"ref_images": 9}, "less than or equal to 8"),
-        ({"max_count": 5}, "less than or equal to 4"),
-        ({"max_count": 0}, "greater than or equal to 1"),
-        ({"family": "Not An Id"}, "should match pattern"),
-        ({"loras": True}, "Extra inputs are not permitted"),
+        ({"ref_images": 5}, "less than or equal to 4"),
+        ({"lora": True}, "Extra inputs are not permitted"),
     ],
 )
 def test_catalog_checks_declared_features(
@@ -110,7 +119,6 @@ def test_shipped_image_models_declare_their_features() -> None:
 
     assert len(images) >= 8
     for model in images:
-        assert model.image.family, model.id
         assert model.maker is not None, model.id
 
 
@@ -127,23 +135,20 @@ def test_a_model_that_declares_nothing_takes_its_defaults() -> None:
     [
         ({"steps": 2}, "feature_unsupported", "always uses 4"),
         ({"cfg_scale": 2}, "feature_unsupported", "always uses 1"),
-        ({"guidance": 4}, "feature_unsupported", "distilled guidance"),
+        ({"guidance": 4}, "feature_unsupported", "cannot take guidance"),
         ({"negative_prompt": "blur"}, "feature_unsupported", "negative"),
         ({"sampler": "euler"}, "feature_unsupported", "sampler to the model"),
         ({"scheduler": "karras"}, "feature_unsupported", "scheduler"),
         ({"init_image": _PNG}, "feature_unsupported", "picture to start"),
         ({"ref_images": [_PNG]}, "feature_unsupported", "reference"),
-        ({"n": 2}, "feature_unsupported", "at most 1"),
     ],
 )
 def test_a_setting_the_model_does_not_declare_is_refused(
     fields: dict[str, Any], code: str, says: str
 ) -> None:
-    bare = _BARE.model_copy(update={"max_count": 1})
-    found, detail = _refusal(bare, **fields)
+    found, detail = _refusal(_BARE, **fields)
 
-    # A count beyond the model's is out of range, the rest unsupported.
-    assert found == ("parameter_out_of_range" if "n" in fields else code)
+    assert found == code
     assert detail.startswith("Painter")
     assert says in detail
 
@@ -151,11 +156,10 @@ def test_a_setting_the_model_does_not_declare_is_refused(
 @pytest.mark.parametrize(
     ("fields", "says"),
     [
-        ({"steps": 9}, "at most 8 steps"),
-        ({"cfg_scale": 6}, "at most 5 guidance"),
-        ({"guidance": 11}, "up to 10"),
+        ({"steps": 9}, "takes steps up to 8"),
+        ({"cfg_scale": 6}, "takes CFG scale up to 5"),
+        ({"guidance": 11}, "takes guidance up to 10"),
         ({"ref_images": [_PNG] * 3}, "at most 2 reference"),
-        ({"n": 3}, "at most 2 pictures"),
     ],
 )
 def test_a_setting_beyond_its_declared_range_is_refused(
@@ -207,19 +211,91 @@ def test_a_negative_prompt_at_guidance_one_is_refused(
     code, detail = _refusal(_FULL, negative_prompt="blur", cfg_scale=cfg_scale)
 
     assert code == "negative_prompt_unused"
-    assert "Raise the guidance above 1" in detail
+    assert "Raise the CFG scale above 1" in detail
+
+
+def _header(width: int, height: int) -> str:
+    """A PNG that says it is `width`×`height`, with no pixels."""
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(kind + data).to_bytes(4, "big")
+        return len(data).to_bytes(4, "big") + kind + data + crc
+
+    ihdr = width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x02"
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr + b"\0\0\0")
+    return base64.b64encode(png + chunk(b"IEND", b"")).decode()
+
+
+def _fit(**inputs: object) -> sdcpp.Inputs:
+    return inference.fit_pictures(sdcpp.Inputs(**inputs), 512, 384)
 
 
 @pytest.mark.parametrize(
     "picture",
     [
         "not base64!",
+        _PNG[:64] + "!!!not base64!!!",
         base64.b64encode(b"GIF89a" + b"\0" * 30).decode(),
         "data:image/png," + _PNG,
+        # Truncated: the header promises pixels that never come.
+        _PNG[: len(_PNG) // 2 // 4 * 4],
     ],
 )
 def test_a_picture_that_is_not_one_is_refused(picture: str) -> None:
-    assert _refusal(_FULL, init_image=picture)[0] == "invalid_image"
+    with pytest.raises(problems.ProblemError) as caught:
+        _fit(init_image=picture)
+
+    assert caught.value.problem.code == "invalid_image"
+
+
+@pytest.mark.parametrize("side", [5000, 30000])
+def test_a_picture_too_large_is_refused_before_it_is_decoded(
+    side: int,
+) -> None:
+    with pytest.raises(problems.ProblemError) as caught:
+        _fit(init_image=_PNG, ref_images=(_header(side, side),))
+
+    assert caught.value.problem.code == "invalid_image"
+    # Pillow itself refuses the largest before it says their size.
+    assert "more than 16 MP" in caught.value.problem.detail
+    assert side > 10_000 or f"{side}×{side}," in caught.value.problem.detail
+
+
+def test_pictures_are_made_into_pngs_of_the_size_drawn() -> None:
+    fitted = _fit(
+        init_image=_JPEG,
+        strength=0.5,
+        mask_image=_WEBP,
+        ref_images=(_picture((2048, 1024)), _picture((300, 200))),
+    )
+
+    # Cropped to fill what is drawn, whatever their shape and format.
+    assert _size(fitted.init_image) == (512, 384)
+    assert _size(fitted.mask_image) == (512, 384)
+    # References share 1 MP: a large one shrinks, a small one is kept.
+    big, small = (_size(sent) for sent in fitted.ref_images)
+    assert big[0] * big[1] <= inference.REFERENCE_PIXELS // 2
+    assert big[0] == 2 * big[1]
+    assert small == (300, 200)
+    assert fitted.strength == 0.5
+
+
+def test_a_request_without_pictures_is_left_as_it_is() -> None:
+    assert _fit(cfg_scale=2) == sdcpp.Inputs(cfg_scale=2)
+
+
+def test_strength_is_the_models_unless_asked_and_only_with_a_picture() -> None:
+    started = inference.image_inputs(_request(init_image=_PNG), "P", _FULL)
+    asked = inference.image_inputs(
+        _request(init_image=_PNG, strength=0.3), "P", _FULL
+    )
+    drawn = inference.image_inputs(_request(), "P", _FULL)
+
+    assert (started.strength, asked.strength, drawn.strength) == (
+        0.75,
+        0.3,
+        None,
+    )
 
 
 def test_what_a_model_declares_is_taken_and_completed() -> None:
@@ -244,7 +320,7 @@ def test_what_a_model_declares_is_taken_and_completed() -> None:
         negative_prompt="blur",
         cfg_scale=3,
         # Unasked, the model's declared default: the answer says it.
-        distilled_guidance=3.5,
+        guidance=3.5,
         sampler="euler_a",
         scheduler="karras",
         init_image=_JPEG,
@@ -266,7 +342,7 @@ def test_job_body_names_sd_server_fields() -> None:
         sdcpp.Inputs(
             negative_prompt="blur",
             cfg_scale=3,
-            distilled_guidance=3.5,
+            guidance=3.5,
             sampler="euler",
             scheduler="karras",
             init_image="i",
@@ -318,6 +394,25 @@ def test_endpoint_refuses_before_anything_loads(
     assert engine.spawned == []
 
 
+def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
+    client: testclient.TestClient, engine: conftest.FakeEngine
+) -> None:
+    _bind(client)
+
+    response = client.post(
+        "/v1/images/generations",
+        json={
+            "model": "image.default",
+            "prompt": "a fox",
+            "ref_images": [_header(20000, 20000)],
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "invalid_image"
+    assert engine.spawned == []
+
+
 def test_endpoint_sends_settings_and_says_what_made_the_pictures(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:
@@ -336,19 +431,24 @@ def test_endpoint_sends_settings_and_says_what_made_the_pictures(
         },
     ).json()
 
-    assert engine.generations[0]["inputs"] == sdcpp.Inputs(
+    sent = engine.generations[0]["inputs"]
+    assert sent == sdcpp.Inputs(
         negative_prompt="blur",
         cfg_scale=2.5,
         sampler="euler",
         scheduler="discrete",
-        init_image=_PNG,
+        init_image=sent.init_image,
         strength=0.5,
     )
+    # A PNG made here, of the size drawn; and never decoded in one piece.
+    assert _size(sent.init_image) == (512, 512)
+    assert engine.generations[0]["tiled"] is True
     assert {
         name: body[name]
         for name in (
             "cfg_scale",
             "guidance",
+            "strength",
             "sampler",
             "scheduler",
             "model",
@@ -357,6 +457,7 @@ def test_endpoint_sends_settings_and_says_what_made_the_pictures(
     } == {
         "cfg_scale": 2.5,
         "guidance": None,
+        "strength": 0.5,
         "sampler": "euler",
         "scheduler": "discrete",
         "model": "painter",

@@ -5722,17 +5722,6 @@
       },
       "ImageDefaults": {
         "properties": {
-          "family": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Family"
-          },
           "size": {
             "type": "integer",
             "title": "Size"
@@ -5768,7 +5757,7 @@
             ],
             "title": "Max Cfg Scale"
           },
-          "distilled_guidance": {
+          "guidance": {
             "anyOf": [
               {
                 "type": "number"
@@ -5777,9 +5766,9 @@
                 "type": "null"
               }
             ],
-            "title": "Distilled Guidance"
+            "title": "Guidance"
           },
-          "max_distilled_guidance": {
+          "max_guidance": {
             "anyOf": [
               {
                 "type": "number"
@@ -5788,7 +5777,7 @@
                 "type": "null"
               }
             ],
-            "title": "Max Distilled Guidance"
+            "title": "Max Guidance"
           },
           "negative_prompt": {
             "type": "boolean",
@@ -5838,6 +5827,17 @@
             "title": "Init Image",
             "default": false
           },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
+          },
           "mask": {
             "type": "boolean",
             "title": "Mask",
@@ -5847,16 +5847,6 @@
             "type": "integer",
             "title": "Ref Images",
             "default": 0
-          },
-          "lora": {
-            "type": "boolean",
-            "title": "Lora",
-            "default": false
-          },
-          "max_count": {
-            "type": "integer",
-            "title": "Max Count",
-            "default": 4
           }
         },
         "type": "object",
@@ -5865,7 +5855,7 @@
           "steps"
         ],
         "title": "ImageDefaults",
-        "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed; every model takes a seed.\n\nAttributes:\n    family: The architecture its weights fit, e.g. `sdxl`.\n    size: Side of its native square, in pixels.\n    steps: Sampling steps; `max_steps` the most worth asking for.\n    cfg_scale: Classifier-free guidance; `max_cfg_scale` the most.\n    distilled_guidance: The guidance a guidance-distilled model takes\n        as an input; `max_distilled_guidance` the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods a request may choose; `sampler` the\n        default.\n    schedulers: Sigma schedulers a request may choose; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture.\n    mask: Whether it repaints only a masked part of that picture.\n    ref_images: How many reference pictures it takes.\n    lora: Whether LoRAs of its family apply to it.\n    max_count: The most pictures one request may ask for."
+        "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed; every model takes a seed.\n\nAttributes:\n    size: Side of its native square, in pixels.\n    steps: Sampling steps; `max_steps` the most worth asking for.\n    cfg_scale: Classifier-free guidance; `max_cfg_scale` the most.\n    guidance: The guidance a distilled model takes as an input;\n        `max_guidance` the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods a request may choose; `sampler` the\n        default.\n    schedulers: Sigma schedulers a request may choose; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture.\n    strength: How far it moves from that picture when not asked.\n    mask: Whether it repaints only a masked part of that picture.\n    ref_images: How many reference pictures it takes."
       },
       "InstalledModule": {
         "properties": {

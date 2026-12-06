@@ -41,19 +41,16 @@ An image model's `image` declares what a request may change. A setting it does n
 
 | Field | Meaning |
 | --- | --- |
-| `family` | The architecture its weights fit, such as `sdxl`, `flux1` or `flux2-klein-4b`: what LoRAs and recipes are matched by. |
 | `size` | The side of its native square, in pixels, a multiple of 16; larger requests are scaled down to this area. |
 | `steps`, `max_steps` | Sampling steps, and the most worth asking for. Without `max_steps`, `steps` is fixed. |
-| `cfg_scale`, `max_cfg_scale` | Classifier-free guidance (1, none, for distilled models), and the most worth asking for. |
-| `distilled_guidance`, `max_distilled_guidance` | The guidance a guidance-distilled model, such as FLUX.1 dev, takes as an input, and the most of it. |
-| `negative_prompt` | Whether a negative prompt does something. It does only with guidance above 1, so it needs `max_cfg_scale` above 1. |
+| `cfg_scale`, `max_cfg_scale` | Classifier-free guidance, the CFG scale (1, none, for distilled models), and the most worth asking for. |
+| `guidance`, `max_guidance` | The guidance a guidance-distilled model, such as FLUX.1 dev, takes as an input, and the most of it. |
+| `negative_prompt` | Whether a negative prompt does something. It does only with a CFG scale above 1, so it needs `max_cfg_scale` above 1. |
 | `samplers`, `sampler` | Sampling methods a request may choose, as `sd-server` names them, and the default (the engine's own for the architecture when unset). |
 | `schedulers`, `scheduler` | Sigma schedulers a request may choose, and the default. |
-| `init_image` | Whether it starts from a picture (image to image, with `strength`). |
+| `init_image`, `strength` | Whether it starts from a picture (image to image), and how far it moves from it when a request does not say, above 0 up to 1. They go together. |
 | `mask` | Whether it repaints only the white of a mask over that picture; needs `init_image`. |
-| `ref_images` | How many reference pictures it takes as conditioning, such as FLUX.2's; 0 for none. |
-| `lora` | Whether LoRAs of its `family` apply to it. |
-| `max_count` | The most pictures one request may ask for, 1 to 4 (default 4). |
+| `ref_images` | How many reference pictures it takes as conditioning, such as FLUX.2's, up to 4; 0 for none. |
 
 A file of an image variant names its `component`: `model` (a whole checkpoint), or the parts `diffusion_model`, `llm` (a text encoder that is a language model), `clip_l`, `clip_g`, `t5xxl` and `vae`. Two models may share a component file; it is downloaded once.
 

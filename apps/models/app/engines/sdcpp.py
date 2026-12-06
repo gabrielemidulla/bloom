@@ -103,7 +103,7 @@ class Inputs:
 
     negative_prompt: str | None = None
     cfg_scale: float | None = None
-    distilled_guidance: float | None = None
+    guidance: float | None = None
     sampler: str | None = None
     scheduler: str | None = None
     init_image: str | None = None
@@ -132,7 +132,7 @@ def job_body(
         name: value
         for name, value in (
             ("txt_cfg", inputs.cfg_scale),
-            ("distilled_guidance", inputs.distilled_guidance),
+            ("distilled_guidance", inputs.guidance),
         )
         if value is not None
     }
@@ -181,16 +181,18 @@ def fit_size(size: str, native: int) -> tuple[int, int]:
     )
 
 
-def tiles(instance: ledger.Instance) -> bool:
-    """Whether an instance's pictures decode in tiles.
+def tiles(instance: ledger.Instance, inputs: Inputs) -> bool:
+    """Whether a request's pictures decode in tiles.
 
     In one piece only granted all it wants, and only where that want was
     measured decoding in one piece: such a decode is not bound by
     `--max-vram`, and one that cannot allocate crashes `sd-server` rather
-    than fall back to tiles.
+    than fall back to tiles. Pictures sent with the request add to what
+    sampling needs, and no one-piece run with them has been measured.
     """
     config: Config = instance.spec.config
-    return not config.one_piece or instance.short
+    pictures = inputs.init_image is not None or bool(inputs.ref_images)
+    return not config.one_piece or instance.short or pictures
 
 
 def _progress(job: dict[str, Any], images: int) -> tuple[float, str]:

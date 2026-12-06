@@ -32,8 +32,9 @@ class GeneratedImage:
         steps: Sampling steps used.
         model: Catalog id of the model that made it.
         variant: Catalog id of its variant (quantization).
-        cfg_scale: Classifier-free guidance used.
-        guidance: Distilled guidance used, for models that take it.
+        cfg_scale: Classifier-free guidance (CFG scale) used.
+        guidance: Guidance used, for distilled models that take it.
+        strength: How far it moved from `init_image`, when one was given.
         sampler: Sampling method used; None for the engine's default.
         scheduler: Sigma scheduler used; None for the engine's default.
         media_type: Always `image/png`.
@@ -48,6 +49,7 @@ class GeneratedImage:
     variant: str = ""
     cfg_scale: float = 1.0
     guidance: float | None = None
+    strength: float | None = None
     sampler: str | None = None
     scheduler: str | None = None
     media_type: str = "image/png"
@@ -115,11 +117,10 @@ class Models:
 
         Returns:
             The model's catalog `image` block (`size`, `steps` and
-            `max_steps`, `cfg_scale` and `max_cfg_scale`,
-            `distilled_guidance` and `max_distilled_guidance`,
-            `negative_prompt`, `samplers` and `sampler`, `schedulers` and
-            `scheduler`, `init_image`, `mask`, `ref_images`, `lora`,
-            `max_count`, `family`) with the slot's `model`, `model_name`
+            `max_steps`, `cfg_scale` and `max_cfg_scale`, `guidance` and
+            `max_guidance`, `negative_prompt`, `samplers` and `sampler`,
+            `schedulers` and `scheduler`, `init_image` and `strength`,
+            `mask`, `ref_images`) with the slot's `model`, `model_name`
             and `variant`; None when no image model serves the slot.
 
         Raises:
@@ -381,16 +382,19 @@ class Models:
                 native area, aspect kept; sides become multiples of 16.
             seed: The seed, to make a picture again; random when None.
             steps: Sampling steps.
-            cfg_scale: Classifier-free guidance.
-            guidance: Distilled guidance, for models that take it.
+            cfg_scale: Classifier-free guidance (CFG scale).
+            guidance: Guidance, for distilled models that take it.
             negative_prompt: What to keep out; needs `cfg_scale` above 1.
             sampler: Sampling method, one of the model's `samplers`.
             scheduler: Sigma scheduler, one of the model's `schedulers`.
-            init_image: A PNG, JPEG or WebP to start from, of the size
-                the picture will be.
-            strength: How far to move from `init_image`, above 0 up to 1.
-            mask_image: Over `init_image`, white where to repaint.
-            ref_images: PNG, JPEG or WebP pictures to take after.
+            init_image: A PNG, JPEG or WebP to start from, at most
+                16 MP; it is cropped to fill the size drawn.
+            strength: How far to move from `init_image`, above 0 up to 1;
+                the model's own when None.
+            mask_image: Over `init_image`, white where to repaint; cropped
+                as it is.
+            ref_images: PNG, JPEG or WebP pictures to take after, at most
+                4, shrunk to 1 MP between them.
             on_progress: Called with the fraction done, from 0 to 1; may
                 be a coroutine function.
 
@@ -400,7 +404,8 @@ class Models:
         Raises:
             bloom_sdk.BloomError: The call failed. Codes include
                 `feature_unsupported` and `parameter_out_of_range` (the
-                model cannot take a setting), `model_not_downloaded`,
+                model cannot take a setting), `invalid_image` (a picture
+                cannot be read or is too large), `model_not_downloaded`,
                 `insufficient_memory`, `queue_full` (busy) and
                 `generation_failed`.
         """
@@ -453,6 +458,7 @@ class Models:
                             variant=event["variant"],
                             cfg_scale=event["cfg_scale"],
                             guidance=event["guidance"],
+                            strength=event.get("strength"),
                             sampler=event["sampler"],
                             scheduler=event["scheduler"],
                         )

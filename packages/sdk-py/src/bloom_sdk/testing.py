@@ -412,7 +412,7 @@ def image_reply(
         picture: The picture's bytes.
         **made: What made it, over a one-step `sdxs-512` square at seed 1:
             `seed`, `size` (`WxH`), `steps`, `model`, `variant`,
-            `cfg_scale`, `guidance`, `sampler`, `scheduler`.
+            `cfg_scale`, `guidance`, `strength`, `sampler`, `scheduler`.
     """
     completed = {
         "type": "image_generation.completed",
@@ -424,6 +424,7 @@ def image_reply(
         "variant": "sdxs-512",
         "cfg_scale": 1.0,
         "guidance": None,
+        "strength": None,
         "sampler": None,
         "scheduler": None,
     }
