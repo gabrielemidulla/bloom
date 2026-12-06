@@ -67,6 +67,19 @@ const SCENES = {
       [98, 4, 30, 22, '#0a111d'],
     ],
   },
+  lab: {
+    name: 'Bench lamp',
+    story: 'Late at the workbench, one lamp split into colour by glass.',
+    ground: '#101a1c',
+    forms: [
+      [50, 40, 90, 46, '#1d3236', 8],
+      [30, 52, 26, 40, '#3f7f7a', -18],
+      [52, 46, 22, 36, '#c9a24f', -6],
+      [72, 52, 24, 38, '#b5566a', 12],
+      [52, 30, 12, 10, '#f4e7c4'],
+      [50, 104, 90, 26, '#0a1112'],
+    ],
+  },
   hello: {
     name: 'Garden, 9 a.m.',
     story: 'Low morning sun through new leaves: the first hello.',

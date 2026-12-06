@@ -102,6 +102,18 @@ function Title({crumbs}: {crumbs: Crumb[]}) {
               >
                 {crumb.label}
               </Link>
+            ) : crumb.to ? (
+              // A page without a title of its own: the last crumb is the
+              // heading, and the way back to the start of its section.
+              <h1 className="truncate font-medium">
+                <Link
+                  to={crumb.to}
+                  viewTransition
+                  className="transition-colors hover:text-muted-foreground"
+                >
+                  {crumb.label}
+                </Link>
+              </h1>
             ) : (
               <h1 className="truncate font-medium" aria-current="page">
                 {crumb.label}

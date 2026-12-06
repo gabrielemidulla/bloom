@@ -1,0 +1,60 @@
+[project]
+name = "lab"
+version = "0.1.0"
+description = "Wire models and small steps into workflows, and run them."
+authors = [{ name = "Bloom team" }]
+requires-python = ">=3.12"
+dependencies = ["bloom-sdk>=0.1,<0.2", "pillow>=11.0"]
+
+[dependency-groups]
+dev = ["pytest>=9.0", "ruff>=0.15"]
+
+[tool.uv.sources]
+bloom-sdk = { path = "../../packages/sdk-py", editable = true }
+
+[tool.bloom]
+manifest = 1
+name = "Lab"
+icon = "workflow"
+entrypoint = "main:app"
+permissions = ["models"]
+idle_timeout = 600
+
+[tool.bloom.ui]
+entry = "ui/dist/index.html"
+sdk = 1
+items = { label = "Workflows", icon = "workflow" }
+advanced = true
+
+# No tiers: the Lab writes with this machine's `chat.default` and draws
+# with its `image.default`, sharing their loaded instances.
+[[tool.bloom.models]]
+slot = "writer"
+capability = "chat"
+
+[[tool.bloom.models]]
+slot = "painter"
+capability = "image"
+
+[tool.ruff]
+# Google Python Style Guide: 80 character lines, 4 space indentation.
+line-length = 80
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "D", "UP", "B", "SIM", "PL"]
+ignore = ["D104", "D105", "D107"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["D103"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.isort]
+force-single-line = true
+force-sort-within-sections = true
+single-line-exclusions = ["typing", "collections.abc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

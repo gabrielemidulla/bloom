@@ -1,0 +1,52 @@
+/**
+ * A run as its event log tells it: the run's state and each node's.
+ * Saved events come once each, in order; live ones (a picture's progress, a
+ * chat's text so far) come between them and are replaced by the next saved
+ * event of their node.
+ */
+
+import type {Entry, Failure, NodeEvent, Run} from './api';
+
+export type RunState = Run['state'];
+export type Outputs = NonNullable<NodeEvent['outputs']>;
+
+export interface NodeRun {
+  state: NodeEvent['state'];
+  progress?: number | null;
+  text?: string | null;
+  outputs?: Outputs | null;
+  error?: Failure | null;
+}
+
+export interface RunView {
+  state: RunState;
+  error?: Failure | null;
+  nodes: Record<string, NodeRun>;
+  /** The last saved event's seq, to resume after. */
+  seq: number;
+}
+
+export const ACTIVE: ReadonlySet<RunState> = new Set(['queued', 'running']);
+
+export function started(state: RunState = 'queued'): RunView {
+  return {state, nodes: {}, seq: 0};
+}
+
+/** The run once an entry is read; the same object when it changes nothing. */
+export function apply(view: RunView, entry: Entry): RunView {
+  if (!entry.live && entry.seq <= view.seq) return view;
+  const seq = entry.live ? view.seq : entry.seq;
+  const event = entry.event;
+  if (event.type === 'run') {
+    return {...view, seq, state: event.state, error: event.error};
+  }
+  const before = view.nodes[event.node];
+  const now: NodeRun = entry.live
+    ? {
+        state: 'running',
+        progress: event.progress ?? before?.progress,
+        text: event.text ?? before?.text,
+      }
+    : {state: event.state, outputs: event.outputs, error: event.error};
+  return {...view, seq, nodes: {...view.nodes, [event.node]: now}};
+}

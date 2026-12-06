@@ -1,0 +1,275 @@
+/**
+ * A workflow as the canvas edits it: pure changes to the saved document,
+ * and the rules a connection must keep (the same as the module's check).
+ */
+
+import type {InputSpec, Link, Node, NodeType, Painter, WorkflowIn} from './api';
+
+export type Socket = NonNullable<InputSpec['type']>;
+/** What an input holds: a link, or a value set on the node. */
+export type Value = Link | string | number | null;
+
+const FIELD = /\{([a-z][a-z0-9_]{0,31})\}/g;
+
+export function isLink(value: unknown): value is Link {
+  return typeof value === 'object' && value !== null && 'from' in value;
+}
+
+/** The fields a template names, in order, each once. */
+export function templateFields(template: unknown): string[] {
+  if (typeof template !== 'string') return [];
+  return [...new Set([...template.matchAll(FIELD)].map(match => match[1]))];
+}
+
+/** A node's inputs, its template's fields included, as the module has them. */
+export function inputsOf(node: Node, type: NodeType): InputSpec[] {
+  const inputs = type.inputs ?? [];
+  if (!type.template_fields) return inputs;
+  const named = new Set(inputs.map(input => input.name));
+  const fields = templateFields(node.inputs?.template)
+    .filter(name => !named.has(name))
+    .map(name => ({name, label: name, type: 'text' as const, required: true}));
+  return [...inputs, ...fields];
+}
+
+/** Whether an output of one socket may feed an input of another. */
+export function connects(output: Socket, into: Socket): boolean {
+  return output === into || (output === 'number' && into === 'text');
+}
+
+/** Whether a node takes what an input's model feature needs. */
+export function supported(input: InputSpec, painter: Painter | null): boolean {
+  if (!input.feature) return true;
+  if (!painter) return false;
+  switch (input.feature) {
+    case 'negative_prompt':
+      return painter.negative_prompt ?? false;
+    case 'steps':
+      return Boolean(painter.max_steps);
+    case 'cfg_scale':
+      return Boolean(painter.max_cfg_scale);
+    case 'guidance':
+      return Boolean(painter.max_guidance);
+    case 'sampler':
+      return (painter.samplers ?? []).length > 1;
+    case 'scheduler':
+      return (painter.schedulers ?? []).length > 1;
+    case 'init_image':
+      return painter.init_image ?? false;
+    case 'ref_images':
+      return Number(/\d+$/.exec(input.name)?.[0]) <= (painter.ref_images ?? 0);
+    default:
+      return false;
+  }
+}
+
+/** Whether `node` takes, through any number of links, from `source`. */
+export function takesFrom(
+  doc: WorkflowIn,
+  node: string,
+  source: string,
+): boolean {
+  const seen = new Set<string>();
+  const stack = [node];
+  while (stack.length) {
+    const at = stack.pop()!;
+    if (at === source) return true;
+    if (seen.has(at)) continue;
+    seen.add(at);
+    for (const value of Object.values(doc.nodes?.[at]?.inputs ?? {})) {
+      if (isLink(value)) stack.push(value.from);
+    }
+  }
+  return false;
+}
+
+/** A connection, from an output to an input. */
+export interface Wire {
+  from: string;
+  output: string;
+  to: string;
+  input: string;
+}
+
+/**
+ * Why a connection cannot be made, in a few words for a screen reader and
+ * a tooltip; null when it can.
+ */
+export function refusal(
+  doc: WorkflowIn,
+  types: Map<string, NodeType>,
+  wire: Wire,
+): string | null {
+  const source = doc.nodes?.[wire.from];
+  const target = doc.nodes?.[wire.to];
+  if (!source || !target) return 'That node is gone.';
+  const output = types
+    .get(source.type)
+    ?.outputs?.find(each => each.name === wire.output);
+  const targetType = types.get(target.type);
+  const input =
+    targetType &&
+    inputsOf(target, targetType).find(each => each.name === wire.input);
+  if (!output || !input?.type) return 'That input cannot be connected.';
+  if (!connects(output.type, input.type)) {
+    return `${input.label} takes ${noun(input.type)}, not ${noun(output.type)}.`;
+  }
+  if (takesFrom(doc, wire.from, wire.to)) {
+    return 'That would make a loop.';
+  }
+  return null;
+}
+
+export function noun(socket: Socket): string {
+  return socket === 'image'
+    ? 'a picture'
+    : socket === 'number'
+      ? 'a number'
+      : 'text';
+}
+
+function withNode(doc: WorkflowIn, id: string, node: Node): WorkflowIn {
+  return {...doc, nodes: {...doc.nodes, [id]: node}};
+}
+
+/** Sets an input to a value, or clears it with undefined. */
+export function setInput(
+  doc: WorkflowIn,
+  id: string,
+  input: string,
+  value: Value | undefined,
+): WorkflowIn {
+  const node = doc.nodes?.[id];
+  if (!node) return doc;
+  const inputs = {...node.inputs};
+  if (value === undefined || value === '') delete inputs[input];
+  else inputs[input] = value;
+  return withNode(doc, id, {...node, inputs});
+}
+
+export function connect(doc: WorkflowIn, wire: Wire): WorkflowIn {
+  return setInput(doc, wire.to, wire.input, {
+    from: wire.from,
+    output: wire.output,
+  });
+}
+
+/** The connections of a workflow, one per linked input. */
+export function wires(doc: WorkflowIn): Wire[] {
+  return Object.entries(doc.nodes ?? {}).flatMap(([to, node]) =>
+    Object.entries(node.inputs ?? {}).flatMap(([input, value]) =>
+      isLink(value)
+        ? [{from: value.from, output: value.output, to, input}]
+        : [],
+    ),
+  );
+}
+
+/** A new node's id: its type's last word, numbered when taken. */
+export function freshId(doc: WorkflowIn, type: string): string {
+  const base = (type.split('.').at(-1) ?? 'node').slice(0, 36);
+  if (!doc.nodes?.[base]) return base;
+  for (let count = 2; ; count++) {
+    const id = `${base}_${count}`;
+    if (!doc.nodes[id]) return id;
+  }
+}
+
+export function addNode(
+  doc: WorkflowIn,
+  type: NodeType,
+  at: {x: number; y: number},
+): [WorkflowIn, string] {
+  const id = freshId(doc, type.type);
+  const node: Node = {
+    type: type.type,
+    version: type.version ?? 1,
+    inputs: {},
+    ui: {x: Math.round(at.x), y: Math.round(at.y)},
+  };
+  return [withNode(doc, id, node), id];
+}
+
+/** A copy of a node beside it, with its values and links into it. */
+export function duplicate(doc: WorkflowIn, id: string): [WorkflowIn, string] {
+  const node = doc.nodes?.[id];
+  if (!node) return [doc, id];
+  const copy = freshId(doc, node.type);
+  const ui = {x: (node.ui?.x ?? 0) + 40, y: (node.ui?.y ?? 0) + 40};
+  return [withNode(doc, copy, {...node, inputs: {...node.inputs}, ui}), copy];
+}
+
+/** Removes nodes, and every link from them. */
+export function removeNodes(
+  doc: WorkflowIn,
+  ids: Iterable<string>,
+): WorkflowIn {
+  const gone = new Set(ids);
+  const nodes: Record<string, Node> = {};
+  for (const [id, node] of Object.entries(doc.nodes ?? {})) {
+    if (gone.has(id)) continue;
+    const inputs = Object.fromEntries(
+      Object.entries(node.inputs ?? {}).filter(
+        ([, value]) => !(isLink(value) && gone.has(value.from)),
+      ),
+    );
+    nodes[id] = {...node, inputs};
+  }
+  return {...doc, nodes};
+}
+
+export function move(
+  doc: WorkflowIn,
+  places: Iterable<[string, {x: number; y: number}]>,
+): WorkflowIn {
+  const nodes = {...doc.nodes};
+  for (const [id, {x, y}] of places) {
+    const node = nodes[id];
+    if (node) nodes[id] = {...node, ui: {x: Math.round(x), y: Math.round(y)}};
+  }
+  return {...doc, nodes};
+}
+
+/**
+ * The nodes in the order a run takes them, each after those feeding it:
+ * the module's order, so the phone's list of steps reads as a run goes.
+ */
+export function order(doc: WorkflowIn): string[] {
+  const nodes = doc.nodes ?? {};
+  const done: string[] = [];
+  const seen = new Set<string>();
+  const visit = (id: string) => {
+    if (seen.has(id) || !nodes[id]) return;
+    seen.add(id);
+    const fed = Object.entries(nodes[id].inputs ?? {}).sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+    for (const [, value] of fed) if (isLink(value)) visit(value.from);
+    done.push(id);
+  };
+  for (const id of Object.keys(nodes)) visit(id);
+  return done;
+}
+
+/**
+ * The range a number input takes: the painter's model's own for its
+ * settings, which the model manager checks; the node type's for the rest.
+ */
+export function limits(
+  input: InputSpec,
+  painter: Painter | null,
+): {minimum?: number; maximum?: number} {
+  switch (input.feature) {
+    case 'steps':
+      return {minimum: 1, maximum: painter?.max_steps ?? undefined};
+    case 'cfg_scale':
+      return {minimum: 0, maximum: painter?.max_cfg_scale ?? undefined};
+    case 'guidance':
+      return {minimum: 0, maximum: painter?.max_guidance ?? undefined};
+    default:
+      return {
+        minimum: input.field?.minimum ?? undefined,
+        maximum: input.field?.maximum ?? undefined,
+      };
+  }
+}
