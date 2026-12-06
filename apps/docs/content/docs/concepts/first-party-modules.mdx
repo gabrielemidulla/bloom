@@ -43,7 +43,7 @@ All paths are under `/api/modules/chat` and act for the signed-in person only. E
 | `POST` | `/conversations` | Starts an empty conversation. `201`. It is listed once its first message is sent; one still empty a day later is deleted. |
 | `GET` | `/conversations/{id}` | The conversation: `title`, `state` and `reason` of its last run, `read_seq` and `last_seq`. |
 | `GET` | `/conversations/{id}/events?after=` | Its events as server-sent events: those after `after` (or the `Last-Event-ID` header), then each as it happens. |
-| `POST` | `/conversations/{id}/messages` | `{"content", "thinking"?, "replace_last"?}`. `202` with `{"message_id", "seq", "queued"}` at once; the answer comes as events. With an `Idempotency-Key` header, sending again saves nothing new. `429 too_many_waiting` with three chats waiting; `409 already_answering` for `replace_last` while it works. |
+| `POST` | `/conversations/{id}/messages` | `{"content", "thinking"?, "replace_last"?}`. `202` with `{"message_id", "seq", "queued"}` at once; the answer comes as events. With an `Idempotency-Key` header, sending again saves nothing new. An edit (`replace_last`) is answered with its own `thinking`, even when messages left unread from before follow it. `429 too_many_waiting` with three chats waiting; `409 already_answering` for `replace_last` while it works. |
 | `POST` | `/conversations/{id}/continue` | Goes on after a stop, an interruption or a failure. `202`; `409 nothing_to_continue` before any message. |
 | `POST` | `/conversations/{id}/stop` | Stops the reply; what it wrote and did is kept. `204`. |
 | `POST` | `/conversations/{id}/read` | `{"seq"}`: the person has seen the conversation up to that event. `204`. |
@@ -53,7 +53,7 @@ Each event is `{"seq", "at", "partial", "event"}`, its SSE id is its `seq`, and 
 | Type | Fields | Means |
 | --- | --- | --- |
 | `message` | `id`, `text`, `thinking` | A message, as the Assistant reads it. |
-| `queued` | `id`, `text` | A message sent while it worked; a `message` with the same `id` follows when it reads it. |
+| `queued` | `id`, `text`, `thinking` | A message sent while it worked; a `message` with the same `id` and `thinking` follows when it reads it. Read at a step boundary, it does not change how the run answers; a run that reads it first (Continue after a stop, or the answer to what came meanwhile) thinks as it says. |
 | `rewind` | `to` | The events from `to` on are taken back: the last question was edited or asked again. |
 | `state` | `state`, `reason` | The run is `queued` (`reason` `yours` or `busy`), `working`, `waiting` for an approval, `done`, `stopped` (`person`, `interrupted`, or `authority`: its delegation ran out) or `failed`. |
 | `reasoning`, `delta` | `text` | What it thought, and wrote. |

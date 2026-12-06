@@ -132,7 +132,8 @@ async def probes(
                 updated_at=datetime.datetime.now(datetime.UTC),
                 state="working",
             )
-        ]
+        ],
+        needs_you=2,
     )
 
 

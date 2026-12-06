@@ -23,8 +23,10 @@ The loop is Bloom's own, on the OpenAI tool-calling API of the inference
 gateway, and made for small local models: few tools per turn (the pinned
 ones, the best matches of the conversation and `find_tools` to look for
 more), one call at a time, arguments checked by core with one chance to
-repair them, results cut short, and a cap on steps. Every call goes
-through core, which decides, asks the user when it must, and audits.
+repair them (also when they are not JSON at all), an empty answer asked
+to go on once, results cut short, and a cap on steps. Every
+call goes through core, which decides, asks the user when it must, and
+audits.
 
 Its module needs `permissions = ["tools"]`, and its slot a model with the
 `tools` feature; with a model without it, the agent answers as plain chat
@@ -49,8 +51,19 @@ from bloom_sdk import tools as tools_lib
 from bloom_sdk import users
 
 FIND_TOOLS = "find_tools"
-# What the model is shown of a tool's result, in characters.
+# What the model is shown of a tool's result, in characters: about a
+# thousand tokens, of which Bloom's default 8,192-token window holds a few.
+# The agent does not know the window its slot's model has, so this is the
+# same for every model.
 RESULT_CHARS = 4_000
+# Of a longer result the end is kept too, since tools say there how to get
+# the rest (a `next_cursor`, "continue from line N").
+_RESULT_END_CHARS = RESULT_CHARS // 4
+# Said to a model that ended a step with nothing, once per run.
+_EMPTY_ANSWER = (
+    "You stopped without a word. If the task is not done, go on with it; "
+    "if it is, tell the user what you did or found."
+)
 SUMMARY_CHARS = 200
 # A preview's picture, as a data URL; enough for a 512-pixel WebP.
 PREVIEW_BYTES = 256 * 1024
@@ -174,8 +187,8 @@ class ToolResult(pydantic.BaseModel):
             `stopped`; a module records it for a call its run left when
             it stopped.
         summary: The start of its result or error, for people.
-        content: What the model was told of it: the result, cut to
-            `RESULT_CHARS`, or why there is none.
+        content: What the model was told of it: the result, cut in the
+            middle to `RESULT_CHARS`, or why there is none.
         preview: What the result's `preview` shows, never given to the
             model.
     """
@@ -277,10 +290,17 @@ def _name(entry: Any) -> Any:
 
 
 def _for_model(value: Any) -> str:
+    """A result as the model reads it: cut in the middle when too long."""
     text = value if isinstance(value, str) else json.dumps(value)
     if len(text) <= RESULT_CHARS:
         return text
-    return text[:RESULT_CHARS] + "\n[The rest was cut.]"
+    start = RESULT_CHARS - _RESULT_END_CHARS
+    cut = len(text) - RESULT_CHARS
+    return (
+        f"{text[:start]}\n[{cut:,} characters of this result were cut "
+        "here. To read them, ask the tool for less at a time.]\n"
+        f"{text[-_RESULT_END_CHARS:]}"
+    )
 
 
 def _last_user_text(messages: Sequence[dict[str, Any]]) -> str:
@@ -403,6 +423,7 @@ class _Run:
             if with_tools.code == DELEGATION_INVALID:
                 return
             with_tools = False
+        nudged = False
         for step in range(self.agent.max_steps + 1):
             await self._read_steering(conversation)
             offered = self._offer(with_tools and step < self.agent.max_steps)
@@ -428,6 +449,16 @@ class _Run:
                     conversation, answer=text
                 ):
                     continue
+                # Small models sometimes stop halfway through a task with
+                # nothing to say. An empty answer is the one sign of that
+                # read without guessing, so only it is asked to go on.
+                if not (nudged or text.strip()) and step < self.agent.max_steps:
+                    nudged = True
+                    # Said after the empty answer: the model sees it was
+                    # its own, and the person's question stays theirs.
+                    conversation.append({"role": "assistant", "content": ""})
+                    _add_user(conversation, _EMPTY_ANSWER)
+                    continue
                 yield Done(message=text.strip())
                 return
             conversation.append(
@@ -440,7 +471,7 @@ class _Run:
                             "type": "function",
                             "function": {
                                 "name": call["name"],
-                                "arguments": call["arguments"],
+                                "arguments": _readable(call["arguments"]),
                             },
                         }
                         for call in calls
@@ -503,7 +534,11 @@ class _Run:
             return False
         if answer:
             conversation.append({"role": "assistant", "content": answer})
-        conversation.extend(steering.messages)
+        for message in steering.messages:
+            if message.get("role") == "user":
+                _add_user(conversation, message.get("content", ""))
+            else:
+                conversation.append(dict(message))
         return True
 
     async def _first_tools(
@@ -559,7 +594,9 @@ class _Run:
                 raise ValueError("the arguments must be a JSON object")
         except ValueError as e:
             self.reply = self._repair(
-                f"Your arguments are not valid JSON: {e}."
+                f"Your arguments are not valid JSON ({e}), so the call was "
+                "not made. Send it again. If an argument was long, split the "
+                "work into smaller calls."
             )
             return
         if call["name"] == FIND_TOOLS:
@@ -728,6 +765,45 @@ class _Run:
             )
         self.repaired = True
         return f"Error: {problem} Fix the call and try again."
+
+
+def _readable(arguments: str) -> str:
+    """A call's arguments as the engine may be sent them again.
+
+    Engines parse the arguments of every call in the history (llama-server
+    answers 500 when one is not JSON), so arguments the model broke go back
+    as none; the tool's reply tells the model what was wrong.
+    """
+    try:
+        json.loads(arguments or "{}")
+    except ValueError:
+        return "{}"
+    return arguments
+
+
+def _add_user(conversation: list[dict[str, Any]], content: Any) -> None:
+    """Adds a user message, joined to one it would follow.
+
+    Some chat templates refuse two user messages in a row.
+    """
+    last = conversation[-1]
+    if last["role"] != "user":
+        conversation.append({"role": "user", "content": content})
+    elif isinstance(last["content"], str) and isinstance(content, str):
+        conversation[-1] = {
+            **last,
+            "content": f"{last['content']}\n\n{content}",
+        }
+    else:
+        parts = [*_parts(last["content"]), *_parts(content)]
+        conversation[-1] = {**last, "content": parts}
+
+
+def _parts(content: Any) -> list[Any]:
+    """Message content as a list of parts, OpenAI-style."""
+    if isinstance(content, list):
+        return content
+    return [{"type": "text", "text": content}]
 
 
 def _expired() -> Error:

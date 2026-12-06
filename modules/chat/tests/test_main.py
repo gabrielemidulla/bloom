@@ -489,6 +489,7 @@ def test_a_message_sent_while_working_is_read_after_the_step(
         "type": "queued",
         "id": steered.json()["message_id"],
         "text": "Also this.",
+        "thinking": None,
     }
     assert _types(entries)[:9] == [
         "message",
@@ -1109,6 +1110,25 @@ def test_without_tools_the_assistant_says_so_and_answers(
     assert ended["state"] == "done"
     assert _of(entries, "error")[0]["code"] == "tools_unavailable"
     assert _text(entries) == "Hello."
+
+
+def test_chats_that_need_the_person_are_counted_whatever_is_listed(
+    core: testing.FakeCore,
+) -> None:
+    core.tool("core.list_modules", None, risk="write", approval="pending")
+    core.on("POST", _CHAT, _agent_model)
+    with core.client() as client:
+        conversation = _start(client)
+        _send(client, conversation, "Disable it.")
+        _wait_for(client, conversation, ("waiting",))
+        searched = client.get("/_bloom/items", params={"q": "tomatoes"})
+        client.post(f"/conversations/{conversation}/stop")
+        _wait_for(client, conversation)
+        stopped = client.get("/_bloom/items")
+
+    assert searched.json()["items"] == []
+    assert searched.json()["needs_you"] == 1
+    assert stopped.json()["needs_you"] == 0
 
 
 def test_search_finds_titles_and_messages_titles_first(
@@ -1744,7 +1764,7 @@ def test_messages_left_unread_by_a_restart_are_read_on_continue(
         conversation = _start(client)
         _send(client, conversation, "A story?")
         assert gate.reached.wait(5)
-        _send(client, conversation, "About a cat.")
+        _send(client, conversation, "About a cat.", {"thinking": True})
     gate.opened.set()
     with core.client() as client:
         client.post(f"/conversations/{conversation}/continue")
@@ -1755,7 +1775,13 @@ def test_messages_left_unread_by_a_restart_are_read_on_continue(
         "A story?",
         "About a cat.",
     ]
-    assert _chats(core)[-1]["messages"][-1]["content"] == "About a cat."
+    assert _of(entries, "queued")[0]["thinking"] is True
+    assert _of(entries, "message")[-1]["thinking"] is True
+    assert _chats(core)[-1].get("thinking") is True
+    # Read after the "Continue." the run starts with, and joined to it.
+    assert _chats(core)[-1]["messages"][-1]["content"] == (
+        "Continue.\n\nAbout a cat."
+    )
 
 
 def test_an_edit_sent_twice_with_its_key_is_saved_once(
@@ -1789,16 +1815,19 @@ def test_an_edit_after_a_stop_keeps_the_messages_sent_meanwhile(
         conversation = _start(client)
         _send(client, conversation, "A story?")
         assert gate.reached.wait(5)
-        _send(client, conversation, "About a cat.")
+        _send(client, conversation, "About a cat.", {"thinking": True})
         client.post(f"/conversations/{conversation}/stop")
         _wait_for(client, conversation)
         gate.opened.set()
-        _send(client, conversation, "A poem?", {"replace_last": True})
+        edit = {"replace_last": True, "thinking": False}
+        _send(client, conversation, "A poem?", edit)
         _wait_for(client, conversation)
         entries = _replay(client, conversation)
 
     visible = [m["text"] for m in _of(entries, "message")]
     assert visible[-2:] == ["A poem?", "About a cat."]
+    # The edit is answered as it asks, though an older message comes after.
+    assert _chats(core)[-1]["thinking"] is False
 
 
 def test_a_run_ends_even_if_recording_its_end_fails(

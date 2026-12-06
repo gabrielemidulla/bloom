@@ -47,11 +47,14 @@ class Queued(pydantic.BaseModel):
     Attributes:
         id: Its id, as in the `message` event once it is read.
         text: What they said.
+        thinking: Whether a reasoning model may think first: a run that
+            reads it before its first step (Continue) answers with it.
     """
 
     type: Literal["queued"] = "queued"
     id: str
     text: str
+    thinking: bool | None = None
 
 
 class Rewind(pydantic.BaseModel):
@@ -108,8 +111,6 @@ ThreadEvent = Annotated[
     | agent.Error,
     pydantic.Field(discriminator="type"),
 ]
-_THREAD_EVENT = pydantic.TypeAdapter(ThreadEvent)
-
 _THREAD_EVENT = pydantic.TypeAdapter(ThreadEvent)
 
 

@@ -230,10 +230,14 @@ and expiry.
 The SDK's `bloom_sdk.agent.Agent(slot, instructions, tools, app=...)` is the
 loop, on the gateway's OpenAI tool calling and core's tool gateway: pinned
 tools plus the best lexical matches of the question plus `find_tools`, one
-call per turn, one repair turn for bad arguments, results cut to 4,000
-characters, a step cap. It yields `delta`, `tool_call`, `approval_required`,
-`tool_result`, `done` and `error` events. A slot whose catalog model lacks the
-`tools` feature answers `tools_unsupported`, and the agent falls back to plain
+call per turn, one repair turn for bad arguments (arguments that are not
+JSON are never sent back to the engine, which parses the whole history),
+one nudge after an empty answer, results over 4,000 characters cut in
+the middle keeping their end (where a tool says how to get the rest), a
+step cap. It cannot learn its model's context window, so the cut is the
+same for every model. It yields `delta`, `tool_call`, `approval_required`, `tool_result`,
+`done` and `error` events. A slot whose catalog model lacks the `tools`
+feature answers `tools_unsupported`, and the agent falls back to plain
 chat with a `tools_unavailable` notice. The first-party Assistant (module
 `chat`) is this loop and keeps each reply's tool calls with the conversation.
 
@@ -563,8 +567,9 @@ chats, declares `ui.items` (`label`, plural, and `icon`) and serves them
 (`bloom_sdk.items`): a page of the user's items, the most recent first, each
 with `id`, `title`, `path` (its page in the module's UI), `updated_at`, an
 optional `snippet` (a line of it, around what was searched for), `state`
-(`working`, `needs_you`, `unread`, `failed` or none) and `group`, and the `actions`
-the module allows (`rename`, `delete`). Core asks the module as the user and
+(`working`, `needs_you`, `unread`, `failed` or none) and `group`, how many
+of all the user's items are `needs_you` (the tab's title counts them), and
+the `actions` the module allows (`rename`, `delete`). Core asks the module as the user and
 answers at `/modules/{id}/items`, so the dashboard lists them in its
 sidebar, the command palette and an "All …" dialog while the module's UI is
 not open; when they change the module says so and core sends

@@ -267,6 +267,8 @@ export type Preview = {
  * Attributes:
  * id: Its id, as in the `message` event once it is read.
  * text: What they said.
+ * thinking: Whether a reasoning model may think first: a run that
+ * reads it before its first step (Continue) answers with it.
  */
 export type Queued = {
     /**
@@ -281,6 +283,10 @@ export type Queued = {
      * Text
      */
     text: string;
+    /**
+     * Thinking
+     */
+    thinking?: boolean | null;
 };
 
 /**
@@ -464,8 +470,8 @@ export type ToolCall = {
  * `stopped`; a module records it for a call its run left when
  * it stopped.
  * summary: The start of its result or error, for people.
- * content: What the model was told of it: the result, cut to
- * `RESULT_CHARS`, or why there is none.
+ * content: What the model was told of it: the result, cut in the
+ * middle to `RESULT_CHARS`, or why there is none.
  * preview: What the result's `preview` shows, never given to the
  * model.
  */

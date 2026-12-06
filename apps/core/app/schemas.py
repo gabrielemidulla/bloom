@@ -747,12 +747,15 @@ class ModuleItems(pydantic.BaseModel):
     Attributes:
         items: Newest first; best match first when searching.
         next_cursor: Pass it as `cursor` for the next page; None at the end.
+        needs_you: How many of the user's items, on any page and whatever
+            `q` is, need them (`state` `needs_you`).
         actions: What people may do to them from the dashboard: `rename`,
             `delete`.
     """
 
     items: list[ModuleItem]
     next_cursor: str | None = None
+    needs_you: pydantic.NonNegativeInt = 0
     actions: list[Literal["rename", "delete"]] = []
 
 

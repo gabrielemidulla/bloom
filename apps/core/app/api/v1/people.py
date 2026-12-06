@@ -271,7 +271,7 @@ def accept_invitation(
     session.add(user)
     session.delete(invitation)
     token, _ = deps.create_session(session, user)
-    session.commit()
+    identity.commit_email(session)
     deps.set_session_cookie(request, response, token)
     return schemas.User.of(user)
 

@@ -190,6 +190,8 @@ class _Run:
         user: Its user, as of their latest request: their delegation
             authorizes its tool calls.
         continuing: It goes on from the log rather than from a new message.
+        asked: The message that started it, whose `thinking` its first
+            answer uses; None for Continue (see `thread.thinking`).
         admitted: It has its turn.
         ending: It is ending: a message sent now waits for it to end, and
             starts a new run.
@@ -204,6 +206,7 @@ class _Run:
     log: eventlog.Log
     user: bloom_sdk.UserInfo
     continuing: bool = False
+    asked: str | None = None
     admitted: bool = False
     ending: bool = False
     ended: asyncio.Event = dataclasses.field(default_factory=asyncio.Event)
@@ -432,7 +435,9 @@ async def send_message(
                 )
             run.user = user
             entry = await log.append(
-                eventlog.Queued(id=message_id, text=body.content)
+                eventlog.Queued(
+                    id=message_id, text=body.content, thinking=body.thinking
+                )
             )
             return Sent(message_id=message_id, seq=entry.seq, queued=True)
         _check_waiting(user)
@@ -452,7 +457,7 @@ async def send_message(
             said = [message, *unread]
         saved = [await log.append(each) for each in said]
         entry = saved[said.index(message)]
-        _start(log, user)
+        _start(log, user, asked=message_id)
     return Sent(message_id=message_id, seq=entry.seq, queued=False)
 
 
@@ -640,9 +645,13 @@ def _check_waiting(user: bloom_sdk.UserInfo) -> None:
 
 
 def _start(
-    log: eventlog.Log, user: bloom_sdk.UserInfo, *, continuing: bool = False
+    log: eventlog.Log,
+    user: bloom_sdk.UserInfo,
+    *,
+    continuing: bool = False,
+    asked: str | None = None,
 ) -> None:
-    run = _Run(log, user, continuing=continuing)
+    run = _Run(log, user, continuing=continuing, asked=asked)
     _runs[log.conversation_id] = run
     run.task = asyncio.create_task(_drive(run))
 
@@ -710,6 +719,7 @@ async def _work(run: _Run) -> None:
                     run.ending = True
                     break
             run.continuing = False
+            run.asked = None
     except asyncio.CancelledError:
         task = asyncio.current_task()
         assert task is not None
@@ -786,16 +796,7 @@ async def _answer(
     if run.continuing and history and history[-1]["role"] == "assistant":
         history.append({"role": "user", "content": _CONTINUE})
     settings = await app.settings()
-    # As the question it answers asks; a message read on the way does not
-    # change how it answers.
-    thinking = next(
-        (
-            entry.event.thinking
-            for entry in reversed(entries)
-            if isinstance(entry.event, eventlog.UserMessage)
-        ),
-        None,
-    )
+    thinking = thread.thinking(entries, run.asked)
     assistant = agent.Agent(
         _SLOT,
         settings.system_prompt,

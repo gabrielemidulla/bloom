@@ -94,10 +94,14 @@ class Page(pydantic.BaseModel):
             searching.
         next_cursor: Pass it as `cursor` for the next page; None at the
             end.
+        needs_you: How many of the user's items, on any page and whatever
+            was searched for, are `needs_you`: the dashboard counts them
+            in its tab's title.
     """
 
     items: list[Item]
     next_cursor: str | None = None
+    needs_you: pydantic.NonNegativeInt = 0
 
 
 class _Title(pydantic.BaseModel):

@@ -60,7 +60,13 @@ async def ask(body: Question, user: bloom_sdk.User):
 | `max_tools` | `10` | Tools offered per turn, `find_tools` included. |
 | `thinking` | `None` | Whether a reasoning model may think first; `None` leaves it to the model. |
 
-The loop is made for small local models: few tools at a time, one call at a time, results cut to 4,000 characters, and a step cap. The slot's model needs the `tools` feature, as every catalog chat model has; see [Using models](/build/using-models). The first-party Assistant, `modules/chat`, is a complete example that also saves the calls with its conversations.
+The loop is made for small local models: few tools at a time, one call at a time, and a step cap. It also mends what small models get wrong:
+
+- **Long results.** A result longer than 4,000 characters (`agent.RESULT_CHARS`, about a thousand tokens) is cut in the middle: the model reads its start, a line saying how many characters were cut, and its last 1,000 characters, where a tool says how to get the rest (see [Offer tools](/build/tools#what-becomes-the-tool)). The agent cannot learn how large its model's context window is, so the cap is the same for every model, sized for Bloom's default 8,192-token window.
+- **Bad arguments.** Arguments that are not JSON, such as a long argument that lost a closing quote, or that core refuses, go back to the model once per run to be fixed; it is asked to split long work into smaller calls. Arguments that are not JSON are never sent back to the engine as they were: engines parse every call in the history, and llama-server refuses the whole request when one does not parse.
+- **Empty answers.** An answer with no text, before the step cap, is asked once per run to go on with the task or say what it did. Only an empty answer: whether a short one is finished cannot be told without guessing.
+
+The slot's model needs the `tools` feature, as every catalog chat model has; see [Using models](/build/using-models). The first-party Assistant, `modules/chat`, is a complete example that also saves the calls with its conversations.
 
 ## Runs that outlive the request
 

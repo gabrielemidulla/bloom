@@ -52,11 +52,38 @@ def unread(entries: Sequence[eventlog.Entry]) -> list[eventlog.UserMessage]:
         if isinstance(entry.event, eventlog.UserMessage)
     }
     return [
-        eventlog.UserMessage(id=entry.event.id, text=entry.event.text)
+        eventlog.UserMessage(
+            id=entry.event.id,
+            text=entry.event.text,
+            thinking=entry.event.thinking,
+        )
         for entry in visible(entries)
         if isinstance(entry.event, eventlog.Queued)
         and entry.event.id not in read
     ]
+
+
+def thinking(
+    entries: Sequence[eventlog.Entry], asked: str | None
+) -> bool | None:
+    """Whether a run's answer may think, as the message it answers says.
+
+    That is the message `asked` that started it, when the person sent one:
+    an edit sent with messages still unread from before keeps its own
+    setting, though those come after it. Otherwise (Continue, or answering
+    what was sent meanwhile) it is the newest message, read or not yet:
+    the run reads the unread ones before its first step. A message read
+    later, at a step boundary, does not change how the run answers.
+    """
+    said = [
+        entry.event
+        for entry in visible(entries)
+        if isinstance(entry.event, eventlog.UserMessage)
+    ] + unread(entries)
+    chosen = next((m for m in said if m.id == asked), None)
+    if chosen is None and said:
+        chosen = said[-1]
+    return chosen.thinking if chosen else None
 
 
 def open_calls(entries: Sequence[eventlog.Entry]) -> set[str]:

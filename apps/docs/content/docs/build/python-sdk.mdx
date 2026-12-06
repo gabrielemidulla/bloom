@@ -205,6 +205,7 @@ async def list_notes(
             for row in rows[:limit]
         ],
         next_cursor=...,  # None at the end
+        needs_you=await count_needing_you(user.id),
     )
 
 
@@ -216,7 +217,7 @@ async def rename_note(user: bloom_sdk.UserInfo, item_id: str, title: str) -> Non
 async def delete_note(user: bloom_sdk.UserInfo, item_id: str) -> None: ...
 ```
 
-An `Item` has an `id`, a one-line `title`, the `path` of its page in your UI (the dashboard opens `/m/<module><path>`), `updated_at`, and optionally a `snippet` (a line of it; when searching, the one that matched), a `state` (`working`, `needs_you`, `unread` or `failed`, shown next to it) and a `group`. Raise `ProblemError` with status 404 for an item that is not the user's. Rename and delete are offered only if you register them.
+An `Item` has an `id`, a one-line `title`, the `path` of its page in your UI (the dashboard opens `/m/<module><path>`), `updated_at`, and optionally a `snippet` (a line of it; when searching, the one that matched), a `state` (`working`, `needs_you`, `unread` or `failed`, shown next to it) and a `group`. A `Page` also says how many of the user's items, on any page and whatever was searched for, are `needs_you` (`needs_you`, default 0): the dashboard counts them in its tab's title, as "(2) Assistant · Bloom". Raise `ProblemError` with status 404 for an item that is not the user's. Rename and delete are offered only if you register them.
 
 When items change other than by a rename or delete from the dashboard (a new one, a new title, a new state), tell the user's dashboards to list them again:
 
