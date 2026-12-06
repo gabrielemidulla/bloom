@@ -1,5 +1,7 @@
 """Tests of model calls through core's inference gateway."""
 
+import json
+
 import httpx
 import pytest
 
@@ -76,6 +78,30 @@ async def test_chat_deltas_say_first_that_the_model_loads(
 
     assert deltas == [{"loading": loading}, {"content": "Hi"}]
     assert pieces == ["Hi"]
+
+
+async def test_chat_deltas_ask_to_be_told_for_whom(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/chat/completions",
+        lambda request: testing.chat_stream_reply(["Hi"]),
+    )
+    user = bloom_sdk.UserInfo("u-1", "Bob", "b@x", "member", "token-1")
+
+    options = {"stream_options": {"include_usage": True}}
+    [_ async for _ in module.models.chat_deltas("writer", "Hi", **options)]
+    [_ async for _ in module.models.chat_deltas("writer", "Hi", user=user)]
+
+    sent = [json.loads(request.content) for request in core.requests]
+    assert [body["stream_options"] for body in sent] == [
+        {"include_usage": True, "include_loading": True},
+        {"include_loading": True},
+    ]
+    # Core names the model that took the memory only to who may see it.
+    assert "x-bloom-delegation" not in core.requests[0].headers
+    assert core.requests[1].headers["x-bloom-delegation"] == "token-1"
 
 
 async def test_chat_stream_raises_on_error(

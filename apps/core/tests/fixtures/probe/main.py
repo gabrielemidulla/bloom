@@ -45,6 +45,13 @@ async def chat() -> dict[str, str]:
     return {"text": await app.models.chat("writer", "Hi")}
 
 
+@app.post("/chat-for")
+async def chat_for(user: bloom_sdk.User) -> dict[str, str]:
+    """Asks the writer slot for the caller, as an assistant does."""
+    deltas = app.models.chat_deltas("writer", "Hi", user=user)
+    return {"text": "".join([d.get("content", "") async for d in deltas])}
+
+
 @app.get("/context")
 async def context() -> dict[str, object]:
     """Says the writer slot's context window, or why core would not."""

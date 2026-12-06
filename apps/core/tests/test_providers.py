@@ -307,3 +307,24 @@ def test_an_access_token_binds_a_cloud_model_only_by_asking(
     assert local.status_code == httpx.codes.OK
     assert tool.status_code == httpx.codes.ACCEPTED
     assert tool.json()["status"] == "awaiting_approval"
+
+
+def test_only_who_may_see_the_models_is_told_which_took_the_memory(
+    admin: httpx.Client, member: httpx.Client
+) -> None:
+    chats_only = {"name": "C", "permissions": ["modules:use"], "modules": "*"}
+    viewer = admin.post("/api/v1/roles", json=chats_only).json()
+    with httpx.Client(base_url=conftest.CORE_URL) as other:
+        conftest.invite(admin, other, "carol@example.com")
+        me = other.get("/api/v1/auth/me").json()
+        admin.patch(f"/api/v1/users/{me['id']}", json={"role_id": viewer["id"]})
+        fake_models.unnamed.clear()
+        body = {"model": "chat.default", "messages": []}
+        member.post("/api/v1/inference/v1/chat/completions", json=body)
+        other.post("/api/v1/inference/v1/chat/completions", json=body)
+        # A module, for nobody, then for each of them.
+        member.post("/api/modules/probe/chat")
+        member.post("/api/modules/probe/chat-for")
+        other.post("/api/modules/probe/chat-for")
+
+    assert fake_models.unnamed == [None, "true", "true", None, "true"]

@@ -556,6 +556,7 @@ class _Run:
             self.agent.slot,
             conversation,
             thinking=self.agent.thinking,
+            user=self.user,
             **offered,
         ):
             if delta.get("loading"):

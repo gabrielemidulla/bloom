@@ -20,6 +20,8 @@ app = fastapi.FastAPI()
 calls: list[tuple[str, str, Any]] = []
 # The `X-Bloom-Local-Only` header of each inference request, or None.
 local_only: list[str | None] = []
+# The `X-Bloom-Unnamed` header of each inference request, or None.
+unnamed: list[str | None] = []
 # Roles bound besides `chat.default`, as role -> variant; a variant with a
 # colon is a provider's model.
 bound: dict[str, str] = {}
@@ -80,6 +82,7 @@ async def _record(request: fastapi.Request, call_next: Any) -> Any:
     calls.append((request.method, request.url.path, body))
     if request.url.path.startswith("/v1/"):
         local_only.append(request.headers.get("x-bloom-local-only"))
+        unnamed.append(request.headers.get("x-bloom-unnamed"))
     return await call_next(request)
 
 

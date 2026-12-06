@@ -6,7 +6,10 @@ in may read, admins may change. Its events (`download.*`, `instance.*`,
 `role.*`) reach dashboards through `GET /events` unchanged.
 
 Inference is OpenAI-compatible and passes through unchanged, streaming:
-use an OpenAI client with base URL `/api/v1/inference/v1`.
+use an OpenAI client with base URL `/api/v1/inference/v1`. Which model
+needed the memory another loads again for is named only to callers who may
+see the models: a user with `models:read`, or a module serving one with
+their delegation.
 """
 
 import http
@@ -16,7 +19,9 @@ from typing import Annotated, Any
 import fastapi
 from fastapi import concurrency
 import pydantic
+from sqlalchemy import orm
 
+from app import delegations
 from app import deps
 from app import forwarding
 from app import manager_schemas as ms
@@ -517,6 +522,22 @@ async def _module_body(
     return body, fields["model"]
 
 
+def _served(
+    request: fastapi.Request, session: orm.Session, module_id: str | None
+) -> models.Session | None:
+    """Finds the user session an inference request is made for, if any.
+
+    A user's own, or the one a module's delegation stands for.
+    """
+    if module_id is None:
+        return deps.find_session(request, session)
+    token = request.headers.get("x-bloom-delegation", "")
+    delegation = delegations.find(session, token, module_id) if token else None
+    if delegation is None:
+        return None
+    return session.get(models.Session, delegation.session_id)
+
+
 @router.api_route(
     "/inference/v1/{path:path}",
     methods=["GET", "POST"],
@@ -537,10 +558,10 @@ async def inference_gateway(
     """
     module_id = deps.calling_module(request, module_supervisor)
     headers = forwarding.request_headers(request, body_rewritten=True)
+    user_session = await concurrency.run_in_threadpool(
+        _served, request, session, module_id
+    )
     if module_id is None:
-        user_session = await concurrency.run_in_threadpool(
-            deps.find_session, request, session
-        )
         if user_session is None:
             raise deps.not_signed_in()
         headers = forwarding.request_headers(request)
@@ -554,6 +575,10 @@ async def inference_gateway(
     # The model manager refuses a cloud model for the roles named here.
     if role and _local_only(module_registry, role) is not None:
         headers["x-bloom-local-only"] = role
+    if user_session is None or "models:read" not in deps.permissions_of(
+        user_session.user.role
+    ):
+        headers["x-bloom-unnamed"] = "true"
     upstream = models_client.build_request(
         request.method,
         f"/v1/{path}",

@@ -6,11 +6,14 @@ server-sent event streams. A role whose model is not downloaded yields a
 `model_not_downloaded` problem; nothing is downloaded implicitly. A role
 bound to a provider's model is answered by the provider (see `providers`).
 
-A streamed chat completion that waits for its model to load longer than
+A streamed chat completion that asks for it (`stream_options`
+`include_loading`) and waits for its model to load longer than
 `_SAY_LOADING_AFTER` starts its stream then, with a chunk without choices
 whose `loading` names the model and gives the instance's notes, so that
 the person waiting is told. Anything that goes wrong after that ends the
-stream with an `error` event, as a provider's failure midway does.
+stream with an `error` event, as a provider's failure midway does. Without
+it, the stream and its status are what any OpenAI client expects: a load
+that fails is a problem document, before the stream begins.
 """
 
 import asyncio
@@ -28,6 +31,7 @@ from starlette import background
 
 from app import catalog
 from app import ledger
+from app import plan
 from app import problems
 from app import providers
 from app import runtime
@@ -40,6 +44,8 @@ router = fastapi.APIRouter(prefix="/v1", tags=["inference"])
 # A load shorter than this needs no word; most take seconds.
 _SAY_LOADING_AFTER = 1.0
 _LOADING_POLL = 0.25
+# What a caller who may not see the models is told of why one loads again.
+_RELOADED_UNNAMED = plan.reloaded("something else")
 
 _ERRORS = problems.responses(400, 404, 409, 429, 502, 503)
 _JSON_OR_STREAM = {
@@ -83,8 +89,24 @@ async def create_chat_completion(
             "`local_only` module slot.",
         ),
     ] = "",
+    unnamed: Annotated[
+        bool,
+        fastapi.Header(
+            alias="X-Bloom-Unnamed",
+            description="Leave other models' names out of the `loading` "
+            "chunk: core sets it for callers who may not see the models.",
+        ),
+    ] = False,
 ) -> responses.Response:
     """Creates a chat completion with the role's model.
+
+    A stream with `stream_options` `{"include_loading": true}` (Bloom's
+    own option, never passed on) that waits more than a second for its
+    model to load starts at once with a chunk whose `choices` are empty
+    and whose `loading` holds the model's `name` and `notes`, why it loads
+    again among them. A failure after that chunk ends the stream with an
+    `error` event (`code`, `message`, and `retry_after` in seconds where
+    trying again later may work) and no `[DONE]`.
 
     A request with `tools` is refused with `tools_unsupported` if the
     role's model lacks the `tools` feature, rather than letting a model
@@ -96,6 +118,7 @@ async def create_chat_completion(
     in what the request does not set: its non-thinking set when `thinking`
     is false, else its thinking set.
     """
+    say_loading = _include_loading(body)
     tools = bool((body.model_extra or {}).get("tools"))
     binding = rt.binding(body.model, catalog.Capability.CHAT)
     if binding.remote:
@@ -126,8 +149,25 @@ async def create_chat_completion(
         "/chat/completions",
         payload,
         thinking=body.thinking,
-        say_loading=bool(payload.get("stream")),
+        say_loading=say_loading,
+        unnamed=unnamed,
     )
+
+
+def _include_loading(body: schemas.ChatIn) -> bool:
+    """Takes Bloom's `include_loading` out of `stream_options`.
+
+    Returns:
+        Whether a streamed answer should say that its model loads.
+    """
+    extra = body.model_extra or {}
+    options = extra.get("stream_options")
+    if not isinstance(options, dict) or "include_loading" not in options:
+        return False
+    wanted = bool(options.pop("include_loading"))
+    if not options:
+        del extra["stream_options"]
+    return wanted and body.stream
 
 
 @router.post(
@@ -500,12 +540,14 @@ async def _forward(
     files: dict[str, tuple] | None = None,
     thinking: bool | None = None,
     say_loading: bool = False,
+    unnamed: bool = False,
 ) -> responses.Response:
     """Sends a request to the role's instance and relays the answer.
 
     The instance stays busy until the answer, streamed or not, has been
     relayed or the client went away. With `say_loading`, a stream that
-    waits for a load starts with a `loading` chunk (see the module).
+    waits for a load starts with a `loading` chunk (see the module);
+    `unnamed` leaves other models' names out of it.
     """
     binding = rt.binding(role, capability)
     spec = rt.spec(binding)
@@ -519,7 +561,14 @@ async def _forward(
         if say_loading and await _loads(rt, spec.key, acquiring):
             return responses.StreamingResponse(
                 _after_load(
-                    rt, spec.key, role, acquiring, stack, path, payload
+                    rt,
+                    spec.key,
+                    role,
+                    acquiring,
+                    stack,
+                    path,
+                    payload,
+                    unnamed=unnamed,
                 ),
                 media_type="text/event-stream",
                 headers={
@@ -608,6 +657,8 @@ async def _after_load(
     stack: contextlib.AsyncExitStack,
     path: str,
     payload: dict[str, Any] | None,
+    *,
+    unnamed: bool,
 ) -> AsyncIterator[bytes]:
     """Says that the model loads, then streams its answer once it has.
 
@@ -617,6 +668,16 @@ async def _after_load(
     try:
         instance = rt.scheduler.get(key)
         notes = rt.notes(instance) if instance is not None else []
+        if unnamed:
+            # `shared` names the models next to it, `reloaded` the one it
+            # made room for: who used what is not theirs to know.
+            notes = [
+                schemas.Note(code=n.code, message=_RELOADED_UNNAMED.message)
+                if n.code == "reloaded"
+                else n
+                for n in notes
+                if n.code != "shared"
+            ]
         yield _sse(
             {
                 "id": f"loading-{key}",
@@ -633,7 +694,8 @@ async def _after_load(
         try:
             reply = await _send(rt, await acquiring, path, payload)
         except problems.ProblemError as error:
-            yield _error(error.problem.code, error.problem.detail)
+            retry = (error.headers or {}).get("Retry-After")
+            yield _error(error.problem.code, error.problem.detail, retry)
             return
         except httpx.HTTPError as error:
             problem = _engine_error(key, error).problem
@@ -667,9 +729,18 @@ async def _give_up(
     await stack.aclose()
 
 
-def _error(code: str, message: str) -> bytes:
-    """An `error` event, as a provider ends a stream that failed midway."""
-    return _sse({"error": {"code": code, "message": message}})
+def _error(code: str, message: str, retry_after: str | None = None) -> bytes:
+    """An `error` event, as a provider ends a stream that failed midway.
+
+    Args:
+        code: The problem's code.
+        message: What happened and what to do next.
+        retry_after: The seconds a `Retry-After` header would have said.
+    """
+    error: dict[str, Any] = {"code": code, "message": message}
+    if retry_after is not None:
+        error["retry_after"] = int(retry_after)
+    return _sse({"error": error})
 
 
 def _set_thinking(engine: str, payload: dict[str, Any], thinking: bool) -> None:
