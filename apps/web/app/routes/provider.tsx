@@ -184,7 +184,9 @@ function ModelRow({
       <span
         role="group"
         aria-label={`What ${model.name} can do`}
-        className="flex flex-wrap gap-1.5 max-sm:order-last max-sm:basis-full"
+        // A wrapped line sits a touch target below the last, so no chip's
+        // target reaches into another's.
+        className="flex flex-wrap gap-x-1.5 gap-y-3 max-sm:order-last max-sm:basis-full"
       >
         {REMOTE_FEATURES.map(feature => {
           const on = model.features.includes(feature.id);
