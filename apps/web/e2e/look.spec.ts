@@ -14,6 +14,39 @@ test('a small filled button shows its label', async ({page}) => {
   expect(paint.color).not.toBe(paint.background);
 });
 
+test('a view has one filled button at most', async ({page}) => {
+  for (const [path, shown] of [
+    ['/settings', 'Save'],
+    ['/settings?tab=assistant', 'Ask first'],
+    ['/settings?tab=tools', 'Cursor'],
+    ['/models?tab=library', 'Tiny'],
+    ['/modules', 'Hello'],
+  ]) {
+    await page.goto(path);
+    await expect(page.getByText(shown).first()).toBeVisible();
+    const filled = await page.evaluate(() => {
+      const probe = document.createElement('div');
+      probe.className = 'bg-primary';
+      document.body.append(probe);
+      const primary = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      // A switch that is on is a state, not an action.
+      return [
+        ...document.querySelectorAll(
+          'button:not([role=switch]), a, [role=radio]',
+        ),
+      ]
+        .filter(
+          control =>
+            control.checkVisibility() &&
+            getComputedStyle(control).backgroundColor === primary,
+        )
+        .map(control => control.textContent);
+    });
+    expect(filled.length, `${path}: ${filled.join(', ')}`).toBeLessThan(2);
+  }
+});
+
 test.describe('on a touch screen', () => {
   test.use({
     viewport: {width: 390, height: 844},

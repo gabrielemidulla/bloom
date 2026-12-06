@@ -1,5 +1,6 @@
 import {
   ArrowUpRightIcon,
+  CheckIcon,
   ChevronDownIcon,
   CircleCheckIcon,
   CircleSlashIcon,
@@ -382,12 +383,12 @@ export function LibraryTab() {
   const toggles = (
     <>
       <Chip pressed={downloaded} onClick={() => setDownloaded(value => !value)}>
-        <HardDriveDownloadIcon />
+        {downloaded ? <CheckIcon /> : <HardDriveDownloadIcon />}
         Downloaded
       </Chip>
       <Advanced>
         <Chip pressed={fits} onClick={() => setFits(value => !value)}>
-          <CircleCheckIcon />
+          {fits ? <CheckIcon /> : <CircleCheckIcon />}
           Fits
         </Chip>
       </Advanced>

@@ -116,7 +116,8 @@ export default function Connectors() {
 
   return (
     <div className="page">
-      <TopBarActions>{add}</TopBarActions>
+      {/* With none yet, the empty state owns the action. */}
+      {connectors.data?.length ? <TopBarActions>{add}</TopBarActions> : null}
       <div
         role="group"
         aria-label="Show"

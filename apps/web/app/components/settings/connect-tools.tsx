@@ -245,11 +245,7 @@ function ClientCard({
           )}
         </p>
       </div>
-      <Button
-        size="sm"
-        variant={last ? 'secondary' : 'default'}
-        onClick={onConnect}
-      >
+      <Button size="sm" variant="secondary" onClick={onConnect}>
         Connect
       </Button>
     </li>

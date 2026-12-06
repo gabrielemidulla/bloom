@@ -34,7 +34,7 @@ function Segmented<T extends string>({
           className={cn(
             'hit-area flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-caption text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:text-foreground [&_svg]:size-4',
             value === option.value &&
-              'bg-primary font-medium text-primary-foreground hover:text-primary-foreground',
+              'bg-background font-medium text-foreground shadow-xs',
           )}
         >
           {option.icon && <option.icon aria-hidden />}

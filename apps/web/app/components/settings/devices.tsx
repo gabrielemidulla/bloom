@@ -142,7 +142,11 @@ export function Devices() {
 
   return (
     <section>
-      <SectionLabel icon={<SmartphoneIcon />} action={pairButton}>
+      {/* With none yet, the empty state owns the action. */}
+      <SectionLabel
+        icon={<SmartphoneIcon />}
+        action={devices.data?.length ? pairButton : undefined}
+      >
         Your devices
       </SectionLabel>
       <QueryView

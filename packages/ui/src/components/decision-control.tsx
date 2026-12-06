@@ -55,7 +55,7 @@ function DecisionControl({
                 aria-label={reason ? `${option.label}: ${reason}` : undefined}
                 className={cn(
                   'hit-area flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-caption font-medium text-muted-foreground transition-[color,background-color,box-shadow] duration-(--duration-fast) ease-out hover:text-foreground disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-3.5',
-                  'data-[state=on]:bg-foreground data-[state=on]:text-background data-[state=on]:shadow-xs',
+                  'data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-xs',
                 )}
               >
                 <Icon aria-hidden />
