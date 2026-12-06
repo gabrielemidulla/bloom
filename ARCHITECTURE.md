@@ -781,6 +781,8 @@ engines** — never another model manager, or two things would own the VRAM.
   variants are reclaimable ("free 12 GB"), unless being downloaded. Sizes to
   download (`download_bytes` of a plan, `bytes_total` of a download) are what
   is still to fetch when asked: files and partial files on disk do not count.
+  Each stored variant says what deleting it frees (`frees_bytes`): nothing
+  where another complete variant has the same files, as a model's windows do.
 
 API (reached by clients through core at `/api/v1/models/*` and
 `/api/v1/inference/v1/*`):

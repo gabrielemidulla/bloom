@@ -317,7 +317,11 @@ export function VariantMenu({
   const navigate = useNavigate();
   const name = variantName(model, variant);
   const roles = partial ? [] : (stored?.roles ?? []);
-  const bytes = stored?.bytes ?? (partial ? 0 : sizeOf(variant));
+  const bytes = partial
+    ? (stored?.bytes ?? 0)
+    : (stored?.frees_bytes ?? sizeOf(variant));
+  // Another window of the model has the same files: removing frees nothing.
+  const shared = !partial && stored?.frees_bytes === 0;
 
   async function discard() {
     const confirmed = await confirm({
@@ -357,22 +361,31 @@ export function VariantMenu({
             </DropdownMenuItem>
           </Advanced>
         )}
-        <DropdownMenuItem
-          variant="destructive"
-          disabled={roles.length > 0}
-          onSelect={() => void discard()}
-          className="h-auto min-h-9 py-2"
-        >
-          <Trash2Icon />
-          <span>
-            {partial ? 'Discard' : `Remove · frees ${formatBytes(bytes)}`}
-            {roles.length > 0 && (
-              <span className="block text-xs text-muted-foreground">
-                In use by {ownerNames(owners(roles))}. Reassign it first.
-              </span>
-            )}
-          </span>
-        </DropdownMenuItem>
+        {shared ? (
+          <DropdownMenuItem disabled className="h-auto min-h-9 py-2">
+            <span className="text-xs text-muted-foreground">
+              Shares its files with another download, so removing it would free
+              nothing.
+            </span>
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem
+            variant="destructive"
+            disabled={roles.length > 0}
+            onSelect={() => void discard()}
+            className="h-auto min-h-9 py-2"
+          >
+            <Trash2Icon />
+            <span>
+              {partial ? 'Discard' : `Remove · frees ${formatBytes(bytes)}`}
+              {roles.length > 0 && (
+                <span className="block text-xs text-muted-foreground">
+                  In use by {ownerNames(owners(roles))}. Reassign it first.
+                </span>
+              )}
+            </span>
+          </DropdownMenuItem>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

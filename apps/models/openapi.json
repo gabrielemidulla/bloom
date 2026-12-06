@@ -1531,7 +1531,7 @@
           "storage"
         ],
         "summary": "Get Storage",
-        "description": "Reports disk usage per variant and what reclaiming would free.\n\nA variant not fully downloaded is listed with the files only it has: one\nwhose files on disk all belong to complete variants takes no space.",
+        "description": "Reports disk usage per variant and what reclaiming would free.\n\nA variant not fully downloaded is listed with the files only it has: one\nwhose files on disk all belong to complete variants takes no space. Each\nsays what deleting it would free, which is nothing where another complete\nvariant uses the same files (the windows of one model).",
         "operationId": "get_storage",
         "responses": {
           "200": {
@@ -4993,6 +4993,10 @@
             "type": "integer",
             "title": "Bytes"
           },
+          "frees_bytes": {
+            "type": "integer",
+            "title": "Frees Bytes"
+          },
           "complete": {
             "type": "boolean",
             "title": "Complete"
@@ -5014,12 +5018,13 @@
           "model",
           "variant",
           "bytes",
+          "frees_bytes",
           "complete",
           "roles",
           "reclaimable"
         ],
         "title": "StoredVariant",
-        "description": "A variant with files in the store.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    bytes: Bytes on disk, partial files included. For a variant not\n        fully downloaded, only the files no complete variant shares.\n    complete: Whether every file is present.\n    roles: Roles bound to it.\n    reclaimable: Whether `POST /storage/reclaim` would delete it: it is\n        neither bound, loaded nor being downloaded."
+        "description": "A variant with files in the store.\n\nAttributes:\n    model: Catalog model id.\n    variant: Catalog variant id.\n    bytes: Bytes on disk, partial files included. For a variant not\n        fully downloaded, only the files no complete variant shares.\n    frees_bytes: Bytes `DELETE /storage/{variant}` would free, once\n        nothing uses it: its files no other complete, bound or loaded\n        variant uses, nor a running download. 0 where another variant\n        has the same files.\n    complete: Whether every file is present.\n    roles: Roles bound to it.\n    reclaimable: Whether `POST /storage/reclaim` would delete it: it is\n        neither bound, loaded nor being downloaded."
       },
       "Tier": {
         "properties": {

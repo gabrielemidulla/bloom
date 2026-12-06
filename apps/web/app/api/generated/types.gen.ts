@@ -2819,6 +2819,10 @@ export type StoredVariant = {
      */
     bytes: number;
     /**
+     * Frees Bytes
+     */
+    frees_bytes: number;
+    /**
      * Complete
      */
     complete: boolean;

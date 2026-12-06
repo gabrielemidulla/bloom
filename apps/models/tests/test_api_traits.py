@@ -36,8 +36,14 @@ def test_shards_and_projector_download_once_for_every_window(
         assert (data_dir / "models" / "seer-q4" / path).is_symlink()
 
     # The smaller window uses the same files: deleting one variant frees
-    # nothing while the other is complete.
-    assert client.delete("/storage/seer-q4").is_success
+    # nothing while the other is complete, and storage says so.
+    stored = {
+        v["variant"]: v for v in client.get("/storage").json()["variants"]
+    }
+    assert stored["seer-q4"]["bytes"] == result["bytes_total"]
+    assert stored["seer-q4"]["frees_bytes"] == 0
+    assert stored["seer-q4-1k"]["frees_bytes"] == 0
+    assert client.delete("/storage/seer-q4").json()["freed_bytes"] == 0
     assert len(list(blobs.iterdir())) == 4
     # Reclaiming deletes what no role uses.
     assert client.post("/storage/reclaim").is_success

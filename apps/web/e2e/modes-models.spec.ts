@@ -80,3 +80,50 @@ test('the overview says it could not check, not that nothing is ready', async ({
   await expect(page.getByText('Couldn’t check the downloads')).toBeVisible();
   await expect(page.getByText('No models yet')).toHaveCount(0);
 });
+
+test('a download that shares its files offers no removal', async ({page}) => {
+  // Two windows of one model over the same files, as Qwen4's are.
+  await page.route('**/api/v1/models/catalog', async route => {
+    const body = await (await route.fetch()).json();
+    const model = body.models[0];
+    model.variants.push({...model.variants[0], id: 'tiny-q4-1k'});
+    for (const variant of model.variants) {
+      variant.downloaded = true;
+      variant.missing_bytes = 0;
+    }
+    await route.fulfill({json: body});
+  });
+  await page.route('**/api/v1/models/storage', route =>
+    route.fulfill({
+      json: {
+        disk_total_bytes: 1000,
+        disk_free_bytes: 500,
+        used_bytes: 10,
+        partial_bytes: 0,
+        reclaimable_bytes: 0,
+        variants: ['tiny-q4', 'tiny-q4-1k'].map(variant => ({
+          model: 'tiny',
+          variant,
+          bytes: 10,
+          frees_bytes: 0,
+          complete: true,
+          roles: [],
+          reclaimable: true,
+        })),
+      },
+    }),
+  );
+  await page.goto('/models?tab=storage');
+
+  await expect(
+    page.getByText('Shares its files with another download'),
+  ).toHaveCount(2);
+  await page
+    .getByRole('button', {name: /^More for /})
+    .first()
+    .click();
+  await expect(
+    page.getByText(/removing it would\s+free nothing/),
+  ).toBeVisible();
+  await expect(page.getByRole('menuitem', {name: /^Remove/})).toHaveCount(0);
+});

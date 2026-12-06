@@ -24,6 +24,8 @@ def test_storage_reports_variants_and_what_is_reclaimable(
     assert by_variant["whisper-ct2"]["reclaimable"] is True
     whisper = sum(len(c) for c in conftest.FILES["org/whisper"].values())
     assert body["reclaimable_bytes"] == whisper
+    # Its files are its own: removing it frees them all.
+    assert by_variant["whisper-ct2"]["frees_bytes"] == whisper
     assert body["disk_free_bytes"] > 0
 
 

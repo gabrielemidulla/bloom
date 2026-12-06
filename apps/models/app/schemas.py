@@ -220,6 +220,10 @@ class StoredVariant(pydantic.BaseModel):
         variant: Catalog variant id.
         bytes: Bytes on disk, partial files included. For a variant not
             fully downloaded, only the files no complete variant shares.
+        frees_bytes: Bytes `DELETE /storage/{variant}` would free, once
+            nothing uses it: its files no other complete, bound or loaded
+            variant uses, nor a running download. 0 where another variant
+            has the same files.
         complete: Whether every file is present.
         roles: Roles bound to it.
         reclaimable: Whether `POST /storage/reclaim` would delete it: it is
@@ -229,6 +233,7 @@ class StoredVariant(pydantic.BaseModel):
     model: str
     variant: str
     bytes: int
+    frees_bytes: int
     complete: bool
     roles: list[str]
     reclaimable: bool

@@ -8750,6 +8750,10 @@
             "type": "integer",
             "title": "Bytes"
           },
+          "frees_bytes": {
+            "type": "integer",
+            "title": "Frees Bytes"
+          },
           "complete": {
             "type": "boolean",
             "title": "Complete"
@@ -8771,6 +8775,7 @@
           "model",
           "variant",
           "bytes",
+          "frees_bytes",
           "complete",
           "roles",
           "reclaimable"

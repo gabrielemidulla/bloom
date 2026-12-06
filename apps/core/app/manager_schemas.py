@@ -459,6 +459,7 @@ class StoredVariant(pydantic.BaseModel):
     model: str
     variant: str
     bytes: int
+    frees_bytes: int
     complete: bool
     roles: list[str]
     reclaimable: bool
