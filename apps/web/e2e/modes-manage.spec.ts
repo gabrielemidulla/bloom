@@ -52,6 +52,29 @@ test('a connector names its address and tools in Advanced only', async ({
   await page.request.delete(`/api/v1/connectors/${id}`);
 });
 
+test('Connectors offers its filters only once there are connectors', async ({
+  page,
+}) => {
+  const filters = page.getByRole('group', {name: 'Show'});
+  const add = page.getByRole('button', {name: 'Add connector'});
+  await page.route('**/api/v1/connectors', route =>
+    route.request().method() === 'GET'
+      ? route.fulfill({json: []})
+      : route.fallback(),
+  );
+  await page.goto('/connectors');
+  // The empty state's button is the one way to add.
+  await expect(add).toHaveCount(1);
+  await expect(filters).toHaveCount(0);
+
+  await page.unrouteAll();
+  const {id} = await addNotes(page);
+  await page.reload();
+  await expect(filters).toBeVisible();
+  await expect(add).toHaveCount(1);
+  await page.request.delete(`/api/v1/connectors/${id}`);
+});
+
 test('adding a connector says what went wrong in either mode', async ({
   page,
   mode: viewing,

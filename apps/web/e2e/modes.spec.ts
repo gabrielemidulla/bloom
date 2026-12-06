@@ -100,6 +100,14 @@ test('a module page shows its machinery in Advanced only', async ({
   }
   await expect(page.getByRole('button', {name: 'Raw'})).toHaveCount(count);
   await expect(page.getByText(/^Up to .+ of memory$/)).toHaveCount(count);
+  // The e2e Bloom runs modules unsandboxed: Simple says what that means,
+  // Advanced what the machine said.
+  await expect(page.getByText(/runs without a sandbox here/)).toHaveCount(
+    count,
+  );
+  await expect(
+    page.getByText('It isn’t fully isolated from the rest of this machine.'),
+  ).toHaveCount(1 - count);
 });
 
 test('the assistant’s choice per permission is in Advanced only', async ({
@@ -139,6 +147,12 @@ test('Settings shows endpoints and system rows in Advanced only', async ({
   await expect(page.getByText('Use Bloom from your tools')).toBeVisible();
   await expect(page.getByText('MCP endpoint')).toHaveCount(count);
   await expect(page.getByText('OpenAI-compatible API')).toHaveCount(count);
+  await expect(
+    page.getByText('Bloom speaks MCP and the OpenAI API.'),
+  ).toHaveCount(count);
+  await expect(
+    page.getByText('Ask Bloom, and use its models, from the apps'),
+  ).toHaveCount(1 - count);
 
   await page.goto('/settings?tab=system');
   await expect(page.getByText('Address', {exact: true})).toBeVisible();
@@ -146,6 +160,13 @@ test('Settings shows endpoints and system rows in Advanced only', async ({
     count,
   );
   await expect(page.getByText('Sandbox', {exact: true})).toHaveCount(count);
+  // Unsandboxed here: the notice is for both, how it falls short Advanced's.
+  await expect(
+    page.getByText('Modules aren’t fully isolated on this machine.'),
+  ).toBeVisible();
+  await expect(page.getByText(/Core runs outside its container/)).toHaveCount(
+    count,
+  );
 });
 
 test('Home shows the machine at a glance in Advanced only', async ({

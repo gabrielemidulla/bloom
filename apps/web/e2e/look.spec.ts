@@ -118,3 +118,19 @@ test('Settings moves between its parts by tabs, as Models does', async ({
   await expect(page).toHaveURL(/\?tab=assistant$/);
   await expect(page.getByText('Ask first')).toBeVisible();
 });
+
+test('a dialog over Home keeps the focus when the window resizes', async ({
+  page,
+}) => {
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.goto('/');
+  await expect(page.getByRole('textbox', {name: 'Ask Bloom'})).toBeFocused();
+  await page.getByRole('button', {name: 'Search'}).click();
+  const search = page.getByRole('dialog').getByRole('combobox');
+  await expect(search).toBeFocused();
+  // Across a phone's width and back, Home's composer mounts again.
+  await page.setViewportSize({width: 390, height: 800});
+  await page.setViewportSize({width: 1280, height: 800});
+  await page.keyboard.type('mode');
+  await expect(search).toHaveValue('mode');
+});
