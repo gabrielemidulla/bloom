@@ -162,7 +162,8 @@ function GrantRowView({
   const deletes = row.held && row.risks.includes('destructive');
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-3 py-3.5">
-      <RiskMark risk={topRisk(row)} className="w-4" />
+      {/* Red is for a delete about to happen, not a kind of permission. */}
+      <RiskMark risk={topRisk(row)} className="w-4 text-muted-foreground" />
       <div className="min-w-0 flex-1 basis-56">
         <p className={cn('font-medium', !row.held && 'text-muted-foreground')}>
           {copy?.label ?? row.permission}
