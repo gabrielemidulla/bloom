@@ -18,3 +18,10 @@ void test('a later type token still replaces an earlier one', () => {
   assert.equal(cn('text-body', 'text-caption'), 'text-caption');
   assert.equal(cn('text-sm', 'text-caption'), 'text-caption');
 });
+
+void test('a leading survives a type token on either side', () => {
+  assert.equal(cn('leading-snug', 'text-lead'), 'leading-snug text-lead');
+  assert.equal(cn('text-caption leading-none'), 'text-caption leading-none');
+  assert.equal(cn('leading-tight', 'text-sm'), 'leading-tight text-sm');
+  assert.equal(cn('leading-tight', 'text-sm/6'), 'text-sm/6');
+});
