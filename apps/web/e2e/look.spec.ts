@@ -144,6 +144,10 @@ test('a field says what is wrong in words, under itself', async ({page}) => {
   await expect(problem).toBeVisible();
   await expect(password).toBeFocused();
   await expect(password).toHaveAttribute('aria-invalid', 'true');
+  const described = await password.getAttribute('aria-describedby');
+  await expect(page.locator(`[id="${described}"]`)).toHaveText(
+    'Use at least 8 characters. This has 5.',
+  );
   await password.fill('long enough now');
   await expect(problem).toHaveCount(0);
 });

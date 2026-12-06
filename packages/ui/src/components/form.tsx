@@ -1,5 +1,12 @@
 import {EyeIcon, EyeOffIcon, LoaderCircleIcon} from 'lucide-react';
-import {createContext, useContext, useEffect, useId, useState} from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 
 import {Button} from './button';
 import {fieldProblem} from './field-problem';
@@ -17,22 +24,50 @@ function Spinner({className}: {className?: string}) {
   return <LoaderCircleIcon className={cn('size-4 animate-spin', className)} />;
 }
 
-// What `Form` found wrong with its fields, by the control's id.
-const FieldProblems = createContext<Record<string, string>>({});
+// What `Form` found wrong with its fields, by the control's id, and the ids
+// a `Field` shows the problem of.
+const FieldProblems = createContext<{
+  problems: Record<string, string>;
+  shown: Set<string>;
+}>({problems: {}, shown: new Set()});
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/** What a control outside a `Field` is called in a message about it. */
+function nameOf(control: Control): string {
+  return (
+    control.labels?.[0]?.textContent?.trim() ||
+    control.getAttribute('aria-label') ||
+    humanise(control.name || control.type)
+  );
+}
 
 /**
  * A form that checks its own fields: the browser's bubbles never show.
  * On submit, a control that fails its `required`, `type`, `minLength`,
- * `pattern` or range gets a sentence under it, in its `Field`, and the
- * first takes the focus; `onSubmit` runs only when none does. A sentence
+ * `pattern` or range gets a sentence under it, in its `Field` (a control
+ * outside one, in a list at the top), and the first takes the focus, which
+ * reads the sentence out; `onSubmit` runs only when none fails. A sentence
  * goes as soon as the person types in its field.
  */
-function Form({onSubmit, onInput, ...props}: React.ComponentProps<'form'>) {
+function Form({
+  onSubmit,
+  onInput,
+  children,
+  ...props
+}: React.ComponentProps<'form'>) {
   const [problems, setProblems] = useState<Record<string, string>>({});
+  const [loose, setLoose] = useState<string[]>([]);
+  const [shown] = useState(() => new Set<string>());
+  const first = useRef<Control>(undefined);
+  // After the commit, so the control is already marked invalid and
+  // described by its sentence when the focus reads it out.
+  useEffect(() => {
+    first.current?.focus();
+    first.current = undefined;
+  }, [problems]);
   return (
-    <FieldProblems.Provider value={problems}>
+    <FieldProblems.Provider value={{problems, shown}}>
       <form
         noValidate
         {...props}
@@ -49,22 +84,40 @@ function Form({onSubmit, onInput, ...props}: React.ComponentProps<'form'>) {
         }}
         onSubmit={event => {
           const found: Record<string, string> = {};
-          let first: Control | undefined;
+          const outside: string[] = [];
+          first.current = undefined;
           for (const element of event.currentTarget.elements) {
             const control = element as Control;
             if (!('validity' in control) || control.validity.valid) continue;
-            found[control.id] = fieldProblem(control) ?? '';
-            first ??= control;
+            const problem = fieldProblem(control) ?? '';
+            if (control.id && shown.has(control.id)) {
+              found[control.id] = problem;
+            } else {
+              outside.push(`${nameOf(control)}: ${problem}`);
+            }
+            first.current ??= control;
           }
           setProblems(found);
-          if (first) {
+          setLoose(outside);
+          if (first.current) {
             event.preventDefault();
-            first.focus();
             return;
           }
           onSubmit?.(event);
         }}
-      />
+      >
+        {loose.length > 0 && (
+          <div
+            role="alert"
+            className="rounded-lg bg-destructive/10 px-3.5 py-2.5 text-caption text-destructive motion-enter"
+          >
+            {loose.map(problem => (
+              <p key={problem}>{problem}</p>
+            ))}
+          </div>
+        )}
+        {children}
+      </form>
     </FieldProblems.Provider>
   );
 }
@@ -72,7 +125,7 @@ function Form({onSubmit, onInput, ...props}: React.ComponentProps<'form'>) {
 /**
  * A labelled control. `children` receives the id that ties them together;
  * inside a `Form`, what is wrong with the control shows in place of the
- * hint.
+ * hint, and describes the control as the hint did.
  */
 function Field({
   label,
@@ -86,18 +139,24 @@ function Field({
   className?: string;
 }) {
   const id = useId();
-  const problem = useContext(FieldProblems)[id];
-  // The control is the caller's: it learns it is invalid from here.
+  const {problems, shown} = useContext(FieldProblems);
+  const problem = problems[id];
+  const said = problem ? `${id}-problem` : hint ? `${id}-hint` : undefined;
+  useEffect(() => {
+    shown.add(id);
+    return () => void shown.delete(id);
+  }, [id, shown]);
+  // The control is the caller's: it learns what describes it from here.
   useEffect(() => {
     const control = document.getElementById(id);
-    if (!problem || !control) return;
-    control.setAttribute('aria-invalid', 'true');
-    control.setAttribute('aria-errormessage', `${id}-problem`);
+    if (!control) return;
+    if (said) control.setAttribute('aria-describedby', said);
+    if (problem) control.setAttribute('aria-invalid', 'true');
     return () => {
+      control.removeAttribute('aria-describedby');
       control.removeAttribute('aria-invalid');
-      control.removeAttribute('aria-errormessage');
     };
-  }, [id, problem]);
+  }, [id, said, problem]);
   return (
     <div className={cn('flex flex-col gap-2', className)}>
       <Label htmlFor={id}>{label}</Label>
@@ -110,7 +169,11 @@ function Field({
           {problem}
         </p>
       ) : (
-        hint && <p className="text-caption text-muted-foreground">{hint}</p>
+        hint && (
+          <p id={`${id}-hint`} className="text-caption text-muted-foreground">
+            {hint}
+          </p>
+        )
       )}
     </div>
   );

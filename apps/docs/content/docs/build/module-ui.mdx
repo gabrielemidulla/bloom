@@ -73,7 +73,7 @@ Style with Tailwind's classes on the theme's tokens, such as `bg-card`, `text-mu
 
 ### Forms
 
-Put fields in a `Form`, not a bare `<form>`. It checks each control's own constraints (`required`, `type="email"`, `minLength`, `pattern`, …) on submit and says what is wrong under the field, in words for people, in place of its hint; the browser's bubble never shows. A `pattern`'s `title` is its message. The first field with a problem takes the focus, and a problem clears as the person types.
+Put fields in a `Form`, not a bare `<form>`. It checks each control's own constraints (`required`, `type="email"`, `minLength`, `pattern`, …) on submit and says what is wrong under the field, in words for people, in place of its hint; the browser's bubble never shows. A `pattern`'s `title` is its message. The sentence describes its control (`aria-describedby`, as the hint did), the control is marked invalid, and the first field with a problem then takes the focus, so a screen reader reads it out; a control outside a `Field` gets its sentence in a list at the top of the form. A problem clears as the person types. What the server finds wrong is `FormError`'s, above the button.
 
 ```tsx
 <Form onSubmit={save}>
