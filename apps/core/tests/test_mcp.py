@@ -322,6 +322,8 @@ def test_a_preview_is_for_people_not_for_the_client() -> None:
         tool="images.generate_image",
         title="Make an image",
         description="Makes a picture.",
+        about="Makes a picture.",
+        target=None,
         risk="write",
         args={},
         status="ok",
