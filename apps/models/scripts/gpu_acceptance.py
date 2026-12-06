@@ -15,8 +15,8 @@ MiB, q4_0 8,488. A short warm window keeps the run short:
 1. Together: a long chat stream; a 1024² picture during it. Both complete,
    the picture carries the `shared` and `tiled` notes, chat tokens keep
    coming while it draws.
-2. Regrow: once chat has gone cold, the next picture restarts the image
-   model with all it wants: no note.
+2. Regrow: the shrunk image model is still loaded once chat has gone
+   cold, and the next picture restarts it with all it wants: no note.
 3. Alone: with nothing loaded, a picture has no note, and its warm time is
    within 15 % of sd-server's own with no budget.
 
@@ -189,8 +189,11 @@ class Run:
         return found
 
 
-def _image(run: Run) -> dict:
-    return next(i for i in run.loaded() if i["engine"] == "sdcpp")
+def _image(run: Run, when: str) -> dict | None:
+    """Returns the image instance; records a failure if none is loaded."""
+    image = next((i for i in run.loaded() if i["engine"] == "sdcpp"), None)
+    run.check(image is not None, f"image model loaded {when}")
+    return image
 
 
 def together(run: Run) -> None:
@@ -234,7 +237,9 @@ def together(run: Run) -> None:
         "chat tokens kept coming during the picture",
     )
     run.check({"shared", "tiled"} <= set(codes), "picture notes shared, tiled")
-    image = _image(run)
+    image = _image(run, "after the chat finished")
+    if image is None:
+        return
     run.check(
         image["reserved_mb"] < image["estimate_mb"],
         f"image granted {image['reserved_mb']} of {image['estimate_mb']} MiB",
@@ -244,12 +249,19 @@ def together(run: Run) -> None:
 def regrow(run: Run, warm_for: float) -> None:
     """Scenario 2: once chat is cold, the image model regrows."""
     print("2. Regrow")
-    before = _image(run)["reserved_mb"]
     time.sleep(warm_for + 5)
+    # If it is gone by now, the next picture loads it afresh: no restart.
+    shrunk = _image(run, "once chat is cold")
     body, seconds = run.picture()
-    image = _image(run)
+    image = _image(run, "after the picture")
+    if image is None:
+        return
     print(f"  picture in {seconds:.1f} s, granted {image['reserved_mb']} MiB")
-    run.check(image["reserved_mb"] > before, "restarted larger")
+    if shrunk is not None:
+        run.check(
+            image["reserved_mb"] > shrunk["reserved_mb"],
+            f"restarted larger: {shrunk['reserved_mb']} MiB before",
+        )
     run.check(
         image["reserved_mb"] == image["estimate_mb"], "granted all it wants"
     )
@@ -260,8 +272,10 @@ def regrow(run: Run, warm_for: float) -> None:
 def alone(run: Run, sampler: Sampler, baseline: float | None) -> None:
     """Scenario 3: alone, a picture is whole and at full speed."""
     print("3. Alone")
-    want = _image(run)["estimate_mb"]
-    variant = _image(run)["variant"]
+    image = _image(run, "before unloading everything")
+    if image is None:
+        return
+    want, variant = image["estimate_mb"], image["variant"]
     run.unload_all()
     time.sleep(2)
     left = sampler.total_mb - sampler.used_mb()

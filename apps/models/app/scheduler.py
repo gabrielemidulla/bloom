@@ -19,7 +19,8 @@ demand:
   refused with the reason.
 - Idle instances unload after their keep-alive; pinned ones stay. The
   reaper also drops instances whose process exited, and unloads idle ones
-  when other programs have grown into memory the ledger holds; never on a
+  when other programs have grown into memory the ledger holds by more than
+  half the device's reserve, until the whole reserve is free; never on a
   device where a load or a stop is under way, since until it ends the
   ledger holds both the old and the new by design. An engine that does
   not stop when asked is asked again at every reaper tick; meanwhile its
@@ -450,10 +451,16 @@ class Scheduler:
     async def _relieve(self, device: str) -> None:
         """Unloads idle instances until the ledger fits a device.
 
-        Least recently used first, against what other programs surely
-        leave of it. Not while a load or a stop is under way there: until
-        it ends the ledger holds both what goes and what comes, and the
-        load starts only once its memory is there.
+        Only once other programs have taken more than half of the device's
+        reserve, and then until the whole of it is free again, least
+        recently used first, against what other programs surely leave of
+        it. The reserve is there to absorb such small use (a driver holds
+        some MiB per engine it names no process for): unloading a model
+        for it would defeat it, and the gap between the two marks keeps
+        the reaper from unloading and loading by turns. Not while a load
+        or a stop is under way there: until it ends the ledger holds both
+        what goes and what comes, and the load starts only once its
+        memory is there.
         """
         if self._stopping[device] or any(
             instance.state is not ledger.State.READY
@@ -465,6 +472,8 @@ class Scheduler:
         if reading is None:
             return
         room = reading.settled_mb - self.used_mb(device)
+        if room >= -(self._reserve_mb[device] // 2):
+            return
         victims = plan.pick_victims(
             {device: 0},
             lambda going: {

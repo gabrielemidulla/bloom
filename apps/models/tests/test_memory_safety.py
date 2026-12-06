@@ -30,11 +30,13 @@ failure) and asserted at its end:
   driver cannot attribute memory, no engine is counted as holding more
   than it does.
 - After a reaper tick, no instance whose process exited holds memory, and
-  where the driver attributes memory, the ledger fits what other programs
-  leave, unless nothing idle is left to unload or a load or stop is under
-  way there.
+  where the driver attributes memory, the ledger exceeds what other
+  programs leave by no more than half the device's reserve, and by
+  nothing where the reaper unloaded for them, unless nothing idle is left
+  to unload or a load or stop is under way there.
 - The reaper unloads nothing for other programs while the ledger, less
-  what is being stopped, fits what they leave.
+  what is being stopped, exceeds what they leave by no more than half the
+  device's reserve.
 - Where the driver attributes memory, a request goes to a slower kind of
   device (the CPU) only when no device of the faster kind could hold even
   the least it runs in next to pinned instances and other programs; and
@@ -105,6 +107,8 @@ class World:
         }
         self.rude = rng.random() < 0.5
         self.tainted: set[str] = set()
+        # Devices the reaper unloaded instances from for other programs.
+        self.relieved: set[str] = set()
         self.violations: list[tuple] = []
         self.specs, resident, over = _specs(rng, gpus)
         self.engine = sim.Engine(self.machine, resident, over, rng)
@@ -352,6 +356,7 @@ class World:
         async def stop(instances: list[ledger.Instance]) -> None:
             if relieving and instances:
                 self.check_needless(relieving[-1], instances)
+                self.relieved.add(relieving[-1])
             await stop_all(instances)
 
         self.scheduler._relieve = relieve_one
@@ -369,11 +374,15 @@ class World:
             for i in self.scheduler.instances()
             if i.state is not ledger.State.STOPPING
         )
-        if held <= self.room_after_stops(device):
+        slack = self.reserve[device] // 2
+        if held <= self.room_after_stops(device) + slack:
             self.violate("needless eviction", device, [i.key for i in victims])
 
     def check_relieved(self, before: dict) -> None:
-        """After a tick, the ledger fits what other programs leave."""
+        """After a tick, the ledger fits what other programs leave.
+
+        Within half the reserve; wholly where the reaper unloaded for them.
+        """
         instances = self.scheduler.instances()
         if any(
             i.handle.exited for i in instances if i.state is ledger.State.READY
@@ -395,7 +404,10 @@ class World:
                 if i.pinned or not ledger.idle(i)
             )
             room = self.room(device)
-            if self.scheduler.used_mb(device) > room and stuck <= room:
+            limit = room
+            if device not in self.relieved:
+                limit += self.reserve[device] // 2
+            if self.scheduler.used_mb(device) > limit and stuck <= room:
                 self.violate("not relieved", device)
 
     def foreign_room(self, device: str, *, rude: bool) -> int:
@@ -520,6 +532,7 @@ async def _step(world: World, rng: random.Random, running: list) -> None:
     elif step == "tick":
         world.clock.now += rng.choice([1, 10, 100])
         before = {i: (i.state, i.busy) for i in scheduler.instances()}
+        world.relieved.clear()
         await scheduler.reap()
         await world.engine.settle()
         world.check_relieved(before)
