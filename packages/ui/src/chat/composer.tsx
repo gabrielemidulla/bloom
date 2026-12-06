@@ -283,13 +283,18 @@ export function Composer({
         />
       )}
       <div className="flex min-h-14 items-center gap-1 p-2.5 max-sm:flex-wrap">
-        <div className="flex min-w-0 items-center gap-1">{tools}</div>
+        {/* On a phone the tools take the line from a zero basis, so a long
+            model name truncates instead of wrapping Send onto a line of
+            its own. */}
+        <div className="flex min-w-0 items-center gap-1 max-sm:flex-1">
+          {tools}
+        </div>
         {note && (
           <div className="flex min-w-0 px-1 max-sm:order-first max-sm:basis-full max-sm:px-2.5">
             {note}
           </div>
         )}
-        <div className="flex-1" />
+        <div className="sm:flex-1" />
         {working && text && (
           <ComposerControl label="Stop" onClick={onStop}>
             <SquareIcon className="size-3! fill-current" />
