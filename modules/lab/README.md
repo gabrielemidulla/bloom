@@ -24,7 +24,7 @@ person sees only their own workflows, runs and pictures.
 | `lab.picture` | Picture | `picture`, the id of an upload | `image` |
 | `lab.resize` | Resize | `image`, `width`, `height`, `mode` (`fill`, `fit`, `stretch`) | `image` |
 | `lab.save_image` | Save to gallery | `image` | |
-| `model.chat` | Chat | `prompt`, `instructions` | `text` |
+| `model.chat` | Chat | `prompt`, `instructions`, `seed` | `text` |
 | `model.generate_image` | Generate image | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1`–`reference_4` | `image`, `seed` |
 
 `GET /node-types` gives each with its labels, sockets and fields. A
@@ -46,14 +46,14 @@ only.
 | `GET` | `/starters` | `list_starters` | Workflows to start from. |
 | `GET` | `/workflows` | `list_workflows` | Their workflows, the most recently saved first, with their latest run's `state`. |
 | `POST` | `/workflows` | `create_workflow` | Saves a new workflow. `201`; `422 invalid_workflow` when its shape is wrong. |
-| `GET` | `/workflows/{id}` | `get_workflow` | A workflow and its `last_run`. |
-| `PUT` | `/workflows/{id}` | `update_workflow` | Saves it whole. |
+| `GET` | `/workflows/{id}` | `get_workflow` | A workflow, its `revision` and its `last_run`. |
+| `PUT` | `/workflows/{id}` | `update_workflow` | Saves it whole, with the `revision` it was made from, as the next. `409 workflow_changed` when one was saved since. |
 | `POST` | `/workflows/{id}/duplicate` | `duplicate_workflow` | A copy, named "… (copy)". `201`. |
 | `DELETE` | `/workflows/{id}` | `delete_workflow` | Deletes it and its runs, stopping one at work. `204`. |
-| `POST` | `/workflows/{id}/runs` | `start_run` | `{"to": node}` or `{}`. `202` with the run. `422 invalid_workflow` when an input it needs is missing; `429 too_many_waiting` with three waiting. |
+| `POST` | `/workflows/{id}/runs` | `start_run` | `{"revision", "to"?: node}`. `202` with the run. `409 workflow_changed` when a newer revision is saved; `422 invalid_workflow` when an input it needs is missing; `422 too_large` past 16 model nodes; `429 too_many_waiting` with three waiting. |
 | `GET` | `/runs/{id}` | `get_run` | A run and its `state`. |
 | `GET` | `/runs/{id}/events` | `stream_run_events` | Server-sent events after `after` or `Last-Event-ID`, then live; ends with the run. |
-| `POST` | `/runs/{id}/cancel` | `cancel_run` | Stops it. |
+| `POST` | `/runs/{id}/cancel` | `cancel_run` | Stops it, waiting or working. |
 | `POST` | `/pictures` | `upload_picture` | `{"data"}`, a PNG, JPEG or WebP in base64 or a `data:` URL. `201` with its `id`, `width`, `height`. |
 | `GET` | `/pictures/{id}` | `get_picture` | A picture of theirs, PNG. |
 | `GET` | `/pictures/{id}/thumbnail` | `get_picture_thumbnail` | The same, at most 512 pixels, WebP. |
@@ -78,23 +78,29 @@ delete; an item is `working` while its latest run waits or works and
 ```
 
 Saving checks the shape: node types, input names, links and their types,
-literals against their fields, loops, at most 200 nodes. Inputs may be
-missing while a workflow is being built; a run needs every input of the
-nodes it runs.
+literals against their fields, loops, at most 200 nodes and a million
+characters. A model's settings have no range here: the model manager
+checks them and its refusal is the node's. Inputs may be missing while a
+workflow is being built; a run needs every input of the nodes it runs.
 
 ## Runs
 
-A run runs a snapshot of the saved workflow in order, one node at a time.
-One run per person works; up to three more wait. A Chat, Generate image or
-Resize node whose inputs (and slot's model) are the same as in an earlier
-run of the person's, within a day, is `cached`: its result is reused.
-Generate image without a seed draws again each time. A node that fails
+A run runs a snapshot of the saved workflow in order, one node at a time,
+and asks the models at most 16 times. One run per person works; up to
+three more wait. A Chat, Generate image or Resize node whose inputs (and
+slot's model) are the same as in an earlier run of the person's, within a
+day, is `cached`: its result is reused. Chat and Generate image without a
+seed ask again each time. A model busy with other work is asked again,
+the node `waiting`, for up to ten minutes (then `queue_full`). A node's
+text is at most 100,000 characters (`text_too_long`). A node that fails
 says why in its `error`, the nodes it feeds are `skipped`, and the rest go
-on; the run then ends `failed`. A run the module's stop cut short ends
+on; the run then ends `failed`. A run that breaks outside any node ends
+`failed` with `run_failed`. A run the module's stop cut short ends
 `interrupted`.
 
-Events: `run` with `state`, and `node` with `node`, `state`, `outputs`
-(`text`, `number`, or `image` with `id`, `width`, `height`) and `error`.
+Events: `run` with `state` and `error`, and `node` with `node`, `state`,
+`outputs` (`text`, `number`, or `image` with `id`, `width`, `height`) and
+`error`.
 Progress (`progress`, a chat's `text` so far) comes with `live: true` and
 no id, and is not kept.
 

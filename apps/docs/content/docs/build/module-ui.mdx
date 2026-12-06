@@ -170,7 +170,7 @@ The page is a guest, so a few things behave differently from a normal website:
 | `onRouteChange(listener)` | Called when the host's location changes (back, forward, a link). |
 | `toast(message, kind)` | Show a toast. `kind` is `info`, `success` or `error`. |
 | `confirm(options)` | Ask the user. Resolves to `true` or `false`. |
-| `setTitle(title)` | Name what the page shows, such as an open document. The host shows it after the module's name, so do not repeat the name. |
+| `setTitle(title)` | Name what the page shows, such as an open document. The host shows it after the module's name, so do not repeat the name. A page that shows its name itself, as an editable title, need not call it: away from the module's start the host makes the module's name the way back. |
 | `setStatus(status)` | Say what the page's work is doing: `{state}` with `state` `working` (with `since`, an ISO time), `queued`, `stopping`, `needs_you`, `done` or `stopped`; `null` when there is nothing to say. The dashboard shows it as a chat's status pill. |
 | `recordAudio()` | Record from the microphone through the host. Absent when the host cannot. See [Recording audio](#recording-audio). |
 | `approveToolCall(id)` | Ask the person to approve a tool call that waits for them. Absent when the host cannot. See [Tool calls](#tool-calls). |
