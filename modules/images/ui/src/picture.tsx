@@ -306,10 +306,11 @@ function Detail({label, children}: {label: string; children: React.ReactNode}) {
 }
 
 /**
- * The painter's models as the host names them, to name what made a
- * picture; none on a host that cannot say.
+ * The model that made a picture, by the name and mark the host gives the
+ * painter's models; its id on a host that cannot say. Advanced only, so
+ * it asks the host only there.
  */
-function usePainterModels(): SlotModel[] {
+function MadeBy({model}: {model: string}) {
   const bloom = useBloom();
   const [models, setModels] = useState<SlotModel[]>([]);
   useEffect(() => {
@@ -322,7 +323,15 @@ function usePainterModels(): SlotModel[] {
       () => {},
     );
   }, [bloom]);
-  return models;
+  const made = models.find(item => item.model === model);
+  return made ? (
+    <span className="inline-flex items-center gap-2">
+      <ModelMark model={made} size={16} />
+      {made.name}
+    </span>
+  ) : (
+    model
+  );
 }
 
 /** The large view: the whole picture, and everything that made it. */
@@ -340,7 +349,6 @@ export function Viewer({
   const url = useFile(ready ? `/generations/${ready.id}/image` : null);
   const copy = useCopyPrompt();
   const download = useDownload();
-  const made = usePainterModels().find(model => model.model === ready?.model);
   return (
     <Dialog open={Boolean(ready)} onOpenChange={open => !open && onClose()}>
       {ready && (
@@ -419,14 +427,7 @@ export function Viewer({
               </Detail>
               <Advanced>
                 <Detail label="Model">
-                  {made ? (
-                    <span className="inline-flex items-center gap-2">
-                      <ModelMark model={made} size={16} />
-                      {made.name}
-                    </span>
-                  ) : (
-                    ready.model
-                  )}
+                  <MadeBy model={ready.model} />
                 </Detail>
                 <Detail label="Size">
                   {ready.width} × {ready.height}
