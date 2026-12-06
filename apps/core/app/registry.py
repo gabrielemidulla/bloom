@@ -9,6 +9,7 @@ host only; core reads the manifest it fetched, never runs it.
 """
 
 import dataclasses
+import logging
 import pathlib
 import re
 import tempfile
@@ -17,6 +18,8 @@ from app import egress
 from app import launcher
 from app import manifest
 from app import sandbox
+
+_logger = logging.getLogger(__name__)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -47,7 +50,103 @@ _SOURCE_FILE = ".bloom-source"
 
 
 class InstallError(Exception):
-    """A module cannot be installed; the message says why, for people."""
+    """A module cannot be installed; the message says why, for people.
+
+    Attributes:
+        code: Why, for programs: `source_not_found`, `source_forbidden`,
+            `source_unreachable`, `not_a_module`, `module_exists`,
+            `https_only`, `ref_not_allowed`, or `install_failed` when git
+            failed in a way Bloom does not know.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        """Creates the error.
+
+        Args:
+            code: Why, for programs.
+            message: What happened and what to do next, for people.
+        """
+        super().__init__(message)
+        self.code = code
+
+
+# What git says, lower-cased, for each reason a fetch fails. A host that
+# refuses a reader is checked first: it also says "unable to access".
+_GIT_FAILURES = (
+    (
+        "source_forbidden",
+        (
+            "could not read username",
+            "authentication failed",
+            "permission denied",
+            "error: 401",
+            "error: 403",
+        ),
+    ),
+    (
+        "source_not_found",
+        (
+            "not found",
+            "does not appear to be a git repository",
+            "couldn't find remote ref",
+            "error: 404",
+        ),
+    ),
+    (
+        "source_unreachable",
+        (
+            "could not resolve",
+            "failed to connect",
+            "timed out",
+            "connection refused",
+            "network is unreachable",
+            "unable to access",
+        ),
+    ),
+)
+
+
+def git_failure(url: str, ref: str, output: str) -> InstallError:
+    """Says why git could not fetch a module, for people.
+
+    Args:
+        url: The repository.
+        ref: The branch, tag or commit asked for; empty for the default.
+        output: What git wrote, which the error never quotes.
+
+    Returns:
+        The error, with its code and a sentence of Bloom's own.
+    """
+    said = output.lower()
+    code = next(
+        (
+            code
+            for code, signs in _GIT_FAILURES
+            if any(s in said for s in signs)
+        ),
+        "install_failed",
+    )
+    where = f"{url} at {ref}" if ref else url
+    host = egress.host_of(url) or url
+    messages = {
+        "source_forbidden": (
+            f"{host} has no repository Bloom may read at {url}. Check the "
+            "address, and that the repository is public."
+        ),
+        "source_not_found": (
+            f"Bloom found nothing to install at {where}. Check the address"
+            + (", and the branch, tag or commit." if ref else ".")
+        ),
+        "source_unreachable": (
+            f"Bloom could not reach {host}. Check this machine's internet "
+            "connection, then try again."
+        ),
+        "install_failed": (
+            f"Bloom could not fetch {where}. Check the address and try "
+            "again; the server's log says what git reported."
+        ),
+    }
+    return InstallError(code, messages[code])
 
 
 def _read(path: pathlib.Path, builtin: bool) -> Installed:
@@ -154,9 +253,17 @@ class Registry:
         if source.startswith("/"):
             path = pathlib.Path(source)
             if ref:
-                raise InstallError("A ref only applies to git sources.")
+                raise InstallError(
+                    "ref_not_allowed",
+                    "A branch, tag or commit only applies to a git address. "
+                    "Leave it empty to install from a folder.",
+                )
             if not path.is_dir():
-                raise InstallError(f"There is no directory at {source}.")
+                raise InstallError(
+                    "source_not_found",
+                    f"There is no folder at {source} on this server. Check "
+                    "the path.",
+                )
             return self._adopt(path, link=True)
         staging = pathlib.Path(
             tempfile.mkdtemp(prefix=".clone-", dir=self._installed_dir)
@@ -170,13 +277,21 @@ class Registry:
     def _adopt(self, path: pathlib.Path, link: bool) -> Installed:
         """Moves or links a checked-out module into the installed modules."""
         try:
+            if not (path / "pyproject.toml").is_file():
+                # Said here: the manifest's own error names a server path.
+                raise manifest.ManifestError(["It has no pyproject.toml."])
             module_manifest = manifest.load(path)
         except manifest.ManifestError as e:
-            raise InstallError(" ".join(e.problems)) from e
+            raise InstallError(
+                "not_a_module",
+                f"That isn't a Bloom module. {' '.join(e.problems)} Check "
+                "the address, or ask the module's author.",
+            ) from e
         if self.get(module_manifest.id) is not None:
             raise InstallError(
+                "module_exists",
                 f"A module named {module_manifest.id!r} is already "
-                "installed. Uninstall it first."
+                "installed. Uninstall it first.",
             )
         target = self._installed_dir / module_manifest.id
         if link:
@@ -207,12 +322,13 @@ class Registry:
         becomes root's.
 
         Raises:
-            InstallError: git failed; the message includes its output.
+            InstallError: git failed; what it wrote goes to the log only.
         """
         if self._sandbox.confined and not url.startswith("https://"):
             raise InstallError(
-                f"Cannot fetch {url}: modules are fetched over HTTPS only. "
-                "Use the repository's https:// URL."
+                "https_only",
+                f"Bloom fetches modules over HTTPS only, and {url} is not "
+                "an https:// address. Use the repository's https:// one.",
             )
         host = egress.host_of(url)
         script = (
@@ -251,8 +367,7 @@ class Registry:
         )
         output.append((await process.stdout.read()).decode(errors="replace"))
         if await process.wait():
-            raise InstallError(
-                f"Cannot fetch {url} at {ref or 'its default branch'}: "
-                f"{' '.join(output).strip()}"
-            )
+            said = " ".join(output).strip()
+            _logger.warning("git could not fetch %s@%s: %s", url, ref, said)
+            raise git_failure(url, ref, said)
         await self._sandbox.seal(target)

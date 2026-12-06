@@ -230,9 +230,11 @@ async def install_module(
     try:
         module = await module_registry.install(body.source, body.ref)
     except registry.InstallError as e:
-        raise problems.ApiError(
-            http.HTTPStatus.UNPROCESSABLE_CONTENT, "install_failed", str(e)
-        ) from e
+        status = {
+            "module_exists": http.HTTPStatus.CONFLICT,
+            "source_unreachable": http.HTTPStatus.BAD_GATEWAY,
+        }.get(e.code, http.HTTPStatus.UNPROCESSABLE_CONTENT)
+        raise problems.ApiError(status, e.code, str(e)) from e
     approved = await concurrency.run_in_threadpool(
         _approved, session, module.id
     )
