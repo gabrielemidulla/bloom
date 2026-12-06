@@ -38,6 +38,10 @@ def app(
     async def stream() -> list[str]:
         return [piece async for piece in module.models.chat_stream("w", "")]
 
+    @module.get("/painter")
+    async def painter() -> dict[str, object] | None:
+        return await module.models.image("painter")
+
     return module
 
 
@@ -69,6 +73,26 @@ def test_fake_core_answers_model_calls_and_settings(
         "/api/v1/module/settings",
         "/api/v1/inference/v1/chat/completions",
     ] * 2
+
+
+def test_fake_core_tells_what_an_image_slot_can_do(
+    app: bloom_sdk.Module[_Settings], tmp_path: pathlib.Path
+) -> None:
+    core = testing.FakeCore(app, tmp_path / "data")
+    painter = {
+        "size": 512,
+        "steps": 4,
+        "model": "sdxs-512",
+        "model_name": "SDXS",
+        "variant": "sdxs-512",
+    }
+
+    with core.client() as client:
+        before = client.get("/painter").json()
+        core.images["painter"] = painter
+        after = client.get("/painter").json()
+
+    assert (before, after) == (None, painter)
 
 
 def test_fake_core_streams_and_reports_missing_routes(

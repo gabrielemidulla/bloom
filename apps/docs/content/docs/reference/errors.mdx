@@ -124,6 +124,11 @@ Model manager, passed through by core unchanged.
 | <span id="engine_failed" />`engine_failed` | 503 | The model's engine failed to start. See the engine log in the models volume's `logs/`. |
 | <span id="engine_error" />`engine_error` | 502 | The engine failed to answer a request. It may have crashed; the next request loads it again. |
 | <span id="generation_failed" />`generation_failed` | 502 | The image engine could not draw the picture: the prompt or size was refused, or it ran out of memory while drawing. Try another prompt or a smaller size; the engine log says why. |
+| <span id="feature_unsupported" />`feature_unsupported` | 400 | The image model cannot take a setting the request sets, such as a negative prompt or a sampler: its catalog entry does not [declare it](/reference/model-catalog#image-features). Leave it out, or choose a model that takes it; `detail` says which. |
+| <span id="parameter_out_of_range" />`parameter_out_of_range` | 400 | A setting is beyond what the image model declares, such as more steps or pictures than it takes. Ask for less; `detail` says the most. |
+| <span id="negative_prompt_unused" />`negative_prompt_unused` | 400 | A negative prompt at a guidance of 1 does nothing. Raise the guidance above 1, or leave it out. |
+| <span id="init_image_required" />`init_image_required` | 400 | A `strength` or a mask needs a picture to start from. Add an `init_image`, or leave them out. |
+| <span id="invalid_image" />`invalid_image` | 400 | A picture sent is not a PNG, JPEG or WebP in base64. Send one of those. |
 | <span id="unreadable_audio" />`unreadable_audio` | 400 | A transcription upload could not be decoded as audio: it is empty, damaged or in an unsupported format. Send a recording in a common format, such as WAV, MP3, M4A, OGG or WebM. |
 | <span id="unauthorized" />`unauthorized` | 401 | The model manager's own token is missing or wrong. Only seen by a direct caller; core reports it as `models_unauthorized`. |
 

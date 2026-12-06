@@ -5722,6 +5722,17 @@
       },
       "ImageDefaults": {
         "properties": {
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
           "size": {
             "type": "integer",
             "title": "Size"
@@ -5730,10 +5741,122 @@
             "type": "integer",
             "title": "Steps"
           },
+          "max_steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Steps"
+          },
           "cfg_scale": {
             "type": "number",
             "title": "Cfg Scale",
             "default": 1.0
+          },
+          "max_cfg_scale": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cfg Scale"
+          },
+          "distilled_guidance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distilled Guidance"
+          },
+          "max_distilled_guidance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Distilled Guidance"
+          },
+          "negative_prompt": {
+            "type": "boolean",
+            "title": "Negative Prompt",
+            "default": false
+          },
+          "samplers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Samplers",
+            "default": []
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler"
+          },
+          "schedulers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Schedulers",
+            "default": []
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          },
+          "init_image": {
+            "type": "boolean",
+            "title": "Init Image",
+            "default": false
+          },
+          "mask": {
+            "type": "boolean",
+            "title": "Mask",
+            "default": false
+          },
+          "ref_images": {
+            "type": "integer",
+            "title": "Ref Images",
+            "default": 0
+          },
+          "lora": {
+            "type": "boolean",
+            "title": "Lora",
+            "default": false
+          },
+          "max_count": {
+            "type": "integer",
+            "title": "Max Count",
+            "default": 4
           }
         },
         "type": "object",
@@ -5742,7 +5865,7 @@
           "steps"
         ],
         "title": "ImageDefaults",
-        "description": "What an image model draws when a request does not say.\n\nAttributes:\n    size: Side of its native square, in pixels.\n    steps: Sampling steps it was made for.\n    cfg_scale: Guidance scale it was made for."
+        "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed; every model takes a seed.\n\nAttributes:\n    family: The architecture its weights fit, e.g. `sdxl`.\n    size: Side of its native square, in pixels.\n    steps: Sampling steps; `max_steps` the most worth asking for.\n    cfg_scale: Classifier-free guidance; `max_cfg_scale` the most.\n    distilled_guidance: The guidance a guidance-distilled model takes\n        as an input; `max_distilled_guidance` the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods a request may choose; `sampler` the\n        default.\n    schedulers: Sigma schedulers a request may choose; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture.\n    mask: Whether it repaints only a masked part of that picture.\n    ref_images: How many reference pictures it takes.\n    lora: Whether LoRAs of its family apply to it.\n    max_count: The most pictures one request may ask for."
       },
       "InstalledModule": {
         "properties": {
@@ -7116,6 +7239,16 @@
             "type": "array",
             "title": "Shared With"
           },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reason": {
             "type": "string",
             "title": "Reason"
@@ -7142,7 +7275,7 @@
           "reason"
         ],
         "title": "ModuleSlotPlan",
-        "description": "How a module's model slot will be served.\n\nAttributes:\n    slot: The slot name in the manifest.\n    role: Its model manager role, `<module>.<slot>`.\n    capability: What the model must do.\n    required: Whether the module cannot be enabled without it.\n    status: `ready` (bound or bindable, files present), `download`\n        (enabling downloads it first) or `unsatisfied`.\n    source: Why this model: `admin` or `binding` (the role is bound\n        already), `tier` (the module's preference that fits) or\n        `default` (the system default for its capability).\n    model: Catalog model id, if a local model serves it.\n    model_name: Display name of that model.\n    variant: Catalog variant id (quantization, format).\n    remote: The cloud provider's model, if one answers: what the\n        module sends it leaves this machine.\n    device: Where it would load, e.g. `cuda:0` or `cpu`.\n    memory_mb: Expected memory use there.\n    context: The context window its model runs with, in tokens, if\n        known: how much one request may hold, its answer included.\n    download_bytes: Bytes still to download.\n    license: License of the model.\n    shared_with: Other roles bound to the same variant, which share\n        its loaded instance.\n    reason: Why this model, or why none, for people."
+        "description": "How a module's model slot will be served.\n\nAttributes:\n    slot: The slot name in the manifest.\n    role: Its model manager role, `<module>.<slot>`.\n    capability: What the model must do.\n    required: Whether the module cannot be enabled without it.\n    status: `ready` (bound or bindable, files present), `download`\n        (enabling downloads it first) or `unsatisfied`.\n    source: Why this model: `admin` or `binding` (the role is bound\n        already), `tier` (the module's preference that fits) or\n        `default` (the system default for its capability).\n    model: Catalog model id, if a local model serves it.\n    model_name: Display name of that model.\n    variant: Catalog variant id (quantization, format).\n    remote: The cloud provider's model, if one answers: what the\n        module sends it leaves this machine.\n    device: Where it would load, e.g. `cuda:0` or `cpu`.\n    memory_mb: Expected memory use there.\n    context: The context window its model runs with, in tokens, if\n        known: how much one request may hold, its answer included.\n    download_bytes: Bytes still to download.\n    license: License of the model.\n    shared_with: Other roles bound to the same variant, which share\n        its loaded instance.\n    image: What its image model can do, for image slots: the\n        settings a request may change, and their ranges.\n    reason: Why this model, or why none, for people."
       },
       "ModuleStatus": {
         "type": "string",
@@ -8652,6 +8785,9 @@
                   "model",
                   "diffusion_model",
                   "llm",
+                  "clip_l",
+                  "clip_g",
+                  "t5xxl",
                   "vae",
                   "mmproj"
                 ]

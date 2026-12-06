@@ -2467,7 +2467,7 @@
           "inference"
         ],
         "summary": "Create Image",
-        "description": "Draws pictures with the role's model.\n\nThe role's instance stays busy until the last picture is done. A\nstreamed request that goes away cancels its job. A model granted less\nmemory than it wants decodes in tiles, as does one whose catalog entry\nhas no measured one-piece decode; `notes` say what was given up.",
+        "description": "Draws pictures with the role's model.\n\nThe role's instance stays busy until the last picture is done. A\nstreamed request that goes away cancels its job. A model granted less\nmemory than it wants decodes in tiles, as does one whose catalog entry\nhas no measured one-piece decode; `notes` say what was given up.\n\nA setting the bound model does not declare in its catalog `image` is\nrefused (`feature_unsupported`), as is one outside its declared range\n(`parameter_out_of_range`) and a negative prompt at a guidance of 1,\nwhere it does nothing (`negative_prompt_unused`), before anything\nloads: a request is never drawn with a setting silently dropped.",
         "operationId": "create_image",
         "requestBody": {
           "content": {
@@ -3225,6 +3225,18 @@
       },
       "ImageDefaults": {
         "properties": {
+          "family": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
           "size": {
             "type": "integer",
             "multipleOf": 16.0,
@@ -3238,12 +3250,136 @@
             "minimum": 1.0,
             "title": "Steps"
           },
+          "max_steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Steps"
+          },
           "cfg_scale": {
             "type": "number",
             "maximum": 30.0,
             "minimum": 1.0,
             "title": "Cfg Scale",
             "default": 1.0
+          },
+          "max_cfg_scale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cfg Scale"
+          },
+          "distilled_guidance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distilled Guidance"
+          },
+          "max_distilled_guidance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Distilled Guidance"
+          },
+          "negative_prompt": {
+            "type": "boolean",
+            "title": "Negative Prompt",
+            "default": false
+          },
+          "samplers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Samplers",
+            "default": []
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler"
+          },
+          "schedulers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Schedulers",
+            "default": []
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          },
+          "init_image": {
+            "type": "boolean",
+            "title": "Init Image",
+            "default": false
+          },
+          "mask": {
+            "type": "boolean",
+            "title": "Mask",
+            "default": false
+          },
+          "ref_images": {
+            "type": "integer",
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Ref Images",
+            "default": 0
+          },
+          "lora": {
+            "type": "boolean",
+            "title": "Lora",
+            "default": false
+          },
+          "max_count": {
+            "type": "integer",
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Max Count",
+            "default": 4
           }
         },
         "additionalProperties": false,
@@ -3253,7 +3389,7 @@
           "steps"
         ],
         "title": "ImageDefaults",
-        "description": "How an image model generates when a request does not say.\n\nAttributes:\n    size: Side of its native square, in pixels; larger requests are\n        scaled down to this area.\n    steps: Sampling steps.\n    cfg_scale: Classifier-free guidance; 1 for distilled models."
+        "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed: a request that sets it is\nrefused, never silently ignored. Every model takes a seed.\n\nAttributes:\n    family: The architecture its weights fit, e.g. `sdxl` or `flux1`:\n        what LoRAs and recipes are matched by; unknown when unset.\n    size: Side of its native square, in pixels; larger requests are\n        scaled down to this area.\n    steps: Sampling steps.\n    max_steps: The most steps worth asking for; without it, `steps`\n        is fixed.\n    cfg_scale: Classifier-free guidance; 1 (none) for distilled models.\n    max_cfg_scale: The most guidance worth asking for; without it,\n        `cfg_scale` is fixed.\n    distilled_guidance: The guidance a guidance-distilled model (FLUX.1\n        dev) takes as an input, if it takes one.\n    max_distilled_guidance: The most of it worth asking for; without\n        it, `distilled_guidance` is fixed.\n    negative_prompt: Whether a negative prompt does something: only\n        with classifier-free guidance above 1, so only where\n        `max_cfg_scale` lets a request raise it.\n    samplers: Sampling methods a request may choose.\n    sampler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    schedulers: Sigma schedulers a request may choose.\n    scheduler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    init_image: Whether it starts from a picture (`init_image` and\n        `strength`): image to image.\n    mask: Whether it repaints only the white of a mask over the\n        starting picture: inpainting, which needs `init_image`.\n    ref_images: How many reference pictures it takes as conditioning\n        (FLUX.2, Kontext-style editing); 0 for none.\n    lora: Whether LoRAs of its `family` apply to it.\n    max_count: The most pictures one request may ask for."
       },
       "ImageOut": {
         "properties": {
@@ -3324,6 +3460,116 @@
             ],
             "title": "Steps"
           },
+          "negative_prompt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Negative Prompt"
+          },
+          "cfg_scale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfg Scale"
+          },
+          "guidance": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidance"
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          },
+          "init_image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Init Image"
+          },
+          "strength": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strength"
+          },
+          "mask_image": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 12000000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mask Image"
+          },
+          "ref_images": {
+            "items": {
+              "type": "string",
+              "maxLength": 12000000,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Ref Images",
+            "default": []
+          },
           "response_format": {
             "type": "string",
             "const": "b64_json",
@@ -3343,7 +3589,7 @@
           "prompt"
         ],
         "title": "ImagesIn",
-        "description": "OpenAI image generation request; `model` is a role name.\n\nAttributes:\n    model: The role to draw with.\n    prompt: What to draw.\n    n: How many pictures; picture *i* uses `seed + i`.\n    size: `WxH`, kept up to the model's native area and scaled down,\n        aspect kept, beyond it; `auto` is the native square.\n    seed: Makes a picture repeatable; drawn at random when unset.\n    steps: Sampling steps; the model's own default when unset.\n    response_format: Only `b64_json`: Bloom keeps no pictures.\n    stream: Answer with server-sent events: `image_generation.progress`\n        while it works, one `image_generation.completed` per picture,\n        or an `error`."
+        "description": "OpenAI image generation request; `model` is a role name.\n\nAttributes:\n    model: The role to draw with.\n    prompt: What to draw.\n    n: How many pictures; picture *i* uses `seed + i`.\n    size: `WxH`, kept up to the model's native area and scaled down,\n        aspect kept, beyond it; `auto` is the native square.\n    seed: Makes a picture repeatable; drawn at random when unset.\n    steps: Sampling steps; the model's own default when unset.\n    negative_prompt: What to steer away from; only for a model that\n        declares `negative_prompt`, with guidance above 1.\n    cfg_scale: Classifier-free guidance; only within the model's\n        declared `max_cfg_scale`.\n    guidance: The distilled guidance a model such as FLUX.1 dev takes\n        as an input; only where the model declares it.\n    sampler: A sampling method the model declares.\n    scheduler: A sigma scheduler the model declares.\n    init_image: A picture to start from (image to image), base64 PNG,\n        JPEG or WebP, plain or as a data URL.\n    strength: How far to move from `init_image`, from 0 (not at all)\n        to 1 (a new picture); with `init_image` only.\n    mask_image: Where to repaint over `init_image`: white is repainted,\n        black kept; with `init_image` only.\n    ref_images: Pictures to condition on, as many as the model\n        declares.\n    response_format: Only `b64_json`: Bloom keeps no pictures.\n    stream: Answer with server-sent events: `image_generation.progress`\n        while it works, one `image_generation.completed` per picture,\n        or an `error`.\n\nA setting the model does not declare (`image` in its catalog entry) is\nrefused with `feature_unsupported`, one beyond its range with\n`parameter_out_of_range`: never silently ignored."
       },
       "ImagesOut": {
         "properties": {
@@ -3372,9 +3618,50 @@
             "type": "integer",
             "title": "Steps"
           },
+          "cfg_scale": {
+            "type": "number",
+            "title": "Cfg Scale"
+          },
+          "guidance": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guidance"
+          },
+          "sampler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          },
           "model": {
             "type": "string",
             "title": "Model"
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant"
           },
           "notes": {
             "items": {
@@ -3391,10 +3678,12 @@
           "data",
           "size",
           "steps",
-          "model"
+          "cfg_scale",
+          "model",
+          "variant"
         ],
         "title": "ImagesOut",
-        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    model: The catalog model.\n    notes: What the model gave up to make them."
+        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    cfg_scale: The classifier-free guidance used.\n    guidance: The distilled guidance used, for a model that takes it.\n    sampler: The sampling method used; None for the engine's own\n        default for the model's architecture.\n    scheduler: The sigma scheduler used; None as for `sampler`.\n    model: The catalog model.\n    variant: The catalog variant: with `model`, what makes the\n        pictures again.\n    notes: What the model gave up to make them."
       },
       "Kind": {
         "type": "string",
@@ -4853,6 +5142,9 @@
                   "model",
                   "diffusion_model",
                   "llm",
+                  "clip_l",
+                  "clip_g",
+                  "t5xxl",
                   "vae",
                   "mmproj"
                 ]
@@ -4896,7 +5188,7 @@
           "sha256"
         ],
         "title": "SourceFile",
-        "description": "One file of a variant, verified by hash after download.\n\nAttributes:\n    path: Path in the repository.\n    bytes: Size.\n    sha256: Hash.\n    component: For an image model, the part of its pipeline the file\n        is: the whole checkpoint (`model`) or one of its parts. For a\n        `llamacpp` model, `mmproj` marks its vision projector; its\n        other files are the model, in one file or several shards.\n    hf_repo: The repository, when not the variant's: an image model's\n        text encoder or VAE often comes from another one.\n    revision: The commit of `hf_repo`; given with it."
+        "description": "One file of a variant, verified by hash after download.\n\nAttributes:\n    path: Path in the repository.\n    bytes: Size.\n    sha256: Hash.\n    component: For an image model, the part of its pipeline the file\n        is: the whole checkpoint (`model`) or one of its parts, the\n        diffusion model, a text encoder (`llm`, `clip_l`, `clip_g`,\n        `t5xxl`) or the `vae`. For a\n        `llamacpp` model, `mmproj` marks its vision projector; its\n        other files are the model, in one file or several shards.\n    hf_repo: The repository, when not the variant's: an image model's\n        text encoder or VAE often comes from another one.\n    revision: The commit of `hf_repo`; given with it."
       },
       "SpeechIn": {
         "properties": {

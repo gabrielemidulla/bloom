@@ -69,6 +69,9 @@ class FakeCore:
         withdrawn: The ids of the calls the module took back.
         contexts: The context window of each slot's model, in tokens, as
             `app.models.context` returns it; None for a slot not in it.
+        images: What each image slot's model can do, as the catalog's
+            `image` block with `model`, `model_name` and `variant`: what
+            `app.models.image` returns.
     """
 
     def __init__(self, app: app_lib.Module, data_dir: pathlib.Path) -> None:
@@ -83,6 +86,7 @@ class FakeCore:
         self.tool_calls: list[dict[str, Any]] = []
         self.withdrawn: list[str] = []
         self.contexts: dict[str, int] = {}
+        self.images: dict[str, dict[str, Any]] = {}
         self._routes: dict[tuple[str, str], Handler] = {}
         self._tools: dict[str, tools_lib.Tool] = {}
         self.app = app
@@ -289,6 +293,17 @@ class FakeCore:
                     {"slot": slot, "context": context}
                     for slot, context in self.contexts.items()
                 ]
+                + [
+                    {
+                        "slot": slot,
+                        "context": None,
+                        "model": image["model"],
+                        "model_name": image["model_name"],
+                        "variant": image["variant"],
+                        "image": image,
+                    }
+                    for slot, image in self.images.items()
+                ]
             }
         )
 
@@ -389,31 +404,32 @@ def chat_stream_tool_call(
 
 def image_reply(
     picture: bytes = b"\x89PNG\r\n\x1a\n",
-    *,
-    seed: int = 1,
-    size: str = "512x512",
-    steps: int = 1,
-    model: str = "sdxs-512",
+    **made: object,
 ) -> httpx.Response:
     """Returns a streamed image generation, as `generate_image` reads it.
 
     Args:
         picture: The picture's bytes.
-        seed: Its seed.
-        size: Its `WxH`.
-        steps: Steps it took.
-        model: The model that made it.
+        **made: What made it, over a one-step `sdxs-512` square at seed 1:
+            `seed`, `size` (`WxH`), `steps`, `model`, `variant`,
+            `cfg_scale`, `guidance`, `sampler`, `scheduler`.
     """
+    completed = {
+        "type": "image_generation.completed",
+        "b64_json": base64.b64encode(picture).decode(),
+        "seed": 1,
+        "size": "512x512",
+        "steps": 1,
+        "model": "sdxs-512",
+        "variant": "sdxs-512",
+        "cfg_scale": 1.0,
+        "guidance": None,
+        "sampler": None,
+        "scheduler": None,
+    }
     events = [
         {"type": "image_generation.progress", "progress": 0.5},
-        {
-            "type": "image_generation.completed",
-            "b64_json": base64.b64encode(picture).decode(),
-            "seed": seed,
-            "size": size,
-            "steps": steps,
-            "model": model,
-        },
+        {**completed, **made},
     ]
     body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)
     return httpx.Response(

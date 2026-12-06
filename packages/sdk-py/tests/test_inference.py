@@ -249,6 +249,81 @@ async def test_generate_image_streams_progress_and_returns_the_picture(
     }
 
 
+async def test_generate_image_sends_every_setting_and_says_what_was_used(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/generations",
+        lambda request: testing.image_reply(
+            variant="sdxs-512-q8", cfg_scale=2.5, sampler="euler"
+        ),
+    )
+
+    image = await module.models.generate_image(
+        "painter",
+        "a fox",
+        steps=3,
+        cfg_scale=2.5,
+        guidance=4,
+        negative_prompt="blur",
+        sampler="euler",
+        scheduler="karras",
+        init_image=b"start",
+        strength=0.5,
+        mask_image=b"mask",
+        ref_images=[b"one", b"two"],
+    )
+
+    assert (image.variant, image.cfg_scale, image.sampler) == (
+        "sdxs-512-q8",
+        2.5,
+        "euler",
+    )
+    assert (image.guidance, image.scheduler) == (None, None)
+    sent = conftest.json_body(core.requests[0])
+    assert {k: v for k, v in sent.items() if k not in {"model", "prompt"}} == {
+        "size": "auto",
+        "stream": True,
+        "steps": 3,
+        "cfg_scale": 2.5,
+        "guidance": 4,
+        "negative_prompt": "blur",
+        "sampler": "euler",
+        "scheduler": "karras",
+        "init_image": "c3RhcnQ=",
+        "strength": 0.5,
+        "mask_image": "bWFzaw==",
+        "ref_images": ["b25l", "dHdv"],
+    }
+
+
+async def test_image_says_what_the_slot_model_can_do(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    image = {"size": 512, "steps": 4, "max_steps": 8}
+    slot = {
+        "slot": "painter",
+        "model": "sdxs-512",
+        "model_name": "SDXS",
+        "variant": "sdxs-512-q8",
+        "image": image,
+    }
+    core.on(
+        "GET",
+        "/module/models",
+        lambda _: httpx.Response(200, json={"slots": [slot]}),
+    )
+
+    assert await module.models.image("painter") == {
+        **image,
+        "model": "sdxs-512",
+        "model_name": "SDXS",
+        "variant": "sdxs-512-q8",
+    }
+    assert await module.models.image("writer") is None
+
+
 async def test_generate_image_raises_problems_and_stream_errors(
     module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
 ) -> None:

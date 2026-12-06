@@ -756,14 +756,33 @@ export type Hardware = {
 /**
  * ImageDefaults
  *
- * What an image model draws when a request does not say.
+ * What an image model can do, and what a request that does not say gets.
+ *
+ * A setting it does not declare is fixed; every model takes a seed.
  *
  * Attributes:
+ * family: The architecture its weights fit, e.g. `sdxl`.
  * size: Side of its native square, in pixels.
- * steps: Sampling steps it was made for.
- * cfg_scale: Guidance scale it was made for.
+ * steps: Sampling steps; `max_steps` the most worth asking for.
+ * cfg_scale: Classifier-free guidance; `max_cfg_scale` the most.
+ * distilled_guidance: The guidance a guidance-distilled model takes
+ * as an input; `max_distilled_guidance` the most.
+ * negative_prompt: Whether a negative prompt does something.
+ * samplers: Sampling methods a request may choose; `sampler` the
+ * default.
+ * schedulers: Sigma schedulers a request may choose; `scheduler` the
+ * default.
+ * init_image: Whether it starts from a picture.
+ * mask: Whether it repaints only a masked part of that picture.
+ * ref_images: How many reference pictures it takes.
+ * lora: Whether LoRAs of its family apply to it.
+ * max_count: The most pictures one request may ask for.
  */
 export type ImageDefaults = {
+    /**
+     * Family
+     */
+    family?: string | null;
     /**
      * Size
      */
@@ -773,9 +792,65 @@ export type ImageDefaults = {
      */
     steps: number;
     /**
+     * Max Steps
+     */
+    max_steps?: number | null;
+    /**
      * Cfg Scale
      */
     cfg_scale?: number;
+    /**
+     * Max Cfg Scale
+     */
+    max_cfg_scale?: number | null;
+    /**
+     * Distilled Guidance
+     */
+    distilled_guidance?: number | null;
+    /**
+     * Max Distilled Guidance
+     */
+    max_distilled_guidance?: number | null;
+    /**
+     * Negative Prompt
+     */
+    negative_prompt?: boolean;
+    /**
+     * Samplers
+     */
+    samplers?: Array<string>;
+    /**
+     * Sampler
+     */
+    sampler?: string | null;
+    /**
+     * Schedulers
+     */
+    schedulers?: Array<string>;
+    /**
+     * Scheduler
+     */
+    scheduler?: string | null;
+    /**
+     * Init Image
+     */
+    init_image?: boolean;
+    /**
+     * Mask
+     */
+    mask?: boolean;
+    /**
+     * Ref Images
+     */
+    ref_images?: number;
+    /**
+     * Lora
+     */
+    lora?: boolean;
+    /**
+     * Max Count
+     */
+    max_count?: number;
 };
 
 /**
@@ -1689,6 +1764,8 @@ export type ModuleSettings = {
  * license: License of the model.
  * shared_with: Other roles bound to the same variant, which share
  * its loaded instance.
+ * image: What its image model can do, for image slots: the
+ * settings a request may change, and their ranges.
  * reason: Why this model, or why none, for people.
  */
 export type ModuleSlotPlan = {
@@ -1750,6 +1827,7 @@ export type ModuleSlotPlan = {
      * Shared With
      */
     shared_with: Array<string>;
+    image?: ImageDefaults | null;
     /**
      * Reason
      */
@@ -2757,7 +2835,7 @@ export type SourceFile = {
     /**
      * Component
      */
-    component?: 'model' | 'diffusion_model' | 'llm' | 'vae' | 'mmproj' | null;
+    component?: 'model' | 'diffusion_model' | 'llm' | 'clip_l' | 'clip_g' | 't5xxl' | 'vae' | 'mmproj' | null;
     /**
      * Hf Repo
      */

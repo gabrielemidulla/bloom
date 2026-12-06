@@ -5,7 +5,7 @@ core maps them to the models the admin's machine runs.
 """
 
 import base64
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 import dataclasses
 import inspect
 import json
@@ -25,12 +25,17 @@ class GeneratedImage:
 
     Attributes:
         data: The PNG file's bytes.
-        seed: The seed that makes it again, with the same prompt, size,
-            steps and model.
+        seed: The seed that makes it again, with the same prompt, model
+            and settings.
         width: Width in pixels.
         height: Height in pixels.
         steps: Sampling steps used.
         model: Catalog id of the model that made it.
+        variant: Catalog id of its variant (quantization).
+        cfg_scale: Classifier-free guidance used.
+        guidance: Distilled guidance used, for models that take it.
+        sampler: Sampling method used; None for the engine's default.
+        scheduler: Sigma scheduler used; None for the engine's default.
         media_type: Always `image/png`.
     """
 
@@ -40,7 +45,16 @@ class GeneratedImage:
     height: int
     steps: int
     model: str
+    variant: str = ""
+    cfg_scale: float = 1.0
+    guidance: float | None = None
+    sampler: str | None = None
+    scheduler: str | None = None
     media_type: str = "image/png"
+
+
+def _base64(picture: bytes | None) -> str | None:
+    return None if picture is None else base64.b64encode(picture).decode()
 
 
 def _chat_body(
@@ -88,11 +102,46 @@ class Models:
             bloom_sdk.BloomError: The call failed, e.g. the module lacks
                 the `models` permission.
         """
+        return (await self._slot(slot)).get("context")
+
+    async def image(self, slot: str) -> dict[str, Any] | None:
+        """Returns what an image slot's model can do.
+
+        A setting it does not declare is fixed, and `generate_image`
+        refuses it: show people only the controls that do something.
+
+        Args:
+            slot: The slot name, e.g. `"painter"`.
+
+        Returns:
+            The model's catalog `image` block (`size`, `steps` and
+            `max_steps`, `cfg_scale` and `max_cfg_scale`,
+            `distilled_guidance` and `max_distilled_guidance`,
+            `negative_prompt`, `samplers` and `sampler`, `schedulers` and
+            `scheduler`, `init_image`, `mask`, `ref_images`, `lora`,
+            `max_count`, `family`) with the slot's `model`, `model_name`
+            and `variant`; None when no image model serves the slot.
+
+        Raises:
+            bloom_sdk.BloomError: The call failed, e.g. the module lacks
+                the `models` permission.
+        """
+        found = await self._slot(slot)
+        if not found.get("image"):
+            return None
+        return {
+            **found["image"],
+            "model": found["model"],
+            "model_name": found["model_name"],
+            "variant": found["variant"],
+        }
+
+    async def _slot(self, slot: str) -> dict[str, Any]:
         response = await self._core.request("GET", "/module/models")
         for found in response.json()["slots"]:
             if found["slot"] == slot:
-                return found["context"]
-        return None
+                return found
+        return {}
 
     async def chat(
         self,
@@ -306,12 +355,23 @@ class Models:
         size: str = "auto",
         seed: int | None = None,
         steps: int | None = None,
+        cfg_scale: float | None = None,
+        guidance: float | None = None,
+        negative_prompt: str | None = None,
+        sampler: str | None = None,
+        scheduler: str | None = None,
+        init_image: bytes | None = None,
+        strength: float | None = None,
+        mask_image: bytes | None = None,
+        ref_images: Sequence[bytes] = (),
         on_progress: Progress | None = None,
     ) -> GeneratedImage:
         """Makes a picture from a prompt.
 
         It can take seconds on a GPU and minutes on a CPU; `on_progress`
-        hears how far it is.
+        hears how far it is. Every setting but the prompt, size and seed
+        works only where the slot's model declares it (see `image`); left
+        None, the model's own default is used.
 
         Args:
             slot: The slot name, e.g. `"painter"`.
@@ -320,7 +380,17 @@ class Models:
                 native square. Larger sizes are scaled down to the model's
                 native area, aspect kept; sides become multiples of 16.
             seed: The seed, to make a picture again; random when None.
-            steps: Sampling steps; the model's own default when None.
+            steps: Sampling steps.
+            cfg_scale: Classifier-free guidance.
+            guidance: Distilled guidance, for models that take it.
+            negative_prompt: What to keep out; needs `cfg_scale` above 1.
+            sampler: Sampling method, one of the model's `samplers`.
+            scheduler: Sigma scheduler, one of the model's `schedulers`.
+            init_image: A PNG, JPEG or WebP to start from, of the size
+                the picture will be.
+            strength: How far to move from `init_image`, above 0 up to 1.
+            mask_image: Over `init_image`, white where to repaint.
+            ref_images: PNG, JPEG or WebP pictures to take after.
             on_progress: Called with the fraction done, from 0 to 1; may
                 be a coroutine function.
 
@@ -329,8 +399,10 @@ class Models:
 
         Raises:
             bloom_sdk.BloomError: The call failed. Codes include
-                `model_not_downloaded`, `insufficient_memory`,
-                `queue_full` (busy) and `generation_failed`.
+                `feature_unsupported` and `parameter_out_of_range` (the
+                model cannot take a setting), `model_not_downloaded`,
+                `insufficient_memory`, `queue_full` (busy) and
+                `generation_failed`.
         """
         body: dict[str, Any] = {
             "model": slot,
@@ -338,10 +410,21 @@ class Models:
             "size": size,
             "stream": True,
         }
-        if seed is not None:
-            body["seed"] = seed
-        if steps is not None:
-            body["steps"] = steps
+        for name, value in (
+            ("seed", seed),
+            ("steps", steps),
+            ("cfg_scale", cfg_scale),
+            ("guidance", guidance),
+            ("negative_prompt", negative_prompt),
+            ("sampler", sampler),
+            ("scheduler", scheduler),
+            ("strength", strength),
+            ("init_image", _base64(init_image)),
+            ("mask_image", _base64(mask_image)),
+            ("ref_images", [_base64(p) for p in ref_images] or None),
+        ):
+            if value is not None:
+                body[name] = value
         try:
             async with self._core.client().stream(
                 "POST", "/inference/v1/images/generations", json=body
@@ -367,6 +450,11 @@ class Models:
                             height=int(height),
                             steps=event["steps"],
                             model=event["model"],
+                            variant=event["variant"],
+                            cfg_scale=event["cfg_scale"],
+                            guidance=event["guidance"],
+                            sampler=event["sampler"],
+                            scheduler=event["scheduler"],
                         )
                     elif kind == "error":
                         raise core_lib.BloomError(

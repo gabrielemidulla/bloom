@@ -85,7 +85,7 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
-| `GET` | `/storage` | Bearer token | Reports disk usage per variant, what deleting each would free (`frees_bytes`, 0 where another variant has the same files) and what reclaiming would free. |
+| `GET` | `/storage` | Bearer token | Reports disk usage per variant and what reclaiming would free. |
 | `POST` | `/storage/reclaim` | Bearer token | Deletes what no role references (mark and sweep). |
 | `DELETE` | `/storage/{variant_id}` | Bearer token | Deletes one variant's files: a downloaded model, or a partial one. |
 
@@ -185,7 +185,7 @@ The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `cha
 | `POST /v1/embeddings` | embed | `model`, `input` (a string or a list). |
 | `POST /v1/audio/transcriptions` | stt | A multipart form: `file`, `model`, optional `language`, `prompt`, `response_format` (default `json`), `temperature`. A `file` that cannot be decoded as audio, or holds none, fails with `400` and `unreadable_audio`. |
 | `POST /v1/audio/speech` | tts | `model`, `input`, optional `voice` (default `af_heart`), `response_format` (`wav` or `pcm`), `speed`. |
-| `POST /v1/images/generations` | image | `model`, `prompt`, optional `size` (`WIDTHxHEIGHT` or `auto`), `n` (1 to 4), `seed`, `steps` and `stream`. See [Images](#images). |
+| `POST /v1/images/generations` | image | `model`, `prompt`, optional `size` (`WIDTHxHEIGHT` or `auto`), `n` (1 to 4), `seed`, `steps`, `cfg_scale`, `guidance`, `negative_prompt`, `sampler`, `scheduler`, `init_image`, `strength`, `mask_image`, `ref_images` and `stream`. See [Images](#images). |
 | `GET /v1/models` | any | The bound roles, in the OpenAI list shape. |
 
 ```json
@@ -194,11 +194,13 @@ The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `cha
 
 ### Images [#images]
 
-`POST /v1/images/generations` answers in the OpenAI shape, with each picture as a PNG in `b64_json`, and Bloom's own `seed`, `size`, `steps` and `model` beside it:
+`POST /v1/images/generations` answers in the OpenAI shape, with each picture as a PNG in `b64_json`, and Bloom's own `seed`, `size`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `model` and `variant` beside it: what made the pictures, defaults included.
 
 ```json
-{"created": 1796492094, "data": [{"b64_json": "iVBORw0…", "seed": 7}], "size": "512x512", "steps": 1, "model": "sdxs-512", "output_format": "png", "notes": []}
+{"created": 1796492094, "data": [{"b64_json": "iVBORw0…", "seed": 7}], "size": "512x512", "steps": 1, "cfg_scale": 1.0, "guidance": null, "sampler": null, "scheduler": "discrete", "model": "sdxs-512", "variant": "sdxs-512", "output_format": "png", "notes": []}
 ```
+
+Every setting but `prompt`, `size`, `n` and `seed` works only where the bound model's catalog entry [declares it](/reference/model-catalog#image-features); `GET /catalog` says what each model declares. Before anything loads, the manager refuses a setting the model does not declare (`400`, `feature_unsupported`), one beyond its declared range or count (`parameter_out_of_range`), a `negative_prompt` at a guidance of 1, where it does nothing (`negative_prompt_unused`), a `strength` or `mask_image` without an `init_image` (`init_image_required`), and a picture that is not a PNG, JPEG or WebP (`invalid_image`). Pictures are base64, bare or as a `data:` URL; give `init_image` and `mask_image` the size asked. `cfg_scale` is classifier-free guidance; `guidance` is the input of a guidance-distilled model.
 
 `notes` say what the pictures gave up, as on [`GET /loaded`](#routes), and also `tiled`: decoded in tiles to fit in less memory than the model wants, which takes a few seconds longer. A model with all it wants decodes in one piece if its catalog entry says `memory.one_piece`; one without always decodes in tiles, and that is not a note.
 

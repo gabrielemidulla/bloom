@@ -27,13 +27,35 @@ The shipped files are `chat.yaml`, `embed.yaml`, `image.yaml`, `speech.yaml` and
 | `license` | yes | `spdx` (an SPDX id, or `LicenseRef-<name>`), `commercial` (true or false) and, optionally, `gated` (the repository needs an accepted agreement and a token). Shown before a download. |
 | `context_max` | chat and embed | The longest context it supports, in tokens. |
 | `dimensions` | embed only | The embedding size. Required for `embed` models, and not allowed on others. |
-| `image` | image only | What a request that does not say gets: `size` (the side of the native square, in pixels, a multiple of 16; larger requests are scaled down to this area), `steps`, and `cfg_scale` (1 for distilled models). Required for `image` models, and not allowed on others. |
+| `image` | image only | What the model can do, and what a request that does not say gets; see [Image features](#image-features). Required for `image` models, and not allowed on others. |
 | `maker` | no | Who made it: `id` and `name`, such as `{id: alibaba, name: Alibaba}`. Shown under the name and searched. |
 | `logo` | no | The family's or maker's mark that [`ModelMark`](/build/module-ui#model-marks) shows beside it, such as `qwen`: `anthropic`, `bfl`, `gemini`, `google`, `nomic`, `nvidia`, `openai` or `qwen`. Defaults to `huggingface`, Hugging Face's mark, for an open-weight model whose maker has none; any other name shows the first letter of the maker's name instead. Marks are shown as their owners publish them. |
 | `description` | yes | One clause for the person choosing, at most 70 characters, such as `Tiny and quick; for short replies and tagging.` |
 | `details` | no | Longer notes: strengths, limits, where it came from. Shown when the model's row is opened. |
 | `sampling` | chat only | Sampling a request gets for what it does not set itself: `thinking` (when `thinking` is true or not given) and `non_thinking` (when it is false), each any of `temperature`, `top_p`, `top_k`, `min_p`, `presence_penalty` and `repeat_penalty`. Applied to local variants only. |
 | `variants` | yes | One or more runnable forms. |
+
+## Image features [#image-features]
+
+An image model's `image` declares what a request may change. A setting it does not declare is fixed, and a request that sets it is refused with [`feature_unsupported`](/reference/errors#feature_unsupported), never silently ignored, so a module shows only the controls that do something. Every model takes a seed.
+
+| Field | Meaning |
+| --- | --- |
+| `family` | The architecture its weights fit, such as `sdxl`, `flux1` or `flux2-klein-4b`: what LoRAs and recipes are matched by. |
+| `size` | The side of its native square, in pixels, a multiple of 16; larger requests are scaled down to this area. |
+| `steps`, `max_steps` | Sampling steps, and the most worth asking for. Without `max_steps`, `steps` is fixed. |
+| `cfg_scale`, `max_cfg_scale` | Classifier-free guidance (1, none, for distilled models), and the most worth asking for. |
+| `distilled_guidance`, `max_distilled_guidance` | The guidance a guidance-distilled model, such as FLUX.1 dev, takes as an input, and the most of it. |
+| `negative_prompt` | Whether a negative prompt does something. It does only with guidance above 1, so it needs `max_cfg_scale` above 1. |
+| `samplers`, `sampler` | Sampling methods a request may choose, as `sd-server` names them, and the default (the engine's own for the architecture when unset). |
+| `schedulers`, `scheduler` | Sigma schedulers a request may choose, and the default. |
+| `init_image` | Whether it starts from a picture (image to image, with `strength`). |
+| `mask` | Whether it repaints only the white of a mask over that picture; needs `init_image`. |
+| `ref_images` | How many reference pictures it takes as conditioning, such as FLUX.2's; 0 for none. |
+| `lora` | Whether LoRAs of its `family` apply to it. |
+| `max_count` | The most pictures one request may ask for, 1 to 4 (default 4). |
+
+A file of an image variant names its `component`: `model` (a whole checkpoint), or the parts `diffusion_model`, `llm` (a text encoder that is a language model), `clip_l`, `clip_g`, `t5xxl` and `vae`. Two models may share a component file; it is downloaded once.
 
 ## A variant
 
