@@ -489,6 +489,7 @@ def test_a_message_sent_while_working_is_read_after_the_step(
         "type": "queued",
         "id": steered.json()["message_id"],
         "text": "Also this.",
+        "thinking": None,
     }
     assert _types(entries)[:9] == [
         "message",
@@ -1744,7 +1745,7 @@ def test_messages_left_unread_by_a_restart_are_read_on_continue(
         conversation = _start(client)
         _send(client, conversation, "A story?")
         assert gate.reached.wait(5)
-        _send(client, conversation, "About a cat.")
+        _send(client, conversation, "About a cat.", {"thinking": True})
     gate.opened.set()
     with core.client() as client:
         client.post(f"/conversations/{conversation}/continue")
@@ -1755,6 +1756,8 @@ def test_messages_left_unread_by_a_restart_are_read_on_continue(
         "A story?",
         "About a cat.",
     ]
+    assert _of(entries, "queued")[0]["thinking"] is True
+    assert _of(entries, "message")[-1]["thinking"] is True
     assert _chats(core)[-1]["messages"][-1]["content"] == "About a cat."
 
 

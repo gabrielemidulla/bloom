@@ -268,6 +268,8 @@ export type Preview = {
  * Attributes:
  * id: Its id, as in the `message` event once it is read.
  * text: What they said.
+ * thinking: Whether a reasoning model may think first, kept for
+ * when it is read in a run of its own (after a stop).
  */
 export type Queued = {
     /**
@@ -282,6 +284,10 @@ export type Queued = {
      * Text
      */
     text: string;
+    /**
+     * Thinking
+     */
+    thinking?: boolean | null;
 };
 
 /**

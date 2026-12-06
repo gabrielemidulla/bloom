@@ -697,6 +697,17 @@
           "text": {
             "type": "string",
             "title": "Text"
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
           }
         },
         "type": "object",
@@ -705,7 +716,7 @@
           "text"
         ],
         "title": "Queued",
-        "description": "A message the user sent while the assistant worked: it reads it next.\n\nAttributes:\n    id: Its id, as in the `message` event once it is read.\n    text: What they said."
+        "description": "A message the user sent while the assistant worked: it reads it next.\n\nAttributes:\n    id: Its id, as in the `message` event once it is read.\n    text: What they said.\n    thinking: Whether a reasoning model may think first, kept for\n        when it is read in a run of its own (after a stop)."
       },
       "Read": {
         "properties": {

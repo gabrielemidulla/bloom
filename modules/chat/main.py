@@ -432,7 +432,9 @@ async def send_message(
                 )
             run.user = user
             entry = await log.append(
-                eventlog.Queued(id=message_id, text=body.content)
+                eventlog.Queued(
+                    id=message_id, text=body.content, thinking=body.thinking
+                )
             )
             return Sent(message_id=message_id, seq=entry.seq, queued=True)
         _check_waiting(user)

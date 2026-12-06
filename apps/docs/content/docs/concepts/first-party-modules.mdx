@@ -53,7 +53,7 @@ Each event is `{"seq", "at", "partial", "event"}`, its SSE id is its `seq`, and 
 | Type | Fields | Means |
 | --- | --- | --- |
 | `message` | `id`, `text`, `thinking` | A message, as the Assistant reads it. |
-| `queued` | `id`, `text` | A message sent while it worked; a `message` with the same `id` follows when it reads it. |
+| `queued` | `id`, `text`, `thinking` | A message sent while it worked; a `message` with the same `id`, and the same `thinking`, follows when it reads it, in that run or after Continue. |
 | `rewind` | `to` | The events from `to` on are taken back: the last question was edited or asked again. |
 | `state` | `state`, `reason` | The run is `queued` (`reason` `yours` or `busy`), `working`, `waiting` for an approval, `done`, `stopped` (`person`, `interrupted`, or `authority`: its delegation ran out) or `failed`. |
 | `reasoning`, `delta` | `text` | What it thought, and wrote. |

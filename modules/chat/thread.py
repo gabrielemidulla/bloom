@@ -52,7 +52,11 @@ def unread(entries: Sequence[eventlog.Entry]) -> list[eventlog.UserMessage]:
         if isinstance(entry.event, eventlog.UserMessage)
     }
     return [
-        eventlog.UserMessage(id=entry.event.id, text=entry.event.text)
+        eventlog.UserMessage(
+            id=entry.event.id,
+            text=entry.event.text,
+            thinking=entry.event.thinking,
+        )
         for entry in visible(entries)
         if isinstance(entry.event, eventlog.Queued)
         and entry.event.id not in read
