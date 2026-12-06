@@ -767,7 +767,11 @@ export default function Home() {
           lines={away ? 1 : 3}
           working={away}
           disabled={!ready || hasChatModel === false}
-          autoFocus={!phone && ready}
+          // It mounts again when the width crosses a phone's; a dialog open
+          // over it keeps the focus.
+          autoFocus={
+            !phone && ready && !document.querySelector('[role=dialog]')
+          }
           placeholder={
             away ? 'Tell Bloom what to change' : 'Ask, or tell Bloom what to do'
           }
