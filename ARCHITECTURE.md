@@ -604,7 +604,8 @@ engines** — never another model manager, or two things would own the VRAM.
 
 - **Engines** implement `need` (for a variant on a kind of device: the
   memory it wants for full speed, the least it runs in, and the RAM it keeps
-  next to a GPU), `spawn` (given its grant), `health` and `stop`:
+  next to a GPU), `spawn` (given its grant), `health` and `stop` (told
+  whether to keep what it saves: not on an unload by hand):
   `llamacpp` (one `llama-server` per loaded model: chat, embeddings;
   a variant with a fixed window saves its one conversation's KV cache on
   stop to `<variant>/kv/` and restores it at its next load, so that a
@@ -612,7 +613,7 @@ engines** — never another model manager, or two things would own the VRAM.
   KV type and `llama-server` build, mode 0600, within 4 GiB of disk with
   saves under way, least recently used out, deleted with the variant;
   half a save never stays; a save or restore that fails only starts it
-  afresh),
+  afresh; an unload by hand saves nothing and deletes the last save),
   `speech` (Bloom worker: faster-whisper STT, Kokoro TTS),
   `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images).
 - **Providers** (cloud models): `{id, kind, name, base_url}` and a key,

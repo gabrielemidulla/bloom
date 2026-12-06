@@ -28,6 +28,8 @@ class FakeEngine:
         self.spawned: list[tuple[str, str]] = []
         self.grants: list[int] = []
         self.stopped: list[str] = []
+        # Stopped without keeping what they save: unloaded by hand.
+        self.forgotten: list[str] = []
         self.gate: asyncio.Event | None = None
         self.stop_gate: asyncio.Event | None = None
         self._pids = itertools.count(1)
@@ -46,10 +48,12 @@ class FakeEngine:
             await self.gate.wait()
         return True
 
-    async def stop(self, handle: FakeHandle) -> None:
+    async def stop(self, handle: FakeHandle, keep: bool) -> None:
         if self.stop_gate is not None:
             await self.stop_gate.wait()
         self.stopped.append(handle.base_url.removeprefix("http://"))
+        if not keep:
+            self.forgotten.append(self.stopped[-1])
 
 
 class FakeClock:
@@ -210,6 +214,18 @@ async def test_unloads_after_keep_alive() -> None:
     await scheduler.reap()
     assert scheduler.get("a") is None
     assert engine.stopped == ["a"]
+    assert engine.forgotten == []
+
+
+async def test_only_an_unload_by_hand_stops_without_keeping() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    async with scheduler.use(_spec("a", 1000)):
+        pass
+
+    await scheduler.unload("a")
+
+    assert engine.forgotten == ["a"]
 
 
 async def test_keep_alive_is_the_longest_of_the_sharing_roles() -> None:
@@ -1351,7 +1367,8 @@ class _SlowStop(FakeEngine):
         super().__init__()
         self.slow: dict[str, asyncio.Event] = {}
 
-    async def stop(self, handle: FakeHandle) -> None:
+    async def stop(self, handle: FakeHandle, keep: bool) -> None:
+        del keep  # Unused.
         key = handle.base_url.removeprefix("http://")
         if key in self.slow:
             await self.slow[key].wait()
@@ -1504,10 +1521,10 @@ class _SlowSimStop(sim.Engine):
         super().__init__(machine, resident)
         self.slow: dict[str, asyncio.Event] = {}
 
-    async def stop(self, handle: sim.Process) -> None:
+    async def stop(self, handle: sim.Process, keep: bool) -> None:
         if handle.key in self.slow:
             await self.slow[handle.key].wait()
-        await super().stop(handle)
+        await super().stop(handle, keep)
 
 
 async def test_a_restarts_old_engine_counts_as_ours_while_it_stops(

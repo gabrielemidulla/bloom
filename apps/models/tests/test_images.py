@@ -661,7 +661,7 @@ def test_sdcpp_stop_removes_the_directory(
         del handle  # Unused.
 
     monkeypatch.setattr(sdcpp.process, "stop", stop)
-    asyncio.run(engine.stop(started["handle"]))
+    asyncio.run(engine.stop(started["handle"], keep=True))
 
     assert not started["cwd"].exists()
 

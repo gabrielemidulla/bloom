@@ -95,7 +95,8 @@ class Speech:
         """Returns whether the worker has loaded its model."""
         return await process.health(handle, "/health")
 
-    async def stop(self, handle: process.ProcessHandle) -> None:
+    async def stop(self, handle: process.ProcessHandle, keep: bool) -> None:
         """Stops the worker and frees its port."""
+        del keep  # It keeps nothing between loads.
         await process.stop(handle)
         self._ports.give_back(process.port_of(handle))

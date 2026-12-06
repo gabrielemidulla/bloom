@@ -442,7 +442,8 @@ class FakeEngine:
             raise RuntimeError("out of memory")
         return True
 
-    async def stop(self, handle: FakeHandle) -> None:
+    async def stop(self, handle: FakeHandle, keep: bool) -> None:
+        del keep  # Unused.
         self.stopped.append(handle.base_url.split("/")[3])
 
     async def generate(

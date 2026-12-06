@@ -1357,7 +1357,7 @@
           "loaded"
         ],
         "summary": "Unload Instance",
-        "description": "Unloads an idle instance now; it loads again on the next request.",
+        "description": "Unloads an idle instance now; it loads again on the next request.\n\nA chat model that saves its conversation when it stops does not, and\ndeletes its last save: the next load starts afresh.",
         "operationId": "unload_instance",
         "security": [
           {

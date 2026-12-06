@@ -359,8 +359,9 @@ class SdCpp:
             )
         return True
 
-    async def stop(self, handle: process.ProcessHandle) -> None:
+    async def stop(self, handle: process.ProcessHandle, keep: bool) -> None:
         """Stops the server, frees its port and removes its directory."""
+        del keep  # It keeps nothing between loads.
         self._warm_ups.pop(handle.process.pid, None)
         await process.stop(handle)
         self._ports.give_back(process.port_of(handle))
