@@ -471,7 +471,8 @@ export type ToolCall = {
  * it stopped.
  * summary: The start of its result or error, for people.
  * content: What the model was told of it: the result, cut in the
- * middle to `RESULT_CHARS`, or why there is none.
+ * middle to `RESULT_CHARS`, or more for a larger window, or why
+ * there is none.
  * preview: What the result's `preview` shows, never given to the
  * model.
  */

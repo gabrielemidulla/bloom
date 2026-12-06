@@ -245,6 +245,7 @@ def plan(body: dict[str, Any]) -> dict[str, Any]:
                     "downloaded": present,
                     "download_bytes": 0 if present else 10,
                     "memory_mb": 100,
+                    "context": 4096,
                     "license": {"spdx": "MIT", "commercial": True},
                     "reason": "Shares the default.",
                 }

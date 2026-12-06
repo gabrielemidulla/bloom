@@ -34,7 +34,8 @@ class SourceFile(pydantic.BaseModel):
     """One file of a variant.
 
     Attributes:
-        component: The part of an image pipeline it is.
+        component: The part of an image pipeline it is, or `mmproj`: a
+            chat model's vision projector.
         hf_repo: Its own repository, when not the variant's.
         revision: Its own revision, with `hf_repo`.
     """
@@ -42,7 +43,9 @@ class SourceFile(pydantic.BaseModel):
     path: str
     bytes: int
     sha256: str
-    component: Literal["model", "diffusion_model", "llm", "vae"] | None = None
+    component: (
+        Literal["model", "diffusion_model", "llm", "vae", "mmproj"] | None
+    ) = None
     hf_repo: str | None = None
     revision: str | None = None
 
@@ -55,14 +58,29 @@ class Source(pydantic.BaseModel):
     files: list[SourceFile]
 
 
+class Experts(pydantic.BaseModel):
+    """Expert layers of a mixture of experts that may run from RAM."""
+
+    layers: int
+    layer_mb: int
+
+
 class Memory(pydantic.BaseModel):
-    """Prior estimate of the memory a loaded variant needs, in MiB."""
+    """Prior estimate of the memory a loaded variant needs, in MiB.
+
+    Attributes:
+        ram_mb: RAM it holds of its own beside a GPU.
+        mapped_mb: RAM it reads its weights from, never reserved.
+    """
 
     weights_mb: int
     per_1k_ctx_mb: float = 0
     overhead_mb: int = 0
     min_mb: int | None = None
     one_piece: bool = False
+    experts: Experts | None = None
+    ram_mb: int | None = None
+    mapped_mb: int = 0
 
 
 class VariantFit(pydantic.BaseModel):
@@ -86,6 +104,9 @@ class Variant(pydantic.BaseModel):
     """One runnable form of a model (a quantization, a file format).
 
     Attributes:
+        context: The context window it always runs with, in tokens.
+        kv_cache: The type its KV cache is quantized to.
+        cpu_tensors: Tensor patterns kept in RAM whatever the grant.
         downloaded: Whether all its files are in the store.
         missing_bytes: Bytes still to fetch; what is on disk does not count.
         fit: How it fits this machine.
@@ -97,6 +118,9 @@ class Variant(pydantic.BaseModel):
     memory: Memory
     devices: list[DeviceKind]
     quality: int
+    context: int | None = None
+    kv_cache: Literal["q4_0"] | None = None
+    cpu_tensors: list[str] = []
     downloaded: bool
     missing_bytes: int
     fit: VariantFit
@@ -116,6 +140,24 @@ class ImageDefaults(pydantic.BaseModel):
     cfg_scale: float = 1.0
 
 
+class Sampler(pydantic.BaseModel):
+    """Sampling settings, as llama-server's chat completions take them."""
+
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    min_p: float | None = None
+    presence_penalty: float | None = None
+    repeat_penalty: float | None = None
+
+
+class Sampling(pydantic.BaseModel):
+    """What a chat model samples with when a request does not say."""
+
+    thinking: Sampler
+    non_thinking: Sampler
+
+
 class Maker(pydantic.BaseModel):
     """Who made a model, e.g. `alibaba`, "Alibaba"."""
 
@@ -131,6 +173,7 @@ class Model(pydantic.BaseModel):
         logo: The `BrandLogo` of `@bloom/ui` shown beside it.
         description: One clause for people choosing a model.
         details: The longer description.
+        sampling: Sampling for what a request does not set.
     """
 
     id: str
@@ -145,6 +188,7 @@ class Model(pydantic.BaseModel):
     image: ImageDefaults | None = None
     description: str
     details: str | None = None
+    sampling: Sampling | None = None
     variants: list[Variant]
 
 
@@ -246,6 +290,7 @@ class Remote(pydantic.BaseModel):
         host: Where requests go.
         logo: A `BrandLogo` name, or `cloud` for a neutral mark.
         features: Its declared abilities.
+        context: Its context window, in tokens, if known.
     """
 
     provider: str
@@ -256,6 +301,7 @@ class Remote(pydantic.BaseModel):
     host: str
     logo: str
     features: list[str]
+    context: int | None = None
 
 
 class SlotPlan(pydantic.BaseModel):
@@ -276,6 +322,7 @@ class SlotPlan(pydantic.BaseModel):
         memory_mb: Expected memory use on `device`.
         license: License of the model.
         dimensions: Embedding size, for embed slots.
+        context: The context window it runs with, in tokens, if known.
         required: Copied from the slot.
         reason: A sentence for people: why this choice, or why none.
     """
@@ -293,6 +340,7 @@ class SlotPlan(pydantic.BaseModel):
     memory_mb: int | None = None
     license: License | None = None
     dimensions: int | None = None
+    context: int | None = None
     required: bool = True
     reason: str
 

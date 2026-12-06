@@ -634,6 +634,22 @@ export type Event = {
 };
 
 /**
+ * Experts
+ *
+ * Expert layers of a mixture of experts that may run from RAM.
+ */
+export type Experts = {
+    /**
+     * Layers
+     */
+    layers: number;
+    /**
+     * Layer Mb
+     */
+    layer_mb: number;
+};
+
+/**
  * FieldError
  *
  * One invalid field of a request.
@@ -1128,6 +1144,10 @@ export type Me = {
  * Memory
  *
  * Prior estimate of the memory a loaded variant needs, in MiB.
+ *
+ * Attributes:
+ * ram_mb: RAM it holds of its own beside a GPU.
+ * mapped_mb: RAM it reads its weights from, never reserved.
  */
 export type Memory = {
     /**
@@ -1150,6 +1170,15 @@ export type Memory = {
      * One Piece
      */
     one_piece?: boolean;
+    experts?: Experts | null;
+    /**
+     * Ram Mb
+     */
+    ram_mb?: number | null;
+    /**
+     * Mapped Mb
+     */
+    mapped_mb?: number;
 };
 
 /**
@@ -1162,6 +1191,7 @@ export type Memory = {
  * logo: The `BrandLogo` of `@bloom/ui` shown beside it.
  * description: One clause for people choosing a model.
  * details: The longer description.
+ * sampling: Sampling for what a request does not set.
  */
 export type Model = {
     /**
@@ -1203,6 +1233,7 @@ export type Model = {
      * Details
      */
     details?: string | null;
+    sampling?: Sampling | null;
     /**
      * Variants
      */
@@ -1643,6 +1674,8 @@ export type ModuleSettings = {
  * module sends it leaves this machine.
  * device: Where it would load, e.g. `cuda:0` or `cpu`.
  * memory_mb: Expected memory use there.
+ * context: The context window its model runs with, in tokens, if
+ * known: how much one request may hold, its answer included.
  * download_bytes: Bytes still to download.
  * license: License of the model.
  * shared_with: Other roles bound to the same variant, which share
@@ -1695,6 +1728,10 @@ export type ModuleSlotPlan = {
      * Memory Mb
      */
     memory_mb: number | null;
+    /**
+     * Context
+     */
+    context: number | null;
     /**
      * Download Bytes
      */
@@ -2138,6 +2175,7 @@ export type ReclaimOut = {
  * host: Where requests go.
  * logo: A `BrandLogo` name, or `cloud` for a neutral mark.
  * features: Its declared abilities.
+ * context: Its context window, in tokens, if known.
  */
 export type Remote = {
     /**
@@ -2172,6 +2210,10 @@ export type Remote = {
      * Features
      */
     features: Array<string>;
+    /**
+     * Context
+     */
+    context?: number | null;
 };
 
 /**
@@ -2416,6 +2458,48 @@ export type RoleUpdate = {
 };
 
 /**
+ * Sampler
+ *
+ * Sampling settings, as llama-server's chat completions take them.
+ */
+export type Sampler = {
+    /**
+     * Temperature
+     */
+    temperature?: number | null;
+    /**
+     * Top P
+     */
+    top_p?: number | null;
+    /**
+     * Top K
+     */
+    top_k?: number | null;
+    /**
+     * Min P
+     */
+    min_p?: number | null;
+    /**
+     * Presence Penalty
+     */
+    presence_penalty?: number | null;
+    /**
+     * Repeat Penalty
+     */
+    repeat_penalty?: number | null;
+};
+
+/**
+ * Sampling
+ *
+ * What a chat model samples with when a request does not say.
+ */
+export type Sampling = {
+    thinking: Sampler;
+    non_thinking: Sampler;
+};
+
+/**
  * SandboxInfo
  *
  * What this machine enforces on modules, probed when core starts.
@@ -2552,6 +2636,7 @@ export type SlotIn = {
  * memory_mb: Expected memory use on `device`.
  * license: License of the model.
  * dimensions: Embedding size, for embed slots.
+ * context: The context window it runs with, in tokens, if known.
  * required: Copied from the slot.
  * reason: A sentence for people: why this choice, or why none.
  */
@@ -2603,6 +2688,10 @@ export type SlotPlan = {
      */
     dimensions?: number | null;
     /**
+     * Context
+     */
+    context?: number | null;
+    /**
      * Required
      */
     required?: boolean;
@@ -2638,7 +2727,8 @@ export type Source = {
  * One file of a variant.
  *
  * Attributes:
- * component: The part of an image pipeline it is.
+ * component: The part of an image pipeline it is, or `mmproj`: a
+ * chat model's vision projector.
  * hf_repo: Its own repository, when not the variant's.
  * revision: Its own revision, with `hf_repo`.
  */
@@ -2658,7 +2748,7 @@ export type SourceFile = {
     /**
      * Component
      */
-    component?: 'model' | 'diffusion_model' | 'llm' | 'vae' | null;
+    component?: 'model' | 'diffusion_model' | 'llm' | 'vae' | 'mmproj' | null;
     /**
      * Hf Repo
      */
@@ -3036,6 +3126,9 @@ export type UserUpdate = {
  * One runnable form of a model (a quantization, a file format).
  *
  * Attributes:
+ * context: The context window it always runs with, in tokens.
+ * kv_cache: The type its KV cache is quantized to.
+ * cpu_tensors: Tensor patterns kept in RAM whatever the grant.
  * downloaded: Whether all its files are in the store.
  * missing_bytes: Bytes still to fetch; what is on disk does not count.
  * fit: How it fits this machine.
@@ -3059,6 +3152,18 @@ export type Variant = {
      * Quality
      */
     quality: number;
+    /**
+     * Context
+     */
+    context?: number | null;
+    /**
+     * Kv Cache
+     */
+    kv_cache?: 'q4_0' | null;
+    /**
+     * Cpu Tensors
+     */
+    cpu_tensors?: Array<string>;
     /**
      * Downloaded
      */
@@ -4539,6 +4644,35 @@ export type StayBusyResponses = {
 };
 
 export type StayBusyResponse = StayBusyResponses[keyof StayBusyResponses];
+
+export type GetOwnModelPlanData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/module/models';
+};
+
+export type GetOwnModelPlanErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type GetOwnModelPlanError = GetOwnModelPlanErrors[keyof GetOwnModelPlanErrors];
+
+export type GetOwnModelPlanResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModulePlan;
+};
+
+export type GetOwnModelPlanResponse = GetOwnModelPlanResponses[keyof GetOwnModelPlanResponses];
 
 export type PublishEventData = {
     body: ModuleEvent;

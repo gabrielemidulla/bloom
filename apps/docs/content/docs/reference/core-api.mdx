@@ -165,6 +165,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `GET` | `/api/v1/module/settings` | Module token | Returns the calling module's stored settings. |
 | `PUT` | `/api/v1/module/settings` | Module token | Replaces the calling module's settings; the module validates them. |
 | `POST` | `/api/v1/module/busy` | Module token | Keeps the calling module running while it holds this call open. |
+| `GET` | `/api/v1/module/models` | Module token | Says which model serves each of the calling module's slots. |
 | `POST` | `/api/v1/module/events` | Module token | Pushes an event from the calling module to dashboards. |
 | `POST` | `/api/v1/module/items/changed` | Module token | Tells dashboards that the calling module's items changed. |
 

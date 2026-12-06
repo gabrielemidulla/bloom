@@ -232,10 +232,11 @@ loop, on the gateway's OpenAI tool calling and core's tool gateway: pinned
 tools plus the best lexical matches of the question plus `find_tools`, one
 call per turn, one repair turn for bad arguments (arguments that are not
 JSON are never sent back to the engine, which parses the whole history),
-one nudge after an empty answer, results over 4,000 characters cut in
-the middle keeping their end (where a tool says how to get the rest), a
-step cap. It cannot learn its model's context window, so the cut is the
-same for every model. It yields `delta`, `tool_call`, `approval_required`, `tool_result`,
+one nudge after an empty answer, results cut in the middle keeping their
+end (where a tool says how to get the rest), a step cap. The cut is at
+half as many characters as its slot's context window has tokens, which it
+asks core for at the start of each run (`GET /module/models`), and never
+below 4,000. It yields `delta`, `tool_call`, `approval_required`, `tool_result`,
 `done` and `error` events. A slot whose catalog model lacks the `tools`
 feature answers `tools_unsupported`, and the agent falls back to plain
 chat with a `tools_unavailable` notice. The first-party Assistant (module
@@ -410,7 +411,9 @@ sandbox, with this environment:
   `tools` permission. Only core can reach the socket (its directory belongs to
   the module's user and core's group), so the module trusts these.
 - With its token, a module may call: `/api/v1/inference/v1/*` (its slots as the
-  `model` field), `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`,
+  `model` field), `GET /api/v1/module/models` (its slots' plan, with each
+  model's context window; `models` permission),
+  `GET/PUT /api/v1/module/settings`, `POST /api/v1/module/events`,
   `POST /api/v1/module/items/changed` (a user's items changed),
   `POST /api/v1/module/busy` (held open: working in the background),
   and with a delegation `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`,
@@ -673,7 +676,19 @@ engines** — never another model manager, or two things would own the VRAM.
   MiB) sums to what it wants for full speed; `memory.min_mb`, only where
   the engine can run in less (`sdcpp`), is the least it is granted on a
   GPU; `memory.one_piece` says an image variant's want was measured
-  decoding in one piece (without it, it always decodes in tiles). Admins
+  decoding in one piece (without it, it always decodes in tiles). A
+  `llamacpp` variant may be split in shards, carry a vision projector
+  (`component: mmproj`, run on the CPU), and declare what Bloom computes
+  its placement from: a fixed `context` (never shrunk; refused with a
+  sentence where it cannot fit), a `kv_cache` type, `memory.experts`
+  (layers whose experts may run from RAM, and what one takes on a GPU),
+  `memory.ram_mb` (its own RAM beside a GPU) and `memory.mapped_mb`
+  (weights read from page cache, which the kernel can reclaim: never
+  reserved, only checked against the machine's RAM at resolution), and
+  `cpu_tensors`, the one raw engine setting (tensor patterns kept in RAM).
+  A chat model may declare `sampling` for thinking and non-thinking
+  requests, applied to what a local request leaves unset. A field an
+  engine ignores is refused. Admins
   can add local entries in
   `<data dir>/catalog/*.yaml`.
 - **Roles**: modules never name a loaded model. System roles are
@@ -718,7 +733,9 @@ engines** — never another model manager, or two things would own the VRAM.
   and by the RAM available at start.
 - **Scheduler**: a per-device memory ledger of **grants**, single-flight
   loads. A grant lies between the least an instance's variant runs in and
-  what it wants (equal for chat, embeddings and speech) and is its engine's
+  what it wants (equal for chat, embeddings and speech; a mixture of
+  experts runs in less, with as many layers' experts in RAM as the grant
+  falls short by, at the same window) and is its engine's
   hard budget; on a GPU it also reserves RAM on `cpu`, the engine's own and
   its share (`Need.spill`) of what the grant leaves out. One pure
   `plan()` decides each request from the ledger and live readings: reuse,

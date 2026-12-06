@@ -73,6 +73,27 @@ class Models:
         """The key to use with `base_url`: the module's token."""
         return self._core.token
 
+    async def context(self, slot: str) -> int | None:
+        """Returns the context window a slot's model runs with.
+
+        Args:
+            slot: The slot name, e.g. `"writer"`.
+
+        Returns:
+            How many tokens one request may hold, its answer included; None
+            when it is not known, as for a cloud model whose provider does
+            not say, or a slot nothing serves.
+
+        Raises:
+            bloom_sdk.BloomError: The call failed, e.g. the module lacks
+                the `models` permission.
+        """
+        response = await self._core.request("GET", "/module/models")
+        for found in response.json()["slots"]:
+            if found["slot"] == slot:
+                return found["context"]
+        return None
+
     async def chat(
         self,
         slot: str,

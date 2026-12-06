@@ -308,6 +308,14 @@ def test_module_calls_models_by_slot(admin: httpx.Client) -> None:
     assert unknown.json()["code"] == "unknown_slot"
 
 
+def test_module_learns_its_slots_context_window(admin: httpx.Client) -> None:
+    seen = admin.get("/api/modules/probe/context").json()
+    plan = admin.get(f"{_PROBE}/plan").json()
+
+    assert seen == {"tokens": 4096}
+    assert plan["slots"][0]["context"] == seen["tokens"]
+
+
 def test_module_token_reaches_nothing_else(admin: httpx.Client) -> None:
     whoami = admin.get("/api/modules/probe/whoami").json()
     assert "x-bloom-module-token" not in whoami["headers"]

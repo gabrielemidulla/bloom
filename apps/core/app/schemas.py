@@ -598,6 +598,8 @@ class ModuleSlotPlan(pydantic.BaseModel):
             module sends it leaves this machine.
         device: Where it would load, e.g. `cuda:0` or `cpu`.
         memory_mb: Expected memory use there.
+        context: The context window its model runs with, in tokens, if
+            known: how much one request may hold, its answer included.
         download_bytes: Bytes still to download.
         license: License of the model.
         shared_with: Other roles bound to the same variant, which share
@@ -617,6 +619,7 @@ class ModuleSlotPlan(pydantic.BaseModel):
     remote: manager_schemas.Remote | None
     device: str | None
     memory_mb: int | None
+    context: int | None
     download_bytes: int
     license: manager_schemas.License | None
     shared_with: list[str]

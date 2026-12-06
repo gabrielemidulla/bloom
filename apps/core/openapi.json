@@ -2312,6 +2312,48 @@
         }
       }
     },
+    "/api/v1/module/models": {
+      "get": {
+        "tags": [
+          "module"
+        ],
+        "summary": "Get Own Model Plan",
+        "description": "Says which model serves each of the calling module's slots.\n\nWith each slot's context window, so that the module can size what it\nsends to the model.",
+        "operationId": "get_own_model_plan",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModulePlan"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/module/events": {
       "post": {
         "tags": [
@@ -5487,6 +5529,25 @@
         "title": "Event",
         "description": "Something that happened, pushed to dashboards over `GET /events`.\n\nAttributes:\n    type: `module.state` (data: `id`, `status`, `status_reason`,\n        `download`; sent again as download progress changes),\n        `module.event` (data: `module`, `name`, `data`),\n        `module.items_changed` (data: `module`; list its items again),\n        or the model\n        manager's own, unchanged: `download.*`, `instance.*` and\n        `role.*` (data: the download, instance or role, as the\n        `/models/*` endpoints return it), and, to its user only,\n        `tool.approval_requested` and `tool.approval_resolved` (data:\n        the tool call, as `GET /tools/calls/{id}` returns it).\n    data: Details, as JSON."
       },
+      "Experts": {
+        "properties": {
+          "layers": {
+            "type": "integer",
+            "title": "Layers"
+          },
+          "layer_mb": {
+            "type": "integer",
+            "title": "Layer Mb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "layers",
+          "layer_mb"
+        ],
+        "title": "Experts",
+        "description": "Expert layers of a mixture of experts that may run from RAM."
+      },
       "FieldError": {
         "properties": {
           "loc": {
@@ -6171,6 +6232,32 @@
             "type": "boolean",
             "title": "One Piece",
             "default": false
+          },
+          "experts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Experts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ram_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ram Mb"
+          },
+          "mapped_mb": {
+            "type": "integer",
+            "title": "Mapped Mb",
+            "default": 0
           }
         },
         "type": "object",
@@ -6178,7 +6265,7 @@
           "weights_mb"
         ],
         "title": "Memory",
-        "description": "Prior estimate of the memory a loaded variant needs, in MiB."
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nAttributes:\n    ram_mb: RAM it holds of its own beside a GPU.\n    mapped_mb: RAM it reads its weights from, never reserved."
       },
       "Model": {
         "properties": {
@@ -6274,6 +6361,16 @@
             ],
             "title": "Details"
           },
+          "sampling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sampling"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "variants": {
             "items": {
               "$ref": "#/components/schemas/Variant"
@@ -6292,7 +6389,7 @@
           "variants"
         ],
         "title": "Model",
-        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The `BrandLogo` of `@bloom/ui` shown beside it.\n    description: One clause for people choosing a model.\n    details: The longer description."
+        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The `BrandLogo` of `@bloom/ui` shown beside it.\n    description: One clause for people choosing a model.\n    details: The longer description.\n    sampling: Sampling for what a request does not set."
       },
       "ModelSlot": {
         "properties": {
@@ -6945,6 +7042,17 @@
             ],
             "title": "Memory Mb"
           },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
           "download_bytes": {
             "type": "integer",
             "title": "Download Bytes"
@@ -6985,13 +7093,14 @@
           "remote",
           "device",
           "memory_mb",
+          "context",
           "download_bytes",
           "license",
           "shared_with",
           "reason"
         ],
         "title": "ModuleSlotPlan",
-        "description": "How a module's model slot will be served.\n\nAttributes:\n    slot: The slot name in the manifest.\n    role: Its model manager role, `<module>.<slot>`.\n    capability: What the model must do.\n    required: Whether the module cannot be enabled without it.\n    status: `ready` (bound or bindable, files present), `download`\n        (enabling downloads it first) or `unsatisfied`.\n    source: Why this model: `admin` or `binding` (the role is bound\n        already), `tier` (the module's preference that fits) or\n        `default` (the system default for its capability).\n    model: Catalog model id, if a local model serves it.\n    model_name: Display name of that model.\n    variant: Catalog variant id (quantization, format).\n    remote: The cloud provider's model, if one answers: what the\n        module sends it leaves this machine.\n    device: Where it would load, e.g. `cuda:0` or `cpu`.\n    memory_mb: Expected memory use there.\n    download_bytes: Bytes still to download.\n    license: License of the model.\n    shared_with: Other roles bound to the same variant, which share\n        its loaded instance.\n    reason: Why this model, or why none, for people."
+        "description": "How a module's model slot will be served.\n\nAttributes:\n    slot: The slot name in the manifest.\n    role: Its model manager role, `<module>.<slot>`.\n    capability: What the model must do.\n    required: Whether the module cannot be enabled without it.\n    status: `ready` (bound or bindable, files present), `download`\n        (enabling downloads it first) or `unsatisfied`.\n    source: Why this model: `admin` or `binding` (the role is bound\n        already), `tier` (the module's preference that fits) or\n        `default` (the system default for its capability).\n    model: Catalog model id, if a local model serves it.\n    model_name: Display name of that model.\n    variant: Catalog variant id (quantization, format).\n    remote: The cloud provider's model, if one answers: what the\n        module sends it leaves this machine.\n    device: Where it would load, e.g. `cuda:0` or `cpu`.\n    memory_mb: Expected memory use there.\n    context: The context window its model runs with, in tokens, if\n        known: how much one request may hold, its answer included.\n    download_bytes: Bytes still to download.\n    license: License of the model.\n    shared_with: Other roles bound to the same variant, which share\n        its loaded instance.\n    reason: Why this model, or why none, for people."
       },
       "ModuleStatus": {
         "type": "string",
@@ -7597,6 +7706,17 @@
             },
             "type": "array",
             "title": "Features"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
           }
         },
         "type": "object",
@@ -7611,7 +7731,7 @@
           "features"
         ],
         "title": "Remote",
-        "description": "A cloud provider's model: what it is sent leaves this machine.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go.\n    logo: A `BrandLogo` name, or `cloud` for a neutral mark.\n    features: Its declared abilities."
+        "description": "A cloud provider's model: what it is sent leaves this machine.\n\nAttributes:\n    provider: The provider's id.\n    provider_name: Its name for people.\n    kind: Its kind.\n    model: The provider's id for the model.\n    name: The model's name for people.\n    host: Where requests go.\n    logo: A `BrandLogo` name, or `cloud` for a neutral mark.\n    features: Its declared abilities.\n    context: Its context window, in tokens, if known."
       },
       "RemoteModelIn": {
         "properties": {
@@ -8045,6 +8165,96 @@
         "title": "RoleUpdate",
         "description": "Changes to a role; omitted fields stay as they are."
       },
+      "Sampler": {
+        "properties": {
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top P"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
+          "min_p": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min P"
+          },
+          "presence_penalty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Penalty"
+          },
+          "repeat_penalty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeat Penalty"
+          }
+        },
+        "type": "object",
+        "title": "Sampler",
+        "description": "Sampling settings, as llama-server's chat completions take them."
+      },
+      "Sampling": {
+        "properties": {
+          "thinking": {
+            "$ref": "#/components/schemas/Sampler"
+          },
+          "non_thinking": {
+            "$ref": "#/components/schemas/Sampler"
+          }
+        },
+        "type": "object",
+        "required": [
+          "thinking",
+          "non_thinking"
+        ],
+        "title": "Sampling",
+        "description": "What a chat model samples with when a request does not say."
+      },
       "SandboxInfo": {
         "properties": {
           "tier": {
@@ -8321,6 +8531,17 @@
             ],
             "title": "Dimensions"
           },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
           "required": {
             "type": "boolean",
             "title": "Required",
@@ -8338,7 +8559,7 @@
           "reason"
         ],
         "title": "SlotPlan",
-        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id, or `<provider>:<model>`.\n    remote: The cloud provider's model, when one answers.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to download.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
+        "description": "How one slot resolves.\n\nAttributes:\n    role: The slot's role.\n    status: `ok`, or `unsatisfied` when nothing fits.\n    source: `admin`, `binding`, `tier` or `default` (the system default\n        role, which the slot then shares).\n    model: Catalog model id.\n    variant: Catalog variant id, or `<provider>:<model>`.\n    remote: The cloud provider's model, when one answers.\n    device: Device it would load on, e.g. `cuda:0` or `cpu`.\n    engine: Engine that runs it.\n    downloaded: Whether every file is already in the store.\n    download_bytes: Bytes still to download.\n    memory_mb: Expected memory use on `device`.\n    license: License of the model.\n    dimensions: Embedding size, for embed slots.\n    context: The context window it runs with, in tokens, if known.\n    required: Copied from the slot.\n    reason: A sentence for people: why this choice, or why none."
       },
       "Source": {
         "properties": {
@@ -8389,7 +8610,8 @@
                   "model",
                   "diffusion_model",
                   "llm",
-                  "vae"
+                  "vae",
+                  "mmproj"
                 ]
               },
               {
@@ -8428,7 +8650,7 @@
           "sha256"
         ],
         "title": "SourceFile",
-        "description": "One file of a variant.\n\nAttributes:\n    component: The part of an image pipeline it is.\n    hf_repo: Its own repository, when not the variant's.\n    revision: Its own revision, with `hf_repo`."
+        "description": "One file of a variant.\n\nAttributes:\n    component: The part of an image pipeline it is, or `mmproj`: a\n        chat model's vision projector.\n    hf_repo: Its own repository, when not the variant's.\n    revision: Its own revision, with `hf_repo`."
       },
       "StorageOut": {
         "properties": {
@@ -8930,6 +9152,37 @@
             "type": "integer",
             "title": "Quality"
           },
+          "context": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context"
+          },
+          "kv_cache": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "q4_0"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kv Cache"
+          },
+          "cpu_tensors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Cpu Tensors",
+            "default": []
+          },
           "downloaded": {
             "type": "boolean",
             "title": "Downloaded"
@@ -8955,7 +9208,7 @@
           "fit"
         ],
         "title": "Variant",
-        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    downloaded: Whether all its files are in the store.\n    missing_bytes: Bytes still to fetch; what is on disk does not count.\n    fit: How it fits this machine."
+        "description": "One runnable form of a model (a quantization, a file format).\n\nAttributes:\n    context: The context window it always runs with, in tokens.\n    kv_cache: The type its KV cache is quantized to.\n    cpu_tensors: Tensor patterns kept in RAM whatever the grant.\n    downloaded: Whether all its files are in the store.\n    missing_bytes: Bytes still to fetch; what is on disk does not count.\n    fit: How it fits this machine."
       },
       "VariantFit": {
         "properties": {

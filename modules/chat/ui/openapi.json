@@ -964,7 +964,7 @@
           "summary"
         ],
         "title": "ToolResult",
-        "description": "How a tool call ended.\n\nAttributes:\n    id: The call's id, as in its `tool_call`.\n    status: `ok`, `denied` (refused, or the user said no), `expired`\n        (nobody approved it in time) or `error`. The agent never sends\n        `stopped`; a module records it for a call its run left when\n        it stopped.\n    summary: The start of its result or error, for people.\n    content: What the model was told of it: the result, cut in the\n        middle to `RESULT_CHARS`, or why there is none.\n    preview: What the result's `preview` shows, never given to the\n        model."
+        "description": "How a tool call ended.\n\nAttributes:\n    id: The call's id, as in its `tool_call`.\n    status: `ok`, `denied` (refused, or the user said no), `expired`\n        (nobody approved it in time) or `error`. The agent never sends\n        `stopped`; a module records it for a call its run left when\n        it stopped.\n    summary: The start of its result or error, for people.\n    content: What the model was told of it: the result, cut in the\n        middle to `RESULT_CHARS`, or more for a larger window, or why\n        there is none.\n    preview: What the result's `preview` shows, never given to the\n        model."
       },
       "UserMessage": {
         "properties": {

@@ -45,6 +45,12 @@ async def chat() -> dict[str, str]:
     return {"text": await app.models.chat("writer", "Hi")}
 
 
+@app.get("/context")
+async def context() -> dict[str, int | None]:
+    """Says the writer slot's context window."""
+    return {"tokens": await app.models.context("writer")}
+
+
 @app.post("/transcribe")
 async def transcribe() -> dict[str, str]:
     """Asks the ears slot."""

@@ -67,6 +67,8 @@ class FakeCore:
             defaults. `app.save_settings` updates it.
         tool_calls: Every call of a fake tool: `name`, `args`, `run_id`.
         withdrawn: The ids of the calls the module took back.
+        contexts: The context window of each slot's model, in tokens, as
+            `app.models.context` returns it; None for a slot not in it.
     """
 
     def __init__(self, app: app_lib.Module, data_dir: pathlib.Path) -> None:
@@ -80,6 +82,7 @@ class FakeCore:
         self.settings: dict[str, object] = {}
         self.tool_calls: list[dict[str, Any]] = []
         self.withdrawn: list[str] = []
+        self.contexts: dict[str, int] = {}
         self._routes: dict[tuple[str, str], Handler] = {}
         self._tools: dict[str, tools_lib.Tool] = {}
         self.app = app
@@ -90,6 +93,7 @@ class FakeCore:
         self.on("GET", "/module/settings", lambda _: _json(self.settings))
         self.on("PUT", "/module/settings", self._save_settings)
         self.on("GET", "/tools", self._search_tools)
+        self.on("GET", "/module/models", self._model_plan)
         self.on("POST", "/module/busy", _hold)
         self.on(
             "POST",
@@ -272,6 +276,16 @@ class FakeCore:
                 "Add one with FakeCore.on.",
             )
         return handler(request)
+
+    def _model_plan(self, _: httpx.Request) -> httpx.Response:
+        return _json(
+            {
+                "slots": [
+                    {"slot": slot, "context": context}
+                    for slot, context in self.contexts.items()
+                ]
+            }
+        )
 
     def _save_settings(self, request: httpx.Request) -> httpx.Response:
         self.settings = json.loads(request.content)

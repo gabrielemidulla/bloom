@@ -41,6 +41,7 @@ const MODULE = [
   'publish_event',
   'announce_items_changed',
   'stay_busy',
+  'get_own_model_plan',
 ];
 // A user, or a module with the `tools` permission acting for one.
 const TOOL_GATEWAY = ['list_tools', 'call_tool', 'get_tool_call'];

@@ -51,14 +51,12 @@ from bloom_sdk import tools as tools_lib
 from bloom_sdk import users
 
 FIND_TOOLS = "find_tools"
-# What the model is shown of a tool's result, in characters: about a
+# The least the model is shown of a tool's result, in characters: about a
 # thousand tokens, of which Bloom's default 8,192-token window holds a few.
-# The agent does not know the window its slot's model has, so this is the
-# same for every model.
+# A larger window is shown more: half as many characters as it has tokens,
+# an eighth of it at about four characters a token, so that a few results
+# and the conversation still fit.
 RESULT_CHARS = 4_000
-# Of a longer result the end is kept too, since tools say there how to get
-# the rest (a `next_cursor`, "continue from line N").
-_RESULT_END_CHARS = RESULT_CHARS // 4
 # Said to a model that ended a step with nothing, once per run.
 _EMPTY_ANSWER = (
     "You stopped without a word. If the task is not done, go on with it; "
@@ -188,7 +186,8 @@ class ToolResult(pydantic.BaseModel):
             it stopped.
         summary: The start of its result or error, for people.
         content: What the model was told of it: the result, cut in the
-            middle to `RESULT_CHARS`, or why there is none.
+            middle to `RESULT_CHARS`, or more for a larger window, or why
+            there is none.
         preview: What the result's `preview` shows, never given to the
             model.
     """
@@ -289,17 +288,19 @@ def _name(entry: Any) -> Any:
     return entry
 
 
-def _for_model(value: Any) -> str:
-    """A result as the model reads it: cut in the middle when too long."""
+def _for_model(value: Any, limit: int) -> str:
+    """A result as the model reads it: cut in the middle past `limit`."""
     text = value if isinstance(value, str) else json.dumps(value)
-    if len(text) <= RESULT_CHARS:
+    if len(text) <= limit:
         return text
-    start = RESULT_CHARS - _RESULT_END_CHARS
-    cut = len(text) - RESULT_CHARS
+    # The end is kept too, since tools say there how to get the rest (a
+    # `next_cursor`, "continue from line N").
+    end = limit // 4
+    cut = len(text) - limit
     return (
-        f"{text[:start]}\n[{cut:,} characters of this result were cut "
-        "here. To read them, ask the tool for less at a time.]\n"
-        f"{text[-_RESULT_END_CHARS:]}"
+        f"{text[: limit - end]}\n[{cut:,} characters of this result were "
+        "cut here. To read them, ask the tool for less at a time.]\n"
+        f"{text[-end:]}"
     )
 
 
@@ -409,6 +410,7 @@ class _Run:
         self.found = tools_lib.ToolList()
         # Every tool this run has seen, by the name the model knows.
         self.known: dict[str, tools_lib.Tool] = {}
+        self.result_chars = RESULT_CHARS
 
     async def go(
         self, messages: Sequence[dict[str, Any]]
@@ -417,6 +419,7 @@ class _Run:
             {"role": "system", "content": self.agent.instructions},
             *messages,
         ]
+        self.result_chars = await self._result_chars()
         with_tools = await self._first_tools(messages)
         if isinstance(with_tools, Error):
             yield with_tools
@@ -492,6 +495,14 @@ class _Run:
                         "content": content,
                     }
                 )
+
+    async def _result_chars(self) -> int:
+        """How much of a tool's result the model reads, for its window."""
+        try:
+            window = await self.app.models.context(self.agent.slot)
+        except core_lib.BloomError:
+            window = None
+        return max(RESULT_CHARS, (window or 0) // 2)
 
     async def _ask(
         self, conversation: list[dict[str, Any]], offered: dict[str, Any]
@@ -718,7 +729,7 @@ class _Run:
                 return
         if made.status == "ok":
             result, preview = _split_preview(made.result)
-            self.reply = _for_model(result)
+            self.reply = _for_model(result, self.result_chars)
             yield ToolResult(
                 id=made.id,
                 status="ok",
