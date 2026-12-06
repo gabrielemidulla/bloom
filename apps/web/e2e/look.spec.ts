@@ -13,3 +13,15 @@ test('a small filled button shows its label', async ({page}) => {
   });
   expect(paint.color).not.toBe(paint.background);
 });
+
+test('an unknown address stays in the shell and the theme', async ({page}) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.emulateMedia({colorScheme: 'dark'});
+  await page.goto('/nope');
+  await expect(page.getByText('Page not found')).toBeVisible();
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/);
+  await page.getByRole('link', {name: 'Go home'}).click();
+  await expect(page.getByRole('textbox', {name: 'Ask Bloom'})).toBeVisible();
+  expect(errors).toEqual([]);
+});
