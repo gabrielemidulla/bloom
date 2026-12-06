@@ -544,7 +544,9 @@ def test_tool_calls_do_not_keep_a_module_up_unattended(
 ) -> None:
     record = _probe_record()
     admin.post(f"{_PROBE}/busy")
-    _until(lambda: record.calls > 0, "busy")
+    # Its work may call core before the proxy has released the request
+    # that started it, which counts as a person's last request.
+    _until(lambda: record.calls > 0 and record.active == 0, "busy")
     record.last_request -= 60
     unattended_since = record.last_request
 
