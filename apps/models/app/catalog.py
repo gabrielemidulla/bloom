@@ -165,10 +165,13 @@ class Memory(_Strict):
             own tokens to what the model attends to.
         experts: `llamacpp` only: expert layers that may run from RAM, so
             that on a GPU it runs, more slowly, in its total less theirs.
-        ram_mb: `llamacpp` only: the RAM it holds next to a GPU besides
-            its prompt cache, its projector and its experts: the process
-            and the tensors it keeps in RAM, where the engine's default
-            (the process alone) is too small.
+        ram_mb: The RAM it holds next to a GPU, where the engine's default
+            is too small: for `llamacpp`, besides its prompt cache, its
+            projector and its experts (the process and the tensors it
+            keeps in RAM); for `sdcpp`, granted all it wants.
+        min_ram_mb: `sdcpp` only: the RAM it holds granted `min_mb`, when
+            its budget leaves most of its weights in RAM; below its want it
+            is reserved this, less what the grant holds above `min_mb`.
     """
 
     weights_mb: pydantic.NonNegativeInt
@@ -179,11 +182,14 @@ class Memory(_Strict):
     ref_mb: pydantic.NonNegativeInt = 0
     experts: Experts | None = None
     ram_mb: pydantic.PositiveInt | None = None
+    min_ram_mb: pydantic.PositiveInt | None = None
 
     @pydantic.model_validator(mode="after")
     def _least_below_total(self) -> Self:
         if self.min_mb is not None and self.min_mb > self.estimate_mb(0):
             raise ValueError("`min_mb` is more than the whole estimate")
+        if self.min_ram_mb is not None and self.min_mb is None:
+            raise ValueError("`min_ram_mb` is the RAM at `min_mb`: give both")
         experts = self.experts
         if experts and experts.layers * experts.layer_mb >= self.estimate_mb(0):
             raise ValueError("`experts` take more than the whole estimate")
@@ -227,10 +233,11 @@ class Variant(_Strict):
             self.memory.min_mb is not None
             or self.memory.one_piece
             or self.memory.ref_mb
+            or self.memory.min_ram_mb
         ):
             raise ValueError(
-                "only `sdcpp` takes `memory.min_mb`, `memory.one_piece` and "
-                "`memory.ref_mb`: "
+                "only `sdcpp` takes `memory.min_mb`, `memory.one_piece`, "
+                "`memory.ref_mb` and `memory.min_ram_mb`: "
                 f"`{self.engine}` runs in nothing less than its whole "
                 "estimate"
             )
@@ -240,10 +247,11 @@ class Variant(_Strict):
                 ("context", self.context),
                 ("kv_cache", self.kv_cache),
                 ("memory.experts", self.memory.experts),
-                ("memory.ram_mb", self.memory.ram_mb),
             )
             if value
         ]
+        if self.engine != "sdcpp" and self.memory.ram_mb:
+            given.append("memory.ram_mb")
         if self.engine != "llamacpp" and given:
             raise ValueError(
                 f"only `llamacpp` takes `{given[0]}`: `{self.engine}` "

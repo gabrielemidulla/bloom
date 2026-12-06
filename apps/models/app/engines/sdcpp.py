@@ -275,14 +275,21 @@ class SdCpp:
         """Returns the catalog's need; image models have no context.
 
         On a GPU it runs in as little as the catalog's `min_mb`: it keeps
-        in RAM the weights its budget leaves out, and decodes in tiles.
+        in RAM the weights its budget leaves out, and decodes in tiles. Its
+        RAM is the catalog's measured `ram_mb` and `min_ram_mb` where given.
         """
         del context, learned_mb  # No context; it never learns.
         want = variant.memory.estimate_mb(0)
         if kind == "cpu":
             return ledger.Need(want, want)
-        least = variant.memory.min_mb or want
-        return ledger.Need(want, min(least, want), _RAM_MB, _SHORT_RAM_MB)
+        memory = variant.memory
+        least = min(memory.min_mb or want, want)
+        short = _SHORT_RAM_MB
+        if memory.min_ram_mb is not None:
+            # Reserved `min_ram_mb` at its least, less what a larger grant
+            # holds on the GPU instead.
+            short = memory.min_ram_mb - (want - least)
+        return ledger.Need(want, least, memory.ram_mb or _RAM_MB, short)
 
     def learns(self, instance: ledger.Instance) -> bool:
         """False: sd-server draws its buffers per picture, after its load."""

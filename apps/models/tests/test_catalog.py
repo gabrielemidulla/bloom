@@ -113,6 +113,17 @@ def test_only_measured_image_models_decode_in_one_piece() -> None:
     } == {"flux.2-klein-4b-q4_0", "flux.2-klein-4b-q8_0"}
 
 
+def test_ram_at_the_least_needs_the_least(tmp_path: pathlib.Path) -> None:
+    broken = json.loads(json.dumps(conftest.CATALOG))
+    painter = next(m for m in broken["models"] if m["id"] == "painter")
+    del painter["variants"][0]["memory"]["min_mb"]
+    painter["variants"][0]["memory"]["min_ram_mb"] = 6000
+    _write(tmp_path, "bad.yaml", broken)
+
+    with pytest.raises(catalog.CatalogError, match="give both"):
+        catalog.load([tmp_path])
+
+
 def test_min_mb_above_the_estimate_is_rejected(tmp_path: pathlib.Path) -> None:
     broken = json.loads(json.dumps(conftest.CATALOG))
     painter = next(m for m in broken["models"] if m["id"] == "painter")
@@ -125,8 +136,13 @@ def test_min_mb_above_the_estimate_is_rejected(tmp_path: pathlib.Path) -> None:
 
 @pytest.mark.parametrize(
     "field",
-    [{"min_mb": 500}, {"one_piece": True}, {"ref_mb": 500}],
-    ids=["min_mb", "one_piece", "ref_mb"],
+    [
+        {"min_mb": 500},
+        {"one_piece": True},
+        {"ref_mb": 500},
+        {"min_mb": 500, "min_ram_mb": 900},
+    ],
+    ids=["min_mb", "one_piece", "ref_mb", "min_ram_mb"],
 )
 def test_only_sdcpp_takes_a_least_or_a_one_piece_measurement(
     tmp_path: pathlib.Path, field: dict[str, object]

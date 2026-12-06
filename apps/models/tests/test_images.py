@@ -128,6 +128,26 @@ def test_the_least_for_references_is_never_above_the_want() -> None:
     assert placement.need.min_mb == 3000
 
 
+@pytest.mark.parametrize(
+    ("grant", "ram"), [(8488, 2816), (6000, 2816), (4000, 4704), (2560, 6144)]
+)
+def test_measured_ram_is_reserved_at_the_least_and_less_above_it(
+    grant: int, ram: int
+) -> None:
+    memory = catalog.Memory(
+        weights_mb=4888,
+        overhead_mb=3600,
+        min_mb=2560,
+        ram_mb=2816,
+        min_ram_mb=6144,
+    )
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    need = engine.need(types.SimpleNamespace(memory=memory), "cuda", 0)
+    placement = ledger.Placement("cuda:0", need)
+
+    assert ledger.needs(placement, grant)["cpu"] == ram
+
+
 def test_parts_download_from_their_own_repositories(
     client: testclient.TestClient,
 ) -> None:

@@ -91,6 +91,7 @@ class Memory(pydantic.BaseModel):
     ref_mb: int = 0
     experts: Experts | None = None
     ram_mb: int | None = None
+    min_ram_mb: int | None = None
 
 
 class VariantFit(pydantic.BaseModel):

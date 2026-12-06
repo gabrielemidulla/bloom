@@ -1256,6 +1256,10 @@ export type Memory = {
      * Ram Mb
      */
     ram_mb?: number | null;
+    /**
+     * Min Ram Mb
+     */
+    min_ram_mb?: number | null;
 };
 
 /**

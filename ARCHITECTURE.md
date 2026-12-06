@@ -682,9 +682,11 @@ engines** — never another model manager, or two things would own the VRAM.
   to start from adds little to the peak, each reference its own tokens to
   sampling): decoding in one piece is not bound by `--max-vram`
   (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
-  cannot allocate crashes the process. Its RAM need is 2,560 MiB at a full
-  grant (1.4–2.4 GB resident measured), and below it the larger of that
-  and 600 MiB plus what the grant leaves out.
+  cannot allocate crashes the process. Its RAM need is what the catalog
+  measured: `memory.ram_mb` at a full grant and `memory.min_ram_mb` at its
+  least, where nearly all its weights wait in RAM, less what a larger grant
+  holds on the GPU; without them, 2,560 MiB, and below the want the larger
+  of that and 600 MiB plus what the grant leaves out.
   Each
   instance listens on loopback with a random API key the manager sends,
   and runs in a private empty directory, removed when it stops, that holds

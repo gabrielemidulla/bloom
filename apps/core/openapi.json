@@ -6418,6 +6418,17 @@
               }
             ],
             "title": "Ram Mb"
+          },
+          "min_ram_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Ram Mb"
           }
         },
         "type": "object",
