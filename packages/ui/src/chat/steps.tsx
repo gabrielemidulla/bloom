@@ -72,6 +72,33 @@ export function stepIntent(title: string): string {
   return [verb.toLowerCase(), ...rest].join(' ');
 }
 
+// Arguments arrive sorted by key, so the first one is rarely the object.
+const NAMING_KEYS = ['title', 'name', 'path', 'query', 'repo', 'id'];
+
+/** A call's object in a few words: its naming argument, else the first. */
+export function stepTarget(args: Record<string, unknown> = {}): string {
+  const keys = [
+    ...NAMING_KEYS.filter(key => key in args),
+    ...Object.keys(args),
+  ];
+  for (const key of keys) {
+    const value = args[key];
+    if (typeof value === 'string' && value && value !== '[redacted]') {
+      return value.length > 48 ? `${value.slice(0, 47)}…` : value;
+    }
+    if (typeof value === 'number') return String(value);
+  }
+  return '';
+}
+
+/**
+ * "Bloom wants to disable module “hello”": what an approval is for, naming
+ * what it changes, so no one approves blind.
+ */
+export function approvalTitle(title: string, target: string): string {
+  return `Bloom wants to ${stepIntent(title)}${target && ` “${target}”`}`;
+}
+
 const ENDED = {
   denied: {icon: BanIcon, label: 'Denied', className: 'text-muted-foreground'},
   expired: {
@@ -317,7 +344,7 @@ function StepRow({
             />
           )}
           <span className="shrink-0">{stepTitle(call.title)}</span>
-          {brief && !failed && (
+          {brief && !failed && !ended && (
             <span className="min-w-0 truncate text-muted-foreground">
               {brief}
             </span>
@@ -476,8 +503,8 @@ export function ApprovalRequest({
         <ShieldQuestionIcon className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
-        <p className="text-body font-medium">
-          Bloom wants to {stepIntent(call.title)}
+        <p className="text-body font-medium break-words">
+          {approvalTitle(call.title, stepTarget(call.args))}
         </p>
         <p className="text-caption text-muted-foreground">
           Waiting for you{expiry && ` · ${expiry}`}

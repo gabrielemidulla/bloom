@@ -12,7 +12,9 @@ export {CopyButton, Markdown} from './markdown';
 export {ModelChip} from './model-chip';
 export {
   ApprovalRequest,
+  approvalTitle,
   stepIntent,
+  stepTarget,
   Steps,
   useExpiry,
   type ToolCallView,

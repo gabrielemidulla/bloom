@@ -123,6 +123,8 @@ test('approves a waiting call from Activity', async ({page}) => {
   await page.goto('/activity');
   const waiting = page.getByRole('region', {name: 'Waiting for approval'});
   const card = waiting.getByRole('listitem').filter({hasText: title});
+  // It names what it will change.
+  await expect(card).toContainText(`Bloom wants to create a note “${title}”`);
   await card.getByRole('button', {name: 'Allow once'}).click();
   await expect(card).toHaveCount(0);
 });
@@ -146,9 +148,10 @@ test('approves and denies calls a module asks for in its frame', async ({
     await frame.getByRole('button', {name: 'Ask'}).click();
     // Only the host may decide: the dialog is the dashboard's, not the frame's.
     const dialog = page.getByRole('dialog', {
-      name: 'Bloom wants to create a note',
+      name: `Bloom wants to create a note “${title}”`,
     });
     await expect(dialog).toContainText(title);
+    await expect(dialog.getByText('Changes', {exact: true})).toHaveCount(0);
     await dialog.getByRole('button', {name: choice}).click();
     await expect(frame.getByRole('status')).toHaveText(`${title}: ${outcome}`);
   }

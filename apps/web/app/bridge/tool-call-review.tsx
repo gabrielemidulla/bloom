@@ -1,10 +1,6 @@
-import {
-  ChevronRightIcon,
-  ShieldQuestionIcon,
-  TriangleAlertIcon,
-} from 'lucide-react';
+import {ShieldQuestionIcon, TriangleAlertIcon} from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
-import {stepIntent, useExpiry} from '@bloom/ui/chat';
+import {approvalTitle, useExpiry} from '@bloom/ui/chat';
 import {type ToolCallDecision} from '@bloom/ui/protocol';
 import {
   Advanced,
@@ -17,11 +13,11 @@ import {
   DialogHeader,
   DialogTitle,
   humanise,
-  RiskMark,
   Spinner,
 } from '@bloom/ui';
 
 import {BridgeRefusal} from '~/bridge/audio-recorder';
+import {useTargetOf} from '~/components/activity/describe';
 import {approveToolCall, denyToolCall, getToolCall} from '~/data/queries';
 import type {ApiError} from '~/data/types';
 
@@ -104,7 +100,8 @@ export function useToolCallReview(moduleName: string) {
   const destructive = call?.risk === 'destructive';
   const args = Object.entries(call?.args ?? {});
   // As the thread's request card says it.
-  const title = call ? `Bloom wants to ${stepIntent(call.title)}` : '';
+  const targetOf = useTargetOf();
+  const title = call ? approvalTitle(call.title, targetOf(call.args)) : '';
   const verb = call?.title.split(' ')[0] ?? 'Allow';
   const expiry = useExpiry(call?.expires_at);
   const dialog = (
@@ -137,36 +134,29 @@ export function useToolCallReview(moduleName: string) {
             {call?.description} {moduleName} asks to do it as you.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex flex-col gap-3">
-          {call && <RiskMark risk={call.risk} showLabel />}
-          {args.length > 0 && (
-            <details className="group rounded-xl bg-muted">
-              <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-caption text-muted-foreground [&::-webkit-details-marker]:hidden">
-                <ChevronRightIcon className="size-3.5 transition-transform group-open:rotate-90" />
-                What it used
-                <Advanced>
-                  <code className="ml-auto font-mono text-xs">
-                    {call?.tool}
-                  </code>
-                </Advanced>
-              </summary>
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-4 pb-3 font-mono text-xs">
-                {args.map(([name, value]) => (
-                  <div key={name} className="contents">
-                    <dt className="font-sans text-muted-foreground">
-                      {humanise(name)}
-                    </dt>
-                    <dd className="break-words whitespace-pre-wrap">
-                      {typeof value === 'string'
-                        ? value
-                        : JSON.stringify(value, null, 2)}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </details>
-          )}
-        </div>
+        {args.length > 0 && (
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-xl bg-muted px-4 py-3 text-caption">
+            {args.map(([name, value]) => (
+              <div key={name} className="contents">
+                <dt className="text-muted-foreground">
+                  {name === 'module_id' ? 'Module' : humanise(name)}
+                </dt>
+                <dd className="break-words whitespace-pre-wrap">
+                  {name === 'module_id'
+                    ? targetOf({module_id: value})
+                    : typeof value === 'string'
+                      ? value
+                      : JSON.stringify(value, null, 2)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <Advanced>
+          <code className="-mt-2 font-mono text-xs text-muted-foreground">
+            {call?.tool}
+          </code>
+        </Advanced>
         <DialogFooter className="sm:items-center">
           {expiry && (
             <p className="text-caption text-muted-foreground max-sm:text-center sm:mr-auto">

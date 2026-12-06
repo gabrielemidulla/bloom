@@ -20,7 +20,7 @@ import {EmptyState, ErrorState} from '@bloom/ui/page';
 import {
   isWaiting,
   ResultMark,
-  targetOf,
+  useTargetOf,
   Via,
 } from '~/components/activity/describe';
 import {EntrySheet} from '~/components/activity/entry-sheet';
@@ -101,7 +101,7 @@ function Row({
   avatar: string;
   onOpen: () => void;
 }) {
-  const target = targetOf(entry);
+  const target = useTargetOf()(entry.args);
   const when = new Date(entry.at).toLocaleString('en', {
     dateStyle: 'medium',
     timeStyle: 'short',
