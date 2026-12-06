@@ -99,6 +99,32 @@ def test_a_gpu_budget_leaves_out_what_its_driver_keeps(
     assert machine.gpus[0].reserved_mb == 379
 
 
+@pytest.mark.usefixtures("ram")
+def test_a_driver_without_the_v2_memory_call_keeps_its_gpus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mib = 1024 * 1024
+    monkeypatch.setattr(pynvml, "nvmlInit", lambda: None)
+    monkeypatch.setattr(pynvml, "nvmlShutdown", lambda: None)
+    monkeypatch.setattr(pynvml, "nvmlDeviceGetCount", lambda: 1)
+    monkeypatch.setattr(pynvml, "nvmlDeviceGetHandleByIndex", lambda i: i)
+    monkeypatch.setattr(pynvml, "nvmlDeviceGetName", lambda h: "RTX 3060")
+
+    def memory_info(handle: int, version: int | None = None) -> object:
+        del handle  # Unused.
+        if version is not None:
+            raise pynvml.NVMLError(pynvml.NVML_ERROR_FUNCTION_NOT_FOUND)
+        return types.SimpleNamespace(total=12288 * mib, free=11908 * mib)
+
+    monkeypatch.setattr(pynvml, "nvmlDeviceGetMemoryInfo", memory_info)
+
+    machine = hardware.detect()
+
+    assert [gpu.name for gpu in machine.gpus] == ["RTX 3060"]
+    assert machine.gpus[0].reserved_mb == 0
+    assert machine.devices[0].budget_mb == 12288 - 512
+
+
 def _nvml(
     monkeypatch: pytest.MonkeyPatch, processes: list[tuple[int, int]]
 ) -> None:

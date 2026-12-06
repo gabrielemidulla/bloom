@@ -292,9 +292,17 @@ def _nvidia_gpus() -> list[Gpu]:
         gpus = []
         for index in range(pynvml.nvmlDeviceGetCount()):
             handle = pynvml.nvmlDeviceGetHandleByIndex(index)
-            memory = pynvml.nvmlDeviceGetMemoryInfo(
-                handle, version=pynvml.nvmlMemory_v2
-            )
+            try:
+                memory = pynvml.nvmlDeviceGetMemoryInfo(
+                    handle, version=pynvml.nvmlMemory_v2
+                )
+                reserved = memory.reserved
+            except pynvml.NVMLError as error:
+                # Older drivers lack v2: the card still works, its budget is
+                # only less exact.
+                _LOG.info("NVML has no reserved memory: %s", error)
+                memory = pynvml.nvmlDeviceGetMemoryInfo(handle)
+                reserved = 0
             name = pynvml.nvmlDeviceGetName(handle)
             gpus.append(
                 Gpu(
@@ -302,7 +310,7 @@ def _nvidia_gpus() -> list[Gpu]:
                     name=name.decode() if isinstance(name, bytes) else name,
                     total_mb=memory.total // _MIB,
                     free_mb=memory.free // _MIB,
-                    reserved_mb=memory.reserved // _MIB,
+                    reserved_mb=reserved // _MIB,
                 )
             )
         return gpus
