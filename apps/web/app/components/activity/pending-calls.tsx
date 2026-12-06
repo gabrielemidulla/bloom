@@ -2,7 +2,7 @@ import {ShieldQuestionIcon, TriangleAlertIcon} from 'lucide-react';
 import {toast} from 'sonner';
 
 import {Button, cn, RiskMark, Spinner} from '@bloom/ui';
-import {stepIntent} from '@bloom/ui/chat';
+import {approvalTitle} from '@bloom/ui/chat';
 import {SectionLabel} from '@bloom/ui/page';
 import {
   useApproveToolCall,
@@ -30,8 +30,7 @@ function PendingCard({
   const deny = useDenyToolCall();
   const mine = entry.user_id === me.id;
   const destructive = entry.risk === 'destructive';
-  const target = useTargetOf()(entry.args);
-  const what = `${stepIntent(title)}${target && ` “${target}”`}`;
+  const asks = approvalTitle(title, useTargetOf()(entry.args));
   const busy = approve.isPending || deny.isPending;
 
   function decide(allow: boolean) {
@@ -70,7 +69,7 @@ function PendingCard({
       >
         <p className="flex items-center gap-2 font-medium">
           <span className="min-w-0 break-words">
-            {mine ? `Bloom wants to ${what}` : `For ${who}: ${what}`}
+            {mine ? asks : `For ${who}: ${asks}`}
           </span>
           <RiskMark risk={entry.risk} />
         </p>
