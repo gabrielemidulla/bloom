@@ -387,14 +387,16 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        # DERIVED, NOT LOADED: FLUX.1 schnell q4_0's numbers (the same 12B
-        # transformer), plus 20 MiB of file.
+        # Measured at the card's 11,397: one piece 10,786, 11,126 with a
+        # starting picture, 55.1 s (46.3), RSS 3,593; it wants that + 712,
+        # so on a 12 GB card it decodes in tiles. At min_mb 2,786, 100.9 s,
+        # RSS 10,601.
         memory:
           weights_mb: 9794
           overhead_mb: 2046
           min_mb: 3072
           ram_mb: 3904
-          min_ram_mb: 11200
+          min_ram_mb: 10880
           one_piece: true
         devices: [cuda, metal]
         quality: 1
@@ -426,14 +428,13 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        # DERIVED, NOT LOADED: FLUX.1 schnell q4_0's numbers, plus 5,663 MiB of
-        # file.
+        # DERIVED, NOT LOADED: q4_0's numbers, plus 5,643 MiB of file.
         memory:
           weights_mb: 15437
           overhead_mb: 2046
           min_mb: 3072
           ram_mb: 3904
-          min_ram_mb: 16896
+          min_ram_mb: 16576
           one_piece: true
         devices: [cuda, metal]
         quality: 2

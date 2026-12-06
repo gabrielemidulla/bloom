@@ -73,6 +73,7 @@ def test_shipped_shrinkable_models_keep_room_for_a_segment() -> None:
         ("sd3.5-medium-q4_0", 9160, 2158, 6862),
         ("sd3.5-medium-q8_0", 10220, 2238, 7905),
         ("flux.1-schnell-q4_0", 11108, 3594, 10822),
+        ("flux.1-dev-q4_0", 11126, 3593, 10601),
         # The text encoder in RAM (klein: four references, in tiles, peak
         # highest).
         ("flux.2-klein-4b-q4_0", 7144, 3416, 5887),
