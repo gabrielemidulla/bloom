@@ -7,14 +7,7 @@ import {
 } from 'lucide-react';
 import {useSearchParams} from 'react-router';
 
-import {
-  cn,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@bloom/ui';
+import {Tabs, TabsContent, TabsList, TabsTrigger} from '@bloom/ui';
 import {SectionLabel} from '@bloom/ui/page';
 import {GrantEditor} from '~/components/agent/grant-editor';
 import {ConnectTools} from '~/components/settings/connect-tools';
@@ -64,55 +57,39 @@ export default function Settings() {
     sections.find(section => section.id === asked)?.id ?? 'profile';
   const label = sections.find(section => section.id === current)?.label;
   useCrumbs({label: 'Settings', to: '/settings'}, {label: label ?? ''});
-  const Content = CONTENT[current];
-
-  function go(section: string) {
-    setParams(section === 'profile' ? {} : {tab: section}, {replace: true});
-  }
 
   return (
-    <div className="mx-auto grid w-full max-w-5xl gap-8 px-(--space-page) pt-(--space-page) pb-(--space-section) md:grid-cols-[13rem_minmax(0,1fr)] md:gap-12">
-      <nav aria-label="Settings" className="hidden md:block">
-        <ul className="sticky top-0 space-y-0.5">
+    <Tabs
+      value={current}
+      onValueChange={next =>
+        setParams(next === 'profile' ? {} : {tab: next}, {replace: true})
+      }
+    >
+      <div className="sticky top-0 z-10 mx-auto w-full max-w-5xl bg-background px-(--space-page) pt-4">
+        {/* On a phone the tabs scroll; the fade says there are more. */}
+        <TabsList className="max-sm:max-w-full max-sm:overflow-x-auto max-sm:[mask-image:linear-gradient(to_right,black_calc(100%-2rem),transparent)] max-sm:[scrollbar-width:none]">
           {sections.map(section => (
-            <li key={section.id}>
-              <button
-                type="button"
-                aria-current={current === section.id ? 'page' : undefined}
-                onClick={() => go(section.id)}
-                className={cn(
-                  'flex h-9 w-full items-center gap-3 rounded-md px-2.5 text-left text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:bg-accent hover:text-foreground [&_svg]:size-4 [&_svg]:stroke-[1.75]',
-                  current === section.id &&
-                    'bg-accent font-medium text-foreground',
-                )}
-              >
-                <section.icon aria-hidden />
-                {section.label}
-              </button>
-            </li>
+            <TabsTrigger key={section.id} value={section.id}>
+              <section.icon />
+              {section.label}
+            </TabsTrigger>
           ))}
-        </ul>
-      </nav>
-      <div className="md:hidden">
-        <Select value={current} onValueChange={go}>
-          <SelectTrigger aria-label="Settings section">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {sections.map(section => (
-              <SelectItem key={section.id} value={section.id}>
-                <span className="flex items-center gap-2.5 [&_svg]:size-4">
-                  <section.icon aria-hidden />
-                  {section.label}
-                </span>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        </TabsList>
       </div>
-      <div key={current} className="max-w-2xl min-w-0 motion-enter">
-        <Content />
+      <div className="mx-auto w-full max-w-5xl px-(--space-page) pb-(--space-section)">
+        {sections.map(section => {
+          const Content = CONTENT[section.id];
+          return (
+            <TabsContent
+              key={section.id}
+              value={section.id}
+              className="max-w-2xl"
+            >
+              <Content />
+            </TabsContent>
+          );
+        })}
       </div>
-    </div>
+    </Tabs>
   );
 }

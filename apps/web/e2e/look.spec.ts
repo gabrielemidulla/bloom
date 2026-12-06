@@ -100,3 +100,13 @@ test('a module that isn’t installed says so, not to try again', async ({
   await page.getByRole('link', {name: 'Go to Modules'}).click();
   await expect(page).toHaveURL(/\/modules$/);
 });
+
+test('Settings moves between its parts by tabs, as Models does', async ({
+  page,
+}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await page.goto('/settings');
+  await page.getByRole('tab', {name: 'Assistant'}).click();
+  await expect(page).toHaveURL(/\?tab=assistant$/);
+  await expect(page.getByText('Ask first')).toBeVisible();
+});
