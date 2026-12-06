@@ -315,14 +315,18 @@ async def submit(
         "actor": caller.actor,
         "run_id": body.run_id,
         "tool": name,
-        "target": await tools.target_of(app, name, body.args),
+        "target": tools.as_target(tools.naming_arg(body.args)),
         "args_redacted": tools.redact(body.args),
         "note": raised[1] if raised else None,
     }
     tool, decision, access = await concurrency.run_in_threadpool(
         _prepare, app, session, caller, body, record, raised
     )
-    record |= {"risk": tool.risk, "decision": decision}
+    record |= {
+        "risk": tool.risk,
+        "decision": decision,
+        "target": await tools.target_of(app, name, body.args),
+    }
     if decision == "ask":
         call = await concurrency.run_in_threadpool(
             _record,

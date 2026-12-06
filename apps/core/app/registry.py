@@ -13,6 +13,7 @@ import logging
 import pathlib
 import re
 import tempfile
+import urllib.parse
 
 from app import egress
 from app import launcher
@@ -86,7 +87,9 @@ _GIT_FAILURES = (
     (
         "source_not_found",
         (
-            "not found",
+            # Not a bare "not found": the shell says that of a missing git.
+            "repository not found",
+            "' not found",
             "does not appear to be a git repository",
             "couldn't find remote ref",
             "error: 404",
@@ -106,11 +109,27 @@ _GIT_FAILURES = (
 )
 
 
+def public_url(url: str) -> str:
+    """Returns a URL without the user and password it may carry.
+
+    Only git's own command line sees them: never a message, the log, the
+    audit or the module's recorded source.
+    """
+    parts = urllib.parse.urlsplit(url)
+    if parts.username is None and parts.password is None:
+        return url
+    host = parts.hostname or ""
+    netloc = f"[{host}]" if ":" in host else host
+    if parts.port:
+        netloc += f":{parts.port}"
+    return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
+
+
 def git_failure(url: str, ref: str, output: str) -> InstallError:
     """Says why git could not fetch a module, for people.
 
     Args:
-        url: The repository.
+        url: The repository, without a user or password.
         ref: The branch, tag or commit asked for; empty for the default.
         output: What git wrote, which the error never quotes.
 
@@ -269,7 +288,7 @@ class Registry:
             tempfile.mkdtemp(prefix=".clone-", dir=self._installed_dir)
         )
         try:
-            await self._clone(source, ref, staging)
+            await self._clone(source, public_url(source), ref, staging)
             return self._adopt(staging, link=False)
         finally:
             await self._sandbox.remove(staging)
@@ -313,7 +332,9 @@ class Registry:
         else:
             await self._sandbox.remove(path)
 
-    async def _clone(self, url: str, ref: str, target: pathlib.Path) -> None:
+    async def _clone(
+        self, url: str, shown: str, ref: str, target: pathlib.Path
+    ) -> None:
         """Checks out one ref of a git repository, without its history.
 
         Fetching the ref, rather than cloning a branch, works for branches,
@@ -321,13 +342,19 @@ class Registry:
         reaches the repository's host only, over HTTPS; the checkout then
         becomes root's.
 
+        Args:
+            url: The repository, as git is to fetch it.
+            shown: `url` without a user or password, for everything else.
+            ref: The branch, tag or commit; empty for the default.
+            target: The directory to check it out into.
+
         Raises:
             InstallError: git failed; what it wrote goes to the log only.
         """
         if self._sandbox.confined and not url.startswith("https://"):
             raise InstallError(
                 "https_only",
-                f"Bloom fetches modules over HTTPS only, and {url} is not "
+                f"Bloom fetches modules over HTTPS only, and {shown} is not "
                 "an https:// address. Use the repository's https:// one.",
             )
         host = egress.host_of(url)
@@ -349,6 +376,8 @@ class Registry:
             "HOME": "/nonexistent",
             "GIT_TERMINAL_PROMPT": "0",
             "GIT_CONFIG_NOSYSTEM": "1",
+            # `git_failure` reads git's English.
+            "LC_ALL": "C",
         }
         output: list[str] = []
         process = await self._sandbox.launch(
@@ -358,7 +387,7 @@ class Registry:
                 script,
                 url,
                 ref or "HEAD",
-                f"{url}@{ref}" if ref else url,
+                f"{shown}@{ref}" if ref else shown,
             ],
             env,
             target,
@@ -367,7 +396,7 @@ class Registry:
         )
         output.append((await process.stdout.read()).decode(errors="replace"))
         if await process.wait():
-            said = " ".join(output).strip()
-            _logger.warning("git could not fetch %s@%s: %s", url, ref, said)
-            raise git_failure(url, ref, said)
+            said = " ".join(output).strip().replace(url, shown)
+            _logger.warning("git could not fetch %s@%s: %s", shown, ref, said)
+            raise git_failure(shown, ref, said)
         await self._sandbox.seal(target)

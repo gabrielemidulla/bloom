@@ -120,6 +120,11 @@ def test_install_says_why_it_failed_and_never_quotes_git(
         ),
         ("remote: Repository not found.", "source_not_found"),
         (
+            "fatal: repository 'https://h/a.git/' not found",
+            "source_not_found",
+        ),
+        ("sh: 1: git: not found", "install_failed"),
+        (
             "fatal: unable to access 'https://h/a.git/': Failed to connect "
             "to h port 443",
             "source_unreachable",
@@ -131,7 +136,38 @@ def test_a_git_failure_is_said_in_bloom_words(output: str, code: str) -> None:
     error = registry.git_failure("https://h/a.git", "", output)
 
     assert error.code == code
-    assert output not in str(error)
+    assert "fatal" not in str(error)
+    assert "'https" not in str(error)
+    assert "git:" not in str(error)
+    assert str(error).endswith(".")
+
+
+def test_a_password_in_a_git_address_is_never_repeated(
+    admin: httpx.Client, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = "https://u:SECRET@bloom-test.invalid/a.git"
+
+    response = admin.post("/api/v1/modules", json={"source": source})
+    call = admin.post(
+        "/api/v1/tools/core.install_module/calls",
+        json={"args": {"source": source}},
+    ).json()
+
+    assert response.json()["code"] == "source_unreachable"
+    assert "bloom-test.invalid" in response.json()["detail"]
+    for said in (response.text, str(call), caplog.text):
+        assert "SECRET" not in said
+    assert call["status"] == "error"
+    assert call["target"] == "bloom-test.invalid/a"
+
+
+def test_public_url_keeps_all_but_the_user_and_password() -> None:
+    assert (
+        registry.public_url("https://u:p@Host.example:8443/o/r.git?x=1")
+        == "https://host.example:8443/o/r.git?x=1"
+    )
+    assert registry.public_url("https://h/o/r.git") == "https://h/o/r.git"
+    assert registry.public_url("/srv/module") == "/srv/module"
 
 
 def test_members_cannot_manage_modules(member: httpx.Client) -> None:

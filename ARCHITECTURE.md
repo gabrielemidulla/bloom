@@ -172,8 +172,9 @@ One registry of things Bloom can do, for the assistant and scripts alike. A
 tool has a name, title, description (for the model), `about` (one sentence
 for people, what it lets the assistant do: core's own given in
 `deps.tool(risk, about)`, a module's or connector's the first paragraph of
-its description), JSON Schema input, permission and risk (`read`, `write`,
-`destructive`). People are shown `about`, never the description.
+its description, at most 160 characters), JSON Schema input, permission
+and risk (`read`, `write`, `destructive`). People are shown `about`, never
+the description; a module's or connector's as its words, not Bloom's.
 
 - **Core**: routes opted in with `openapi_extra=deps.tool(risk)`, named
   `core.<operation id>`, needing the route's permission. Never setup, sign-in
@@ -213,8 +214,14 @@ call waits as `awaiting_approval` with its arguments frozen for 10 minutes,
 then `expired`; only the user's own session approves or denies it. Each call
 carries `target`, what it acts on in people's words, resolved by core when
 it is asked and kept in the audit: a module, model or provider by its name,
-anything else by its naming argument; approvals and Activity show it, never
-a name guessed from the arguments. Arguments
+a module's source by host and path, anything else by its naming argument;
+approvals and Activity show it, never a name guessed from the arguments.
+Core looks names up only for a call it found and permitted, so a refused
+call is named by its arguments alone, and a failed lookup never fails a
+call. `target` and a module's or connector's `about` are text from outside
+Bloom: one line, without control, bidi or other invisible characters, at
+most 48 and 160 characters. A git address's user and password reach git
+only, never a message, the log, the audit or `target`. Arguments
 are checked against the schema (422 `invalid_arguments`). Every call,
 refused and invalid ones included, goes to an append-only audit log with
 secret-looking arguments redacted; `audit:read` sees everyone's.

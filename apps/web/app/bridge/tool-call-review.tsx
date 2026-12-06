@@ -17,7 +17,12 @@ import {
 } from '@bloom/ui';
 
 import {BridgeRefusal} from '~/bridge/audio-recorder';
-import {approveToolCall, denyToolCall, getToolCall} from '~/data/queries';
+import {
+  approveToolCall,
+  denyToolCall,
+  getToolCall,
+  useModules,
+} from '~/data/queries';
 import type {ApiError} from '~/data/types';
 
 type ToolCall = Awaited<ReturnType<typeof getToolCall>>;
@@ -45,6 +50,7 @@ export function useToolCallReview(moduleName: string) {
   // The last call shown stays in the dialog while it closes.
   const [shown, setShown] = useState<ToolCall>();
   const [deciding, setDeciding] = useState<'approve' | 'deny'>();
+  const modules = useModules();
   const current = useRef<Review>(undefined);
   current.current = review;
 
@@ -100,6 +106,14 @@ export function useToolCallReview(moduleName: string) {
   const args = Object.entries(call?.args ?? {});
   const title = call ? approvalTitle(call.title, call.target) : '';
   const verb = call?.title.split(' ')[0] ?? 'Allow';
+  // A module's or connector's tool describes itself: its words, not Bloom's.
+  const [owner, connector] = call?.tool.split('.') ?? [];
+  const describer =
+    owner === 'core'
+      ? undefined
+      : owner === 'mcp'
+        ? connector
+        : (modules.data?.find(module => module.id === owner)?.name ?? owner);
   const expiry = useExpiry(call?.expires_at);
   const dialog = (
     <Dialog
@@ -128,7 +142,10 @@ export function useToolCallReview(moduleName: string) {
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            {call?.about} {moduleName} asks to do it as you.
+            {describer
+              ? `In ${describer}’s words: “${call?.about}”`
+              : call?.about}{' '}
+            {moduleName} asks to do it as you.
           </DialogDescription>
         </DialogHeader>
         {args.length > 0 && (

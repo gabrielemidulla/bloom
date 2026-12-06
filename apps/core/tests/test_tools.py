@@ -234,6 +234,29 @@ def test_a_write_waits_for_the_users_approval(member: httpx.Client) -> None:
         ),
         ("core.models_put_role", {"role": "x", "variant": "p:gpt-x"}, "gpt-x"),
         ("probe.remember", {"text": "milk"}, "milk"),
+        # An id that is a path is never one to the model manager.
+        (
+            "core.models_delete_provider",
+            {"provider_id": "../roles"},
+            "../roles",
+        ),
+        # Text from outside Bloom: one line, nothing hidden or reordered,
+        # and no quote of its own to end the dialog's.
+        (
+            "probe.remember",
+            {"text": "milk\u201d and\u202e\n\nmore\u200b"},
+            'milk" and more',
+        ),
+        (
+            "core.install_module",
+            {"source": "https://u:SECRET@git.example/o/r.git"},
+            "git.example/o/r",
+        ),
+        (
+            "core.install_module",
+            {"source": f"https://git.example/{'deep/' * 12}module.git"},
+            "git.example/…/module",
+        ),
     ],
 )
 def test_a_call_names_what_it_acts_on(
@@ -247,6 +270,25 @@ def test_a_call_names_what_it_acts_on(
 
     assert call["status"] == "awaiting_approval"
     assert shown["target"] == entry["target"] == target
+
+
+def test_a_refused_call_is_audited_and_looks_nothing_up(
+    member: httpx.Client, admin: httpx.Client
+) -> None:
+    response = member.post(
+        "/api/v1/tools/core.no_such_tool/calls",
+        json={"args": {"provider_id": "../roles"}},
+    )
+
+    assert response.status_code == httpx.codes.NOT_FOUND
+    entry = _audit(admin, tool="core.no_such_tool")[0]
+    assert entry["outcome"] == "denied"
+    assert entry["target"] == "../roles"
+
+
+def test_plain_text_is_one_short_line() -> None:
+    assert tools.plain("a\r\n\tb\u2066c\u2069 ", 10) == "a bc"
+    assert tools.plain("x" * 20, 10) == "xxxxxxxxx…"
 
 
 def test_a_tool_says_what_it_does_for_people(member: httpx.Client) -> None:

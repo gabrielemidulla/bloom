@@ -3,7 +3,7 @@ title: Tools
 description: The one list of things Bloom can do that the assistant, your scripts and modules call, with permissions, risk, approvals and an audit log.
 ---
 
-A **tool** is one thing Bloom can do, described for a model: a name, a title, a description, a JSON Schema of its arguments, the permission it needs and its **risk**. It also has `about`, one sentence for people on what it lets the assistant do, which the dashboard shows instead of the description: core writes its own tools' (`deps.tool(risk, about)`), and a module's or connector's is the first paragraph of its description. Core keeps one registry of them and checks every call.
+A **tool** is one thing Bloom can do, described for a model: a name, a title, a description, a JSON Schema of its arguments, the permission it needs and its **risk**. It also has `about`, one sentence for people on what it lets the assistant do, which the dashboard shows instead of the description: core writes its own tools' (`deps.tool(risk, about)`), and a module's or connector's is the first paragraph of its description, on one line and at most 160 characters, which the dashboard shows as that module's or connector's words. Core keeps one registry of them and checks every call.
 
 ## Where tools come from
 
@@ -44,7 +44,7 @@ When you call a tool yourself, signed in, you act as yourself: your role decides
 
 ## Approvals
 
-A call that must be approved answers `202` with `status` `awaiting_approval` and `expires_at`, and core publishes the event `tool.approval_requested` to you. The call carries `target`, what it acts on in your words: a module, model or cloud provider by its name (`Hello`, not `hello`), anything else by the argument that names it. Show that, never a name the model wrote. Then:
+A call that must be approved answers `202` with `status` `awaiting_approval` and `expires_at`, and core publishes the event `tool.approval_requested` to you. The call carries `target`, what it acts on in your words: a module, model or cloud provider by its name (`Hello`, not `hello`), a module's source by host and path (`github.com/you/module`), anything else by the argument that names it, on one line of at most 48 characters. Show that, never a name the model wrote. Then:
 
 - `POST /api/v1/tools/calls/{id}/approve` runs it, as you, with the arguments it was asked with. They cannot change after it asked.
 - `POST /api/v1/tools/calls/{id}/deny` refuses it.
@@ -56,7 +56,7 @@ In the dashboard, calls waiting for you are pinned at the top of **Activity**, l
 
 ## The audit log
 
-Every call is recorded, refused and invalid ones included: who (`actor` is `user`, the module that called for you, or `token:<name> (<client>)`), which tool and its `target`, as named when it was asked, the arguments with secret-looking values (`password`, `token`, `secret`, `key`, …) shown as `[redacted]`, the decision, who approved it, how it ended and how long it took. `GET /api/v1/audit` lists them, newest first; filter by `user_id`, `tool` (a prefix, such as `mcp.`), `run_id` or `outcome`, and page with `before`. You see your own calls; with `audit:read`, everyone's. The log is append-only.
+Every call is recorded, refused and invalid ones included: who (`actor` is `user`, the module that called for you, or `token:<name> (<client>)`), which tool and its `target`, as named when it was asked, the arguments with secret-looking values (`password`, `token`, `secret`, `key`, …) shown as `[redacted]` and the user and password of an address left out, the decision, who approved it, how it ended and how long it took. `GET /api/v1/audit` lists them, newest first; filter by `user_id`, `tool` (a prefix, such as `mcp.`), `run_id` or `outcome`, and page with `before`. You see your own calls; with `audit:read`, everyone's. The log is append-only.
 
 **Activity** in the dashboard shows the log as a table: when, who, through what (directly, the assistant, a module or a client's token), the tool, its object and how it ended. Filter it by person (with `audit:read` and `users:manage`), by source (Bloom, all connectors or one connector) and by result; **Export** downloads what is shown as JSON. Select a call to see it in full, with its arguments, secrets hidden, and, for your own calls, its result or error.
 

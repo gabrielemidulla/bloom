@@ -30,13 +30,13 @@ import http
 import re
 import time
 from typing import Any
+import unicodedata
 import urllib.parse
 import uuid
 
 import fastapi
 from fastapi import routing
 import httpx
-import pydantic
 import sqlalchemy
 from sqlalchemy import orm
 
@@ -70,6 +70,11 @@ _SEARCH_WORD = re.compile(r"[a-z0-9]+")
 # sorted by key, so the first one is rarely the object.
 _NAMING_ARGS = ("title", "name", "path", "query", "repo", "source", "url", "id")
 _MAX_TARGET = 48
+_MAX_ABOUT = 160
+# Characters that would hide, reorder or break text shown as Bloom's:
+# controls, bidi and other format marks, line and paragraph breaks.
+_HIDDEN = frozenset({"Cc", "Cf", "Zl", "Zp"})
+_PARAGRAPH = re.compile(r"\n[ \t\r]*\n")
 _UNAVAILABLE = frozenset(
     {
         schemas.ModuleStatus.INSTALLING,
@@ -366,9 +371,28 @@ def available(
     return tools
 
 
+def plain(text: str, limit: int) -> str:
+    """Returns text from outside Bloom as one line people can trust.
+
+    Whitespace becomes single spaces; control, bidi and other invisible
+    characters go; longer than `limit`, it ends in "…".
+    """
+    text = " ".join(
+        "".join(
+            " " if c.isspace() else c
+            for c in text
+            if c.isspace() or unicodedata.category(c) not in _HIDDEN
+        ).split()
+    )
+    return text if len(text) <= limit else f"{text[: limit - 1]}…"
+
+
 def _first_paragraph(description: str) -> str:
     """Returns what a tool does: its description's opening paragraph."""
-    return description.strip().split("\n\n", 1)[0].replace("\n", " ")
+    return plain(
+        _PARAGRAPH.split(description.replace("\r\n", "\n").strip(), 1)[0],
+        _MAX_ABOUT,
+    )
 
 
 def search(tools: Iterable[Tool], query: str, limit: int) -> list[Tool]:
@@ -466,7 +490,10 @@ def decide(  # noqa: PLR0913 (each is one input of the decision)
 
 
 def redact(value: Any) -> Any:
-    """Returns arguments with the values of secret-looking fields hidden."""
+    """Returns arguments with the values of secret-looking fields hidden.
+
+    An address keeps its place but not the user and password it carries.
+    """
     if isinstance(value, dict):
         return {
             key: "[redacted]" if _SECRET.search(str(key)) else redact(item)
@@ -474,6 +501,9 @@ def redact(value: Any) -> Any:
         }
     if isinstance(value, list):
         return [redact(item) for item in value]
+    if isinstance(value, str) and "@" in value and "://" in value:
+        with contextlib.suppress(ValueError):
+            return registry.public_url(value)
     return value
 
 
@@ -753,14 +783,40 @@ async def _named(app: fastapi.FastAPI, args: dict[str, Any]) -> str | None:
     provider_id = args.get("provider_id")
     if isinstance(provider_id, str):
         provider = await model_manager.call(
-            app.state.models_client, "GET", f"/providers/{provider_id}"
+            app.state.models_client,
+            "GET",
+            f"/providers/{urllib.parse.quote(provider_id, safe='')}",
         )
-        return provider["name"]
+        name = provider.get("name") if isinstance(provider, dict) else None
+        return name if isinstance(name, str) else None
+    source = args.get("source")
+    if isinstance(source, str):
+        return _place(registry.public_url(source))
     return None
 
 
-def _naming_arg(args: dict[str, Any]) -> str | None:
-    """Returns the argument that names what a call acts on, if one does."""
+def _place(source: str) -> str:
+    """Names a module's source by where it points: host and path's end.
+
+    A long address keeps its host and last segment, so a cut never hides
+    where it points.
+    """
+    parts = urllib.parse.urlsplit(source)
+    if not parts.hostname:
+        return source if len(source) <= _MAX_TARGET else f"…{source[-47:]}"
+    path = parts.path.strip("/").removesuffix(".git")
+    place = f"{parts.hostname}/{path}".rstrip("/")
+    if len(place) > _MAX_TARGET:
+        place = f"{parts.hostname}/…/{path.rsplit('/', 1)[-1]}"
+    return place
+
+
+def naming_arg(args: dict[str, Any]) -> str | None:
+    """Returns the argument that names what a call acts on, if one does.
+
+    What a call is refused or found invalid with is named by this alone:
+    core looks nothing up for a call it does not run.
+    """
     for key in [key for key in _NAMING_ARGS if key in args] + list(args):
         value = args[key]
         if _SECRET.search(key) or isinstance(value, bool):
@@ -770,6 +826,20 @@ def _naming_arg(args: dict[str, Any]) -> str | None:
     return None
 
 
+def as_target(text: str | None) -> str | None:
+    """Returns what names a call as the approval dialog quotes it.
+
+    Args:
+        text: The name, often from outside Bloom.
+
+    Returns:
+        One line of at most `_MAX_TARGET` characters, or None if empty.
+    """
+    # The dialog quotes it with “ ”: its own would end the quote early.
+    text = (text or "").replace("“", '"').replace("”", '"')
+    return plain(text, _MAX_TARGET) or None
+
+
 async def target_of(
     app: fastapi.FastAPI, name: str, args: dict[str, Any]
 ) -> str | None:
@@ -777,7 +847,8 @@ async def target_of(
 
     Core's tools name a module, a model or a provider by its name, looked
     up from the id they are given; any other call by its naming argument
-    (a title, name, path, …), else its first short one.
+    (a title, name, path, …), else its first short one. Only for a call
+    whose tool was found and permitted: the lookups use core's access.
 
     Args:
         app: Core, whose state holds the registry and the model manager.
@@ -785,19 +856,12 @@ async def target_of(
         args: The call's arguments.
 
     Returns:
-        At most `_MAX_TARGET` characters, or None if nothing names it.
+        The name, as `as_target` gives it.
     """
-    target = None
+    found = None
     if name.startswith("core."):
-        # Else named by its id below: the model manager may not know it.
-        with contextlib.suppress(
-            problems.ApiError, pydantic.ValidationError, KeyError
-        ):
-            target = await _named(app, args)
-    if target is None:
-        target = _naming_arg(args)
-    if not target:
-        return None
-    if len(target) > _MAX_TARGET:
-        return f"{target[: _MAX_TARGET - 1]}…"
-    return target
+        # A label never fails a call: if the lookup does, the call is named
+        # by its arguments below.
+        with contextlib.suppress(Exception):
+            found = await _named(app, args)
+    return as_target(found or naming_arg(args))
