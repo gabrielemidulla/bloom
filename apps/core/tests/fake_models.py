@@ -8,8 +8,12 @@ import asyncio
 from collections.abc import AsyncIterator
 import http
 import json
+import math
 import queue
+import random
+import struct
 from typing import Any
+import zlib
 
 import fastapi
 from fastapi import sse
@@ -431,131 +435,357 @@ def delete_provider(provider_id: str) -> None:
     del provider_id  # Unused.
 
 
-def _card() -> dict[str, Any]:
-    return {
-        "source": "civitai",
-        "id": "101",
+# What a Civitai search finds, by version id, in the order listed. Paper
+# Cut is already in the library; Clay Figures cannot be added; Line Art
+# fails its check once downloaded.
+_LORAS: dict[str, dict[str, Any]] = {
+    "101": {
         "name": "Paper Cut",
         "creator": "maker",
-        "url": "https://civitai.com/models/1?modelVersionId=101",
-        "family": "sdxl",
-        "family_name": "SDXL",
         "bytes": 1000,
-        "thumbnail": "0" * 32,
-        "trained_words": ["papercut"],
-    }
+        "words": ["papercut"],
+        # What the disk has free: adding it would leave nothing.
+        "free": 1000,
+    },
+    "104": {
+        "name": "Film Grain",
+        "creator": "lumen",
+        "bytes": 151_000_000,
+        "words": ["film grain", "35mm photo"],
+    },
+    "102": {
+        "name": "Ink Wash",
+        "creator": "sumi",
+        "bytes": 228_000_000,
+        "words": ["ink wash"],
+        "nsfw_level": 2,
+    },
+    "103": {
+        "name": "Clay Figures",
+        "creator": "kiln",
+        "bytes": 98_000_000,
+        "words": ["claymation"],
+    },
+    "105": {
+        "name": "Watercolour",
+        "creator": "wet paper",
+        "bytes": 144_000_000,
+        "words": ["watercolor", "soft edges"],
+    },
+    "106": {
+        "name": "Line Art",
+        "creator": "nib",
+        "bytes": 56_000_000,
+        "words": ["lineart"],
+    },
+}
+_PAGE = 4
+_DISK_FREE = 18_200_000_000
+_REFUSED = {
+    "103": {
+        "code": "unsafe_format",
+        "detail": "It is a .pt file, which can run code when it loads. "
+        "Bloom only adds safetensors and GGUF files.",
+    },
+}
+_FAILS = {
+    "106": {
+        "code": "download_failed",
+        "detail": "The file Civitai sent is not the one it described: its "
+        "SHA-256 differs. Nothing was kept. Try again later.",
+    },
+}
+# An import moves one step each time the imports are listed.
+_STEPS = 4
+# A thumbnail id that answers bytes standing for a picture, not one.
+_STAND_IN = "0" * 32
 
 
-def _entry() -> dict[str, Any]:
+def _thumbnail(version: str) -> str:
+    return f"{int(version):032x}"
+
+
+def _slug(name: str) -> str:
+    return name.lower().replace(" ", "-")
+
+
+def _entry(version: str) -> dict[str, Any]:
+    lora = _LORAS[version]
     return {
-        "id": "paper-cut",
-        "name": "Paper Cut",
+        "id": _slug(lora["name"]),
+        "name": lora["name"],
+        "creator": lora["creator"],
         "origin": {
             "source": "civitai",
-            "id": "101",
-            "url": "https://civitai.com/models/1?modelVersionId=101",
-            "download": "https://civitai.com/api/download/models/101",
+            "id": version,
+            "url": f"https://civitai.com/models/1?modelVersionId={version}",
+            "download": f"https://civitai.com/api/download/models/{version}",
         },
         "sha256": "0" * 64,
-        "bytes": 1000,
+        "bytes": lora["bytes"],
         "family": "sdxl",
         "family_name": "SDXL",
+        "trained_words": lora["words"],
         "added_at": _AT,
         "in_use": False,
     }
 
 
-def _import() -> dict[str, Any]:
+# The library, by entry id. Paper Cut is there from the start and stays:
+# core's tests delete it, and later ones expect it.
+_KEPT = "paper-cut"
+_entries: dict[str, dict[str, Any]] = {_KEPT: _entry("101")}
+
+
+def _import(version: str, number: int) -> dict[str, Any]:
+    lora = _LORAS[version]
     return {
-        "id": "import-1",
+        "id": f"import-{number}",
         "source": "civitai",
-        "version": "101",
-        "entry": "paper-cut",
-        "name": "Paper Cut",
+        "version": version,
+        "entry": _slug(lora["name"]),
+        "name": lora["name"],
         "status": "running",
-        "bytes_total": 1000,
+        "bytes_total": lora["bytes"],
         "started_at": _AT,
+        "step": 0,
     }
 
 
-def _library_settings() -> dict[str, Any]:
+# Imports, newest first; Paper Cut's is under way from the start.
+_imports: list[dict[str, Any]] = [_import("101", 1)]
+
+
+def _advance(found: dict[str, Any]) -> None:
+    """Moves an import one step: downloading, then checking, then done."""
+    if found["status"] != "running":
+        return
+    found["step"] += 1
+    total = found["bytes_total"]
+    found["bytes_done"] = min(total, total * found["step"] // (_STEPS - 1))
+    if found["step"] == _STEPS - 1:
+        found["stage"] = "checking"
+    elif found["step"] >= _STEPS:
+        found["finished_at"] = _AT
+        failure = _FAILS.get(found["version"])
+        if failure:
+            found["status"] = "failed"
+            found["error"] = failure
+        else:
+            found["status"] = "completed"
+            _entries.setdefault(found["entry"], _entry(found["version"]))
+
+
+def _added(version: str) -> str | None:
+    return next(
+        (
+            entry["id"]
+            for entry in _entries.values()
+            if entry["origin"]["id"] == version
+        ),
+        None,
+    )
+
+
+def _card(version: str) -> dict[str, Any]:
+    lora = _LORAS[version]
+    level = lora.get("nsfw_level", 1)
     return {
-        "max_level": "pg13",
-        "civitai_key": False,
-        "hf_token": False,
-        "families": [
-            {"id": "sdxl", "name": "SDXL", "loras": True},
-            {
-                "id": "sd3",
-                "name": "Stable Diffusion 3",
-                "loras": False,
-                "why_not": "Bloom cannot check SD3 LoRAs yet.",
-            },
-        ],
+        "source": "civitai",
+        "id": version,
+        "name": lora["name"],
+        "creator": lora["creator"],
+        "url": f"https://civitai.com/models/1?modelVersionId={version}",
+        "family": "sdxl",
+        "family_name": "SDXL",
+        "bytes": lora["bytes"],
+        "nsfw_level": level,
+        "thumbnail": _thumbnail(version),
+        "blurred": level > 1,
+        "trained_words": lora["words"],
+        "added": _added(version),
     }
+
+
+_settings: dict[str, Any] = {
+    "max_level": "pg13",
+    "civitai_key": False,
+    "hf_token": False,
+    "families": [
+        {"id": "sdxl", "name": "SDXL", "loras": True},
+        {
+            "id": "sd3",
+            "name": "Stable Diffusion 3",
+            "loras": False,
+            "why_not": "Bloom cannot yet check that a LoRA fits SD 3.5.",
+        },
+    ],
+}
 
 
 @app.get("/library/search", response_model=None)
 def search_library(request: fastapi.Request) -> dict[str, Any] | Any:
-    """Finds one card on Civitai; Hugging Face is rate limited."""
+    """Finds SDXL LoRAs on Civitai, a page at a time; Hugging Face is busy."""
     searches.append(request.url.query)
-    if request.query_params.get("source") == "hf":
-        return _problem(429, "source_rate_limited", "Hugging Face is busy.")
-    return {"items": [_card()], "next": None}
+    asked = request.query_params
+    if asked.get("source") == "hf":
+        return _problem(
+            429,
+            "source_rate_limited",
+            "Hugging Face is answering too many searches. Try again in a "
+            "minute.",
+        )
+    words = (asked.get("q") or "").lower()
+    found = [
+        version
+        for version, lora in _LORAS.items()
+        if words in lora["name"].lower()
+        and asked.get("family", "sdxl") == "sdxl"
+    ]
+    start = int(asked.get("cursor") or 0)
+    more = start + _PAGE < len(found)
+    return {
+        "items": [_card(v) for v in found[start : start + _PAGE]],
+        "next": str(start + _PAGE) if more else None,
+    }
 
 
-@app.get("/library/sources/{source}/versions/{version_id}")
-def get_library_version(source: str, version_id: str) -> dict[str, Any]:
-    """Offers the card, with nothing refused."""
-    del source, version_id  # Unused.
-    return {**_card(), "disk_free_bytes": 500, "disk_free_after_bytes": 0}
+@app.get("/library/sources/{source}/versions/{version_id}", response_model=None)
+def get_library_version(source: str, version_id: str) -> dict[str, Any] | Any:
+    """Offers a listed version, refused or not, with the disk it would take."""
+    del source  # Unused.
+    if version_id not in _LORAS:
+        return _problem(404, "unavailable", "Civitai has no such file.")
+    lora = _LORAS[version_id]
+    free = lora.get("free", _DISK_FREE)
+    return {
+        **_card(version_id),
+        "version": "v1.0",
+        "file": f"{_slug(lora['name'])}.safetensors",
+        "license": {
+            "terms": [
+                "Credit its creator when you share what you make with it.",
+                "You may sell pictures you make with it.",
+                "You may not share changed versions of it.",
+            ],
+            "base": ["SDXL 1.0: CreativeML-OpenRAIL-M, commercial use allowed"],
+        },
+        "disk_free_bytes": free,
+        "disk_free_after_bytes": free - lora["bytes"],
+        "refusal": _REFUSED.get(version_id),
+    }
 
 
-@app.post("/library/imports", status_code=202)
-def create_library_import(body: dict[str, Any]) -> dict[str, Any]:
-    """Starts any import."""
-    del body  # Unused.
-    return _import()
+@app.post("/library/imports", status_code=202, response_model=None)
+def create_library_import(body: dict[str, Any]) -> dict[str, Any] | Any:
+    """Starts importing a listed version, unless it is refused."""
+    refusal = _REFUSED.get(body["id"])
+    if refusal:
+        return _problem(422, refusal["code"], refusal["detail"])
+    if body["id"] not in _LORAS:
+        return _problem(404, "unavailable", "Civitai has no such file.")
+    started = _import(body["id"], len(_imports) + 1)
+    _imports.insert(0, started)
+    return _public(started)
+
+
+def _public(found: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in found.items() if key != "step"}
 
 
 @app.get("/library/imports")
 def list_library_imports() -> list[dict[str, Any]]:
-    """Has one import running."""
-    return [_import()]
+    """Lists the imports, then moves each running one a step on."""
+    listed = [_public(found) for found in _imports]
+    for found in _imports:
+        _advance(found)
+    return listed
 
 
 @app.get("/library/entries")
 def list_library_entries() -> list[dict[str, Any]]:
-    """Has one entry."""
-    return [_entry()]
+    """Lists the library, newest first."""
+    return list(reversed(_entries.values()))
 
 
 @app.delete("/library/entries/{entry_id}", response_model=None)
 def delete_library_entry(entry_id: str) -> fastapi.Response:
-    """Refuses `busy`, which is in use; deletes anything else."""
+    """Refuses `busy`, which is in use; deletes anything else but Paper Cut."""
     if entry_id == "busy":
-        return _problem(409, "in_use", "A picture is being drawn with it.")
+        return _problem(
+            409,
+            "in_use",
+            "A picture is being drawn with it. Delete it once that is done.",
+        )
+    if entry_id != _KEPT:
+        _entries.pop(entry_id, None)
     return fastapi.Response(status_code=204)
 
 
 @app.get("/library/settings")
 def get_library_settings() -> dict[str, Any]:
-    """Has the defaults and no keys."""
-    return _library_settings()
+    """Says the ceiling, which keys are set, and the families."""
+    return _settings
 
 
 @app.patch("/library/settings")
 def update_library_settings(body: dict[str, Any]) -> dict[str, Any]:
-    """Takes a ceiling; says a key is set without echoing it."""
-    return {
-        **_library_settings(),
-        "max_level": body.get("max_level", "pg13"),
-        "civitai_key": bool(body.get("civitai_key")),
-    }
+    """Takes a ceiling and keys; says a key is set without echoing it."""
+    if "max_level" in body:
+        _settings["max_level"] = body["max_level"]
+    for key in ("civitai_key", "hf_token"):
+        if key in body:
+            _settings[key] = bool(body[key])
+    return _settings
+
+
+def _picture(seed: str) -> bytes:
+    """Soft blurred colour, as PNG: a stand-in for a LoRA's sample."""
+    pick = random.Random(seed)
+    width, height = 96, 128
+    spots = [
+        (
+            pick.uniform(0, width),
+            pick.uniform(0, height),
+            [pick.randrange(60, 250) for _ in range(3)],
+        )
+        for _ in range(3)
+    ]
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            # Each spot's colour, fading with distance into a pale ground.
+            mix = [0.05 * 235.0] * 3
+            total = 0.05
+            for sx, sy, colour in spots:
+                weight = math.exp(-((x - sx) ** 2 + (y - sy) ** 2) / 1800)
+                total += weight
+                for i in range(3):
+                    mix[i] += weight * colour[i]
+            rows.extend(round(value / total) for value in mix)
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        body = kind + data
+        return (
+            struct.pack(">I", len(data))
+            + body
+            + struct.pack(">I", zlib.crc32(body))
+        )
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(bytes(rows)))
+        + chunk(b"IEND", b"")
+    )
 
 
 @app.get("/library/thumbnails/{thumbnail_id}")
 def get_library_thumbnail(thumbnail_id: str) -> fastapi.Response:
-    """Serves a few bytes standing for a WebP picture."""
-    del thumbnail_id  # Unused.
-    return fastapi.Response(b"RIFF-webp", media_type="image/webp")
+    """Serves a card's picture; the stand-in id gets a few bytes only."""
+    if thumbnail_id == _STAND_IN:
+        return fastapi.Response(b"RIFF-webp", media_type="image/webp")
+    # Browsers read a picture by its bytes, so PNG passes for WebP here.
+    return fastapi.Response(_picture(thumbnail_id), media_type="image/webp")
