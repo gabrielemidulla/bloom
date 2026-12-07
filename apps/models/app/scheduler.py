@@ -372,6 +372,11 @@ class Scheduler:
             while True:
                 instance = await self._live(spec.key)
                 if instance is not None:
+                    # Waiting on its instance, it must not hold up loads of
+                    # other models, nor count twice against the bound.
+                    if ticket in self._queue:
+                        self._queue.remove(ticket)
+                        self._notify_soon()
                     reused = await self._reuse(instance, spec, deadline, ticket)
                     if reused is not None:
                         return reused

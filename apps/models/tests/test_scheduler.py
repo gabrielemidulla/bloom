@@ -496,6 +496,42 @@ async def test_a_request_waiting_to_restart_its_instance_keeps_its_place() -> (
     scheduler.release(after)
 
 
+async def test_a_request_waiting_on_its_instance_holds_up_no_other_load() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 5000
+    d = await scheduler.acquire(_spec("d", 3000))
+    c = await scheduler.acquire(_spec("c", 1000))
+    # Both queue behind "d"; then "b" loads in 4 GB, and "larger" waits for
+    # it to be idle to restart it with 4.5.
+    first = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=2000))
+    )
+    await _turns()
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=4500))
+    )
+    await _turns()
+    scheduler.release(d)
+    await scheduler.unload("d")
+    b = await first
+    assert b.reserved_mb == 4000
+    await _turns()
+    scheduler.release(c)
+    await scheduler.unload("c")
+
+    # Meanwhile "e" loads into what "c" left.
+    e = await asyncio.wait_for(scheduler.acquire(_spec("e", 1000)), 1)
+
+    assert not larger.done()
+    scheduler.release(e)
+    scheduler.release(b)
+    scheduler.release(await larger)
+
+
 async def test_a_request_needing_more_unloads_an_idle_neighbour() -> None:
     engine = FakeEngine()
     scheduler = _scheduler(engine, FakeClock())
