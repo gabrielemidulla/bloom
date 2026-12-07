@@ -342,7 +342,7 @@ def _keep_or_restart(
     Only an idle, unpinned one is restarted, and only when that needs no
     wait: on a faster kind of device that can hold this request (`spec`),
     as a new load of it would be (another device of its own kind is no
-    faster), so that one moved to the CPU for a larger request comes back
+    faster), so that one loaded on the CPU for a larger request comes back
     with the next that fits; or where it is, with its own spec, when that
     grants it at least `_REGROW` times as much without unloading any other
     instance, if its need `regrows`.
@@ -454,7 +454,9 @@ def _grow(
     what the instance holds: its memory is a need, the same as a first
     load's. So the restart is planned as a load with the instance counted
     as gone, unloading idle neighbours by the same rules, and refused only
-    where it could never fit, before waiting for anything.
+    where it could never fit, before waiting for anything. Only on its own
+    kind of device: a model on a GPU is never moved to the CPU, minutes a
+    picture, for a request that could send fewer reference pictures.
     """
     if existing.reserved_mb >= asked.need.min_mb:
         # Its grant is enough, only its RAM is short: no budget its engine
@@ -468,24 +470,26 @@ def _grow(
             room = _room(more, instances, readings)
             if all(mb <= room[d] for d, mb in more.items()):
                 return Plan(Step.REUSE, asked, existing.reserved_mb, spec=spec)
-    found = _load(spec, instances, readings, now, warm_for, called, existing)
+    kind = hardware.kind(asked.device)
+    here = dataclasses.replace(
+        spec,
+        placements=tuple(
+            p for p in spec.placements if hardware.kind(p.device) == kind
+        ),
+    )
+    found = _load(here, instances, readings, now, warm_for, called, existing)
     if found.step is Step.REFUSE:
         return found
     if existing.busy or found.step is Step.WAIT:
         return Plan(Step.WAIT)
-    need = (
+    restart = _restart(
+        found,
+        existing,
+        spec,
         f"this request needs at least {_gb(asked.need.min_mb)} on "
-        f"{asked.device}"
+        f"{asked.device}",
+        "Restarting with more memory, which this request needs.",
     )
-    if hardware.kind(found.placement.device) != hardware.kind(asked.device):
-        # Only the CPU is slower. Slow beats refused; why is in its `cpu`
-        # note.
-        said = (
-            "Restarting on the CPU, slowly, with the memory this request needs."
-        )
-    else:
-        said = "Restarting with more memory, which this request needs."
-    restart = _restart(found, existing, spec, need, said)
     return dataclasses.replace(restart, fallback=existing)
 
 

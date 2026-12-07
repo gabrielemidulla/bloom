@@ -769,7 +769,7 @@ def _applied(decided: plan.Plan, spec: ledger.LoadSpec) -> ledger.Instance:
     )
 
 
-def test_a_model_moved_to_the_cpu_for_references_comes_back() -> None:
+def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_references() -> None:
     text, two = _klein(cpu=True)
     qwen = _instance(
         "qwen", 8821, spec=_qwen(_WARM).spec, last_used=_WARM, pinned=True
@@ -777,23 +777,37 @@ def test_a_model_moved_to_the_cpu_for_references_comes_back() -> None:
     klein = _instance("klein", 2568, spec=text, last_used=_WARM)
     readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
 
-    # Beside a pinned chat model, two references fit only on the CPU: slow
-    # beats refused, as for a first load.
-    moved = _plan(two, [qwen, klein], readings)
+    # Beside a pinned chat model, two references fit only on the CPU,
+    # minutes a picture: refused, so that fewer can be sent instead.
+    decided = _plan(two, [qwen, klein], readings)
 
-    assert moved.placement.device == "cpu"
-    assert [n.code for n in moved.notes] == ["cpu", "restarted"]
-    assert moved.notes[0].message.startswith("Runs on the CPU, slowly: ")
-    assert moved.notes[1].message == (
-        "Restarting on the CPU, slowly, with the memory this request needs."
+    assert decided.step is plan.Step.REFUSE
+    assert decided.causes == {"pinned"}
+
+
+def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
+    text, two = _klein(cpu=True)
+    qwen = _instance(
+        "qwen", 8821, spec=_qwen(_WARM).spec, last_used=_WARM, pinned=True
     )
-    assert moved.reason == "this request needs at least 3.5 GB on cuda:0"
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
+
+    # A first load goes to the CPU where only it can hold the request.
+    loaded = _plan(two, [qwen], readings)
+    assert loaded.step is plan.Step.SLOWER
+    assert loaded.placement.device == "cpu"
+    on_cpu = _instance(
+        "klein",
+        loaded.grant_mb,
+        spec=two,
+        last_used=_WARM,
+        device="cpu",
+    )
 
     # Nothing changed: more of the same stays there.
-    on_cpu = _applied(moved, two)
     assert _plan(two, [qwen, on_cpu], readings).step is plan.Step.REUSE
 
-    # A picture without references fits the GPU again: it goes back.
+    # A picture without references fits the GPU: it goes back.
     back = _plan(text, [qwen, on_cpu], readings)
 
     assert back.placement.device == "cuda:0"

@@ -482,6 +482,39 @@ def test_a_refusal_names_no_other_model_to_those_who_may_not_see_it(
     assert "Tiny" not in response.json()["detail"]
 
 
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=6000, cpu_budget_mb=20000)]
+)
+def test_more_references_never_move_a_loaded_picture_model_to_the_cpu(
+    client: testclient.TestClient,
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    client.post("/loaded/tiny-q8/pin", json={"pinned": True})
+    _bind(client)
+    picture = {"model": "image.default", "prompt": "a fox"}
+    assert client.post("/v1/images/generations", json=picture).is_success
+
+    response = client.post(
+        "/v1/images/generations",
+        json={**picture, "ref_images": [_PNG, _PNG]},
+    )
+
+    # The CPU could hold it, at minutes a picture: one fewer is the answer.
+    assert response.status_code == 503
+    assert response.json()["detail"].endswith(
+        " Send at most 1 reference picture, or unpin a model."
+    )
+    [painter] = [
+        m for m in client.get("/loaded").json() if m["variant"] == "painter-q4"
+    ]
+    assert painter["device"] == "cuda:0"
+
+
 def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:
