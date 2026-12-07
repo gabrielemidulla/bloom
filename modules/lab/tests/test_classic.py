@@ -192,7 +192,7 @@ def test_a_sampler_without_a_seed_draws_each_run(
         _, first = test_runs._run(client, workflow_id)
         _, again = test_runs._run(client, workflow_id)
 
-    # Never cached, and the seed it was given is said, so it can be kept.
+    # A new seed each run, said, so it can be kept.
     assert ("decode", "done") in test_runs._nodes(again)
     calls = test_runs._calls(core, _GRAPH)
     assert [c["nodes"]["sampler"]["inputs"]["seed"] for c in calls] == [11, 12]
@@ -203,6 +203,22 @@ def test_a_sampler_without_a_seed_draws_each_run(
     ]
 
 
+def test_keeping_a_drawn_seed_reuses_its_picture(
+    core: testing.FakeCore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(nodes, "draw_seed", lambda: 11)
+    core.on("POST", _GRAPH, _painter)
+    with core.client() as client:
+        test_runs._run(client, test_runs._save(client, _chain(seed=None)))
+        _, kept = test_runs._run(
+            client, test_runs._save(client, _chain(seed=11))
+        )
+
+    assert len(test_runs._calls(core, _GRAPH)) == 1
+    assert ("decode", "cached") in test_runs._nodes(kept)
+
+
 def test_a_sampler_without_a_seed_is_one_picture_however_decoded(
     core: testing.FakeCore,
 ) -> None:
@@ -210,11 +226,13 @@ def test_a_sampler_without_a_seed_is_one_picture_however_decoded(
     both = _chain(seed=None)
     both["nodes"]["again"] = both["nodes"]["decode"]
     with core.client() as client:
-        test_runs._run(client, test_runs._save(client, both))
+        _, entries = test_runs._run(client, test_runs._save(client, both))
 
     calls = test_runs._calls(core, _GRAPH)
     seeds = {c["nodes"]["sampler"]["inputs"]["seed"] for c in calls}
-    assert [len(calls), len(seeds)] == [2, 1]
+    # The second decode is the same picture: it is the first's, reused.
+    assert [len(calls), len(seeds)] == [1, 1]
+    assert ("again", "cached") in test_runs._nodes(entries)
 
 
 def test_a_node_two_decodes_share_settles_once(

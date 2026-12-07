@@ -655,7 +655,8 @@ first-party module with no private doors: its model nodes use its own slots
   reuses a picture drawn the old way. A KSampler without a seed gets one
   drawn by the Lab once a run, the same for every VAE Decode that takes
   its latent; the node shows it after the run with **Keep**, which sets
-  it, and such a segment is never cached. The manager names the node it
+  it. The segment is cached under the seed drawn, so a new run draws
+  again and Keep reuses the picture. The manager names the node it
   refuses, and the run says it there.
   "Convert to nodes" turns a Generate image without a starting picture,
   references or guidance, whose seed output feeds nothing, into the
@@ -684,7 +685,8 @@ first-party module with no private doors: its model nodes use its own slots
   under a key of its person, its type's current version, the values it is
   given (a drawn seed as the number drawn, a picture by its SHA-256) and,
   for a model node, the variant serving its slot. A model node without a
-  seed is never cached: running again asks again. Other Lab ops cost less
+  seed asks again each run; a picture is kept under the seed it drew, so
+  Keep reuses it. Other Lab ops cost less
   than a lookup. A model busy with other work (429) is asked again after 2,
   4, 8 … up to 30 seconds, its node `waiting` meanwhile, for up to ten
   minutes, then the node fails (`queue_full`): Bloom slows down rather than

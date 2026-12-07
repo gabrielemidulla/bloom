@@ -135,6 +135,8 @@ def _segment(
             if member not in seeds:
                 seeds[member] = nodes.draw_seed()
             values["seed"] = drawn[member] = seeds[member]
+            # Keyed by the seed drawn: Keep then finds the picture it drew.
+            signed["seed"] = seeds[member]
         inputs: dict[str, Any] = {}
         for name, value in values.items():
             if isinstance(value, workflow.Link):
@@ -162,6 +164,25 @@ def _key(
     return hashlib.sha256(
         json.dumps(material, sort_keys=True).encode()
     ).hexdigest()
+
+
+def _drawn_key(
+    user_id: str,
+    node: workflow.Node,
+    signature: dict[str, Any],
+    variant: Any,
+    outputs: dict[str, runlog.Output],
+) -> str | None:
+    """The key of what a node made with the seed its model drew.
+
+    The key it would have had with that seed set, so Keep reuses it.
+    """
+    seed = outputs.get("seed")
+    if seed is None:
+        return None
+    # As a seed set on the node is signed: whole.
+    given = _value(seed, workflow.inputs_of(node)["seed"])
+    return _key(user_id, node, {**signature, "seed": given}, variant)
 
 
 @dataclasses.dataclass(eq=False)
@@ -248,9 +269,12 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             await each(members, "skipped")
             continue
         values, signature, drawn = _call(document, members, made, drawn_seeds)
+        variant = variants.get(spec.slot or "")
+        # A seed the model will draw is not known yet: nothing to look up.
+        known = None not in drawn.values()
         key = None
-        if spec.cached and not drawn:
-            key = _key(user_id, node, signature, variants.get(spec.slot or ""))
+        if spec.cached and known:
+            key = _key(user_id, node, signature, variant)
             found = await _cached(app, user_id, key)
             if found is not None:
                 made[node_id] = found
@@ -287,6 +311,8 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             )
             continue
         made[node_id] = outputs
+        if spec.cached and not known:
+            key = _drawn_key(user_id, node, signature, variant, outputs)
         if key is not None:
             await _remember(app, user_id, key, outputs)
         await each(members, "done", outputs, drawn)
@@ -308,7 +334,7 @@ def _call(
     Returns:
         Its input values, what of them its cache key holds, and the nodes
         that draw a seed of their own: with the seed the Lab drew, or None
-        when the node draws it itself. Those are never cached.
+        when the node draws it itself.
     """
     if len(members) > 1:
         graph, signature, drawn = _segment(document, members, made, seeds)

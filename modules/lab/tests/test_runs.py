@@ -300,6 +300,19 @@ def test_a_picture_without_a_seed_is_drawn_each_run(
     assert ["seed" in call for call in _calls(core, _GENERATE)] == [False] * 2
 
 
+def test_keeping_the_seed_a_picture_drew_reuses_it(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GENERATE, _painter)
+    with core.client() as client:
+        _, first = _run(client, _save(client, _draw(seed=None)))
+        seed = _done(first)["draw"]["seed"]["value"]
+        _, kept = _run(client, _save(client, _draw(seed=seed)))
+
+    assert len(_calls(core, _GENERATE)) == 1
+    assert ("draw", "cached") in _nodes(kept)
+
+
 def test_a_seed_left_empty_is_drawn_and_shown(core: testing.FakeCore) -> None:
     core.on("POST", _GENERATE, _painter)
     document = {
