@@ -21,6 +21,10 @@ def _raw(head: dict, data: bytes) -> bytes:
     return struct.pack("<Q", len(raw)) + raw + data
 
 
+def _header(raw: bytes, data: bytes = b"") -> bytes:
+    return struct.pack("<Q", len(raw)) + raw + data
+
+
 def test_reads_a_safetensors_table(tmp_path: pathlib.Path) -> None:
     content = loras.safetensors({"a": ("F16", [2, 3]), "b": ("F32", [])})
 
@@ -57,6 +61,17 @@ def test_reads_a_safetensors_table(tmp_path: pathlib.Path) -> None:
             b"xx",
         ),
         _raw({"a": "not a tensor"}, b""),
+        # Nested past what the parser's stack holds.
+        _header(b'{"__metadata__":' + b"[" * 100_000 + b"]" * 100_000 + b"}"),
+        # A number of more digits than Python reads.
+        _header(b'{"__metadata__":{"a":' + b"9" * 5_000 + b"}}"),
+        # A tensor named twice, which readers may resolve differently.
+        _header(
+            b'{"t":{"dtype":"U8","shape":[1],"data_offsets":[0,1]},'
+            b'"t":{"dtype":"I8","shape":[1],"data_offsets":[0,1]}}',
+            b"x",
+        ),
+        _raw({"__metadata__": {"a": {"b": "c"}}}, b""),
     ],
 )
 def test_refuses_a_malformed_safetensors_file(

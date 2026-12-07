@@ -1708,7 +1708,7 @@
           "library"
         ],
         "summary": "Search Library",
-        "description": "Searches a source for LoRAs Bloom could add, a page at a time.\n\nOnly LoRAs for families Bloom takes LoRAs for are asked for, and what\nthe admin's settings leave out (mature content, real people) is never\nlisted. Nothing is sent with a key.",
+        "description": "Searches a source for LoRAs Bloom could add, a page at a time.\n\nOnly LoRAs for families Bloom takes LoRAs for are asked for, and what\nthe admin's settings leave out (mature content, real people) is never\nlisted. A key the admin set goes with the request, to its own host.",
         "operationId": "search_library",
         "security": [
           {
@@ -5582,6 +5582,17 @@
                 "type": "null"
               }
             ]
+          },
+          "unchecked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchecked"
           }
         },
         "type": "object",
@@ -5592,7 +5603,7 @@
           "url"
         ],
         "title": "LibraryOffer",
-        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    version: Its version's name, where the source has versions.\n    file: The file that would be added.\n    license: Its licence, in words.\n    disk_free_bytes: What the disk has free now.\n    disk_free_after_bytes: What it would have free after.\n    refusal: Why Bloom cannot add it, if it cannot."
+        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    version: Its version's name, where the source has versions.\n    file: The file that would be added.\n    license: Its licence, in words.\n    disk_free_bytes: What the disk has free now.\n    disk_free_after_bytes: What it would have free after.\n    refusal: Why Bloom cannot add it, if it cannot.\n    unchecked: What Bloom could not check about it, in words, for the\n        admin to look at on the source's page before adding it."
       },
       "LibraryOrigin": {
         "properties": {

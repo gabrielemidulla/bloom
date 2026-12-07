@@ -7258,6 +7258,17 @@
                 "type": "null"
               }
             ]
+          },
+          "unchecked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unchecked"
           }
         },
         "type": "object",

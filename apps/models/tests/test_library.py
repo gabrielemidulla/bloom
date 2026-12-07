@@ -62,6 +62,9 @@ class Sources:
         self.hf_models: dict[str, dict] = {}
         self.busy = False
         self.requests: list[httpx.Request] = []
+        # Where Civitai's download redirects, and what it answers instead.
+        self.download_to = "https://files.test"
+        self.download_status: int | None = None
 
     def add_civitai(
         self, content: bytes, *, model: dict | None = None, **version: object
@@ -150,8 +153,10 @@ class Sources:
             return httpx.Response(200 if found else 404, json=found or {})
         if path.startswith("/api/download/models/"):
             version = path.rsplit("/", 1)[1]
+            if self.download_status:
+                return httpx.Response(self.download_status)
             return httpx.Response(
-                307, headers={"location": f"https://files.test/{version}"}
+                307, headers={"location": f"{self.download_to}/{version}"}
             )
         return httpx.Response(404)
 
@@ -338,11 +343,13 @@ def test_offer_says_what_a_file_is_before_it_downloads(
     ("model", "version", "file", "code"),
     [
         ({"type": "Checkpoint"}, {}, {}, "not_a_lora"),
-        ({"mode": "Archived"}, {}, {}, "unavailable"),
-        ({"mode": "TakenDown"}, {}, {}, "unavailable"),
+        ({"mode": "Archived"}, {}, {}, "version_unavailable"),
+        ({"mode": "TakenDown"}, {}, {}, "version_unavailable"),
         ({"poi": True}, {}, {}, "real_person"),
         ({"nsfwLevel": 4}, {}, {}, "too_mature"),
         ({"nsfwLevel": 16}, {}, {}, "too_mature"),
+        # Not rated yet: R, past the default ceiling.
+        ({"nsfwLevel": 0}, {}, {}, "too_mature"),
         ({"minor": True, "nsfwLevel": 4}, {}, {}, "minor_mature"),
         ({}, {"baseModel": "SD 3.5 Medium"}, {}, "family_unsupported"),
         ({}, {"baseModel": "Wan Video"}, {}, "family_unsupported"),
@@ -580,6 +587,92 @@ def test_an_import_covering_installed_models_is_added(
     assert done["status"] == "completed", done
 
 
+@pytest.mark.parametrize(
+    "target",
+    [
+        "http://civitai.com/plain",
+        "https://127.0.0.1",
+        "https://169.254.169.254",
+        "https://10.0.0.2",
+        "https://localhost",
+    ],
+)
+def test_a_redirect_to_plain_http_or_this_network_is_refused(
+    client: testclient.TestClient, sources: Sources, target: str
+) -> None:
+    _settings(client, civitai_key=_CIVITAI_KEY)
+    sources.download_to = target
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+
+    found = _add(client, "civitai", version)
+
+    assert found["status"] == "failed"
+    assert found["error"]["code"] == "source_error"
+    assert not [r for r in sources.requests if r.url.scheme == "http"]
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"download_status": 401}, "key_required"),
+        ({"download_status": 404}, "not_found"),
+    ],
+)
+def test_a_refused_download_ends_the_import(
+    client: testclient.TestClient,
+    sources: Sources,
+    change: dict,
+    code: str,
+) -> None:
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+    for name, value in change.items():
+        setattr(sources, name, value)
+
+    found = _add(client, "civitai", version)
+    again = client.post(
+        "/library/imports", json={"source": "civitai", "id": version}
+    )
+
+    assert (found["status"], found["error"]["code"]) == ("failed", code)
+    assert again.json()["id"] != found["id"]
+
+
+@pytest.mark.parametrize("sha256", ["", "../../state.sqlite3", "ab" * 31])
+def test_a_file_without_a_sound_hash_is_refused_before_it_downloads(
+    client: testclient.TestClient,
+    sources: Sources,
+    data_dir: pathlib.Path,
+    sha256: str,
+) -> None:
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+    sources.versions[int(version)]["files"][0]["hashes"]["SHA256"] = sha256
+
+    reply = client.post(
+        "/library/imports", json={"source": "civitai", "id": version}
+    )
+
+    assert reply.status_code == 409
+    assert reply.json()["code"] == "no_hash"
+    assert client.get("/library/imports").json() == []
+    assert not any(r.url.host == "files.test" for r in sources.requests)
+    assert data_dir.exists()
+
+
+def test_a_crafted_header_fails_the_import_in_words(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    raw = b'{"__metadata__":' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    content = len(raw).to_bytes(8, "little") + raw
+    version = sources.add_civitai(content)
+
+    found = _add(client, "civitai", version)
+
+    assert (found["status"], found["error"]["code"]) == (
+        "failed",
+        "invalid_file",
+    )
+
+
 def test_a_key_goes_to_its_own_host_and_never_along_a_redirect(
     client: testclient.TestClient, sources: Sources
 ) -> None:
@@ -661,6 +754,7 @@ def test_hugging_face_search_and_import(
     assert offer["file"] == "pixel-art-xl.safetensors"
     assert offer["trained_words"] == ["pixel art"]
     assert offer["license"]["spdx"] == "creativeml-openrail-m"
+    assert "cannot check what it depicts" in offer["unchecked"]
     assert done["status"] == "completed", done
     assert done["entry"].startswith("hf-")
 
@@ -689,6 +783,21 @@ def test_thumbnails_are_reencoded_and_blurred_unless_pg(
     assert sharp.format == "WEBP"
     assert sharp.convert("L").getpixel((4, 16)) < 32
     assert client.get(f"/library/thumbnails/{'0' * 32}").status_code == 404
+
+
+def test_a_picture_not_rated_yet_counts_as_r(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, max_level="r")
+    for model in sources.search["items"]:
+        model["modelVersions"][0]["images"][0]["nsfwLevel"] = 0
+
+    card = client.get("/library/search").json()["items"][0]
+    _settings(client, max_level="pg13")
+    hidden = client.get(f"/library/thumbnails/{card['thumbnail']}")
+
+    assert card["blurred"] is True
+    assert hidden.status_code == 404
 
 
 def test_a_picture_past_pg_comes_blurred_until_revealed(
@@ -735,6 +844,38 @@ def test_an_entry_in_use_is_not_deleted(
     assert not (data_dir / "blobs" / "sha256" / sha256).exists()
     missing = client.delete(f"/library/entries/{entry}")
     assert missing.json()["code"] == "entry_not_found"
+
+
+def test_an_entry_held_by_a_waiting_request_is_not_deleted(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+    _add(client, "civitai", version)
+    entry = f"civitai-{version}"
+    library = client.app.state.runtime.library
+
+    with library.hold([entry, entry]):
+        busy = client.delete(f"/library/entries/{entry}")
+    done = client.delete(f"/library/entries/{entry}")
+
+    assert busy.json()["code"] == "in_use"
+    assert done.status_code == 204
+
+
+def test_a_file_another_import_is_downloading_is_refused(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    content = loras.lora("lora-sdxl")
+    version = sources.add_civitai(content)
+    library = client.app.state.runtime.library
+    library._importing["other"] = hashlib.sha256(content).hexdigest()
+
+    reply = client.post(
+        "/library/imports", json={"source": "civitai", "id": version}
+    )
+
+    assert reply.status_code == 409
+    assert reply.json()["code"] == "import_running"
 
 
 def test_reclaiming_storage_keeps_the_librarys_files(

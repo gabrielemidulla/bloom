@@ -31,13 +31,15 @@ storage service) goes without them.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+import collections
+from collections.abc import AsyncIterator, Iterator
 import contextlib
 import dataclasses
 import datetime
 import enum
 import hashlib
 import io
+import ipaddress
 import logging
 import math
 import os
@@ -67,6 +69,8 @@ CIVITAI = "https://civitai.com"
 _CIVITAI_IMAGES = ("image.civitai.com",)
 _NAMES = {"civitai": "Civitai", "hf": "Hugging Face"}
 _PAGE = 20
+# A Hugging Face repository: owner/name, no dots or dashes first.
+_REPO = r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*"
 _REDIRECTS = 5
 _CHUNK = 1 << 20
 _NONCE_BYTES = 12
@@ -74,6 +78,7 @@ _NONCE_BYTES = 12
 LEVELS = {"pg13": 0b11, "r": 0b111, "x": 0b1111, "xxx": 0b11111}
 _PG = 1
 _PG13 = 0b11
+_R = 4
 # The least an import leaves free: 10 GiB, or a tenth of the disk.
 FLOOR_BYTES = 10 * 2**30
 FLOOR_SHARE = 0.1
@@ -82,6 +87,7 @@ _SLACK = 1024
 _THUMBNAIL_SIDE = 512
 _THUMBNAIL_BYTES = 20 * 2**20
 _THUMBNAILS_KEPT = 256
+_THUMBNAILS_KNOWN = 4096
 _THUMBNAIL_PIXELS = 40_000_000
 _BLUR = 24
 # Seconds to wait when a source asks to slow down without saying, and the
@@ -197,6 +203,8 @@ class LibraryOffer(LibraryCard):
         disk_free_bytes: What the disk has free now.
         disk_free_after_bytes: What it would have free after.
         refusal: Why Bloom cannot add it, if it cannot.
+        unchecked: What Bloom could not check about it, in words, for the
+            admin to look at on the source's page before adding it.
     """
 
     version: str | None = None
@@ -205,6 +213,7 @@ class LibraryOffer(LibraryCard):
     disk_free_bytes: int | None = None
     disk_free_after_bytes: int | None = None
     refusal: LibraryRefusal | None = None
+    unchecked: str | None = None
 
 
 class LibraryOrigin(pydantic.BaseModel):
@@ -418,9 +427,11 @@ class Library:
         self._hf_env_token = hf_token
         self.directory = root / "catalog" / "added"
         self.directory.mkdir(parents=True, exist_ok=True)
-        # Each instance's links to the LoRAs of the picture it draws.
+        # Each instance's links to the LoRAs of the picture it draws. No
+        # sd-server outlives the manager, so links left by a crash go.
         self.links = root / "loras"
-        self.links.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(self.links, ignore_errors=True)
+        self.links.mkdir(parents=True)
         self.entries: dict[str, LibraryEntry] = {}
         for path in sorted(self.directory.glob("*.yaml")):
             try:
@@ -430,6 +441,9 @@ class Library:
             except (yaml.YAMLError, pydantic.ValidationError) as error:
                 _LOG.warning("Skipping %s: %s", path, error)
                 continue
+            if entry.id != path.stem:
+                _LOG.warning("Skipping %s: it names %s", path, entry.id)
+                continue
             self.entries[entry.id] = entry
         self._imports: dict[str, _Running] = {}
         # Each running import's blob, kept from storage's reclaim.
@@ -438,7 +452,10 @@ class Library:
         self._encoded: dict[tuple[str, bool], bytes] = {}
         self._shapes: dict[str, lora.Shape] = {}
         self._bases: dict[str, list[tensors.Header]] = {}
+        # By the file's SHA-256: an entry id can come back with another file.
         self._fits: dict[tuple[str, str], lora.Fit] = {}
+        # Requests holding each entry, from before their load to their end.
+        self._holds: collections.Counter[str] = collections.Counter()
         self.disk_usage = shutil.disk_usage
 
     # Settings and keys.
@@ -584,7 +601,7 @@ class Library:
             problems.ProblemError: The source has no such version, or failed.
         """
         if source == "civitai":
-            if not version.isdigit():
+            if not re.fullmatch(r"[0-9]{1,12}", version):
                 raise _not_found(source, version)
             offer = await self._civitai_offer(version)
         else:
@@ -593,8 +610,14 @@ class Library:
         offer.added = entry_id if entry_id in self.entries else None
         if offer.bytes is not None:
             disk = self.disk_usage(self._store.root)
-            offer.disk_free_bytes = disk.free
-            offer.disk_free_after_bytes = disk.free - offer.bytes
+            # What running imports will still write is as good as used.
+            free = disk.free - sum(
+                job.record.bytes_total - job.record.bytes_done
+                for job in self._imports.values()
+                if job.record.status is LibraryImportStatus.RUNNING
+            )
+            offer.disk_free_bytes = free
+            offer.disk_free_after_bytes = free - offer.bytes
             floor = max(FLOOR_BYTES, int(disk.total * FLOOR_SHARE))
             if offer.refusal is None and offer.disk_free_after_bytes < floor:
                 offer.refusal = LibraryRefusal(
@@ -636,7 +659,7 @@ class Library:
         self, model: dict, mask: int, families: list[lora.Family]
     ) -> LibraryCard | None:
         """A result, or None for one Bloom would never add."""
-        level = int(model.get("nsfwLevel") or _PG)
+        level = _rated(model.get("nsfwLevel"))
         if level & ~mask or (model.get("minor") and level & ~_PG13):
             return None
         if model.get("mode") or model.get("availability") not in (
@@ -683,7 +706,7 @@ class Library:
         self, images: list[dict] | None, mask: int
     ) -> tuple[str | None, bool]:
         for image in images or []:
-            level = int(image.get("nsfwLevel") or _PG)
+            level = _rated(image.get("nsfwLevel"))
             url = image.get("url") or ""
             host = urllib.parse.urlsplit(url).hostname
             if image.get("type") != "image" or level & ~mask:
@@ -693,6 +716,8 @@ class Library:
             # The source's own smaller rendition, rather than the original.
             url = re.sub(r"/original=true/", "/width=450/", url)
             key = hashlib.sha256(url.encode()).hexdigest()[:32]
+            if len(self._thumbnails) >= _THUMBNAILS_KNOWN:
+                self._thumbnails.pop(next(iter(self._thumbnails)))
             self._thumbnails[key] = (url, level)
             return key, level != _PG
         return None, False
@@ -701,8 +726,11 @@ class Library:
         version = await self._json(
             "civitai", f"{CIVITAI}/api/v1/model-versions/{version_id}"
         )
+        model_id = version.get("modelId")
+        if not isinstance(model_id, int):
+            raise _source_error("civitai", "named no model for the version")
         model = await self._json(
-            "civitai", f"{CIVITAI}/api/v1/models/{version.get('modelId')}"
+            "civitai", f"{CIVITAI}/api/v1/models/{model_id}"
         )
         settings = self.settings()
         mask = LEVELS[settings.max_level]
@@ -718,7 +746,7 @@ class Library:
         main = next((f for f in files if f.get("primary")), None) or (
             files[0] if files else {}
         )
-        level = int(model.get("nsfwLevel") or _PG) | int(
+        level = _rated(model.get("nsfwLevel")) | int(
             version.get("nsfwLevel") or 0
         )
         offer = LibraryOffer(
@@ -779,7 +807,7 @@ class Library:
         self, model: dict, mask: int, families: list[lora.Family]
     ) -> LibraryCard | None:
         repo = str(model.get("id") or "")
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+        if not re.fullmatch(_REPO, repo):
             return None
         tags = model.get("tags") or []
         level = _hf_level(tags)
@@ -804,7 +832,7 @@ class Library:
 
     async def _hf_offer(self, version: str) -> LibraryOffer:
         repo = version.replace("--", "/", 1)
-        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or "--" in repo:
+        if not re.fullmatch(_REPO, repo) or "--" in repo:
             raise _not_found("hf", version)
         model = (
             await self._get(
@@ -863,6 +891,11 @@ class Library:
             ),
         )
         offer.refusal = self._hf_refusal(model, main, family, level)
+        offer.unchecked = (
+            "Hugging Face does not rate this, and does not mark models of "
+            "real people or minors: Bloom cannot check what it depicts. "
+            "Look at its page before adding it."
+        )
         return offer
 
     def _hf_refusal(
@@ -938,6 +971,22 @@ class Library:
             ):
                 return job.record
         download, sha256 = await self._file(source, offer)
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            raise problems.ProblemError(
+                409,
+                "no_hash",
+                "Cannot be added",
+                f"{_NAMES[source]} gives no SHA-256 for this file, so Bloom "
+                "cannot check what arrives. Choose another version.",
+            )
+        if sha256 in self._importing.values():
+            raise problems.ProblemError(
+                409,
+                "import_running",
+                "Already downloading",
+                "Another import is downloading this same file. Wait for it "
+                "to finish, then try again.",
+            )
         record = LibraryImport(
             id=uuid.uuid4().hex,
             source=source,
@@ -974,15 +1023,20 @@ class Library:
             )
         ).json()
         sibling = next(
-            s
-            for s in model.get("siblings") or []
-            if s.get("rfilename") == offer.file
+            (
+                s
+                for s in model.get("siblings") or []
+                if s.get("rfilename") == offer.file
+            ),
+            None,
         )
+        if sibling is None:
+            raise _not_found("hf", offer.id)
         revision = str(model.get("sha") or "main")
         path = urllib.parse.quote(str(offer.file))
         return (
             f"{self._hf}/{repo}/resolve/{revision}/{path}",
-            str(sibling["lfs"]["sha256"]).lower(),
+            str((sibling.get("lfs") or {}).get("sha256", "")).lower(),
         )
 
     async def close(self) -> None:
@@ -996,13 +1050,9 @@ class Library:
         self, job: _Running, offer: LibraryOffer, download: str, sha256: str
     ) -> None:
         record = job.record
+        # Every way out ends the import: one left running would be handed
+        # back on every retry until the manager restarts.
         try:
-            if not re.fullmatch(r"[0-9a-f]{64}", sha256):
-                raise _FailedError(
-                    "no_hash",
-                    "The source gives no SHA-256 for this file, so Bloom "
-                    "cannot check what arrives. Choose another version.",
-                )
             self._importing[record.id] = sha256
             await self._download(record, download, sha256)
             record.stage = "checking"
@@ -1013,15 +1063,39 @@ class Library:
             self._discard(sha256)
             self._finish(record, LibraryImportStatus.FAILED, failure.refusal)
             return
+        except problems.ProblemError as problem:
+            self._finish(
+                record,
+                LibraryImportStatus.FAILED,
+                LibraryRefusal(
+                    code=problem.problem.code, detail=problem.problem.detail
+                ),
+            )
+            return
         except (httpx.HTTPError, OSError) as error:
             _LOG.warning("Import of %s failed: %s", record.name, error)
+            # The error's name only: its text may hold local paths.
             self._finish(
                 record,
                 LibraryImportStatus.FAILED,
                 LibraryRefusal(
                     code="download_failed",
-                    detail=f"The download stopped: {error}. Adding it again "
-                    "resumes where it stopped.",
+                    detail=f"The download stopped ({type(error).__name__}). "
+                    "Adding it again resumes where it stopped.",
+                ),
+            )
+            return
+        except Exception:
+            _LOG.exception("Import of %s failed", record.name)
+            self._discard(sha256)
+            self._finish(
+                record,
+                LibraryImportStatus.FAILED,
+                LibraryRefusal(
+                    code="download_failed",
+                    detail="Bloom could not add it because of an error of "
+                    "its own; the model manager's log says more. Try "
+                    "again, or choose another file.",
                 ),
             )
             return
@@ -1042,6 +1116,9 @@ class Library:
         record.finished_at = _now()
 
     def _discard(self, sha256: str) -> None:
+        # Never a path from anything but a checked digest.
+        if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+            return
         if sha256 in {e.sha256 for e in self.entries.values()}:
             return
         for path in (self._store.blob(sha256), self._store.partial(sha256)):
@@ -1182,8 +1259,19 @@ class Library:
         )
 
     def in_use(self, entry_id: str) -> bool:
-        """Whether a picture is being drawn with an entry now."""
-        return any(self.links.glob(f"*/{entry_id}.*"))
+        """Whether a request holds an entry: waiting for a load, or drawing."""
+        return self._holds[entry_id] > 0 or any(
+            self.links.glob(f"*/{entry_id}.*")
+        )
+
+    @contextlib.contextmanager
+    def hold(self, entry_ids: list[str]) -> Iterator[None]:
+        """Keeps entries from deletion while a request uses them."""
+        self._holds.update(entry_ids)
+        try:
+            yield
+        finally:
+            self._holds.subtract(entry_ids)
 
     def delete(self, entry_id: str, keep_files: set[str]) -> None:
         """Deletes an entry and its file, unless something else uses it.
@@ -1214,7 +1302,11 @@ class Library:
             )
         (self.directory / f"{entry_id}.yaml").unlink(missing_ok=True)
         del self.entries[entry_id]
-        self._shapes.pop(entry_id, None)
+        self._fits = {
+            key: fit
+            for key, fit in self._fits.items()
+            if key[0] != entry.sha256
+        }
         others = {e.sha256 for e in self.entries.values()} | keep_files
         if entry.sha256 not in others:
             self._store.blob(entry.sha256).unlink(missing_ok=True)
@@ -1223,16 +1315,16 @@ class Library:
 
     def shape_of(self, entry: LibraryEntry) -> lora.Shape:
         """What an entry's file changes, read once."""
-        if entry.id not in self._shapes:
+        if entry.sha256 not in self._shapes:
             header = tensors.read(self._store.blob(entry.sha256))
-            self._shapes[entry.id] = lora.shape(header)
-        return self._shapes[entry.id]
+            self._shapes[entry.sha256] = lora.shape(header)
+        return self._shapes[entry.sha256]
 
     def fit(
         self, entry: LibraryEntry, variant: catalog.Variant
     ) -> lora.Fit | None:
         """How an entry fits a variant; None if the variant is not on disk."""
-        key = (entry.id, variant.id)
+        key = (entry.sha256, variant.id)
         if key not in self._fits:
             found = self._fit_on(self.shape_of(entry), variant)
             if found is None:
@@ -1340,8 +1432,11 @@ class Library:
     ) -> AsyncIterator[httpx.Response]:
         """A response, following redirects by hand.
 
-        A key goes only to the host it is for, never along a redirect to
-        another (Civitai's files live on a storage service's host).
+        A key goes only to the host it is for, over https, never along a
+        redirect to another (Civitai's files live on a storage service's
+        host). A redirect is followed only over https and never to this
+        machine or its network: the sources send files from CDNs whose
+        hosts change, so the rule is on the address, not a list of names.
 
         Raises:
             problems.ProblemError: The source cannot be reached, refuses,
@@ -1353,7 +1448,7 @@ class Library:
         )
         for _ in range(_REDIRECTS + 1):
             host = request.url.host
-            if host in keys:
+            if request.url.scheme == "https" and host in keys:
                 request.headers["Authorization"] = f"Bearer {keys[host]}"
             else:
                 request.headers.pop("Authorization", None)
@@ -1366,9 +1461,7 @@ class Library:
             if reply.is_redirect and "location" in reply.headers:
                 await reply.aclose()
                 location = request.url.join(reply.headers["location"])
-                if location.scheme != "https" and location.host != (
-                    request.url.host
-                ):
+                if location.scheme != "https" or _private(location.host):
                     raise _source_error(source, "redirected somewhere unsafe")
                 request = self._client.build_request(
                     "GET",
@@ -1389,6 +1482,17 @@ class Library:
                 await reply.aclose()
             return
         raise _source_error(source, "redirected too many times")
+
+
+def _private(host: str) -> bool:
+    """Whether a host names this machine or a private network."""
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return not address.is_global
 
 
 class _FailedError(Exception):
@@ -1464,7 +1568,7 @@ def _civitai_refusal(  # noqa: PLR0911 (one refusal per rule)
         )
     if model.get("mode") or version.get("status") not in (None, "Published"):
         return LibraryRefusal(
-            code="unavailable",
+            code="version_unavailable",
             detail="Its creator or Civitai has archived or taken it down.",
         )
     if version.get("usageControl") not in (None, "Download") or version.get(
@@ -1538,6 +1642,11 @@ def _spdx_words(terms: catalog.License) -> str:
     if terms.commercial:
         return f"{name}, commercial use allowed"
     return f"{name}, not for commercial use"
+
+
+def _rated(level: object) -> int:
+    """A Civitai level; one not rated yet (0 or none) counts as R."""
+    return int(level or 0) or _R
 
 
 def _hf_level(tags: list[str]) -> int:
