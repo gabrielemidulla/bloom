@@ -515,6 +515,19 @@ def test_a_slot_a_worker_serves_takes_the_workers_model_and_library(
     assert [lora["id"] for lora in seen["loras"]] == ["worker-watercolour"]
 
 
+def test_a_worker_family_this_bloom_does_not_know_takes_no_loras(
+    admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A newer worker may name a family this Bloom's table lacks.
+    monkeypatch.setattr(fake_models, "worker_family", "sd9-turbo")
+
+    response = admin.get("/api/modules/probe/loras")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["supported"] is False
+    assert response.json()["loras"] == []
+
+
 def test_module_without_models_permission_is_not_told_its_models(
     admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -61,6 +61,27 @@ const PROBLEMS: Record<string, [string, string]> = {
     'Bloom cannot be reached.',
     'Check your connection, then try again.',
   ],
+  // Where the model runs on another machine: a cloud provider or a worker.
+  provider_unreachable: [
+    'The machine that draws these pictures cannot be reached.',
+    'Try again in a moment. If it keeps failing, an admin can look at the Models page.',
+  ],
+  provider_key_rejected: [
+    'The machine that draws these pictures refused Bloom.',
+    'An admin can enter its key or token again on the Models page.',
+  ],
+  provider_error: [
+    'The machine that draws these pictures answered something unexpected.',
+    'Try again. If it keeps failing, an admin can look at the Models page.',
+  ],
+  worker_model_missing: [
+    'The image model is no longer on the machine that draws it.',
+    'An admin can download it there again, or choose another one on the Models page.',
+  ],
+  worker_incompatible: [
+    'The machine that draws these pictures runs another Bloom release.',
+    'An admin can update it so that both run the same one.',
+  ],
 };
 
 /** Problems the Models page can fix. */
@@ -70,6 +91,9 @@ export const MODEL_PROBLEMS = new Set([
   'variant_not_in_catalog',
   'insufficient_memory',
   'engine_failed',
+  'provider_key_rejected',
+  'worker_model_missing',
+  'worker_incompatible',
 ]);
 
 /** A problem document, or what a failed request threw. */

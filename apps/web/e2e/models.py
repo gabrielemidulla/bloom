@@ -535,7 +535,8 @@ async def received() -> list[dict[str, Any]]:
 @app.post("/v1/images/generations")
 async def images(body: dict[str, Any]) -> Any:
     """Draws one gradient of the size asked, as the model manager would."""
-    _received.append(body)
+    # With the variant that draws it, which may be a worker's.
+    _received.append({**body, "variant": _variant_of(body["model"])})
     if body["prompt"].startswith("Too many references"):
         return fastapi.responses.JSONResponse(
             {
