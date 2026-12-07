@@ -5,6 +5,7 @@ by `Sources`; the files are LoRAs rebuilt from recorded tensor tables.
 """
 
 import collections
+import contextlib
 import copy
 import hashlib
 import io
@@ -18,6 +19,7 @@ from PIL import Image
 import pytest
 
 from app import library
+from app import problems
 from app import schemas
 from app.api import inference
 from app.engines import sdcpp
@@ -980,6 +982,37 @@ def test_loras_no_device_can_hold_are_refused_naming_them(
     assert not engine.spawned
     # Without them, it draws.
     assert _draw(client).status_code == 200
+
+
+def test_a_lora_is_held_from_deletion_while_its_request_waits(
+    client: testclient.TestClient,
+    sources: Sources,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-xl-f16")
+    rt = client.app.state.runtime
+    waiting = []
+
+    @contextlib.asynccontextmanager
+    async def acquire(*args: object, **kwargs: object) -> object:
+        del args, kwargs  # Unused.
+        try:
+            rt.library.delete(entry, set())
+        except problems.ProblemError as error:
+            waiting.append(error.problem.code)
+        raise problems.ProblemError(503, "insufficient_memory", "No", "No.")
+        yield
+
+    monkeypatch.setattr(rt, "acquire", acquire)
+
+    reply = _draw(client, loras=[{"id": entry}])
+
+    assert reply.status_code == 503
+    assert waiting == ["in_use"]
+    assert not rt.library.in_use(entry)
 
 
 def test_a_lora_for_another_model_is_refused_before_anything_loads(

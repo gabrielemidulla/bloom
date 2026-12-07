@@ -875,6 +875,26 @@ def test_sdcpp_links_a_jobs_loras_for_it_alone(
     assert blob.stat().st_nlink == 1
 
 
+def test_a_lora_link_stays_until_the_last_job_drawing_with_it_ends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    engine, started = _spawn(monkeypatch, tmp_path, "cpu")
+    blob = tmp_path / "blob"
+    blob.write_bytes(b"lora")
+    lora = sdcpp.Lora("civitai-1.safetensors", blob, 0.8)
+    handle = started["handle"]
+
+    first = engine._link(handle, (lora,))
+    second = engine._link(handle, (lora,))
+    engine._release(first)
+    kept = second[0].exists()
+    engine._release(second)
+
+    assert kept
+    assert not second[0].exists()
+    assert blob.stat().st_nlink == 1
+
+
 def test_loras_add_their_files_and_what_they_change_to_the_need() -> None:
     need = ledger.Need(6000, 2000, 2500, 3000)
     spec = ledger.LoadSpec(
