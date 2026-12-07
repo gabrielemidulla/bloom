@@ -54,7 +54,11 @@
 # sibling's least was never run for it) and `ref_mb`, and adds the
 # difference in file size to its weights and to the RAM it holds at its
 # least; where its want is more than the card's 11,397, to `ram_mb` too,
-# since on that card the difference waits in RAM.
+# since on that card the difference waits in RAM. `ram_mb` is the RAM at
+# the want, though: on a card that grants the whole want (24 GB) that
+# difference sits on the GPU, so there it reserves that much RAM it
+# never uses (5,643 MiB for FLUX.1 q8, 4,160 for klein 9B q8): safe, until
+# one is measured at a 24 GB grant.
 
 models:
   - id: sdxs-512
@@ -88,9 +92,14 @@ models:
               sha256: 6cca5bfd11b588cdfb4602018c7e623d24c95fdfdc5ab2d4b9e6978b3186980f
               component: model
         # Measured: one piece 1,004 at 512 (tiles 814), 0.3 s; RSS 1,750 at
-        # most. The want, 1,742, is 26 more than that peak + 712. Over 2 steps, guidance above 1 (so a negative prompt), karras and
-        # lcm draw noise.
-        memory: {weights_mb: 842, overhead_mb: 900, ram_mb: 2048, one_piece: true}
+        # most. The want, 1,742, is 26 more than that peak + 712. Over 2
+        # steps, guidance above 1 (so a negative prompt), karras and lcm
+        # draw noise.
+        memory:
+          weights_mb: 842
+          overhead_mb: 900
+          ram_mb: 2048
+          one_piece: true
         devices: [cuda, metal, cpu]
         quality: 1
 
@@ -290,10 +299,11 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        # Measured at the card's 11,397: one piece 10,768, 11,108 with a starting
-        # picture, 12.2 s (13.8), RSS 3,594; that leaves less than the margin, so
-        # it wants 11,820 and on a 12 GB card decodes in tiles: 10,598, 15.5 s,
-        # RSS 1,154. At min_mb 2,786, 24.0 s (28.7), RSS 10,822.
+        # Measured at the card's 11,397: one piece 10,768, 11,108 with a
+        # starting picture, 12.2 s (13.8), RSS 3,594; that leaves less than
+        # the margin, so it wants 11,820 and on a 12 GB card decodes in
+        # tiles: 10,598, 15.5 s, RSS 1,154. At min_mb 2,786, 24.0 s (28.7),
+        # RSS 10,822.
         memory:
           weights_mb: 9774
           overhead_mb: 2046
@@ -531,8 +541,9 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        # Measured with the encoder on the GPU: one piece 9,516, 7.0 s; RSS 2,386;
-        # at a 2.0 GiB budget 2,250, RSS 6,861. The encoder in RAM is DERIVED
+        # Measured with the encoder on the GPU: one piece 9,516, 7.0 s; RSS
+        # 2,386; at a 2.0 GiB budget 2,250, RSS 6,861. The encoder in RAM is
+        # DERIVED
         # from q4_0: its overhead, and 1,755 MiB more file (min_ram_mb
         # 6,208 + 1,755).
         memory:

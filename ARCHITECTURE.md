@@ -768,9 +768,9 @@ engines** — never another model manager, or two things would own the VRAM.
   over with four), and is reserved that much more RAM; below its weights
   and buffers it keeps weights in RAM and works more slowly. The engine
   decides how a request decodes: in one piece only when the grant is the
-  whole want and
-  the catalog says the want was measured in one piece (`one_piece`), and
-  the request sends no reference pictures, in tiles otherwise (a picture
+  whole want and the catalog says the want was measured in one piece
+  (`one_piece`), and the request sends no reference pictures, in tiles
+  otherwise (a picture
   to start from adds little to the peak, each reference its own tokens to
   sampling): decoding in one piece is not bound by `--max-vram`
   (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
@@ -780,9 +780,9 @@ engines** — never another model manager, or two things would own the VRAM.
   straight line (measured, RAM falls more slowly than the grant rises),
   never below `min_ram_mb` less what the grant adds; without them, 2,560
   MiB, and a line from 600 MiB plus what the least leaves out. A variant
-  measured with `memory.encoder_in_ram` keeps its text encoders' weights in RAM on
-  a GPU (`--params-backend te=cpu`): they run once per prompt, copied in
-  for it, so the GPU holds the diffusion model whole. Each
+  measured with `memory.encoder_in_ram` keeps its text encoders' weights
+  in RAM on a GPU (`--params-backend te=cpu`): they run once per prompt,
+  copied in for it, so the GPU holds the diffusion model whole. Each
   instance listens on loopback with a random API key the manager sends,
   and runs in a private empty directory, removed when it stops, that holds
   its DGL scripts and outputs: its DGL routes cannot be turned off.
