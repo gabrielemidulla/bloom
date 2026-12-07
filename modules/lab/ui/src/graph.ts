@@ -474,23 +474,29 @@ export function toClassic(
 
 /**
  * The range a number input takes: the painter's model's own for its
- * settings, which the model manager checks; the node type's for the rest.
+ * settings, which the model manager checks, never below the node type's;
+ * the node type's for the rest.
  */
 export function limits(
   input: InputSpec,
   painter: Painter | null,
 ): {minimum?: number; maximum?: number} {
+  const least = input.field?.minimum ?? undefined;
   switch (input.feature) {
     case 'steps':
-      return {minimum: 1, maximum: painter?.max_steps ?? undefined};
+      return {minimum: least ?? 1, maximum: painter?.max_steps ?? undefined};
     case 'cfg_scale':
-      return {minimum: 0, maximum: painter?.max_cfg_scale ?? undefined};
-    case 'guidance':
-      return {minimum: 0, maximum: painter?.max_guidance ?? undefined};
-    default:
+      // 1 is no guidance at all, the least the model manager takes.
       return {
-        minimum: input.field?.minimum ?? undefined,
-        maximum: input.field?.maximum ?? undefined,
+        minimum: least ?? 1,
+        maximum: painter?.max_cfg_scale ?? undefined,
       };
+    case 'guidance':
+      return {
+        minimum: least ?? 0,
+        maximum: painter?.max_guidance ?? undefined,
+      };
+    default:
+      return {minimum: least, maximum: input.field?.maximum ?? undefined};
   }
 }

@@ -22,6 +22,19 @@ import {
   wires,
 } from './graph.ts';
 
+// The Lab's own node types, as `/node-types` serves them: a Python test
+// holds this copy to the server's.
+const SERVED = new Map<string, NodeType>(
+  (
+    JSON.parse(
+      readFileSync(
+        new URL('testdata/node-types.json', import.meta.url),
+        'utf8',
+      ),
+    ) as NodeType[]
+  ).map(type => [type.type, type]),
+);
+
 const TYPES = new Map<string, NodeType>(
   [
     {
@@ -259,9 +272,17 @@ void test('nodes in a column stack as measured, a gap apart', () => {
 
 void test('model settings take the painter’s ranges', () => {
   const steps = {name: 'steps', label: 'Steps', feature: 'steps'};
-  const painter = {max_steps: 8} as Painter;
+  const painter = {max_steps: 8, max_cfg_scale: 4} as Painter;
   assert.deepEqual(limits(steps, painter), {minimum: 1, maximum: 8});
   assert.deepEqual(limits(steps, null), {minimum: 1, maximum: undefined});
+  // A CFG below 1 is never offered, on either node.
+  for (const [type, name] of [
+    ['sd.sampler', 'cfg'],
+    ['model.generate_image', 'cfg_scale'],
+  ]) {
+    const cfg = SERVED.get(type)!.inputs!.find(i => i.name === name)!;
+    assert.deepEqual(limits(cfg, painter), {minimum: 1, maximum: 4});
+  }
   const width = {
     name: 'width',
     label: 'Width',
@@ -388,76 +409,48 @@ void test('converted ids never collide and stay short', () => {
   assert.equal(new Set(ids).size, ids.length);
 });
 
-// The Lab's own node types, as `/node-types` serves them: a Python test
-// holds this copy to the server's.
-const SERVED = new Map<string, NodeType>(
-  (
-    JSON.parse(
-      readFileSync(
-        new URL('testdata/node-types.json', import.meta.url),
-        'utf8',
-      ),
-    ) as NodeType[]
-  ).map(type => [type.type, type]),
-);
-
 void test('a conversion says every setting, on inputs its nodes have', () => {
   const draw = SERVED.get('model.generate_image')!;
-  const settings = Object.fromEntries(
-    draw.inputs!.flatMap(input =>
-      input.field?.kind === 'number'
-        ? [[input.name, 3]]
-        : input.field && input.name !== 'init_image'
-          ? [[input.name, `${input.name} given`]]
-          : [],
-    ),
-  );
-  const before: WorkflowIn = {
-    name: 'Test',
-    nodes: {draw: {type: 'model.generate_image', inputs: settings}},
-  };
-  const said = Object.keys(settings).filter(
-    name =>
-      !unconvertible(
-        {
-          ...before,
-          nodes: {
-            draw: {
-              type: 'model.generate_image',
-              inputs: {[name]: settings[name]},
-            },
-          },
-        },
-        'draw',
-      ),
-  );
+  // A value for every setting a conversion can say; the rest block it.
+  const settings: Record<string, string | number> = {};
+  for (const [at, input] of (draw.inputs ?? []).entries()) {
+    // Each its own, so one carried over cannot stand for another.
+    const value =
+      input.field?.kind === 'number' ? 2 + at : `${input.name} given`;
+    const alone: WorkflowIn = {
+      name: 'Test',
+      nodes: {
+        draw: {type: 'model.generate_image', inputs: {[input.name]: value}},
+      },
+    };
+    if (input.field && !unconvertible(alone, 'draw')) {
+      settings[input.name] = value;
+    }
+  }
+
   const doc = toClassic(
     {
-      ...before,
-      nodes: {
-        draw: {
-          type: 'model.generate_image',
-          inputs: Object.fromEntries(said.map(name => [name, settings[name]])),
-        },
-      },
+      name: 'Test',
+      nodes: {draw: {type: 'model.generate_image', inputs: settings}},
     },
     'draw',
     SERVED,
   );
 
-  const given = Object.entries(doc.nodes!).flatMap(([id, node]) => {
-    const type = SERVED.get(node.type)!;
-    assert.ok(type, `${id} is a ${node.type}, which the Lab has not`);
-    return Object.entries(node.inputs ?? {}).map(([name, value]) => {
+  const given: unknown[] = [];
+  for (const node of Object.values(doc.nodes ?? {})) {
+    const type = SERVED.get(node.type);
+    assert.ok(type, `the Lab has no ${node.type}`);
+    for (const [name, value] of Object.entries(node.inputs ?? {})) {
       assert.ok(
         type.inputs?.some(input => input.name === name),
         `${node.type} has no input ${name}`,
       );
-      return value;
-    });
-  });
-  for (const name of said) {
-    assert.ok(given.includes(settings[name]), `${name} was not carried over`);
+      given.push(value);
+    }
   }
-  assert.ok(said.length >= 8, `only ${said.join(', ')} convert`);
+  for (const [name, value] of Object.entries(settings)) {
+    assert.ok(given.includes(value), `${name} was not carried over`);
+  }
+  assert.ok(Object.keys(settings).length >= 8, 'too few settings convert');
 });
