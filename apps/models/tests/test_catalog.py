@@ -79,6 +79,8 @@ def test_shipped_shrinkable_models_keep_room_for_a_segment() -> None:
         # The text encoder in RAM (klein: four references, in tiles, peak
         # highest).
         ("flux.2-klein-4b-q4_0", 7144, 3416, 5887),
+        # In one piece; four references peak at its budget, 8,904.
+        ("flux.2-klein-4b-q8_0", 7742, 3331, 7354),
         ("flux.2-klein-9b-q4_0", 9568, 6066, 10034),
         ("z-image-turbo-q4_0", 7148, 3460, 7117),
         # A fresh process's first picture.
@@ -143,9 +145,58 @@ def test_klein_4b_with_references_stays_within_its_grant(
 
 
 @pytest.mark.parametrize(
+    ("variant_id", "references", "grant", "peak", "rss"),
+    [
+        # Measured with the budgets `budget_mb` gives, encoder in RAM
+        # (`.claude/notes/gpu/IMAGES-MEASURED-2.md`): each reference count
+        # at its least, between, and at the want.
+        ("flux.2-klein-4b-q4_0", 1, 2560, 2294, 5582),
+        ("flux.2-klein-4b-q4_0", 2, 3560, 3362, 5777),
+        ("flux.2-klein-4b-q4_0", 2, 6000, 5392, 3318),
+        ("flux.2-klein-4b-q4_0", 3, 4560, 4402, 5777),
+        ("flux.2-klein-4b-q4_0", 3, 6000, 5662, 4775),
+        ("flux.2-klein-4b-q4_0", 4, 6628, 6348, 4777),
+        ("flux.2-klein-4b-q4_0", 4, 7000, 6704, 4806),
+        ("flux.2-klein-4b-q4_0", 4, 7500, 7144, 3315),
+        ("flux.2-klein-4b-q4_0", 4, 7856, 7144, 3311),
+        ("flux.2-klein-4b-q4_0", 0, 5000, 4420, 3281),
+        ("flux.2-klein-4b-q8_0", 0, 3072, 2750, 6606),
+        ("flux.2-klein-4b-q8_0", 1, 3072, 2824, 7314),
+        ("flux.2-klein-4b-q8_0", 2, 4072, 3874, 7030),
+        ("flux.2-klein-4b-q8_0", 4, 6072, 5992, 7354),
+        ("flux.2-klein-4b-q8_0", 4, 7000, 6726, 6386),
+        ("flux.2-klein-4b-q8_0", 4, 8000, 7722, 5371),
+        ("flux.2-klein-4b-q8_0", 4, 9610, 8904, 3280),
+        ("flux.2-klein-4b-q8_0", 0, 6000, 5334, 4181),
+        ("flux.2-klein-4b-q8_0", 0, 8000, 6276, 3285),
+    ],
+)
+def test_klein_4b_measured_at_its_budgets_stays_within_its_reserve(
+    variant_id: str, references: int, grant: int, peak: int, rss: int
+) -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant(variant_id)
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    spec = ledger.LoadSpec(
+        "klein",
+        "sdcpp",
+        (ledger.Placement("cuda:0", engine.need(variant, "cuda", 0)),),
+        60,
+        config=types.SimpleNamespace(references=True),
+    )
+    spec = sdcpp.for_references(spec, variant.memory, references)
+    placement = spec.placements[0]
+
+    assert placement.need.min_mb <= grant
+    assert peak <= grant
+    assert ledger.needs(placement, grant)["cpu"] >= rss
+
+
+@pytest.mark.parametrize(
     ("measured", "derived", "least_run", "ram_run"),
     [
-        ("flux.2-klein-4b-q4_0", "flux.2-klein-4b-q8_0", True, False),
         ("flux.2-klein-9b-q4_0", "flux.2-klein-9b-q8_0", True, False),
         ("flux.1-schnell-q4_0", "flux.1-schnell-q8_0", True, False),
         ("flux.1-dev-q4_0", "flux.1-dev-q8_0", True, False),

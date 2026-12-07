@@ -48,7 +48,8 @@
 # - ram_mb = peak RSS at a full grant + 256; min_ram_mb = peak RSS at
 #   min_mb + 256, where most weights wait in RAM; both rounded up to 64.
 # - min_mb = 2,560 (a 2.0 GiB budget) where a picture completed there,
-#   3,072 for FLUX.1 (12B) and for FLUX.2 klein 9B with a reference.
+#   3,072 for FLUX.1 (12B), and for FLUX.2 klein 9B and 4B q8 with a
+#   reference (one fails at 2,560: the first adds nothing to the least).
 # Each variant's comment gives its numbers. A variant "DERIVED, NOT
 # LOADED" takes its loaded sibling's overhead, `min_mb` (3,072 where the
 # sibling's least was never run for it) and `ref_mb`, and adds the
@@ -541,17 +542,21 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        # Measured with the encoder on the GPU: one piece 9,516, 7.0 s; RSS
-        # 2,386; at a 2.0 GiB budget 2,250, RSS 6,861. The encoder in RAM is
-        # DERIVED from q4_0: its overhead, and 1,755 MiB more file
-        # (min_ram_mb 6,208 + 1,755).
+        # Measured with the text encoder in RAM, through the manager: one
+        # piece 7,676, 7,742 with a starting picture or a mask, 6.4 s (7.5);
+        # four references at the want 8,904 (its budget, 706 under the
+        # grant), 55 s; RSS 3,331 at most. One reference does not run at a
+        # 2.0 GiB budget (a segment needs 2,017 MB of 1,709), so min_mb is
+        # 3,072: there one reference peaks 2,824 (23 s), text 2,750 (13 s),
+        # RSS 6,874; two at 4,072 peak 3,874, four at 6,072 peak 5,992 (59
+        # s), RSS 7,354, the most at a least.
         memory:
           weights_mb: 4261
           overhead_mb: 5349
-          min_mb: 2560
+          min_mb: 3072
           ref_mb: 1000
-          ram_mb: 4608
-          min_ram_mb: 8000
+          ram_mb: 3648
+          min_ram_mb: 7616
           one_piece: true
           encoder_in_ram: true
         devices: [cuda, metal, cpu]

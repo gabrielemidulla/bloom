@@ -830,7 +830,7 @@ def test_sdcpp_spawn_failure_removes_the_directory(
         (conftest.make_hardware(), "flux.2-klein-4b-q4_0", "cuda:0"),
         # Capped below what either wants: in less on the GPU, never the CPU.
         (
-            conftest.make_hardware(gpu_budget_mb=3000),
+            conftest.make_hardware(gpu_budget_mb=3500),
             "flux.2-klein-4b-q8_0",
             "cuda:0",
         ),
