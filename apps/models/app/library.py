@@ -46,6 +46,7 @@ import os
 import pathlib
 import re
 import shutil
+import socket
 from typing import Annotated, Literal
 import urllib.parse
 import uuid
@@ -1452,6 +1453,10 @@ class Library:
         host). A redirect is followed only over https and never to this
         machine or its network: the sources send files from CDNs whose
         hosts change, so the rule is on the address, not a list of names.
+        It is checked on the name, then on the address actually connected
+        to, so a name that resolves there, or comes to (DNS rebinding), is
+        refused too. The first request is Bloom's own: a source's address
+        an admin set, or a Civitai picture.
 
         Raises:
             problems.ProblemError: The source cannot be reached, refuses,
@@ -1461,7 +1466,7 @@ class Library:
         request = self._client.build_request(
             "GET", url, params=params, headers=headers
         )
-        for _ in range(_REDIRECTS + 1):
+        for hop in range(_REDIRECTS + 1):
             host = request.url.host
             if request.url.scheme == "https" and host in keys:
                 request.headers["Authorization"] = f"Bearer {keys[host]}"
@@ -1473,6 +1478,9 @@ class Library:
                 )
             except httpx.HTTPError as error:
                 raise _unreachable(source, error) from error
+            if hop and _private_peer(reply):
+                await reply.aclose()
+                raise _source_error(source, "redirected somewhere unsafe")
             if reply.is_redirect and "location" in reply.headers:
                 await reply.aclose()
                 location = request.url.join(reply.headers["location"])
@@ -1500,14 +1508,33 @@ class Library:
 
 
 def _private(host: str) -> bool:
-    """Whether a host names this machine or a private network."""
+    """Whether a host names this machine or a private network.
+
+    An address spelt as the system resolver also reads it (`2130706433`,
+    `0x7f000001`, `127.1`) counts as private whatever it is: no source
+    links to one.
+    """
+    host = host.rstrip(".").lower()
     if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
-        return False
+        try:
+            socket.inet_aton(host)
+        except OSError:
+            return False
+        return True
     return not address.is_global
+
+
+def _private_peer(reply: httpx.Response) -> bool:
+    """Whether a reply came from this machine or a private network."""
+    stream = reply.extensions.get("network_stream")
+    peer = stream.get_extra_info("server_addr") if stream else None
+    if not peer:
+        return False
+    return not ipaddress.ip_address(peer[0]).is_global
 
 
 class _FailedError(Exception):

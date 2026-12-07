@@ -1121,7 +1121,9 @@ offers say Bloom cannot check what they depict. Thumbnails are fetched
 here and re-encoded as WebP; past PG they are blurred until a person
 clicks to see them (`reveal`), and none past the ceiling is served.
 Redirects are followed only over https and never to this machine or a
-private address. An import streams into the blob store capped at the
+private address: not by name (`localhost.` too), not by any numeric
+spelling of an address, and not by the address actually connected to,
+so a name resolving there, or rebound to it, is refused. An import streams into the blob store capped at the
 source's size, checks its SHA-256, reads only the safetensors header and
 decides the family from its own tensor names (90% of its layers must
 match an installed variant, `lora_incompatible` otherwise); it is then an
