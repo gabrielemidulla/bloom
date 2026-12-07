@@ -50,30 +50,43 @@ DROP TABLE IF EXISTS measurements;
 
 
 class Kind(enum.StrEnum):
-    """Kinds of cloud provider; each speaks OpenAI's chat completions."""
+    """Kinds of provider.
+
+    Each speaks OpenAI's chat completions, except `bloom`: another Bloom's
+    model manager run alone as a worker, which draws pictures here.
+    """
 
     OPENAI = "openai"
     GEMINI = "gemini"
     OPENROUTER = "openrouter"
     ANTHROPIC = "anthropic"
     OPENAI_COMPATIBLE = "openai_compatible"
+    BLOOM = "bloom"
 
 
 class RemoteModel(pydantic.BaseModel):
     """A provider's model that roles may be bound to.
 
     Attributes:
-        model: The provider's id for it, sent upstream as `model`.
+        model: The provider's id for it, sent upstream as `model`; a
+            worker's catalog variant id.
         name: Its name for people.
+        capability: What it does: `chat`, or `image` for a worker's model.
         features: Abilities, as catalog models declare them (`tools`,
             `reasoning`, `vision`, `json_schema`).
         context: Longest context it takes, in tokens, if known.
+        family: A worker's image model: its family, whose LoRAs it takes.
+        image: A worker's image model: what it can do, as its catalog
+            declares it.
     """
 
     model: str
     name: str
+    capability: catalog.Capability = catalog.Capability.CHAT
     features: list[str] = []
     context: int | None = None
+    family: str | None = None
+    image: catalog.ImageDefaults | None = None
 
 
 class Provider(pydantic.BaseModel):

@@ -312,6 +312,7 @@ class Downloader:
             self._finish(record, DownloadStatus.FAILED, _describe(error))
             return
         record.bytes_done = record.bytes_total
+        _LOG.info("Downloaded %s", record.variant)
         self._finish(record, DownloadStatus.COMPLETED, None)
 
     def _finish(

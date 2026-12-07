@@ -2,6 +2,7 @@
 
 import functools
 import pathlib
+from typing import Annotated
 
 import pydantic
 import pydantic_settings
@@ -41,6 +42,9 @@ class Settings(pydantic_settings.BaseSettings):
         gpu_mb: Admin cap on the memory Bloom may use on each GPU, in MiB,
             in NVML order (e.g. `[10240]`). An empty list hides all GPUs.
         log_level: Level of the root logger, e.g. `INFO` or `DEBUG`.
+        pull: Catalog variants to download at start, comma-separated in
+            `BLOOM_MODELS_PULL`: how a worker run alone on another
+            machine is filled. Those present already complete at once.
     """
 
     model_config = pydantic_settings.SettingsConfigDict(
@@ -66,6 +70,14 @@ class Settings(pydantic_settings.BaseSettings):
     ram_mb: int | None = None
     gpu_mb: list[int] | None = None
     log_level: str = "INFO"
+    pull: Annotated[list[str], pydantic_settings.NoDecode] = []
+
+    @pydantic.field_validator("pull", mode="before")
+    @classmethod
+    def _split(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        return value
 
 
 @functools.cache

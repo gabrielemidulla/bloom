@@ -35,6 +35,8 @@ unsatisfiable: set[str] = set()
 downloaded: set[str] = {"tiny-q4"}
 # The family of the tiny model, as an image model's would be.
 tiny_family: str | None = None
+# When set, a Bloom worker's image model of this family serves every slot.
+worker_family: str | None = None
 # The query string of each library search, oldest first.
 searches: list[str] = []
 # Events to send, from the test thread.
@@ -180,7 +182,7 @@ def catalog() -> dict[str, Any]:
         "family": tiny_family,
         "variants": [variant],
     }
-    return {"models": [model], "roles": {}}
+    return {"api": 1, "models": [model], "roles": {}}
 
 
 @app.get("/roles")
@@ -243,6 +245,8 @@ def plan(body: dict[str, Any]) -> dict[str, Any]:
                     "reason": "Nothing fits.",
                 }
             )
+        elif worker_family:
+            slots.append(_worker_plan(slot["role"], worker_family))
         else:
             present = "tiny-q4" in downloaded
             slots.append(
@@ -266,6 +270,32 @@ def plan(body: dict[str, Any]) -> dict[str, Any]:
     satisfied = all(p["status"] == "ok" for p in slots if p["required"])
     total = 0 if "tiny-q4" in downloaded else 10
     return {"slots": slots, "download_bytes": total, "satisfied": satisfied}
+
+
+def _worker_plan(role: str, family: str) -> dict[str, Any]:
+    """A slot an admin bound to a Bloom worker's SDXL model."""
+    remote = {
+        "provider": "gpu",
+        "provider_name": "GPU box",
+        "kind": "bloom",
+        "model": "sdxl-q8",
+        "name": "SDXL",
+        "host": "gpu.test",
+        "logo": "cloud",
+        "capability": "image",
+        "features": [],
+        "family": family,
+        "image": {"size": 1024, "steps": 20, "max_steps": 50},
+    }
+    return {
+        "role": role,
+        "status": "ok",
+        "source": "admin",
+        "variant": "gpu:sdxl-q8",
+        "remote": remote,
+        "downloaded": True,
+        "reason": "Answered by GPU box (gpu.test).",
+    }
 
 
 @app.get("/events", response_class=sse.EventSourceResponse)
@@ -758,6 +788,13 @@ def list_library_imports() -> list[dict[str, Any]]:
 def list_library_entries() -> list[dict[str, Any]]:
     """Lists the library, newest first."""
     return list(reversed(_entries.values()))
+
+
+@app.get("/providers/{provider_id}/library/entries")
+def list_worker_library_entries(provider_id: str) -> list[dict[str, Any]]:
+    """Lists a worker's library: one SDXL LoRA of its own."""
+    del provider_id  # Unused.
+    return [{**_entry("105"), "id": "worker-watercolour"}]
 
 
 @app.delete("/library/entries/{entry_id}", response_model=None)

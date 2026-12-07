@@ -862,7 +862,8 @@ export const getOwnModelPlan = <ThrowOnError extends boolean = true>(options?: O
  *
  * The library is the admin's to fill, in Models › Find; a module only
  * offers what is there, so a person picks a LoRA by name and never
- * types a path.
+ * types a path. A slot bound to a worker's model draws with the
+ * worker's library, which the worker's admin fills.
  */
 export const listOwnSlotLoras = <ThrowOnError extends boolean = true>(parameters: {
     slot: string;

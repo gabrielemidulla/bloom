@@ -111,26 +111,29 @@ async def list_own_slot_loras(
 
     The library is the admin's to fill, in Models › Find; a module only
     offers what is there, so a person picks a LoRA by name and never
-    types a path.
+    types a path. A slot bound to a worker's model draws with the
+    worker's library, which the worker's admin fills.
     """
     require_permission(module_registry, module_id, "models")
     module = module_registry.get(module_id)
     assert module is not None and module.manifest is not None
-    plan, catalog, settings, entries = await asyncio.gather(
+    plan, catalog, settings = await asyncio.gather(
         model_manager.plan(models_client, module.manifest),
         model_manager.call(models_client, "GET", "/catalog"),
         model_manager.call(models_client, "GET", "/library/settings"),
-        model_manager.call(models_client, "GET", "/library/entries"),
     )
-    served = next((s.model for s in plan.slots if s.slot == slot), None)
-    family = next(
-        (
-            model.family
-            for model in ms.CatalogOut.model_validate(catalog).models
-            if model.id == served
-        ),
-        None,
-    )
+    served = next((s for s in plan.slots if s.slot == slot), None)
+    remote = served.remote if served else None
+    family = remote.family if remote else None
+    if remote is None:
+        family = next(
+            (
+                model.family
+                for model in ms.CatalogOut.model_validate(catalog).models
+                if served and model.id == served.model
+            ),
+            None,
+        )
     found = next(
         (
             each
@@ -147,6 +150,13 @@ async def list_own_slot_loras(
             why_not="No image model with a known family serves this slot.",
             loras=[],
         )
+    entries = await model_manager.call(
+        models_client,
+        "GET",
+        f"/providers/{remote.provider}/library/entries"
+        if remote
+        else "/library/entries",
+    )
     return schemas.ModuleLoras(
         family=found.id,
         family_name=found.name,

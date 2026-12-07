@@ -89,10 +89,10 @@ def _binding(
                 "A provider's model answers outside this machine, so only "
                 "an admin's choice binds one: send `origin: admin`.",
             )
-        _check_role_capability(rt, role, catalog.Capability.CHAT)
+        _check_role_capability(rt, role, remote.capability)
         return state.Binding(
             role=role,
-            capability=catalog.Capability.CHAT,
+            capability=remote.capability,
             variant=body.variant,
             keep_alive=body.keep_alive,
             origin=body.origin,

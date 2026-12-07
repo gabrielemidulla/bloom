@@ -4,7 +4,9 @@ A request loads its role's instance on demand, holds it busy while the
 engine answers, and passes the engine's answer through unchanged, including
 server-sent event streams. A role whose model is not downloaded yields a
 `model_not_downloaded` problem; nothing is downloaded implicitly. A role
-bound to a provider's model is answered by the provider (see `providers`).
+bound to a provider's model is answered by the provider (see `providers`),
+one bound to a worker's image model by that worker, which draws it as this
+Bloom would have (`X-Bloom-Variant`).
 
 A streamed chat completion that asks for it (`stream_options`
 `include_loading`) and waits for its model to load longer than
@@ -20,6 +22,7 @@ import asyncio
 from collections.abc import AsyncIterator
 import contextlib
 import dataclasses
+import datetime
 import json
 import math
 import re
@@ -31,6 +34,7 @@ import fastapi
 from fastapi import responses
 import httpx
 from PIL import ImageOps
+import pydantic
 from starlette import background
 
 from app import catalog
@@ -58,6 +62,15 @@ _RELOADED_UNNAMED = plan.reloaded("something else")
 _OVER_BUDGET = re.compile(r"MB device / [\d.]+ MB budget")
 
 _ERRORS = problems.responses(400, 404, 409, 429, 502, 503)
+_LocalOnly = Annotated[
+    str,
+    fastapi.Header(
+        alias="X-Bloom-Local-Only",
+        description="Roles whose data stays on this machine, separated by "
+        "commas; core names the request's role when it is a `local_only` "
+        "module slot.",
+    ),
+]
 _JSON_OR_STREAM = {
     200: {
         "description": "The engine's JSON answer, or server-sent chunks when "
@@ -90,15 +103,7 @@ def list_models(rt: deps.Runtime) -> schemas.ModelList:
 async def create_chat_completion(
     body: schemas.ChatIn,
     rt: deps.Runtime,
-    local_only: Annotated[
-        str,
-        fastapi.Header(
-            alias="X-Bloom-Local-Only",
-            description="Roles whose data stays on this machine, separated "
-            "by commas; core names the request's role when it is a "
-            "`local_only` module slot.",
-        ),
-    ] = "",
+    local_only: _LocalOnly = "",
     unnamed: Annotated[
         bool,
         fastapi.Header(
@@ -132,14 +137,7 @@ async def create_chat_completion(
     tools = bool((body.model_extra or {}).get("tools"))
     binding = rt.binding(body.model, catalog.Capability.CHAT)
     if binding.remote:
-        if body.model in {r.strip() for r in local_only.split(",")}:
-            raise problems.ProblemError(
-                409,
-                "slot_local_only",
-                "Kept on this machine",
-                f"{body.model!r} is bound to a cloud model, but what it is "
-                "sent stays on this machine. Bind a downloaded model to it.",
-            )
+        _keep_local(body.model, local_only)
         return await _remote(rt, binding, body, tools)
     if tools:
         _ensure_tools(rt, body.model, binding)
@@ -162,6 +160,18 @@ async def create_chat_completion(
         say_loading=say_loading,
         unnamed=unnamed,
     )
+
+
+def _keep_local(role: str, local_only: str) -> None:
+    """Refuses to send a `local_only` role's request off this machine."""
+    if role in {r.strip() for r in local_only.split(",")}:
+        raise problems.ProblemError(
+            409,
+            "slot_local_only",
+            "Kept on this machine",
+            f"{role!r} is bound to a model on another machine, but what it "
+            "is sent stays on this machine. Bind a downloaded model to it.",
+        )
 
 
 def _include_loading(body: schemas.ChatIn) -> bool:
@@ -290,6 +300,16 @@ _Unnamed = Annotated[
         "names: core sets it for callers who may not see the models.",
     ),
 ]
+_Variant = Annotated[
+    str,
+    fastapi.Header(
+        alias="X-Bloom-Variant",
+        description="An image variant of this machine's catalog, downloaded, "
+        "to draw with in place of the role's model: how another Bloom draws "
+        "through this one as its worker. Core never passes it on, so "
+        "people and modules draw with their roles' models.",
+    ),
+]
 
 
 @router.post(
@@ -301,6 +321,8 @@ async def create_image(
     body: schemas.ImagesIn,
     rt: deps.Runtime,
     unnamed: _Unnamed = False,
+    local_only: _LocalOnly = "",
+    variant: _Variant = "",
 ) -> responses.Response:
     """Draws pictures with the role's model.
 
@@ -324,8 +346,19 @@ async def create_image(
     planned as a first load (idle models may be unloaded for it); where
     it could never fit, the request is refused (`insufficient_memory`)
     saying how many reference pictures would fit.
+
+    A role bound to a worker's model is drawn by that worker: the request,
+    checked here, goes to it as it came, and its answer, events and
+    refusals come back as it gave them, its variant named as here
+    (`<provider>:<variant>`). A role named in `X-Bloom-Local-Only` is
+    never sent to one (`slot_local_only`).
     """
-    return await _draw(rt, body, _painter(rt, body.model), unnamed=unnamed)
+    binding = _image_binding(rt, body.model, variant, local_only)
+    if binding.remote:
+        return await _to_worker(
+            rt, binding, body, "/images/generations", unnamed=unnamed
+        )
+    return await _draw(rt, body, _painter(rt, binding), unnamed=unnamed)
 
 
 @router.post(
@@ -334,7 +367,11 @@ async def create_image(
     responses=_PICTURES,
 )
 async def create_image_from_graph(
-    body: graph.ImageGraphIn, rt: deps.Runtime, unnamed: _Unnamed = False
+    body: graph.ImageGraphIn,
+    rt: deps.Runtime,
+    unnamed: _Unnamed = False,
+    local_only: _LocalOnly = "",
+    variant: _Variant = "",
 ) -> responses.Response:
     """Draws the picture a graph of ComfyUI's classic nodes makes.
 
@@ -352,8 +389,16 @@ async def create_image_from_graph(
     fed by another, or a LoRA that changes the text encoder at a CLIP
     strength other than its model strength), `lora_not_found`, or a
     problem of the request it folds into.
+
+    A role bound to a worker's model has the worker fold and draw the
+    graph, as `images/generations` has it draw a request.
     """
-    painter = _painter(rt, body.model)
+    binding = _image_binding(rt, body.model, variant, local_only)
+    if binding.remote:
+        return await _to_worker(
+            rt, binding, body, "/images/graph", unnamed=unnamed
+        )
+    painter = _painter(rt, binding)
     picture = graph.lower(body)
     request = graph.fold(
         picture,
@@ -383,8 +428,41 @@ class _Painter:
     variant: catalog.Variant
 
 
-def _painter(rt: runtime.Runtime, role: str) -> _Painter:
-    spec = rt.spec(rt.binding(role, catalog.Capability.IMAGE))
+def _image_binding(
+    rt: runtime.Runtime, role: str, variant: str, local_only: str
+) -> state.Binding:
+    """What a picture is drawn with: the role's model, or the one named.
+
+    Another Bloom names the variant it draws with here (`X-Bloom-Variant`):
+    one of this catalog's image variants, never a provider's model, so a
+    picture is never sent on again.
+    """
+    if not variant:
+        binding = rt.binding(role, catalog.Capability.IMAGE)
+        if binding.remote:
+            _keep_local(role, local_only)
+        return binding
+    found = rt.catalog.variant(variant)
+    if found is None or found[0].capability != catalog.Capability.IMAGE:
+        raise problems.ProblemError(
+            404,
+            "variant_not_found",
+            "Unknown model",
+            f"This worker has no image model {variant!r} in its catalog. "
+            "Test it in Models › Providers, and bind the role to a model it "
+            "offers.",
+        )
+    return state.Binding(
+        role=role,
+        capability=catalog.Capability.IMAGE,
+        model=found[0].id,
+        variant=variant,
+        updated_at=datetime.datetime.now(datetime.UTC),
+    )
+
+
+def _painter(rt: runtime.Runtime, binding: state.Binding) -> _Painter:
+    spec = rt.spec(binding)
     model, variant = rt.catalog.variant(spec.key) or (None, None)
     assert model is not None and variant is not None and model.image is not None
     return _Painter(spec, model, variant)
@@ -1009,21 +1087,7 @@ async def _remote(
     tools: bool,
 ) -> responses.Response:
     """Sends a chat completion to the provider of the role's model."""
-    provider_id, model_id = binding.remote or ("", "")
-    provider = rt.state.provider(provider_id)
-    model = (
-        next((m for m in provider.models if m.model == model_id), None)
-        if provider
-        else None
-    )
-    if provider is None or model is None:
-        raise problems.ProblemError(
-            409,
-            "remote_model_gone",
-            "Model no longer offered",
-            f"{body.model!r} is bound to {binding.variant!r}, which its "
-            "provider no longer offers. Bind the role again.",
-        )
+    provider, model = _offered(rt, binding)
     if tools:
         _need_tools(body.model, model.name, model.features)
     await providers.check_base_url(provider.base_url)
@@ -1079,6 +1143,132 @@ async def _remote(
     with contextlib.suppress(ValueError, AttributeError):
         content = json.dumps(providers.normalize(json.loads(content))).encode()
     return responses.Response(content, media_type=media_type)
+
+
+def _offered(
+    rt: runtime.Runtime, binding: state.Binding
+) -> tuple[state.Provider, state.RemoteModel]:
+    """The provider of a role's model, and the model as it offers it.
+
+    Raises:
+        problems.ProblemError: It no longer offers the model.
+    """
+    provider_id, model_id = binding.remote or ("", "")
+    provider = rt.state.provider(provider_id)
+    model = (
+        next((m for m in provider.models if m.model == model_id), None)
+        if provider
+        else None
+    )
+    if provider is None or model is None:
+        raise problems.ProblemError(
+            409,
+            "remote_model_gone",
+            "Model no longer offered",
+            f"{binding.role!r} is bound to {binding.variant!r}, which its "
+            "provider no longer offers. Bind the role again.",
+        )
+    return provider, model
+
+
+async def _to_worker(
+    rt: runtime.Runtime,
+    binding: state.Binding,
+    body: pydantic.BaseModel,
+    path: str,
+    *,
+    unnamed: bool,
+) -> responses.Response:
+    """Has a worker draw a picture request, and relays its answer.
+
+    The request was checked here by the schema the worker checks it with,
+    and goes as it came; the worker draws it with the variant named in
+    `X-Bloom-Variant`, its own LoRAs and its own limits. Its answer and
+    events come back one for one, its refusals in its own words and codes,
+    only the variant named as this Bloom names it.
+    """
+    provider, model = _offered(rt, binding)
+    await providers.check_base_url(provider.base_url)
+    api_key = rt.api_key(provider)
+    sent = providers.headers(provider.kind, api_key) | {
+        "X-Bloom-Variant": model.model
+    }
+    if unnamed:
+        sent["X-Bloom-Unnamed"] = "true"
+    request = rt.client.build_request(
+        "POST",
+        f"{provider.base_url}/v1{path}",
+        json=body.model_dump(mode="json", exclude_unset=True),
+        headers=sent,
+        timeout=providers.TIMEOUT,
+    )
+    try:
+        reply = await rt.client.send(
+            request, stream=True, follow_redirects=False
+        )
+    except httpx.HTTPError as error:
+        problem = providers.unreachable(provider, error)
+        providers.record(rt.state, provider, problem)
+        raise problem from None
+    if not reply.is_success:
+        content = await reply.aread()
+        await reply.aclose()
+        problem = providers.worker_problem(provider, reply, content, api_key)
+        providers.record(rt.state, provider, problem)
+        raise problem
+    if provider.status != "ok":
+        providers.record(rt.state, provider, None)
+    media_type = reply.headers.get("content-type", "application/json")
+    if media_type.startswith("text/event-stream"):
+        return responses.StreamingResponse(
+            _worker_events(provider, reply, binding.variant),
+            media_type=media_type,
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            background=background.BackgroundTask(reply.aclose),
+        )
+    try:
+        content = await reply.aread()
+    except httpx.HTTPError as error:
+        raise providers.unreachable(provider, error) from None
+    finally:
+        await reply.aclose()
+    return responses.Response(
+        _ours(content, binding.variant), media_type=media_type
+    )
+
+
+def _ours(data: bytes, variant: str) -> bytes:
+    """A worker's answer or event, its `variant` named as this Bloom does."""
+    try:
+        found = json.loads(data)
+    except ValueError:
+        return data
+    if not isinstance(found, dict) or "variant" not in found:
+        return data
+    return json.dumps(found | {"variant": variant}).encode()
+
+
+async def _worker_events(
+    provider: state.Provider, reply: httpx.Response, variant: str
+) -> AsyncIterator[bytes]:
+    """Relays a worker's events; one that stops midway ends with an error."""
+    try:
+        async for line in reply.aiter_lines():
+            sent = line.encode()
+            if line.startswith("data:"):
+                sent = b"data: " + _ours(sent[5:], variant)
+            yield sent + b"\n"
+    except httpx.HTTPError:
+        yield _sse(
+            {
+                "type": "error",
+                "code": "provider_unreachable",
+                "detail": f"{provider.name} stopped answering midway, so "
+                "the pictures were not all drawn. Try again.",
+            }
+        )
+    finally:
+        await reply.aclose()
 
 
 async def _remote_events(

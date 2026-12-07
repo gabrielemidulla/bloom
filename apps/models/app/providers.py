@@ -1,11 +1,13 @@
-"""Cloud providers: chat models that answer outside this machine.
+"""Providers: models that answer outside this machine.
 
 A provider is an OpenAI-compatible chat completions API: OpenAI, Gemini,
 OpenRouter, Anthropic (through its OpenAI SDK compatibility, for now) or any
 other server (vLLM, llama.cpp, Ollama, on Runpod, Modal or a box of one's
-own). Its models are bound to roles like catalog variants, but nothing runs
-here: a request goes straight to the provider, outside the scheduler and its
-memory ledger, and resolution never picks one by itself.
+own); or a Bloom worker, another Bloom's model manager run alone on a
+machine with a GPU, whose downloaded image models draw for this one. Its
+models are bound to roles like catalog variants, but nothing runs here: a
+request goes straight to the provider, outside the scheduler and its memory
+ledger, and resolution never picks one by itself.
 
 What is sent is decided here, per kind: only an allow-list of request
 fields, so nothing turns on a provider's own tools that fetch the web or
@@ -31,9 +33,15 @@ from cryptography.hazmat.primitives.ciphers import aead
 import httpx
 import pydantic
 
+from app import catalog
+from app import library
 from app import problems
 from app import state
 
+# The version of this API that one Bloom asks of another it uses as a
+# worker, given in `GET /catalog`: it moves on when what one sends the
+# other, or reads of it, changes.
+API_VERSION = 1
 _NONCE_BYTES = 12
 # Generous reads: a model may think for minutes before its first token.
 TIMEOUT = httpx.Timeout(10, read=600)
@@ -50,6 +58,7 @@ NAMES = {
     state.Kind.OPENROUTER: "OpenRouter",
     state.Kind.ANTHROPIC: "Anthropic",
     state.Kind.OPENAI_COMPATIBLE: "Your server",
+    state.Kind.BLOOM: "Bloom worker",
 }
 # Features a model of each kind is assumed to have until someone says
 # otherwise: tools are near universal at the large providers; a server of
@@ -103,8 +112,11 @@ class Remote(pydantic.BaseModel):
         host: Where requests go, e.g. `api.openai.com`.
         logo: A `BrandLogo` name of `@bloom/ui`, or `cloud` for a neutral
             mark (a provider whose terms allow no logo, or an unknown one).
+        capability: What it does: `chat`, or `image` for a worker's model.
         features: Its declared abilities.
         context: Its context window, in tokens, if known.
+        family: A worker's image model: the family whose LoRAs it takes.
+        image: A worker's image model: what it can do.
     """
 
     provider: str
@@ -114,8 +126,11 @@ class Remote(pydantic.BaseModel):
     name: str
     host: str
     logo: str
+    capability: catalog.Capability = catalog.Capability.CHAT
     features: list[str]
     context: int | None = None
+    family: str | None = None
+    image: catalog.ImageDefaults | None = None
 
 
 def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
@@ -128,8 +143,11 @@ def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
         name=model.name,
         host=host(provider.base_url),
         logo=logo(provider.kind, provider.base_url),
+        capability=model.capability,
         features=model.features,
         context=model.context,
+        family=model.family,
+        image=model.image,
     )
 
 
@@ -142,9 +160,9 @@ def logo(kind: state.Kind, base_url: str) -> str:
     """Returns the mark shown for a provider.
 
     Each kind with an address of its own shows its maker's mark. A server
-    of one's own shows its host's mark when it is a known one.
+    of one's own, or a worker, shows its host's mark when it is a known one.
     """
-    if kind != state.Kind.OPENAI_COMPATIBLE:
+    if kind not in (state.Kind.OPENAI_COMPATIBLE, state.Kind.BLOOM):
         return kind.value
     name = host(base_url)
     if name.endswith((".runpod.ai", ".runpod.net")):
@@ -312,10 +330,14 @@ async def list_models(
     listed where the list says which they are: OpenRouter's and Gemini's
     (its native list, as its OpenAI one does not say).
 
+    A worker lists its downloaded image models (`worker_models`).
+
     Raises:
         problems.ProblemError: The provider is unreachable, refused the
             key, or answered something that is not a model list.
     """
+    if provider.kind == state.Kind.BLOOM:
+        return await worker_models(client, provider, api_key)
     sent = headers(provider.kind, api_key)
     if provider.kind == state.Kind.OPENROUTER:
         await _get(client, provider, f"{provider.base_url}/key", sent, api_key)
@@ -350,6 +372,174 @@ async def list_models(
         model_id = model_id.removeprefix("models/")
         found[model_id] = _listed(provider.kind, model_id, entry)
     return sorted(found.values(), key=lambda model: model.model)
+
+
+class _WorkerVariant(pydantic.BaseModel):
+    id: str
+    downloaded: bool
+
+
+class _WorkerModel(pydantic.BaseModel):
+    """A model of a worker's catalog, as far as this Bloom reads it."""
+
+    id: str
+    name: str
+    capability: str
+    features: list[str] = []
+    family: str | None = None
+    image: catalog.ImageDefaults | None = None
+    variants: list[_WorkerVariant]
+
+
+async def worker_models(
+    client: httpx.AsyncClient,
+    provider: state.Provider,
+    api_key: str | None,
+) -> list[state.RemoteModel]:
+    """Asks a worker for its downloaded image models, which tests the key.
+
+    Its `GET /catalog` says that it is a Bloom model manager and which
+    version of this API it speaks; one of another version is refused,
+    saying which side to update. Each downloaded variant of an image model
+    is offered with the family and the settings its catalog declares.
+
+    Raises:
+        problems.ProblemError: It is unreachable, refused the key, is not
+            a Bloom model manager, or speaks another version of the API.
+    """
+    body = await _get(
+        client,
+        provider,
+        f"{provider.base_url}/catalog",
+        headers(provider.kind, api_key),
+        api_key,
+    )
+    if not isinstance(body, dict) or not isinstance(body.get("models"), list):
+        raise problems.ProblemError(
+            502,
+            "not_a_worker",
+            "Not a Bloom worker",
+            f"{provider.name} did not answer as a Bloom model manager. Give "
+            "the address of the worker's models service, e.g. "
+            "https://gpu.example.com:4101, without /v1.",
+        )
+    api = body.get("api")
+    if api != API_VERSION:
+        newer = isinstance(api, int) and api > API_VERSION
+        raise problems.ProblemError(
+            409,
+            "worker_incompatible",
+            "Versions differ",
+            f"{provider.name} runs "
+            + ("a newer" if newer else "an older")
+            + " Bloom than this one, which cannot draw through it. "
+            + (
+                "Update this Bloom, then add the worker again."
+                if newer
+                else "Update the worker to this Bloom's version, then add "
+                "it again."
+            ),
+        )
+    try:
+        models = pydantic.TypeAdapter(list[_WorkerModel]).validate_python(
+            body["models"]
+        )
+    except pydantic.ValidationError:
+        raise problems.ProblemError(
+            502,
+            "provider_unexpected",
+            "Catalog unreadable",
+            f"{provider.name}'s catalog could not be read, though it "
+            "speaks this Bloom's version. Update both to the same release.",
+        ) from None
+    return sorted(
+        (
+            state.RemoteModel(
+                model=variant.id,
+                name=model.name,
+                capability=catalog.Capability.IMAGE,
+                features=model.features,
+                family=model.family,
+                image=model.image,
+            )
+            for model in models
+            if model.capability == catalog.Capability.IMAGE
+            and model.image is not None
+            for variant in model.variants
+            if variant.downloaded
+        ),
+        key=lambda found: found.model,
+    )
+
+
+async def worker_library(
+    client: httpx.AsyncClient,
+    provider: state.Provider,
+    api_key: str | None,
+) -> list[library.LibraryEntryOut]:
+    """Asks a worker for its library: the LoRAs its models draw with.
+
+    Its admin fills it, under its own content settings.
+
+    Raises:
+        problems.ProblemError: It is unreachable, refused the key, or
+            answered something that is not a library.
+    """
+    body = await _get(
+        client,
+        provider,
+        f"{provider.base_url}/library/entries",
+        headers(provider.kind, api_key),
+        api_key,
+    )
+    try:
+        return pydantic.TypeAdapter(
+            list[library.LibraryEntryOut]
+        ).validate_python(body)
+    except pydantic.ValidationError:
+        raise problems.ProblemError(
+            502,
+            "provider_unexpected",
+            "Library unreadable",
+            f"{provider.name}'s library could not be read. Update it and "
+            "this Bloom to the same release.",
+        ) from None
+
+
+def worker_problem(
+    provider: state.Provider,
+    reply: httpx.Response,
+    content: bytes,
+    api_key: str | None,
+) -> problems.ProblemError:
+    """A worker's refusal: its own problem document, as it said it.
+
+    What it says of a picture (a setting its model lacks, a graph it cannot
+    draw, its memory) is for the person as it is, with its code and node.
+    A refused key, a redirect or an answer that is no problem document is
+    told as any provider's (`refusal`).
+    """
+    try:
+        found = problems.Problem.model_validate_json(content)
+    except pydantic.ValidationError:
+        found = None
+    if (
+        found is None
+        or reply.status_code == http.HTTPStatus.UNAUTHORIZED
+        or reply.status_code < http.HTTPStatus.BAD_REQUEST
+    ):
+        return refusal(provider, reply, content, api_key)
+    retry = reply.headers.get("retry-after")
+    error = problems.ProblemError(
+        reply.status_code,
+        found.code,
+        found.title,
+        found.detail.replace(api_key, "[key]") if api_key else found.detail,
+        {"Retry-After": retry} if retry else None,
+        node=found.node,
+    )
+    error.problem.errors = found.errors
+    return error
 
 
 def _chats(kind: state.Kind, entry: dict[str, Any]) -> bool:
