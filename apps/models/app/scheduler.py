@@ -187,6 +187,9 @@ class Scheduler:
         self._queue: collections.deque[object] = collections.deque()
         # Per key, requests waiting for their instance (`_reuse`).
         self._lines: dict[str, collections.deque[object]] = {}
+        # Pinned instances dropped as their memory did not come back: pinned
+        # again at their next load.
+        self._repin: set[str] = set()
         self._changed = asyncio.Condition()
         # Spawns on a device run one at a time, so its growth during a load
         # is that load's when nothing else there started, ended or stopped
@@ -716,7 +719,8 @@ class Scheduler:
         Runs without awaiting, right after `plan()`, so decisions and
         reservations are atomic.
         """
-        pinned = False
+        pinned = spec.key in self._repin
+        self._repin.discard(spec.key)
         for victim in decided.victims:
             victim.state = ledger.State.STOPPING
             if victim.key != spec.key:
@@ -784,7 +788,7 @@ class Scheduler:
             # other programs kept: as it was beats unloaded and unpinned,
             # and the request is refused for what happened, not as if the
             # engine failed. A restart to grow is planned again with what
-            # is there.
+            # is there (pinned again, if an admin pinned it meanwhile).
             error = TimeoutError("its memory did not come back")
             restored = await self._load_instead(instance, error, fallback)
             if restored is not None:
@@ -795,6 +799,8 @@ class Scheduler:
                 frozenset({"others"}),
             )
         if not spawned:
+            if instance.pinned:
+                self._repin.add(instance.key)
             self._drop(instance)
             instance.settled.set()
             self._on_event("unloaded", instance)

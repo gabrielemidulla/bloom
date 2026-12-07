@@ -629,6 +629,40 @@ async def test_a_restart_whose_memory_does_not_come_back_starts_as_it_was(
     assert again.busy == 0
 
 
+async def test_a_pin_outlasts_a_restart_whose_memory_never_comes_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    engine = FakeEngine()
+    clock = FakeClock()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, clock, devices=devices)
+    devices.foreign["cuda:0"] = 6000
+    async with scheduler.use(_spec("b", 8000, min_mb=2000)):
+        pass
+    scheduler.pin("b", True)
+    devices.foreign["cuda:0"] = 0
+    engine.stop_gate = asyncio.Event()
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=5000))
+    )
+    await _turns()
+
+    # Other programs take even what it had, while it stops.
+    devices.foreign["cuda:0"] = 7000
+    engine.stop_gate.set()
+    for _ in range(2):
+        await _turns()
+        clock.now += 31
+    with pytest.raises(sched.InsufficientMemoryError):
+        await larger
+    assert scheduler.get("b") is None
+
+    devices.foreign["cuda:0"] = 0
+    async with scheduler.use(_spec("b", 8000, min_mb=2000)) as again:
+        assert again.pinned
+
+
 async def test_a_restart_for_a_request_that_fails_starts_again_as_it_was() -> (
     None
 ):
