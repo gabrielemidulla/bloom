@@ -119,7 +119,7 @@ Model manager, passed through by core unchanged.
 | <span id="reindex_required" />`reindex_required` | 409 | Rebinding an embedding role to a model with different vectors. Vectors of different models do not mix. Send `acknowledge_reindex` once you will re-embed. |
 | <span id="variant_not_in_catalog" />`variant_not_in_catalog` | 409 | The role is bound to a variant that is no longer in the catalog. Bind the role again. |
 | <span id="model_not_downloaded" />`model_not_downloaded` | 409 | The model is not downloaded yet. Start it with `POST /downloads`. `detail` says how much remains. |
-| <span id="insufficient_memory" />`insufficient_memory` | 503 | The model does not fit in the memory Bloom may use, or not next to what is pinned. Unpin a model, or bind a smaller one. See [GPU setup](/run/gpu). |
+| <span id="insufficient_memory" />`insufficient_memory` | 503 | The model can never fit in the memory Bloom may use, or not next to what is pinned and other programs; for a picture with reference pictures, the `detail` says how many would fit. Unpin a model, send fewer reference pictures, or bind a smaller model. See [GPU setup](/run/gpu). |
 | <span id="queue_full" />`queue_full` | 429 | Too many requests are waiting for a model to load. Retry after the seconds in the `Retry-After` header. |
 | <span id="engine_failed" />`engine_failed` | 503 | The model's engine failed to start. See the engine log in the models volume's `logs/`. |
 | <span id="engine_error" />`engine_error` | 502 | The engine failed to answer a request. It may have crashed; the next request loads it again. |

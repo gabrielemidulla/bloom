@@ -41,22 +41,30 @@ _DONE = ("completed", "failed", "cancelled")
 # and the buffers it registers, not the CUDA context (docs/guides/backend.md
 # at f036d77). Measured on an RTX 3060 at most 487 MiB over a budget that
 # binds when it decodes in tiles (FLUX.2 klein 9B with four reference
-# pictures), but 646 for klein 4B with its encoder in RAM and four, which
-# its want leaves unbound; up to 662 over in one piece, which is why a
-# grant below the want decodes in tiles (see `catalog/image.yaml`).
+# pictures); up to 662 over in one piece, which is why a grant below the
+# want decodes in tiles (see `catalog/image.yaml`).
 _OUTSIDE_BUDGET_MB = 512
+# What a model that takes reference pictures may hold beyond that: klein
+# 4B with its encoder in RAM and four went 646 over a budget that binds,
+# at a grant of 6,628, so 134 past the grant. At its least for four it
+# went 422 over, so up to this above its least it keeps the budget it was
+# measured in there; and the budget it gives up keeps as much more of its
+# weights in RAM.
+_REFERENCES_OUTSIDE_MB = 192
 # System RAM an instance on a GPU holds at a full grant, for a model that
 # does not declare its measured `ram_mb`: in the catalog, SD3.5 and SDXL
 # hold 2,158 to 2,679 MiB resident, larger models and those keeping their
 # encoders in RAM more (see `catalog/image.yaml`).
 _RAM_MB = 2560
-# What a grant below the want adds to the RAM it frees on the GPU, for a
-# model that does not declare its measured `min_ram_mb`.
+# What its least adds to the RAM it frees on the GPU, for a model that
+# does not declare its measured `min_ram_mb`.
 _SHORT_RAM_MB = 600
 # Where a pass spends its time, as fractions of it: encoding the prompt,
 # sampling, then decoding and encoding the picture.
 _SAMPLING_STARTS = 0.1
 _SAMPLING_ENDS = 0.9
+# The components that are text encoders.
+_ENCODERS = ("llm", "clip_l", "clip_g", "t5xxl")
 # The flag that loads each component: the text encoders' keep their
 # underscores (`sd-server --help` at f036d77).
 _FLAGS = {
@@ -83,6 +91,7 @@ class Config:
             piece (`Memory.one_piece`).
         encoder_in_ram: Whether the text encoders' weights stay in RAM on
             a GPU (`Memory.encoder_in_ram`).
+        references: Whether it takes reference pictures (`Memory.ref_mb`).
     """
 
     model_dir: pathlib.Path
@@ -91,6 +100,7 @@ class Config:
     cfg_scale: float
     one_piece: bool = False
     encoder_in_ram: bool = False
+    references: bool = False
 
 
 class GenerationError(Exception):
@@ -191,7 +201,9 @@ def for_references(
     """Returns `spec` with the least a request's reference pictures need.
 
     Each past the first adds `memory.ref_mb` to the least on a GPU, up to
-    the want; an instance granted less restarts for the request. What the
+    the want; an instance granted less restarts for the request (`plan`).
+    Measured on CUDA, it is applied to Metal as it is: there a grant and
+    RAM are one memory, both reserved in full. What the
     extra grant holds goes to sampling, not to weights: the RAM it keeps
     there is the RAM it keeps at its own least (measured with references).
     """
@@ -202,17 +214,29 @@ def for_references(
     for placement in spec.placements:
         need = placement.need
         if placement.device != "cpu":
-            least = min(need.want_mb, need.min_mb + extra)
-            short = need.short_ram_mb
             need = dataclasses.replace(
-                need,
-                min_mb=least,
-                short_ram_mb=None
-                if short is None
-                else short + least - need.min_mb,
+                need, min_mb=min(need.want_mb, need.min_mb + extra)
             )
         placements.append(dataclasses.replace(placement, need=need))
     return dataclasses.replace(spec, placements=tuple(placements))
+
+
+def budget_mb(spec: ledger.LoadSpec, device: str, grant_mb: int) -> int:
+    """Returns the `--max-vram` of an instance granted `grant_mb` on a GPU.
+
+    It keeps weights in RAM rather than exceed its budget, so the grant is
+    the budget plus what `sd-server` holds beyond it.
+    """
+    budget = grant_mb - _OUTSIDE_BUDGET_MB
+    if spec.config.references:
+        least = next(
+            p.need.min_mb for p in spec.placements if p.device == device
+        )
+        budget = max(
+            budget - _REFERENCES_OUTSIDE_MB,
+            min(budget, least - _OUTSIDE_BUDGET_MB),
+        )
+    return max(budget, _OUTSIDE_BUDGET_MB)
 
 
 def tiles(instance: ledger.Instance, inputs: Inputs) -> bool:
@@ -285,17 +309,28 @@ class SdCpp:
         RAM is the catalog's measured `ram_mb` and `min_ram_mb` where given.
         """
         del context, learned_mb  # No context; it never learns.
-        want = variant.memory.estimate_mb(0)
-        if kind == "cpu":
-            return ledger.Need(want, want)
         memory = variant.memory
+        want = memory.estimate_mb(0)
+        if kind == "cpu":
+            if memory.encoder_in_ram:
+                # `weights_mb` leaves out the encoders a GPU keeps in RAM;
+                # on the CPU they are held with the rest.
+                encoders = sum(
+                    file.bytes
+                    for file in variant.source.files
+                    if file.component in _ENCODERS
+                )
+                want += math.ceil(encoders / 2**20)
+            return ledger.Need(want, want)
         least = min(memory.min_mb or want, want)
-        short = _SHORT_RAM_MB
-        if memory.min_ram_mb is not None:
-            # Reserved `min_ram_mb` at its least, less what a larger grant
-            # holds on the GPU instead.
-            short = memory.min_ram_mb - (want - least)
-        return ledger.Need(want, least, memory.ram_mb or _RAM_MB, short)
+        ram = memory.ram_mb or _RAM_MB
+        min_ram = memory.min_ram_mb or max(ram, _SHORT_RAM_MB + want - least)
+        if memory.ref_mb:
+            # Its budget is that much less at every grant past a little
+            # above its least, its want included (`budget_mb`).
+            ram += _REFERENCES_OUTSIDE_MB
+            min_ram += _REFERENCES_OUTSIDE_MB
+        return ledger.Need(want, least, ram, min_ram)
 
     def learns(self, instance: ledger.Instance) -> bool:
         """False: sd-server draws its buffers per picture, after its load."""
@@ -343,9 +378,7 @@ class SdCpp:
                 # They run once per prompt: copied in for it, at no
                 # measured cost, they leave the GPU to the diffusion model.
                 command += ["--params-backend", "te=cpu"]
-            # It keeps weights in RAM rather than exceed its budget, so the
-            # grant is the budget plus what the budget leaves out.
-            budget = max(grant_mb - _OUTSIDE_BUDGET_MB, _OUTSIDE_BUDGET_MB)
+            budget = budget_mb(spec, device, grant_mb)
             command += ["--max-vram", f"{budget / 1024:.2f}"]
         # It needs none of our settings, and has no business with our secrets.
         env = {

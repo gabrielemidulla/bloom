@@ -2,7 +2,9 @@
 
 from collections.abc import Callable
 import json
+import math
 import pathlib
+import types
 
 import pytest
 
@@ -101,6 +103,92 @@ def test_shipped_image_needs_cover_what_was_measured(
     assert need.want_mb - 512 >= peak + 200
     assert ledger.needs(gpu, need.want_mb)["cpu"] >= rss_whole
     assert ledger.needs(gpu, need.min_mb)["cpu"] >= rss_least
+
+
+@pytest.mark.parametrize(
+    ("references", "grant", "peak", "rss"),
+    [
+        # Measured with the encoder in RAM; past a budget that binds,
+        # sd-server held up to 646 MiB more, with four references.
+        (0, 6628, 5916, 3210),
+        (1, 6628, 4916, 3452),
+        (4, 6628, 6762, 5006),
+        (4, 5560, 5470, 5887),
+    ],
+)
+def test_klein_4b_with_references_stays_within_its_grant(
+    references: int, grant: int, peak: int, rss: int
+) -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant("flux.2-klein-4b-q4_0")
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    spec = ledger.LoadSpec(
+        "klein",
+        "sdcpp",
+        (ledger.Placement("cuda:0", engine.need(variant, "cuda", 0)),),
+        60,
+        config=types.SimpleNamespace(references=True),
+    )
+    spec = sdcpp.for_references(spec, variant.memory, references)
+    measured_budget = grant - 512
+
+    budget = sdcpp.budget_mb(spec, "cuda:0", grant)
+
+    assert budget + peak - measured_budget <= grant
+    # Where it gives up budget, as much more of its weights waits in RAM.
+    held = rss + measured_budget - budget
+    assert ledger.needs(spec.placements[0], grant)["cpu"] >= held
+
+
+@pytest.mark.parametrize(
+    ("measured", "derived", "least_run", "ram_run"),
+    [
+        ("flux.2-klein-4b-q4_0", "flux.2-klein-4b-q8_0", True, False),
+        ("flux.2-klein-9b-q4_0", "flux.2-klein-9b-q8_0", True, False),
+        ("flux.1-schnell-q4_0", "flux.1-schnell-q8_0", True, False),
+        ("flux.1-dev-q4_0", "flux.1-dev-q8_0", True, False),
+        ("z-image-turbo-q4_0", "z-image-turbo-q8_0", False, False),
+        # Drawn at the card's grant: its RSS there is measured.
+        ("chroma1-hd-q4_0", "chroma1-hd-q8_0", False, True),
+    ],
+)
+def test_derived_image_variants_reserve_no_less_than_their_rule(
+    measured: str, derived: str, least_run: bool, ram_run: bool
+) -> None:
+    """The rule `catalog/image.yaml` states for "DERIVED, NOT LOADED"."""
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    sibling = shipped.variant(measured)[1].memory
+    _, variant = shipped.variant(derived)
+    memory = variant.memory
+    more = math.ceil(
+        (variant.bytes - shipped.variant(measured)[1].bytes) / 2**20
+    )
+
+    assert memory.overhead_mb >= sibling.overhead_mb
+    assert memory.ref_mb >= sibling.ref_mb
+    # A larger least was never run for it: 3,072, as for FLUX.1.
+    assert memory.min_mb >= (sibling.min_mb if least_run else 3072)
+    assert memory.min_ram_mb >= sibling.min_ram_mb + more
+    # On the card measured, what it wants beyond it waits in RAM.
+    beyond = memory.estimate_mb(0) > 11_397 and not ram_run
+    assert memory.ram_mb >= sibling.ram_mb + (more if beyond else 0)
+
+
+def test_on_the_cpu_an_image_model_holds_its_encoders_too() -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant("flux.2-klein-4b-q4_0")
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+
+    need = engine.need(variant, "cpu", 0)
+
+    # Qwen3 4B, kept in RAM beside a GPU and left out of `weights_mb`.
+    assert need.want_mb == variant.memory.estimate_mb(0) + 2382
 
 
 def test_only_measured_image_models_decode_in_one_piece() -> None:

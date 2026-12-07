@@ -278,13 +278,26 @@ _PICTURES = {
 }
 
 
+# Core sets it for callers who may not see the models.
+_Unnamed = Annotated[
+    bool,
+    fastapi.Header(
+        alias="X-Bloom-Unnamed",
+        description='Say "other models" for the models a `shared` note '
+        "names: core sets it for callers who may not see the models.",
+    ),
+]
+
+
 @router.post(
     "/images/generations",
     response_class=responses.Response,
     responses=_PICTURES,
 )
 async def create_image(
-    body: schemas.ImagesIn, rt: deps.Runtime
+    body: schemas.ImagesIn,
+    rt: deps.Runtime,
+    unnamed: _Unnamed = False,
 ) -> responses.Response:
     """Draws pictures with the role's model.
 
@@ -303,9 +316,12 @@ async def create_image(
     (`invalid_image`); `sd-server` gets PNGs made here, a picture to start
     from and its mask cropped to the size drawn. A request with reference
     pictures decodes in tiles, and needs more memory for each past the
-    first (`memory.ref_mb`): an instance loaded in less restarts for it.
+    first (`memory.ref_mb`): an instance loaded in less restarts for it,
+    planned as a first load (idle models may be unloaded for it); where
+    it could never fit, the request is refused (`insufficient_memory`)
+    saying how many reference pictures would fit.
     """
-    return await _draw(rt, body, _painter(rt, body.model))
+    return await _draw(rt, body, _painter(rt, body.model), unnamed=unnamed)
 
 
 @router.post(
@@ -314,7 +330,7 @@ async def create_image(
     responses=_PICTURES,
 )
 async def create_image_from_graph(
-    body: graph.ImageGraphIn, rt: deps.Runtime
+    body: graph.ImageGraphIn, rt: deps.Runtime, unnamed: _Unnamed = False
 ) -> responses.Response:
     """Draws the picture a graph of ComfyUI's classic nodes makes.
 
@@ -336,7 +352,7 @@ async def create_image_from_graph(
         picture, painter.model.image, role=body.model, stream=body.stream
     )
     try:
-        return await _draw(rt, request, painter)
+        return await _draw(rt, request, painter, unnamed=unnamed)
     except problems.ProblemError as error:
         # A check of the request it folds into, on the node it came from.
         if error.problem.node is None and error.field is not None:
@@ -361,24 +377,32 @@ def _painter(rt: runtime.Runtime, role: str) -> _Painter:
 
 
 async def _draw(
-    rt: runtime.Runtime, body: schemas.ImagesIn, painter: _Painter
+    rt: runtime.Runtime,
+    body: schemas.ImagesIn,
+    painter: _Painter,
+    *,
+    unnamed: bool,
 ) -> responses.Response:
     """Draws the pictures a request asks of a model, and answers them.
 
     Both routes draw here, so a graph and the request it folds into are
-    priced alike: memory for each reference picture included.
+    priced, loaded and noted alike: memory for each reference picture, the
+    fewer-references refusal and other models left unnamed included.
     """
     model, variant = painter.model, painter.variant
     inputs = image_inputs(body, model.name, model.image)
-    spec = sdcpp.for_references(
-        painter.spec, variant.memory, len(inputs.ref_images)
-    )
+    references = len(inputs.ref_images)
+    fewer = [
+        sdcpp.for_references(painter.spec, variant.memory, count)
+        for count in range(references - 1, 0, -1)
+    ]
+    spec = sdcpp.for_references(painter.spec, variant.memory, references)
     width, height = sdcpp.fit_size(body.size, model.image.size)
     inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
     stack = contextlib.AsyncExitStack()
-    instance = await stack.enter_async_context(rt.acquire(spec))
+    instance = await stack.enter_async_context(rt.acquire(spec, fewer))
     tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
         instance.handle,
@@ -392,7 +416,7 @@ async def _draw(
         inputs=inputs,
     )
     stack.push_async_callback(events.aclose)
-    notes = rt.notes(instance)
+    notes = rt.notes(instance, unnamed=unnamed)
     if tiled and instance.short:
         notes.append(
             schemas.Note(

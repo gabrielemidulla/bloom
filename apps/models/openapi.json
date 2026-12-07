@@ -2479,17 +2479,36 @@
           "inference"
         ],
         "summary": "Create Image",
-        "description": "Draws pictures with the role's model.\n\nThe role's instance stays busy until the last picture is done. A\nstreamed request that goes away cancels its job. A model granted less\nmemory than it wants decodes in tiles, as does one whose catalog entry\nhas no measured one-piece decode; `notes` say what was given up.\n\nA setting the bound model does not declare in its catalog `image` is\nrefused (`feature_unsupported`), as is one outside its declared range\n(`parameter_out_of_range`) and a negative prompt at a CFG scale of 1,\nwhere it does nothing (`negative_prompt_unused`), before anything\nloads: a request is never drawn with a setting silently dropped.\n\nPictures sent with it are decoded here, at most 16 MP each, or refused\n(`invalid_image`); `sd-server` gets PNGs made here, a picture to start\nfrom and its mask cropped to the size drawn. A request with reference\npictures decodes in tiles, and needs more memory for each past the\nfirst (`memory.ref_mb`): an instance loaded in less restarts for it.",
+        "description": "Draws pictures with the role's model.\n\nThe role's instance stays busy until the last picture is done. A\nstreamed request that goes away cancels its job. A model granted less\nmemory than it wants decodes in tiles, as does one whose catalog entry\nhas no measured one-piece decode; `notes` say what was given up.\n\nA setting the bound model does not declare in its catalog `image` is\nrefused (`feature_unsupported`), as is one outside its declared range\n(`parameter_out_of_range`) and a negative prompt at a CFG scale of 1,\nwhere it does nothing (`negative_prompt_unused`), before anything\nloads: a request is never drawn with a setting silently dropped.\n\nPictures sent with it are decoded here, at most 16 MP each, or refused\n(`invalid_image`); `sd-server` gets PNGs made here, a picture to start\nfrom and its mask cropped to the size drawn. A request with reference\npictures decodes in tiles, and needs more memory for each past the\nfirst (`memory.ref_mb`): an instance loaded in less restarts for it,\nplanned as a first load (idle models may be unloaded for it); where\nit could never fit, the request is refused (`insufficient_memory`)\nsaying how many reference pictures would fit.",
         "operationId": "create_image",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Bloom-Unnamed",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Say \"other models\" for the models a `shared` note names: core sets it for callers who may not see the models.",
+              "default": false,
+              "title": "X-Bloom-Unnamed"
+            },
+            "description": "Say \"other models\" for the models a `shared` note names: core sets it for callers who may not see the models."
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ImagesIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2508,7 +2527,6 @@
             }
           },
           "401": {
-            "description": "Unauthorized",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2520,10 +2538,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Unauthorized"
           },
           "400": {
-            "description": "Bad Request",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2535,10 +2553,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Bad Request"
           },
           "404": {
-            "description": "Not Found",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2550,10 +2568,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Not Found"
           },
           "409": {
-            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2565,10 +2583,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Conflict"
           },
           "429": {
-            "description": "Too Many Requests",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2580,10 +2598,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Too Many Requests"
           },
           "502": {
-            "description": "Bad Gateway",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2595,10 +2613,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Bad Gateway"
           },
           "503": {
-            "description": "Service Unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2610,7 +2628,8 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Service Unavailable"
           },
           "422": {
             "description": "Validation Error",
@@ -2622,12 +2641,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/v1/images/graph": {
@@ -2638,15 +2652,34 @@
         "summary": "Create Image From Graph",
         "description": "Draws the picture a graph of ComfyUI's classic nodes makes.\n\nThe graph is Load Checkpoint (the role's model), CLIP Text Encode,\nEmpty Latent Image or VAE Encode, KSampler and one VAE Decode, wired\nby their handles. It is folded into the one request it amounts to,\nthen drawn and answered as `images/generations` draws and answers\nit, with the same checks. A KSampler's `denoise` is ComfyUI's: it\nruns its steps of a schedule of `steps / denoise`.\n\nEvery refusal of the graph names its `node`: `invalid_graph` (a\nbroken or mistyped link, no prompt, not exactly one VAE Decode),\n`not_expressible` (what one request cannot say, such as a KSampler\nfed by another), or a problem of the request it folds into.",
         "operationId": "create_image_from_graph",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Bloom-Unnamed",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Say \"other models\" for the models a `shared` note names: core sets it for callers who may not see the models.",
+              "default": false,
+              "title": "X-Bloom-Unnamed"
+            },
+            "description": "Say \"other models\" for the models a `shared` note names: core sets it for callers who may not see the models."
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ImageGraphIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2665,7 +2698,6 @@
             }
           },
           "401": {
-            "description": "Unauthorized",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2677,10 +2709,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Unauthorized"
           },
           "400": {
-            "description": "Bad Request",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2692,10 +2724,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Bad Request"
           },
           "404": {
-            "description": "Not Found",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2707,10 +2739,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Not Found"
           },
           "409": {
-            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2722,10 +2754,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Conflict"
           },
           "429": {
-            "description": "Too Many Requests",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2737,10 +2769,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Too Many Requests"
           },
           "502": {
-            "description": "Bad Gateway",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2752,10 +2784,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Bad Gateway"
           },
           "503": {
-            "description": "Service Unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2767,7 +2799,8 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Service Unavailable"
           },
           "422": {
             "description": "Validation Error",
@@ -2779,12 +2812,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     }
   },
@@ -4343,7 +4371,7 @@
           "weights_mb"
         ],
         "title": "Memory",
-        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak at full speed and quality,\nits want. What llama-server holds after a load replaces it on the next,\nwithin bounds; other engines' memory after a load is less than a\nrequest needs, so they keep it.\n\nAttributes:\n    weights_mb: The weights.\n    per_1k_ctx_mb: Grows with the context, per 1000 tokens.\n    overhead_mb: Compute buffers and the engine's own.\n    min_mb: `sdcpp` only: the least it runs in on a GPU, more slowly;\n        absent when it cannot run in less than its want.\n    one_piece: `sdcpp` only: whether `overhead_mb` was measured for a\n        picture decoded in one piece. Only then is one granted its want\n        decoded in one piece; otherwise always in tiles.\n    ref_mb: `sdcpp` only: what each reference picture past the first\n        adds to `min_mb`, for a request that sends them: each adds its\n        own tokens to what the model attends to.\n    experts: `llamacpp` only: expert layers that may run from RAM, so\n        that on a GPU it runs, more slowly, in its total less theirs.\n    ram_mb: The RAM it holds next to a GPU, where the engine's default\n        is too small: for `llamacpp`, besides its prompt cache, its\n        projector and its experts (the process and the tensors it\n        keeps in RAM); for `sdcpp`, granted all it wants.\n    min_ram_mb: `sdcpp` only: the RAM it holds granted `min_mb`, when\n        its budget leaves most of its weights in RAM; below its want it\n        is reserved this, less what the grant holds above `min_mb`.\n    encoder_in_ram: `sdcpp` only: its text encoders' weights stay in\n        RAM, copied to the GPU only to encode a prompt. `weights_mb`\n        then leaves them out and `ram_mb` holds them."
+        "description": "Prior estimate of the memory a loaded variant needs, in MiB.\n\nTotal = weights + per_1k_ctx * context / 1000 + overhead: what a\nrequest at the native size holds at its peak at full speed and quality,\nits want. What llama-server holds after a load replaces it on the next,\nwithin bounds; other engines' memory after a load is less than a\nrequest needs, so they keep it.\n\nAttributes:\n    weights_mb: The weights.\n    per_1k_ctx_mb: Grows with the context, per 1000 tokens.\n    overhead_mb: Compute buffers and the engine's own.\n    min_mb: `sdcpp` only: the least it runs in on a GPU, more slowly;\n        absent when it cannot run in less than its want.\n    one_piece: `sdcpp` only: whether `overhead_mb` was measured for a\n        picture decoded in one piece. Only then is one granted its want\n        decoded in one piece; otherwise always in tiles.\n    ref_mb: `sdcpp` only: what each reference picture past the first\n        adds to `min_mb`, for a request that sends them: each adds its\n        own tokens to what the model attends to.\n    experts: `llamacpp` only: expert layers that may run from RAM, so\n        that on a GPU it runs, more slowly, in its total less theirs.\n    ram_mb: The RAM it holds next to a GPU, where the engine's default\n        is too small: for `llamacpp`, besides its prompt cache, its\n        projector and its experts (the process and the tensors it\n        keeps in RAM); for `sdcpp`, granted all it wants.\n    min_ram_mb: `sdcpp` only: the RAM it holds granted `min_mb`, when\n        its budget leaves most of its weights in RAM; granted more, it\n        is reserved on a straight line from this to `ram_mb` at its\n        want (`ledger.Need.min_ram_mb`).\n    encoder_in_ram: `sdcpp` only: its text encoders' weights stay in\n        RAM, copied to the GPU only to encode a prompt. `weights_mb`\n        then leaves them out and `ram_mb` holds them; on the CPU their\n        files' size is added back."
       },
       "ModelEntry": {
         "properties": {

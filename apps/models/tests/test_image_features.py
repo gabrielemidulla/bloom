@@ -422,6 +422,66 @@ def test_endpoint_asks_more_memory_for_each_reference_past_the_first(
     assert [spec.placements[0].need.min_mb for spec in asked] == [2000, 3500]
 
 
+@pytest.mark.parametrize(
+    "machine",
+    [
+        conftest.make_hardware(
+            gpu_total_mb=3584, gpu_budget_mb=3000, cpu_budget_mb=4000
+        )
+    ],
+)
+def test_too_many_references_are_refused_saying_how_many_fit(
+    client: testclient.TestClient, engine: conftest.FakeEngine
+) -> None:
+    _bind(client)
+
+    response = client.post(
+        "/v1/images/generations",
+        json={
+            "model": "image.default",
+            "prompt": "a fox",
+            "ref_images": [_PNG, _PNG],
+        },
+    )
+
+    assert response.status_code == 503
+    problem = response.json()
+    assert problem["code"] == "insufficient_memory"
+    assert problem["detail"].startswith("Painter cannot take 2 reference ")
+    assert problem["detail"].endswith(" Send at most 1 reference picture.")
+    assert engine.spawned == []
+
+
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=4000, cpu_budget_mb=5000)]
+)
+def test_a_refusal_names_no_other_model_to_those_who_may_not_see_it(
+    client: testclient.TestClient,
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    client.post("/loaded/tiny-q8/pin", json={"pinned": True})
+    _bind(client)
+
+    response = client.post(
+        "/v1/images/generations",
+        json={
+            "model": "image.default",
+            "prompt": "a fox",
+            "ref_images": [_PNG, _PNG],
+        },
+        headers={"X-Bloom-Unnamed": "true"},
+    )
+
+    assert response.status_code == 503
+    assert "pinned models hold" in response.json()["detail"]
+    assert "Tiny" not in response.json()["detail"]
+
+
 def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:

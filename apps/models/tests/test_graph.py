@@ -709,6 +709,32 @@ def test_a_graph_reserves_memory_as_its_request_does(
     assert priced[0] == priced[1]
 
 
+def test_a_graph_names_no_model_to_those_who_may_not_see_it(
+    client: testclient.TestClient,
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    _bind(client)
+    client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "chat.default",
+            "messages": [{"role": "user", "content": "Hi"}],
+        },
+    )
+
+    response = client.post(
+        "/v1/images/graph",
+        json=_chain({"prompt": "a fox"}),
+        headers={"X-Bloom-Unnamed": "true"},
+    )
+
+    assert response.json()["notes"][0]["message"] == (
+        "Runs in 5.9 GB of the 6.3 GB it wants on the GPU, next to other "
+        "models, so it is slower."
+    )
+
+
 @hypothesis.settings(
     max_examples=150,
     deadline=None,

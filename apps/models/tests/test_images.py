@@ -131,9 +131,12 @@ def test_with_references_the_ram_at_the_least_stays_reserved() -> None:
 
     [placement] = sdcpp.for_references(spec, memory, 4).placements
 
-    # The larger grant holds sampling, not more of its weights.
+    # The larger grant holds sampling, not more of its weights; above it,
+    # the budget references give up keeps more of them in RAM.
     assert placement.need.min_mb == 5560
-    assert ledger.needs(placement, 5560)["cpu"] == 6144
+    assert ledger.needs(placement, 5560)["cpu"] == 6144 + 192
+    # At its want too, where the budget is as much less.
+    assert ledger.needs(placement, need.want_mb)["cpu"] == 2816 + 192
 
 
 def test_the_least_for_references_is_never_above_the_want() -> None:
@@ -151,9 +154,9 @@ def test_the_least_for_references_is_never_above_the_want() -> None:
 
 
 @pytest.mark.parametrize(
-    ("grant", "ram"), [(8488, 2816), (6000, 2816), (4000, 4704), (2560, 6144)]
+    ("grant", "ram"), [(8488, 2816), (6000, 4213), (4000, 5336), (2560, 6144)]
 )
-def test_measured_ram_is_reserved_at_the_least_and_less_above_it(
+def test_measured_ram_is_reserved_on_a_line_between_least_and_want(
     grant: int, ram: int
 ) -> None:
     memory = catalog.Memory(
@@ -405,6 +408,25 @@ def test_image_model_runs_in_less_next_to_a_chat_model_in_use(
     assert loaded["painter-q4"]["estimate_mb"] == 6500
     assert loaded["painter-q4"]["notes"] == notes[:1]
     assert loaded["tiny-q8"]["notes"] == []
+
+
+def test_a_shared_picture_names_no_model_to_those_who_may_not_see_it(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client, "chat.default", "tiny-q8")
+    _bind(client, "image.default", "painter-q4")
+    client.post("/v1/chat/completions", json=_CHAT)
+
+    response = client.post(
+        "/v1/images/generations",
+        json=_IMAGE,
+        headers={"X-Bloom-Unnamed": "true"},
+    )
+
+    assert response.json()["notes"][0]["message"] == (
+        "Runs in 5.9 GB of the 6.3 GB it wants on the GPU, next to other "
+        "models, so it is slower."
+    )
 
 
 @pytest.mark.parametrize(

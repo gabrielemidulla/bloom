@@ -8,7 +8,10 @@ demand:
 - Capacity is read before every decision (`ledger.reading()`), and
   `plan.plan()` decides what to do with it.
 - Waiting requests form a bounded FIFO queue; past its length or its timeout
-  the caller gets `QueueFullError`.
+  the caller gets `QueueFullError`. A request that waits for its loaded
+  instance to be idle, to restart it with more memory, waits in a line of
+  that instance's own, counted in the queue's length: later requests for
+  it wait behind it, or they would keep it busy for ever.
 - Just before an engine starts, its devices are read again, and it starts
   only once the ledger fits them: an evicted engine's memory, or another
   program's, may take a moment to come back. Spawns on one device run one
@@ -182,6 +185,8 @@ class Scheduler:
         self._load_timeout = load_timeout
         self._instances: dict[str, ledger.Instance] = {}
         self._queue: collections.deque[object] = collections.deque()
+        # Per key, requests waiting for their instance (`_reuse`).
+        self._lines: dict[str, collections.deque[object]] = {}
         self._changed = asyncio.Condition()
         # Spawns on a device run one at a time, so its growth during a load
         # is that load's when nothing else there started, ended or stopped
@@ -227,14 +232,16 @@ class Scheduler:
         reading = self._read(device)
         return None if reading is None else reading.sure_mb
 
-    def notes(self, instance: ledger.Instance) -> tuple[ledger.Note, ...]:
+    def notes(
+        self, instance: ledger.Instance, *, unnamed: bool = False
+    ) -> tuple[ledger.Note, ...]:
         """Returns what an instance gives up to run, as things are now.
 
         Its notes from the load (why it loads, only while it does), and,
         if it was granted less than it wants, what it shares its device
-        with now: other models, other programs, an admin's cap; or, if
-        nothing is there any more, that it was all the device had when it
-        loaded.
+        with now: other models (by name unless `unnamed`), other programs,
+        an admin's cap; or, if nothing is there any more, that it was all
+        the device had when it loaded.
         """
         notes = instance.notes
         if instance.state is not ledger.State.LOADING:
@@ -249,6 +256,8 @@ class Scheduler:
             and other.state is not ledger.State.STOPPING
             and ledger.held(other, device)
         ]
+        if unnamed and neighbours:
+            neighbours = ["other models"]
         note = plan.shared(
             instance,
             self._called(device),
@@ -309,6 +318,10 @@ class Scheduler:
             return None
         return usage
 
+    def refuses(self, spec: ledger.LoadSpec) -> bool:
+        """Whether a request for `spec` would be refused as things are now."""
+        return self._plan(spec).step is plan.Step.REFUSE
+
     def _plan(self, spec: ledger.LoadSpec) -> plan.Plan:
         return plan.plan(
             spec,
@@ -363,10 +376,16 @@ class Scheduler:
             while True:
                 instance = await self._live(spec.key)
                 if instance is not None:
-                    reused = await self._reuse(instance, spec, deadline)
+                    # Waiting on its instance, it must not hold up loads of
+                    # other models, nor count twice against the bound.
+                    if ticket in self._queue:
+                        self._queue.remove(ticket)
+                        self._notify_soon()
+                    reused = await self._reuse(instance, spec, deadline, ticket)
                     if reused is not None:
                         return reused
                     continue
+                self._leave_line(spec.key, ticket)
                 if not self._queue or self._queue[0] is ticket:
                     decided = self._plan(spec)
                     if decided.step is plan.Step.REFUSE:
@@ -382,18 +401,33 @@ class Scheduler:
                         # Its memory did not come back: planned again.
                         continue
                 if ticket not in self._queue:
-                    if len(self._queue) >= self._queue_max:
-                        raise QueueFullError(
-                            "Too many requests are waiting for a model to "
-                            "finish.",
-                            retry_after=_RETRY_AFTER,
-                        )
+                    self._check_room_to_wait()
                     self._queue.append(ticket)
                 await self._wait_for_change(deadline)
         finally:
+            self._leave_line(spec.key, ticket)
             if ticket in self._queue:
                 self._queue.remove(ticket)
                 await self._notify()
+
+    def _check_room_to_wait(self) -> None:
+        """Raises `QueueFullError` if no other request may wait."""
+        waiting = len(self._queue) + sum(map(len, self._lines.values()))
+        if waiting >= self._queue_max:
+            raise QueueFullError(
+                "Too many requests are waiting for a model to finish.",
+                retry_after=_RETRY_AFTER,
+            )
+
+    def _leave_line(self, key: str, ticket: object) -> None:
+        """Takes a request out of its instance's line, if it is in it."""
+        line = self._lines.get(key)
+        if line is None or ticket not in line:
+            return
+        line.remove(ticket)
+        if not line:
+            del self._lines[key]
+        self._notify_soon()
 
     def release(self, instance: ledger.Instance) -> None:
         """Ends one request on `instance`."""
@@ -544,9 +578,16 @@ class Scheduler:
         await self._stop_strays()
 
     async def _reuse(
-        self, instance: ledger.Instance, spec: ledger.LoadSpec, deadline: float
+        self,
+        instance: ledger.Instance,
+        spec: ledger.LoadSpec,
+        deadline: float,
+        ticket: object,
     ) -> ledger.Instance | None:
         """Starts a request on an existing instance, or on its restart.
+
+        It waits in the instance's line while it waits for the instance to
+        be idle, or behind one that does.
 
         Returns:
             The instance serving the request; None after waiting for a
@@ -562,24 +603,42 @@ class Scheduler:
         decided = self._plan(spec)
         if decided.step is plan.Step.REFUSE:
             raise InsufficientMemoryError(decided.reason, decided.causes)
-        if decided.step is plan.Step.WAIT:
-            # It serves requests that need less than this one does.
+        line = self._lines.get(spec.key)
+        if decided.step is plan.Step.WAIT or (line and line[0] is not ticket):
+            # It waits for the instance to be idle, or behind one that
+            # does: requests it served meanwhile would keep it busy.
+            if line is None or ticket not in line:
+                self._check_room_to_wait()
+                self._lines.setdefault(spec.key, collections.deque()).append(
+                    ticket
+                )
             await self._wait_for_change(deadline)
             return None
+        self._leave_line(spec.key, ticket)
         if decided.step is plan.Step.RESTART:
             _LOG.info("Restarting %s: %s", instance.key, decided.reason)
-            # With the spec the restart was planned with: its own, or this
-            # request's where it needs more than the instance was granted.
-            own = decided.placement in instance.spec.placements
-            restarted = await self._place(
-                instance.spec if own else spec, decided
-            )
+            restarted = await self._place(decided.spec, decided)
             if restarted is None:
                 return None
             restarted.keep_alive = max(
                 restarted.keep_alive, instance.keep_alive, spec.keep_alive
             )
+            if (
+                decided.spec is not instance.spec
+                and restarted.spec is instance.spec
+            ):
+                # Restarted for this request, it failed and started again
+                # as it was, short of what the request needs.
+                self.release(restarted)
+                raise LoadFailedError(
+                    f"{spec.name or spec.key} failed to start "
+                    "with the memory this request needs, and runs again as "
+                    "it was. Send fewer reference pictures, or try again"
+                )
             return restarted
+        if decided.spec is not None:
+            # It holds more in place for this request.
+            instance.spec, instance.placement = decided.spec, decided.placement
         self._start(instance)
         instance.keep_alive = max(instance.keep_alive, spec.keep_alive)
         return instance
@@ -596,7 +655,7 @@ class Scheduler:
         # Shielded: a caller that disconnects mid-load must not leave a
         # half-loaded instance behind, nor one busy for ever.
         load = asyncio.ensure_future(
-            self._load(placed, decided.victims, decided.fallback_mb)
+            self._load(placed, decided.victims, decided.fallback)
         )
         load.add_done_callback(_retrieve)
         try:
@@ -657,10 +716,15 @@ class Scheduler:
         Runs without awaiting, right after `plan()`, so decisions and
         reservations are atomic.
         """
+        pinned = False
         for victim in decided.victims:
             victim.state = ledger.State.STOPPING
             if victim.key != spec.key:
                 self._evict(victim, spec.name or spec.key)
+            else:
+                # A restart stays pinned, and an admin may pin or unpin it
+                # while it loads.
+                pinned = victim.pinned
         notes = decided.notes
         by, until = self._evicted.pop(spec.key, (None, 0))
         if self._clock() < until:
@@ -672,6 +736,7 @@ class Scheduler:
             notes=notes,
             keep_alive=spec.keep_alive,
             last_used=self._clock(),
+            pinned=pinned,
         )
         self._instances[spec.key] = instance
         self._on_event("loading", instance)
@@ -685,14 +750,15 @@ class Scheduler:
         self,
         instance: ledger.Instance,
         victims: Sequence[ledger.Instance],
-        fallback_mb: int = 0,
+        fallback: ledger.Instance | None = None,
     ) -> ledger.Instance | None:
         """Evicts the victims, spawns the engine and waits for its health.
 
-        If the engine fails, a restart in place starts again in the grant
-        it had (`fallback_mb`), and anything else on the next candidate
-        device; when none is left, the instance is dropped and every
-        waiter gets the error.
+        If the engine fails, a restart in place starts again as it was
+        (`fallback`), as does a restart for a request whose memory does not
+        come back; anything else that fails is tried on the next candidate
+        device. When none is left, the instance is dropped and every waiter
+        gets the error.
 
         Returns:
             The ready instance, busy with one request: `instance`, or its
@@ -706,7 +772,18 @@ class Scheduler:
         try:
             spawned = await self._spawn_in_room(instance)
         except Exception as error:  # Engines fail in many ways.
-            return await self._load_instead(instance, error, fallback_mb)
+            return await self._load_instead(instance, error, fallback)
+        if (
+            not spawned
+            and fallback is not None
+            and instance.spec is not fallback.spec
+        ):
+            # A restart for a request (pinned perhaps) whose larger grant
+            # other programs kept: as it was beats unloaded and unpinned. A
+            # restart to grow, never pinned, is planned again with what is
+            # there.
+            error = TimeoutError("its memory did not come back")
+            return await self._load_instead(instance, error, fallback)
         if not spawned:
             self._drop(instance)
             instance.settled.set()
@@ -725,9 +802,12 @@ class Scheduler:
         return instance
 
     async def _load_instead(
-        self, instance: ledger.Instance, error: Exception, fallback_mb: int
+        self,
+        instance: ledger.Instance,
+        error: Exception,
+        fallback: ledger.Instance | None,
     ) -> ledger.Instance | None:
-        """Loads a failed instance in its old grant, or on a later device.
+        """Loads a failed instance as it was, or on a later device.
 
         Returns:
             As `_load`.
@@ -739,11 +819,12 @@ class Scheduler:
         spec, device = instance.spec, instance.placement.device
         message = f"{instance.key!r} failed to start on {device}: {error}"
         self._drop(instance)
-        if fallback_mb:
-            # It ran in that grant a moment ago: likelier to start again
-            # there than anywhere else.
+        if fallback is not None:
+            # It ran so a moment ago: likelier to start again so than
+            # anywhere else.
+            spec = fallback.spec
             decided = plan.Plan(
-                plan.Step.SHRINK, instance.placement, fallback_mb
+                plan.Step.SHRINK, fallback.placement, fallback.reserved_mb
             )
         else:
             devices = [placement.device for placement in spec.placements]
@@ -759,6 +840,7 @@ class Scheduler:
                 decided, notes=(*notes, *decided.notes)
             )
             placed = self._reserve(spec, decided)
+            placed.pinned = instance.pinned
             _LOG.warning("%s; trying %s", message, placed.placement.device)
             try:
                 return await self._load(placed, decided.victims)
