@@ -101,6 +101,8 @@ class Plan:
             instance runs as from now (`placement` is one of its own).
         fallback: A restart in place: the instance it replaces, to start
             again as it was if the restart fails.
+        room_for: `EVICT_WARM` only: victims it is granted less to leave
+            room for, to come back beside it (`_beside`).
     """
 
     step: Step
@@ -112,6 +114,7 @@ class Plan:
     causes: frozenset[str] = frozenset()
     spec: ledger.LoadSpec | None = None
     fallback: ledger.Instance | None = None
+    room_for: tuple[ledger.Instance, ...] = ()
 
 
 def plan(
@@ -146,6 +149,13 @@ def plan(
     existing = next((i for i in instances if i.key == spec.key), None)
     if existing is None:
         return _load(spec, instances, readings, now, warm_for, called)
+    if spec.plain is not None and not existing.pinned:
+        # A pinned model is never moved: it answers as it stands.
+        moved = _to_plain(
+            spec, existing, instances, readings, now, warm_for, called
+        )
+        if moved is not None:
+            return moved
     asked = next(
         (p for p in spec.placements if p.device == existing.placement.device),
         None,
@@ -169,6 +179,8 @@ def _load(
     gone: ledger.Instance | None = None,
 ) -> Plan:
     """Plans a load of `spec` (`plan()`), with `gone` counted as stopped."""
+    if spec.plain is not None:
+        spec = _as_plain(spec, instances, readings, gone)
     reasons = []
     causes = set()
     wait = False
@@ -214,6 +226,113 @@ def _load(
     )
 
 
+def _as_plain(
+    spec: ledger.LoadSpec,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    gone: ledger.Instance | None,
+) -> ledger.LoadSpec:
+    """Leaves out kinds of device slower than `spec.plain` could run on.
+
+    A request that needs more than its model's own least runs where the
+    model would run without it, whether or not it is loaded: where that
+    could never hold the request, it is refused at once, saying how much
+    less would fit, rather than run minutes a picture on the CPU. Only the
+    devices `spec` may still use count: not one its engine failed on.
+    """
+    devices = {p.device for p in spec.placements}
+    groups = _by_kind([p for p in spec.plain.placements if p.device in devices])
+    for index, group in enumerate(groups):
+        if any(
+            all(readings[d] is not None for d in ledger.needs(p, p.need.min_mb))
+            and not _never_fits(p, instances, readings, gone)
+            for p in group
+        ):
+            kinds = {hardware.kind(g[0].device) for g in groups[: index + 1]}
+            return dataclasses.replace(
+                spec,
+                placements=tuple(
+                    p
+                    for p in spec.placements
+                    if hardware.kind(p.device) in kinds
+                ),
+            )
+    return spec
+
+
+def awaited(
+    instance: ledger.Instance,
+    instances: Iterable[ledger.Instance],
+    now: float,
+    warm_for: float,
+) -> tuple[ledger.Instance, ...]:
+    """Returns the models `instance` left room for that may come back yet.
+
+    Those its load unloaded and left room for (`Instance.room_for`), while
+    they are warm and not loaded again, anywhere: then the room is theirs.
+
+    Args:
+        instance: The instance.
+        instances: Every instance in the ledger.
+        now: Clock time.
+        warm_for: Seconds an idle instance stays warm.
+    """
+    loaded = {i.key for i in instances if i not in instance.room_for}
+    return tuple(
+        i
+        for i in instance.room_for
+        if now - i.last_used < warm_for and i.key not in loaded
+    )
+
+
+def _to_plain(
+    spec: ledger.LoadSpec,
+    existing: ledger.Instance,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    now: float,
+    warm_for: float,
+    called: Callable[[str], str],
+) -> Plan | None:
+    """Plans `spec` as a load where `existing` is slower than `_as_plain`.
+
+    Loaded or not, a request that needs more than its model's own least
+    runs on no slower kind of device than the model would without it: one
+    loaded on the CPU, when the GPU was full, answers as a first load
+    would now, so it is refused or restarted on the GPU.
+
+    Returns:
+        The plan, or None where `existing` runs on a kind the request may
+        use.
+    """
+    tried = {p.device for p in existing.spec.placements}
+    spec = dataclasses.replace(
+        spec, placements=tuple(p for p in spec.placements if p.device in tried)
+    )
+    kinds = {
+        hardware.kind(p.device)
+        for p in _as_plain(spec, instances, readings, existing).placements
+    }
+    if not kinds or hardware.kind(existing.placement.device) in kinds:
+        return None
+    found = _load(spec, instances, readings, now, warm_for, called, existing)
+    if found.step is Step.REFUSE:
+        return found
+    if existing.busy or found.step is Step.WAIT:
+        return Plan(Step.WAIT)
+    device = found.placement.device
+    # A move, not a grow: an engine that fails there lands on the next
+    # device, as a first load's would, and stays (`failed_on`).
+    return _restart(
+        found,
+        existing,
+        spec,
+        f"{device} can hold it",
+        f"Restarting on {called(device)}, which has room for it again, so "
+        "that it runs faster.",
+    )
+
+
 def failed_on(device: str) -> ledger.Note:
     """Says that an instance runs on the CPU because it failed on `device`.
 
@@ -247,6 +366,7 @@ def shared(
     neighbours: Sequence[str],
     reading: ledger.Reading | None,
     cap_mb: int | None,
+    room_for: Sequence[str] = (),
 ) -> ledger.Note:
     """Says what an instance granted less than its want shares its device with.
 
@@ -256,10 +376,13 @@ def shared(
         neighbours: The names of the other models on its device.
         reading: Its device's reading now, None if it cannot be read.
         cap_mb: An admin's cap on its device.
+        room_for: The names of the models its load unloaded and left room
+            for (`Plan.room_for`).
 
     Returns:
-        Other models, other programs, an admin's cap; or, if nothing is
-        there any more, that it was all the device had when it loaded.
+        Other models, other programs, an admin's cap; with none of those,
+        the models it left room for; or, if nothing is there any more,
+        that it was all the device had when it loaded.
     """
     need = instance.placement.need
     sharing = list(neighbours)
@@ -270,6 +393,8 @@ def shared(
     why = [f"next to {' and '.join(sharing)}"] if sharing else []
     if reading is not None and reading.capped:
         why.append(f"within the {_gb(cap_mb)} an admin allows models there")
+    if not why and room_for:
+        why.append(f"leaving room for {' and '.join(room_for)} to come back")
     if not why:
         why.append(f"which was all {device} had for it when it loaded")
     return ledger.Note(
@@ -352,8 +477,10 @@ def _keep_or_restart(
 
     A restart to grow never undoes a share: a neighbour it unloaded, cold
     or warm, would at its next request leave it less again (`_beside`),
-    three loads to end where it started. It grows into memory that other
-    programs, or a neighbour whose keep-alive ended, gave back.
+    three loads to end where it started. Nor does it grow while a model
+    it left room for is `awaited`: that room is free only until the model
+    comes back. It grows into memory that other programs, or a neighbour
+    whose keep-alive ended, gave back.
     """
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
     movable = not (existing.busy or existing.pinned)
@@ -407,7 +534,9 @@ def _keep_or_restart(
         why = "; ".join(reasons)
         note = ledger.Note("cpu", f"Runs on the CPU, slowly: {why}.")
         keep = dataclasses.replace(keep, notes=(note,))
-    if not (movable and existing.short and existing.placement.need.regrows):
+    if not (
+        movable and existing.short and existing.placement.need.regrows
+    ) or awaited(existing, instances, now, warm_for):
         return keep
     found = _ladder(
         existing.placement,
@@ -615,8 +744,14 @@ def _ladder(
             warm = [i for i in victims if now - i.last_used < warm_for]
             if not warm:
                 return Plan(Step.SHRINK, placement, grant, tuple(victims))
-            grant = _beside(placement, grant, room, warm)
-            return Plan(Step.EVICT_WARM, placement, grant, tuple(victims))
+            grant, back = _beside(placement, grant, room, warm)
+            return Plan(
+                Step.EVICT_WARM,
+                placement,
+                grant,
+                tuple(victims),
+                room_for=back,
+            )
         victim = next(
             (i for i in left if any(ledger.held(i, d) for d in short)), None
         )
@@ -631,7 +766,7 @@ def _beside(
     grant: int,
     room: Mapping[str, int],
     warm: Sequence[ledger.Instance],
-) -> int:
+) -> tuple[int, tuple[ledger.Instance, ...]]:
     """Leaves room for warm instances a load evicts to come back beside it.
 
     They are likely asked for again soon: taking all they held would evict
@@ -640,20 +775,23 @@ def _beside(
     back shrunk next to it.
 
     Returns:
-        The grant: `grant`, or less down to the placement's least.
+        The grant, and the instances it leaves room for: what they leave
+        on the device at their least, less than `grant`; or `grant` and
+        none, where they would not all fit beside it at the placement's
+        least.
     """
     need, device = placement.need, placement.device
-    back = [i for i in warm if i.placement.device == device]
+    back = tuple(i for i in warm if i.placement.device == device)
     smaller = room[device] - sum(i.placement.need.min_mb for i in back)
     if smaller < need.min_mb or smaller >= grant:
-        return grant
+        return grant, ()
     held = ledger.needs(placement, smaller)
     for i in back:
         for d, mb in ledger.needs(i.placement, i.placement.need.min_mb).items():
             held[d] = held.get(d, 0) + mb
     if any(mb > room.get(d, 0) for d, mb in held.items()):
-        return grant
-    return smaller
+        return grant, ()
+    return smaller, back
 
 
 @dataclasses.dataclass(frozen=True)

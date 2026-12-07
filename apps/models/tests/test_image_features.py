@@ -485,7 +485,7 @@ def test_endpoint_refuses_before_anything_loads(
     assert engine.spawned == []
 
 
-def test_endpoint_asks_more_memory_for_each_reference_past_the_first(
+def test_endpoint_asks_more_memory_for_each_reference(
     client: testclient.TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _bind(client)
@@ -509,19 +509,37 @@ def test_endpoint_asks_more_memory_for_each_reference_past_the_first(
         )
         assert response.status_code == 200, response.text
 
-    assert [spec.placements[0].need.min_mb for spec in asked] == [2000, 3500]
+    assert [spec.placements[0].need.min_mb for spec in asked] == [2500, 4000]
 
 
 @pytest.mark.parametrize(
-    "machine",
+    ("machine", "references", "asked", "instead"),
     [
-        conftest.make_hardware(
-            gpu_total_mb=3584, gpu_budget_mb=3000, cpu_budget_mb=4000
-        )
+        (
+            conftest.make_hardware(
+                gpu_total_mb=3584, gpu_budget_mb=3000, cpu_budget_mb=4000
+            ),
+            2,
+            "2 reference pictures",
+            "Send at most 1 reference picture.",
+        ),
+        (
+            conftest.make_hardware(
+                gpu_total_mb=3584, gpu_budget_mb=2200, cpu_budget_mb=8000
+            ),
+            1,
+            "1 reference picture",
+            "Send it without reference pictures.",
+        ),
     ],
+    ids=["one-fits", "none-fits"],
 )
 def test_too_many_references_are_refused_saying_how_many_fit(
-    client: testclient.TestClient, engine: conftest.FakeEngine
+    client: testclient.TestClient,
+    engine: conftest.FakeEngine,
+    references: int,
+    asked: str,
+    instead: str,
 ) -> None:
     _bind(client)
 
@@ -530,15 +548,15 @@ def test_too_many_references_are_refused_saying_how_many_fit(
         json={
             "model": "image.default",
             "prompt": "a fox",
-            "ref_images": [_PNG, _PNG],
+            "ref_images": [_PNG] * references,
         },
     )
 
     assert response.status_code == 503
     problem = response.json()
     assert problem["code"] == "insufficient_memory"
-    assert problem["detail"].startswith("Painter cannot take 2 reference ")
-    assert problem["detail"].endswith(" Send at most 1 reference picture.")
+    assert problem["detail"].startswith(f"Painter cannot take {asked}: ")
+    assert problem["detail"].endswith(f" {instead}")
     assert engine.spawned == []
 
 
@@ -575,8 +593,9 @@ def test_a_refusal_names_no_other_model_to_those_who_may_not_see_it(
 @pytest.mark.parametrize(
     "machine", [conftest.make_hardware(gpu_budget_mb=6000, cpu_budget_mb=20000)]
 )
-def test_more_references_never_move_a_loaded_picture_model_to_the_cpu(
-    client: testclient.TestClient,
+@pytest.mark.parametrize("loaded", [True, False])
+def test_more_references_never_move_a_picture_model_to_the_cpu(
+    client: testclient.TestClient, loaded: bool
 ) -> None:
     assert conftest.download(client, "tiny-q8")["status"] == "completed"
     client.put("/roles/chat.default", json={"variant": "tiny-q8"})
@@ -587,22 +606,24 @@ def test_more_references_never_move_a_loaded_picture_model_to_the_cpu(
     client.post("/loaded/tiny-q8/pin", json={"pinned": True})
     _bind(client)
     picture = {"model": "image.default", "prompt": "a fox"}
-    assert client.post("/v1/images/generations", json=picture).is_success
+    if loaded:
+        assert client.post("/v1/images/generations", json=picture).is_success
 
     response = client.post(
         "/v1/images/generations",
         json={**picture, "ref_images": [_PNG, _PNG]},
     )
 
-    # The CPU could hold it, at minutes a picture: one fewer is the answer.
+    # The CPU could hold it, at minutes a picture: one fewer is the answer,
+    # whether or not the model is loaded.
     assert response.status_code == 503
     assert response.json()["detail"].endswith(
         " Send at most 1 reference picture, or unpin a model."
     )
-    [painter] = [
+    painters = [
         m for m in client.get("/loaded").json() if m["variant"] == "painter-q4"
     ]
-    assert painter["device"] == "cuda:0"
+    assert [m["device"] for m in painters] == (["cuda:0"] if loaded else [])
 
 
 @pytest.mark.parametrize(
@@ -682,7 +703,7 @@ def test_on_the_cpu_a_picture_says_what_it_needs_itself(
 
     # Loaded on the CPU for two references, then kept there for none.
     assert [n["code"] for n in notes[0]] == ["cpu"]
-    assert "at least 3.4 GB" in notes[0][0]["message"]
+    assert "at least 3.9 GB" in notes[0][0]["message"]
     assert [n["code"] for n in notes[1]] == ["cpu"]
     assert "at least 2.0 GB" in notes[1][0]["message"]
 
