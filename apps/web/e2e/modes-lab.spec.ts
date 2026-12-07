@@ -319,6 +319,69 @@ test('a refusal shows on the classic node it is about', async ({
   );
 });
 
+test('a wire is moved and removed by dragging its end', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  await page.setViewportSize({width: 1440, height: 900});
+  await openLab(page);
+  const made = await page.request.post('/api/modules/lab/workflows', {
+    data: {
+      name: 'Two chats',
+      nodes: {
+        idea: {type: 'lab.text', inputs: {text: 'a fox'}, ui: {x: 0, y: 0}},
+        first: {
+          type: 'model.chat',
+          inputs: {prompt: {from: 'idea', output: 'text'}},
+          ui: {x: 400, y: 0},
+        },
+        second: {type: 'model.chat', ui: {x: 400, y: 320}},
+      },
+    },
+  });
+  expect(made.ok()).toBe(true);
+  await page.reload();
+  const lab = page.frameLocator('iframe[title="Module"]');
+  await lab.getByRole('button', {name: /^Two chats/}).click();
+  const wires = lab.locator('.react-flow__edge');
+  await expect(wires).toHaveCount(1);
+  const middle = async (where: ReturnType<FrameLocator['locator']>) => {
+    const box = (await where.boundingBox())!;
+    return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+  };
+  const drag = async (to: {x: number; y: number}) => {
+    const end = await middle(lab.locator('.react-flow__edgeupdater-target'));
+    await page.mouse.move(end.x, end.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, {steps: 12});
+    await page.mouse.up();
+  };
+  const into = (node: string) =>
+    lab
+      .getByRole('group', {name: `Chat “${node}”`})
+      .getByLabel('Prompt in', {exact: true});
+
+  // Onto another input that takes it: the wire moves there.
+  await drag(await middle(into('second')));
+  await expect(wires).toHaveCount(1);
+  await expect(
+    lab
+      .getByRole('group', {name: 'Chat “second”'})
+      .getByRole('button', {name: 'Disconnect Prompt'}),
+  ).toBeAttached();
+  await expect(
+    lab
+      .getByRole('group', {name: 'Chat “first”'})
+      .getByRole('button', {name: 'Disconnect Prompt'}),
+  ).toHaveCount(0);
+
+  // Off into the canvas: the wire is gone.
+  const canvas = (await lab.locator('.react-flow__pane').boundingBox())!;
+  await drag({x: canvas.x + canvas.width - 40, y: canvas.y + 40});
+  await expect(wires).toHaveCount(0);
+});
+
 /**
  * Signs in a person whose role may open only `modules`, in `mode`, making
  * the role and the person the first time.
