@@ -1071,6 +1071,36 @@ def test_a_lora_is_held_from_deletion_while_its_request_waits(
     assert not rt.library.in_use(entry)
 
 
+def test_a_lora_is_held_from_deletion_while_its_pictures_are_fitted(
+    client: testclient.TestClient,
+    sources: Sources,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-xl-f16")
+    rt = client.app.state.runtime
+    refused = []
+    fit_pictures = inference.fit_pictures
+
+    def deleting(*args: object) -> object:
+        # An admin deletes it as the request's pictures decode.
+        try:
+            rt.library.delete(entry, set())
+        except problems.ProblemError as error:
+            refused.append(error.problem.code)
+        return fit_pictures(*args)
+
+    monkeypatch.setattr(inference, "fit_pictures", deleting)
+
+    reply = _draw(client, loras=[{"id": entry}])
+
+    assert reply.status_code == 200, reply.text
+    assert refused == ["in_use"]
+    assert not rt.library.in_use(entry)
+
+
 def test_a_lora_for_another_model_is_refused_before_anything_loads(
     client: testclient.TestClient,
     sources: Sources,

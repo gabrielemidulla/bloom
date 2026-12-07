@@ -406,44 +406,39 @@ async def _draw(
     model, variant = painter.model, painter.variant
     body, ignored = strip_lora_tags(body)
     inputs = image_inputs(body, model.name, model.image)
-    loras, file_mb, beside_mb = _loras(rt, body, painter)
-    inputs = dataclasses.replace(inputs, loras=loras)
-    references = len(inputs.ref_images)
-    without_loras = [
-        sdcpp.for_references(painter.spec, variant.memory, count)
-        for count in range(references, -1, -1)
-    ]
-    spec, *fewer = [
-        sdcpp.for_loras(plain, file_mb, beside_mb) for plain in without_loras
-    ]
-    width, height = sdcpp.fit_size(body.size, model.image.size)
-    drawn = (width, height)
-    if body.hires is not None:
-        (width, height), drawn = sdcpp.fit_hires(
-            body.size, body.hires.size, model.image.size
-        )
-    inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
-    seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
-    steps = body.steps or model.image.steps
+    loras, names, file_mb, beside_mb = _loras(rt, body, painter)
     stack = contextlib.AsyncExitStack()
-    # Not deleted while the request waits for its model, nor as it draws.
+    # Held before anything awaits: not deleted while the pictures are
+    # fitted, the request waits for its model, or it draws.
     stack.enter_context(rt.library.hold([asked.id for asked in body.loras]))
-    before = rt.scheduler.get(spec.key)
-    ready = before is not None and before.state is ledger.State.READY
     try:
-        instance = await stack.enter_async_context(
-            rt.acquire(
-                spec,
-                fewer,
-                loras=[
-                    rt.library.entries[asked.id].name for asked in body.loras
-                ],
-                without_loras=without_loras,
+        inputs = dataclasses.replace(inputs, loras=loras)
+        references = len(inputs.ref_images)
+        without_loras = [
+            sdcpp.for_references(painter.spec, variant.memory, count)
+            for count in range(references, -1, -1)
+        ]
+        spec, *fewer = [
+            sdcpp.for_loras(plain, file_mb, beside_mb)
+            for plain in without_loras
+        ]
+        width, height = sdcpp.fit_size(body.size, model.image.size)
+        drawn = (width, height)
+        if body.hires is not None:
+            (width, height), drawn = sdcpp.fit_hires(
+                body.size, body.hires.size, model.image.size
             )
+        inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
+        before = rt.scheduler.get(spec.key)
+        ready = before is not None and before.state is ledger.State.READY
+        instance = await stack.enter_async_context(
+            rt.acquire(spec, fewer, loras=names, without_loras=without_loras)
         )
     except BaseException:
         await stack.aclose()
         raise
+    seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
+    steps = body.steps or model.image.steps
     tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
         instance.handle,
@@ -570,19 +565,19 @@ def _untagged(text: str) -> str:
 
 def _loras(
     rt: runtime.Runtime, body: schemas.ImagesIn, painter: _Painter
-) -> tuple[tuple[sdcpp.Lora, ...], int, int]:
+) -> tuple[tuple[sdcpp.Lora, ...], list[str], int, int]:
     """Checks a request's LoRAs against its model.
 
     Returns:
-        The LoRAs to apply; their files' MiB; the MiB they hold in RAM
-        beside their files (`sdcpp.for_loras`).
+        The LoRAs to apply; their names for people; their files' MiB; the
+        MiB they hold in RAM beside their files (`sdcpp.for_loras`).
 
     Raises:
         problems.ProblemError: One is not in the library, or not made for
             the model, or the model takes none.
     """
     if not body.loras:
-        return (), 0, 0
+        return (), [], 0, 0
     model = painter.model
     family = lora.FAMILIES.get(model.family or "")
     if family is None or not family.loras:
@@ -595,6 +590,7 @@ def _loras(
             field="loras.0",
         )
     found = []
+    names = []
     file_bytes = beside_bytes = 0
     for index, asked in enumerate(body.loras):
         field = f"loras.{index}"
@@ -634,6 +630,7 @@ def _loras(
                 multiplier=asked.strength,
             )
         )
+        names.append(entry.name)
         file_bytes += entry.bytes
         if fit is None:
             # Unread, it may change every weight of the diffusion model.
@@ -650,6 +647,7 @@ def _loras(
             )
     return (
         tuple(found),
+        names,
         math.ceil(file_bytes / 2**20),
         math.ceil(beside_bytes / 2**20),
     )
