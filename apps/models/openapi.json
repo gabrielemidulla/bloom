@@ -3762,6 +3762,7 @@
           },
           "prompt": {
             "type": "string",
+            "maxLength": 100000,
             "minLength": 1,
             "title": "Prompt"
           },

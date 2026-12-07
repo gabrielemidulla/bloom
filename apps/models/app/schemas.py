@@ -337,6 +337,9 @@ Picture = Annotated[
 
 # The longest negative prompt a picture request takes.
 NEGATIVE_PROMPT_LENGTH = 2000
+# A prompt, and a graph's every text: past any a person writes or a
+# template fills, short of a body that ties the manager up.
+PROMPT_LENGTH = 100_000
 
 
 class ImagesIn(pydantic.BaseModel):
@@ -380,7 +383,10 @@ class ImagesIn(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     model: str
-    prompt: Annotated[str, pydantic.StringConstraints(min_length=1)]
+    prompt: Annotated[
+        str,
+        pydantic.StringConstraints(min_length=1, max_length=PROMPT_LENGTH),
+    ]
     n: Annotated[int, pydantic.Field(ge=1, le=4)] = 1
     size: Annotated[
         str, pydantic.StringConstraints(pattern=r"^(auto|\d{2,4}x\d{2,4})$")

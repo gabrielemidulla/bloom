@@ -186,7 +186,7 @@ The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `cha
 | `POST /v1/embeddings` | embed | `model`, `input` (a string or a list). |
 | `POST /v1/audio/transcriptions` | stt | A multipart form: `file`, `model`, optional `language`, `prompt`, `response_format` (default `json`), `temperature`. A `file` that cannot be decoded as audio, or holds none, fails with `400` and `unreadable_audio`. |
 | `POST /v1/audio/speech` | tts | `model`, `input`, optional `voice` (default `af_heart`), `response_format` (`wav` or `pcm`), `speed`. |
-| `POST /v1/images/generations` | image | `model`, `prompt`, optional `size` (`WIDTHxHEIGHT` or `auto`), `n` (1 to 4), `seed`, `steps`, `cfg_scale`, `guidance`, `negative_prompt`, `sampler`, `scheduler`, `init_image`, `strength`, `mask_image`, `ref_images` and `stream`. See [Images](#images). |
+| `POST /v1/images/generations` | image | `model`, `prompt` (up to 100,000 characters, as a graph's text), optional `size` (`WIDTHxHEIGHT` or `auto`), `n` (1 to 4), `seed`, `steps`, `cfg_scale`, `guidance`, `negative_prompt`, `sampler`, `scheduler`, `init_image`, `strength`, `mask_image`, `ref_images` and `stream`. See [Images](#images). |
 | `POST /v1/images/graph` | image | `model`, `nodes` and optional `stream`: a graph of ComfyUI's classic nodes. See [Image graphs](#image-graphs). |
 | `GET /v1/models` | any | The bound roles, in the OpenAI list shape. |
 

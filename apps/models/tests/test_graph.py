@@ -743,6 +743,23 @@ def test_a_graph_names_no_model_to_those_who_may_not_see_it(
     )
 
 
+def test_both_routes_take_the_same_longest_prompt(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client)
+    longest = "a" * schemas.PROMPT_LENGTH
+
+    for prompt, status in ((longest, 200), (longest + "a", 422)):
+        graph_ = client.post(
+            "/v1/images/graph", json=_chain({"prompt": prompt})
+        )
+        plain = client.post(
+            "/v1/images/generations",
+            json={"model": "image.default", "prompt": prompt},
+        )
+        assert [graph_.status_code, plain.status_code] == [status, status]
+
+
 @hypothesis.settings(
     max_examples=150,
     deadline=None,

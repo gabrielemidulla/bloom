@@ -38,7 +38,9 @@ MAX_NODES = 50
 _NEGATIVE_LENGTH = schemas.NEGATIVE_PROMPT_LENGTH
 # `images/generations` takes a prompt of any length; a graph, of up to
 # fifty nodes, one as long as a chat model's longest answer.
-_Text = Annotated[str, pydantic.StringConstraints(max_length=100_000)]
+_Text = Annotated[
+    str, pydantic.StringConstraints(max_length=schemas.PROMPT_LENGTH)
+]
 # The sides a picture may be drawn at, as `images/generations` takes them.
 _SIDES = (16, 4096)
 _Side = Annotated[int, pydantic.Field(ge=_SIDES[0], le=_SIDES[1])]
