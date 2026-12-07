@@ -597,6 +597,37 @@ def test_on_the_cpu_a_picture_says_what_it_needs_itself(
     assert "at least 2.0 GB" in notes[1][0]["message"]
 
 
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=6000, cpu_budget_mb=20000)]
+)
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_picture_that_restarted_its_model_says_so(
+    client: testclient.TestClient, stream: bool
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    _bind(client)
+    picture = {"model": "image.default", "prompt": "a fox"}
+    plain = client.post("/v1/images/generations", json=picture).json()
+    assert "restarted" not in [n["code"] for n in plain["notes"]]
+    body = {**picture, "ref_images": [_PNG, _PNG], "stream": stream}
+
+    with client.stream("POST", "/v1/images/generations", json=body) as sent:
+        lines = [line for line in sent.iter_lines() if line]
+    done = json.loads(lines[-1].removeprefix("data: ") if stream else lines[0])
+
+    assert done["notes"][0] == {
+        "code": "restarted",
+        "message": "Restarting with more memory, which this request needs.",
+    }
+    again = client.post("/v1/images/generations", json=body | {"stream": False})
+    assert "restarted" not in [n["code"] for n in again.json()["notes"]]
+
+
 def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:

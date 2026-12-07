@@ -1007,8 +1007,9 @@ answer is server-sent events: `image_generation.progress` (`progress` from
 (`code`, `detail`). The instance is busy for the whole generation, which
 the manager drives through `sd-server`'s job API and cancels when its
 client goes away. `notes` (on the answer and on each `completed` event)
-say what the pictures gave up: the instance's notes, and `tiled` when it
-decoded in tiles to fit a grant below its want.
+say what the pictures gave up: the instance's notes, `restarted` when
+the request waited for its model to restart, and `tiled` when it decoded
+in tiles to fit a grant below its want.
 
 **Image graphs** (`POST /v1/images/graph`) take the same picture as a
 graph of ComfyUI's classic nodes (`app/graph.py`): `model`, `stream` and

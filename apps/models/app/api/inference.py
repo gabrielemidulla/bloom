@@ -407,6 +407,8 @@ async def _draw(
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
     stack = contextlib.AsyncExitStack()
+    before = rt.scheduler.get(spec.key)
+    ready = before is not None and before.state is ledger.State.READY
     instance = await stack.enter_async_context(rt.acquire(spec, fewer))
     tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
@@ -422,6 +424,13 @@ async def _draw(
     )
     stack.push_async_callback(events.aclose)
     notes = rt.notes(instance, unnamed=unnamed)
+    if instance is not before or not ready:
+        # It waited for a restart: why, as a chat stream's `loading` says.
+        notes[:0] = [
+            schemas.Note(code=n.code, message=n.message)
+            for n in instance.notes
+            if n.code == "restarted"
+        ]
     if tiled and instance.short:
         notes.append(
             schemas.Note(
