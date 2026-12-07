@@ -952,7 +952,8 @@ engines** — never another model manager, or two things would own the VRAM.
   where another complete variant has the same files, as a model's windows do.
 
 API (reached by clients through core at `/api/v1/models/*` and
-`/api/v1/inference/v1/*`):
+`/api/v1/inference/v1/*`; core refuses an inference body over 100 MB,
+`payload_too_large`, before reading it as JSON):
 
 | Purpose | Endpoints |
 | --- | --- |

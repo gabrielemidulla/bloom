@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from app import main
+from app.api.v1 import gateway
 from tests import fake_models
 
 
@@ -127,6 +128,24 @@ def test_inference_passes_problems_through(member: httpx.Client) -> None:
     assert response.headers["content-type"] == "application/problem+json"
     assert response.json()["code"] == "unreadable_audio"
     assert response.json()["detail"] == "The audio is empty."
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_inference_refuses_a_body_past_the_cap(
+    member: httpx.Client, monkeypatch: pytest.MonkeyPatch, declared: bool
+) -> None:
+    monkeypatch.setattr(gateway, "MAX_BODY", 1000)
+    body = json.dumps({"model": "chat.default", "prompt": "x" * 2000})
+
+    response = member.post(
+        "/api/v1/inference/v1/images/generations",
+        content=body.encode() if declared else iter([body.encode()]),
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == httpx.codes.REQUEST_ENTITY_TOO_LARGE
+    assert response.json()["code"] == "payload_too_large"
+    assert fake_models.calls == []
 
 
 def test_inference_requires_sign_in_or_module_token(

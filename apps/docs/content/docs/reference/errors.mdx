@@ -89,6 +89,7 @@ Core.
 | <span id="module_token_required" />`module_token_required` | 401 | Only a running module can call this, with its `BLOOM_MODULE_TOKEN`. |
 | <span id="unknown_slot" />`unknown_slot` | 400 | A module named a `model` that is not one of its slots. `detail` lists them. |
 | <span id="invalid_json" />`invalid_json` | 400 | The body of an inference call was neither JSON nor a multipart form. |
+| <span id="payload_too_large" />`payload_too_large` | 413 | The body of an inference call is over 100 MB, the most a model is sent. Send smaller pictures or audio, or fewer of them. |
 
 ## Core's link to the model manager
 
