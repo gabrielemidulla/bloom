@@ -70,6 +70,9 @@ class Sources:
         # Where Civitai's download redirects, and what it answers instead.
         self.download_to = "https://files.test"
         self.download_status: int | None = None
+        # The address the file host's answers come from, as a real
+        # connection would say it.
+        self.files_peer: str | None = None
 
     def add_civitai(
         self, content: bytes, *, model: dict | None = None, **version: object
@@ -126,7 +129,13 @@ class Sources:
                 request.headers.get("range", "bytes=0-")[6:].rstrip("-")
             )
             return httpx.Response(
-                206 if start else 200, content=content[start:]
+                206 if start else 200,
+                content=content[start:],
+                extensions=(
+                    {"network_stream": _Peer(self.files_peer)}
+                    if self.files_peer
+                    else {}
+                ),
             )
         if "/resolve/" in path:
             repo = path.split("/resolve/")[0].strip("/")
@@ -164,6 +173,16 @@ class Sources:
                 307, headers={"location": f"{self.download_to}/{version}"}
             )
         return httpx.Response(404)
+
+
+class _Peer:
+    """A connection's stream, as httpcore hands it on, from an address."""
+
+    def __init__(self, address: str) -> None:
+        self.address = address
+
+    def get_extra_info(self, info: str) -> object:
+        return (self.address, 443) if info == "server_addr" else None
 
 
 @pytest.fixture
@@ -620,6 +639,12 @@ def test_an_import_covering_installed_models_is_added(
         "https://169.254.169.254",
         "https://10.0.0.2",
         "https://localhost",
+        "https://localhost.",
+        "https://LOCALHOST",
+        # Spellings the system resolver reads as 127.0.0.1.
+        "https://2130706433",
+        "https://0x7f000001",
+        "https://127.1",
     ],
 )
 def test_a_redirect_to_plain_http_or_this_network_is_refused(
@@ -634,6 +659,30 @@ def test_a_redirect_to_plain_http_or_this_network_is_refused(
     assert found["status"] == "failed"
     assert found["error"]["code"] == "source_error"
     assert not [r for r in sources.requests if r.url.scheme == "http"]
+
+
+@pytest.mark.parametrize(
+    ("peer", "status"),
+    [
+        # A name that resolves to this machine or network, or comes to.
+        ("127.0.0.1", "failed"),
+        ("192.168.1.20", "failed"),
+        ("::1", "failed"),
+        ("::ffff:10.0.0.2", "failed"),
+        ("93.184.215.14", "completed"),
+    ],
+)
+def test_a_redirect_is_refused_by_the_address_it_connected_to(
+    client: testclient.TestClient, sources: Sources, peer: str, status: str
+) -> None:
+    sources.files_peer = peer
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+
+    found = _add(client, "civitai", version)
+
+    assert found["status"] == status, found
+    if status == "failed":
+        assert found["error"]["code"] == "source_error"
 
 
 @pytest.mark.parametrize(
