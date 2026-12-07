@@ -151,6 +151,8 @@ class Instance:
         measured_mb: Memory it held right after the load, if measurable.
         measured_exactly: Whether the driver attributed `measured_mb` to
             its process, rather than it being the device's growth.
+        shared_seen_mb: The most shared memory its engine was seen to hold
+            in RAM since it loaded (`scheduler.Scheduler._ram_kept`).
         notes: What it gave up to run.
         room_for: The instances its load unloaded, and was granted less
             to leave room for (`plan.Plan.room_for`), as they were then.
@@ -170,6 +172,7 @@ class Instance:
     reserved_mb: int = 0
     measured_mb: int | None = None
     measured_exactly: bool = False
+    shared_seen_mb: int = 0
     notes: tuple[Note, ...] = ()
     room_for: tuple["Instance", ...] = ()
     pinned: bool = False
