@@ -349,6 +349,24 @@ async def test_falls_back_to_cpu_when_engine_fails_on_gpu() -> None:
     assert scheduler.used_mb("cuda:0") == 0
 
 
+async def test_a_request_needing_more_falls_back_to_cpu_too() -> None:
+    engine = FakeEngine(fail_on=("cuda:0",))
+    scheduler = _scheduler(engine, FakeClock())
+    plain = _spec("a", 1000, ("cuda:0", "cpu"))
+    gpu, cpu = plain.placements
+    gpu = dataclasses.replace(gpu, need=ledger.Need(3000, 3000))
+    # As with reference pictures: more on the GPU, where the model alone
+    # would fit.
+    more = dataclasses.replace(plain, placements=(gpu, cpu), plain=plain)
+
+    for _ in range(2):
+        async with scheduler.use(more) as instance:
+            assert instance.placement.device == "cpu"
+            assert [n.code for n in scheduler.notes(instance)] == ["cpu"]
+
+    assert engine.spawned == [("a", "cpu")]
+
+
 async def test_load_failure_reaches_every_waiter() -> None:
     engine = FakeEngine(fail_on=("cuda:0",))
     events = []

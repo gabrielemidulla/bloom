@@ -230,9 +230,11 @@ def _as_plain(
     A request that needs more than its model's own least runs where the
     model would run without it, whether or not it is loaded: where that
     could never hold the request, it is refused at once, saying how much
-    less would fit, rather than run minutes a picture on the CPU.
+    less would fit, rather than run minutes a picture on the CPU. Only the
+    devices `spec` may still use count: not one its engine failed on.
     """
-    groups = _by_kind(spec.plain.placements)
+    devices = {p.device for p in spec.placements}
+    groups = _by_kind([p for p in spec.plain.placements if p.device in devices])
     for index, group in enumerate(groups):
         if any(
             all(readings[d] is not None for d in ledger.needs(p, p.need.min_mb))

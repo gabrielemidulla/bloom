@@ -5,6 +5,7 @@ clock or event loop is involved.
 """
 
 import copy
+import dataclasses
 import pathlib
 import random
 
@@ -918,6 +919,31 @@ def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
     assert back.spec is text
     on_gpu = _applied(back, text)
     assert _plan(text, [on_gpu], readings).step is plan.Step.REUSE
+
+
+def test_an_instance_that_failed_on_the_gpu_grows_on_the_cpu() -> None:
+    def spec(least: int, devices: tuple[str, ...]) -> ledger.LoadSpec:
+        return ledger.LoadSpec(
+            "a",
+            "fake",
+            tuple(
+                ledger.Placement(d, ledger.Need(6000, least)) for d in devices
+            ),
+            300,
+        )
+
+    plain = spec(3000, ("cuda:0", "cpu"))
+    more = dataclasses.replace(spec(4000, ("cuda:0", "cpu")), plain=plain)
+    # Its own spec leaves out the GPU it failed on.
+    failed = spec(3000, ("cpu",))
+    on_cpu = _instance("a", 3000, spec=failed, last_used=_WARM, device="cpu")
+    readings = {"cuda:0": _reading(10_000), "cpu": _reading(4500)}
+
+    decided = _plan(more, [on_cpu], readings)
+
+    # Not judged by the GPU, where it would fit but failed.
+    assert decided.step is plan.Step.RESTART
+    assert (decided.placement.device, decided.grant_mb) == ("cpu", 4500)
 
 
 def test_kept_on_the_cpu_it_says_what_this_request_needs() -> None:
