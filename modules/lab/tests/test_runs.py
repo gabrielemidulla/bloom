@@ -733,6 +733,35 @@ def test_lab_ops_make_text_numbers_and_pictures(core: testing.FakeCore) -> None:
     assert filled.status_code == http.HTTPStatus.OK
 
 
+def test_a_resize_given_the_same_is_reused(core: testing.FakeCore) -> None:
+    with core.client() as client:
+        photo = client.post(
+            "/pictures", json={"data": base64.b64encode(_png()).decode()}
+        ).json()
+        document = {
+            "name": "Smaller",
+            "nodes": {
+                "photo": {
+                    "type": "lab.picture",
+                    "inputs": {"picture": photo["id"]},
+                },
+                "small": {
+                    "type": "lab.resize",
+                    "inputs": {
+                        "image": _link("photo", "image"),
+                        "width": 32,
+                        "height": 32,
+                    },
+                },
+            },
+        }
+        workflow_id = _save(client, document)
+        _run(client, workflow_id)
+        _, again = _run(client, workflow_id)
+
+    assert ("small", "cached") in _nodes(again)
+
+
 def test_a_picture_not_held_fails_its_node(core: testing.FakeCore) -> None:
     document = {
         "name": "Not mine",
