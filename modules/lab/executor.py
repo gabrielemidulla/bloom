@@ -98,22 +98,25 @@ def _segment(
     document: workflow.WorkflowIn,
     members: list[str],
     made: dict[str, dict[str, runlog.Output]],
-) -> tuple[dict[str, Any], list[Any], bool]:
+) -> tuple[dict[str, Any], list[Any], dict[str, int | None]]:
     """A segment's one call to the model manager.
 
     Returns:
         The graph the model manager takes; what of it a cache key holds,
         each member by its place rather than its id, so renaming a node
-        keeps its result; and whether a KSampler draws its own seed.
+        keeps its result; and the seeds the Lab drew, by KSampler.
     """
     graph: dict[str, Any] = {}
     signature: list[Any] = []
     place = {member: index for index, member in enumerate(members)}
-    drawn = False
+    drawn: dict[str, int | None] = {}
     for member in members:
         node = document.nodes[member]
         values, signed = _prepare(node, made)
-        drawn = drawn or (node.type in _SEEDED and values["seed"] is None)
+        # Drawn here rather than by the model manager, so the node can say
+        # which seed it was and the person can keep it.
+        if node.type in _SEEDED and values["seed"] is None:
+            values["seed"] = drawn[member] = nodes.draw_seed()
         inputs: dict[str, Any] = {}
         for name, value in values.items():
             if isinstance(value, workflow.Link):
@@ -180,10 +183,14 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
         members: list[str],
         state: runlog.NodeState,
         outputs: dict[str, runlog.Output] | None = None,
+        seeds: dict[str, dict[str, runlog.Output]] | None = None,
     ) -> None:
-        # What the segment made is its last node's, the one that called.
+        # What the segment made is its last node's, the one that called; a
+        # KSampler's is the seed the Lab drew for it.
         for member in members:
-            given = outputs if member == members[-1] else None
+            given = (
+                outputs if member == members[-1] else (seeds or {}).get(member)
+            )
             await log.append(
                 runlog.NodeEvent(node=member, state=state, outputs=given)
             )
@@ -198,6 +205,11 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             await each(members, "skipped")
             continue
         values, signature, drawn = _call(document, members, made)
+        seeds = {
+            member: {"seed": runlog.NumberOutput(value=seed)}
+            for member, seed in drawn.items()
+            if seed is not None
+        }
         key = None
         if node.type in nodes.CACHED and not drawn:
             key = _key(user_id, node, signature, variants.get(spec.slot or ""))
@@ -239,7 +251,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
         made[node_id] = outputs
         if key is not None:
             await _remember(app, user_id, key, outputs)
-        await each(members, "done", outputs)
+        await each(members, "done", outputs, seeds)
     return all(
         node_id in made
         for node_id in workflow.order(document, job.target)
@@ -251,12 +263,13 @@ def _call(
     document: workflow.WorkflowIn,
     members: list[str],
     made: dict[str, dict[str, runlog.Output]],
-) -> tuple[dict[str, Any], Any, bool]:
+) -> tuple[dict[str, Any], Any, dict[str, int | None]]:
     """What a node, or a segment as one `graph`, is called with.
 
     Returns:
-        Its input values, what of them its cache key holds, and whether
-        it draws a seed of its own.
+        Its input values, what of them its cache key holds, and the nodes
+        that draw a seed of their own: with the seed the Lab drew, or None
+        when the node draws it itself. Those are never cached.
     """
     if len(members) > 1:
         graph, signature, drawn = _segment(document, members, made)
@@ -265,7 +278,8 @@ def _call(
     values, signature = _prepare(node, made)
     if node.type == "lab.seed" and values["seed"] is None:
         values["seed"] = signature["seed"] = nodes.draw_seed()
-    return values, signature, node.type in _SEEDED and values["seed"] is None
+    fresh = node.type in _SEEDED and values["seed"] is None
+    return values, signature, {members[0]: None} if fresh else {}
 
 
 def _ready(

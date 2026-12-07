@@ -12,6 +12,7 @@ import httpx
 from PIL import Image
 import pytest
 
+import nodes
 from tests import test_runs
 import workflow
 
@@ -164,18 +165,24 @@ def test_a_changed_setting_draws_again(core: testing.FakeCore) -> None:
 
 def test_a_sampler_without_a_seed_draws_each_run(
     core: testing.FakeCore,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    drawn = iter([11, 12])
+    monkeypatch.setattr(nodes, "draw_seed", lambda: next(drawn))
     core.on("POST", _GRAPH, _painter)
     with core.client() as client:
         workflow_id = test_runs._save(client, _chain(seed=None))
-        test_runs._run(client, workflow_id)
+        _, first = test_runs._run(client, workflow_id)
         _, again = test_runs._run(client, workflow_id)
 
+    # Never cached, and the seed it was given is said, so it can be kept.
     assert ("decode", "done") in test_runs._nodes(again)
     calls = test_runs._calls(core, _GRAPH)
-    assert ["seed" in c["nodes"]["sampler"]["inputs"] for c in calls] == [
-        False,
-        False,
+    assert [c["nodes"]["sampler"]["inputs"]["seed"] for c in calls] == [11, 12]
+    seeds = [test_runs._done(each)["sampler"] for each in (first, again)]
+    assert seeds == [
+        {"seed": {"type": "number", "value": 11}},
+        {"seed": {"type": "number", "value": 12}},
     ]
 
 
