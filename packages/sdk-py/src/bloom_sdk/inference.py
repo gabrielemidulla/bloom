@@ -5,7 +5,13 @@ core maps them to the models the admin's machine runs.
 """
 
 import base64
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+)
 import dataclasses
 import inspect
 import json
@@ -453,9 +459,70 @@ class Models:
         ):
             if value is not None:
                 body[name] = value
+        return await self._draw(
+            "/inference/v1/images/generations", body, on_progress
+        )
+
+    async def generate_image_graph(
+        self,
+        slot: str,
+        nodes: Mapping[str, Mapping[str, Any]],
+        *,
+        on_progress: Progress | None = None,
+    ) -> GeneratedImage:
+        """Makes the picture a graph of ComfyUI's classic nodes draws.
+
+        The nodes are Load Checkpoint (`sd.load_checkpoint`, the slot's
+        model), CLIP Text Encode (`sd.encode_prompt`), Empty Latent Image
+        (`sd.empty_latent`), VAE Encode (`sd.vae_encode`), KSampler
+        (`sd.sampler`) and exactly one VAE Decode (`sd.vae_decode`), each
+        `{"type": ..., "inputs": {...}}` with inputs by name: a value, or
+        a link `{"from": <node id>, "output": <name>}`. The model manager
+        folds them into one picture request, so the slot's model checks
+        their settings as `generate_image` does.
+
+        Args:
+            slot: The slot name, e.g. `"painter"`.
+            nodes: The graph's nodes, by id. A picture (VAE Encode's
+                `pixels`) may be given as the bytes of a PNG, JPEG or WebP.
+            on_progress: Called with the fraction done, from 0 to 1; may be
+                a coroutine function.
+
+        Returns:
+            The picture and what made it.
+
+        Raises:
+            bloom_sdk.BloomError: The call failed. Its `node` names the
+                node it is about: codes `invalid_graph` (a broken link, no
+                prompt) and `not_expressible` (what one request cannot
+                say, such as a KSampler fed by another), and those of
+                `generate_image`.
+        """
+        body = {
+            "model": slot,
+            "nodes": {
+                node: {
+                    **each,
+                    "inputs": {
+                        name: _base64(value)
+                        if isinstance(value, bytes)
+                        else value
+                        for name, value in each.get("inputs", {}).items()
+                    },
+                }
+                for node, each in nodes.items()
+            },
+            "stream": True,
+        }
+        return await self._draw("/inference/v1/images/graph", body, on_progress)
+
+    async def _draw(
+        self, path: str, body: dict[str, Any], on_progress: Progress | None
+    ) -> GeneratedImage:
+        """Asks for a picture as server-sent events and returns it."""
         try:
             async with self._core.client().stream(
-                "POST", "/inference/v1/images/generations", json=body
+                "POST", path, json=body
             ) as response:
                 if not response.is_success:
                     await response.aread()

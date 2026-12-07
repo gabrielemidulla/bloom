@@ -13,19 +13,24 @@ class BloomError(Exception):
     Attributes:
         status: The HTTP status, or 0 if core was not reached.
         code: Core's stable error code, if it sent one.
+        node: The node of an image graph the error is about, if any.
     """
 
-    def __init__(self, message: str, status: int = 0, code: str = "") -> None:
+    def __init__(
+        self, message: str, status: int = 0, code: str = "", node: str = ""
+    ) -> None:
         """Creates the error.
 
         Args:
             message: What went wrong, for people.
             status: The HTTP status, if any.
             code: Core's stable error code, if any.
+            node: The node of an image graph it is about, if any.
         """
         super().__init__(message)
         self.status = status
         self.code = code
+        self.node = node
 
 
 class Core:
@@ -126,4 +131,5 @@ def raise_for_status(response: httpx.Response) -> None:
         str(detail or f"{response.status_code} {phrase}"),
         response.status_code,
         str(body.get("code", "")),
+        str(body.get("node") or ""),
     )
