@@ -856,10 +856,12 @@ engines** — never another model manager, or two things would own the VRAM.
 - **Hardware**: NVML for GPUs, psutil + cgroup limits for RAM. A device's
   capacity is live: its size, minus what other programs use now, minus a
   fixed reserve (512 MiB per GPU, 1 GiB of RAM), at most the admin's cap.
-  Resolution sizes a GPU as if empty, but RAM by what was available when
-  the manager started, less the reserve: a variant whose RAM beside a GPU,
-  at the grant that GPU gives it, does not fit there does not fit this
-  computer, said before its download rather than refused after it.
+  Resolution sizes a GPU as if empty, and RAM as three quarters of the
+  machine less the reserve (at most the admin's cap), never by what was
+  running at start, since every request places its model again: a
+  variant whose RAM beside a GPU, at the grant that GPU gives it, does not
+  fit there does not fit this computer, said before its download rather
+  than refused after it. Only the scheduler reads what is free now.
   A GPU's size leaves out what its driver keeps for itself (NVML's
   `reserved`), which every reading counts as used
   (`BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB`). It is read before every
