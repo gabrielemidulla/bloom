@@ -658,11 +658,7 @@ def _ladder(
             warm = [i for i in victims if now - i.last_used < warm_for]
             if not warm:
                 return Plan(Step.SHRINK, placement, grant, tuple(victims))
-            back = _beside(placement, grant, room, warm)
-            if back:
-                grant = room[device] - sum(
-                    i.placement.need.min_mb for i in back
-                )
+            grant, back = _beside(placement, grant, room, warm)
             return Plan(
                 Step.EVICT_WARM,
                 placement,
@@ -684,7 +680,7 @@ def _beside(
     grant: int,
     room: Mapping[str, int],
     warm: Sequence[ledger.Instance],
-) -> tuple[ledger.Instance, ...]:
+) -> tuple[int, tuple[ledger.Instance, ...]]:
     """Leaves room for warm instances a load evicts to come back beside it.
 
     They are likely asked for again soon: taking all they held would evict
@@ -693,22 +689,23 @@ def _beside(
     back shrunk next to it.
 
     Returns:
-        The instances it leaves room for: the load is granted what they
-        leave on the device at their least, less than `grant`. None where
-        they would not all fit beside it at the placement's least.
+        The grant, and the instances it leaves room for: what they leave
+        on the device at their least, less than `grant`; or `grant` and
+        none, where they would not all fit beside it at the placement's
+        least.
     """
     need, device = placement.need, placement.device
     back = tuple(i for i in warm if i.placement.device == device)
     smaller = room[device] - sum(i.placement.need.min_mb for i in back)
     if smaller < need.min_mb or smaller >= grant:
-        return ()
+        return grant, ()
     held = ledger.needs(placement, smaller)
     for i in back:
         for d, mb in ledger.needs(i.placement, i.placement.need.min_mb).items():
             held[d] = held.get(d, 0) + mb
     if any(mb > room.get(d, 0) for d, mb in held.items()):
-        return ()
-    return back
+        return grant, ()
+    return smaller, back
 
 
 @dataclasses.dataclass(frozen=True)
