@@ -10,6 +10,7 @@ import base64
 import io
 import json
 import pathlib
+import types
 from typing import Any
 import zlib
 
@@ -20,6 +21,7 @@ import pytest
 from app import catalog
 from app import config
 from app import problems
+from app import runtime
 from app import scheduler
 from app import schemas
 from app.api import inference
@@ -895,3 +897,66 @@ def test_catalog_api_tells_what_an_image_model_can_do(
     assert painter["image"]["samplers"] == ["euler", "euler_a"]
     assert painter["image"]["max_cfg_scale"] == 5
     assert painter["image"]["negative_prompt"] is True
+
+
+class _Refusing:
+    """A scheduler that refuses the specs it is given, by name."""
+
+    def __init__(self, *refused: str) -> None:
+        self.refused = refused
+
+    def refuses(self, spec: str) -> bool:
+        return spec in self.refused
+
+
+# Two reference pictures and two LoRAs: the spec with one and none, and
+# without the LoRAs with two, one and none.
+_FEWER = ("one", "none")
+_WITHOUT = ("bare-two", "bare-one", "bare-none")
+
+
+@pytest.mark.parametrize(
+    ("refused", "said", "instead"),
+    [
+        # Only fewer pictures fit.
+        (
+            ("bare-two",),
+            "take 2 reference pictures",
+            "Send at most 1 reference picture",
+        ),
+        # Only fewer LoRAs fit.
+        (
+            ("one", "none"),
+            "draw with Detail and Soft Focus",
+            "Draw with fewer LoRAs",
+        ),
+        # Either fits: the plan cannot tell which, so both are offered.
+        (
+            (),
+            "take 2 reference pictures and draw with Detail and Soft Focus",
+            "Send at most 1 reference picture, or draw with fewer LoRAs",
+        ),
+        # Only fewer of both fits.
+        (
+            ("one", "none", "bare-two", "bare-one"),
+            "take 2 reference pictures and draw with Detail and Soft Focus",
+            "Send fewer reference pictures and draw with fewer LoRAs",
+        ),
+    ],
+)
+def test_a_refusal_says_which_to_reduce_where_the_plan_can_tell(
+    refused: tuple[str, ...], said: str, instead: str
+) -> None:
+    rt = types.SimpleNamespace(scheduler=_Refusing(*refused))
+
+    found = runtime.Runtime._fewer(
+        rt, _FEWER, ["Detail", "Soft Focus"], _WITHOUT
+    )
+
+    assert found == (said, instead)
+
+
+def test_a_refusal_nothing_smaller_helps_says_nothing_of_either() -> None:
+    rt = types.SimpleNamespace(scheduler=_Refusing(*_FEWER, *_WITHOUT))
+
+    assert runtime.Runtime._fewer(rt, _FEWER, ["Detail"], _WITHOUT) is None

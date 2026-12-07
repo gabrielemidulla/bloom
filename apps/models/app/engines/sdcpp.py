@@ -361,11 +361,13 @@ def for_loras(
     Not measured: a conservative prior. `sd-server` reads each LoRA into
     RAM, and keeps on the GPU what its `--max-vram` budget allows, which
     covers LoRAs and merged weights as it covers the rest. Merging into
-    weights kept in RAM copies them there. So on a GPU the least grows by
-    the files, that they fit beside the least it samples in, and its RAM
-    by the files and the weights they change; on the CPU its need by both.
-    A GPU's want stays: the plan grows an instance whose want is the
-    request's, never one whose want differs (`plan._short`).
+    weights kept in RAM copies them there. So the files and the weights
+    they change are RAM held beside the grant (`Need.ram_mb`), on any
+    device; on a GPU the least also grows by the files, that they fit
+    beside the least it samples in. The want stays the model's: the plan
+    grows an instance whose want is the request's (`plan._short`). As
+    with reference pictures (`for_references`), the request runs on no
+    slower kind of device than the model alone would (`plain`).
 
     Args:
         spec: What to load.
@@ -377,22 +379,21 @@ def for_loras(
     ram = file_mb + covered_mb
     placements = []
     for placement in spec.placements:
-        need = placement.need
-        if placement.device == "cpu":
+        need = dataclasses.replace(
+            placement.need,
+            ram_mb=placement.need.ram_mb + ram,
+            min_ram_mb=None
+            if placement.need.min_ram_mb is None
+            else placement.need.min_ram_mb + ram,
+        )
+        if placement.device != "cpu":
             need = dataclasses.replace(
-                need, want_mb=need.want_mb + ram, min_mb=need.min_mb + ram
-            )
-        else:
-            need = dataclasses.replace(
-                need,
-                min_mb=min(need.want_mb, need.min_mb + file_mb),
-                ram_mb=need.ram_mb + ram,
-                min_ram_mb=None
-                if need.min_ram_mb is None
-                else need.min_ram_mb + ram,
+                need, min_mb=min(need.want_mb, need.min_mb + file_mb)
             )
         placements.append(dataclasses.replace(placement, need=need))
-    return dataclasses.replace(spec, placements=tuple(placements))
+    return dataclasses.replace(
+        spec, placements=tuple(placements), plain=spec.plain or spec
+    )
 
 
 def budget_mb(spec: ledger.LoadSpec, device: str, grant_mb: int) -> int:

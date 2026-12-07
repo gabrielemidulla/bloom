@@ -949,6 +949,37 @@ def test_a_lora_is_priced_into_the_load(
     assert priced == [(-(-len(content) // 2**20), 1)]
 
 
+def test_loras_no_device_can_hold_are_refused_naming_them(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    name = client.get("/library/entries").json()[0]["name"]
+    _ready(client, "painter-xl-f16")
+    for_loras = sdcpp.for_loras
+
+    def heavy(spec: object, file_mb: int, covered_mb: int) -> object:
+        # As if it changed a terabyte of weights: no RAM holds that.
+        return for_loras(spec, file_mb, covered_mb + 2**20 if file_mb else 0)
+
+    monkeypatch.setattr(sdcpp, "for_loras", heavy)
+
+    reply = _draw(client, loras=[{"id": entry}])
+
+    assert reply.status_code == 503
+    assert reply.json()["code"] == "insufficient_memory"
+    detail = reply.json()["detail"]
+    assert detail.startswith(f"Painter Xl cannot draw with {name}: ")
+    assert detail.endswith(" Draw with fewer LoRAs.")
+    assert not engine.spawned
+    # Without them, it draws.
+    assert _draw(client).status_code == 200
+
+
 def test_a_lora_for_another_model_is_refused_before_anything_loads(
     client: testclient.TestClient,
     sources: Sources,
