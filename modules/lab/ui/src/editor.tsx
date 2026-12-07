@@ -78,6 +78,7 @@ import {
   arrange,
   connect,
   duplicate,
+  LEGEND,
   move,
   order,
   refusal,
@@ -433,18 +434,6 @@ function viewOf(bounds: Rect, box: HTMLElement): Viewport {
     : {x: MARGIN - bounds.x, y: MARGIN - bounds.y, zoom: 1};
 }
 
-/** What each socket's colour means, as ComfyUI colours them. */
-const LEGEND: [Socket, string][] = [
-  ['model', 'Model'],
-  ['clip', 'CLIP'],
-  ['conditioning', 'Conditioning'],
-  ['latent', 'Latent'],
-  ['vae', 'VAE'],
-  ['image', 'Picture'],
-  ['text', 'Text'],
-  ['number', 'Number'],
-];
-
 function Legend() {
   return (
     <Popover>
@@ -460,9 +449,9 @@ function Legend() {
           aria-label="Socket colours"
           className="grid grid-cols-2 gap-x-5 gap-y-2"
         >
-          {LEGEND.map(([type, label]) => (
+          {Object.entries(LEGEND).map(([type, label]) => (
             <li key={type} className="flex items-center gap-2 text-caption">
-              <SocketMark type={type} />
+              <SocketMark type={type as Socket} />
               {label}
             </li>
           ))}

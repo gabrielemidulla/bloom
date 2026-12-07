@@ -9,6 +9,7 @@ import {
   connect,
   duplicate,
   inputsOf,
+  LEGEND,
   limits,
   order,
   promptRole,
@@ -453,4 +454,18 @@ void test('a conversion says every setting, on inputs its nodes have', () => {
     assert.ok(given.includes(value), `${name} was not carried over`);
   }
   assert.ok(Object.keys(settings).length >= 8, 'too few settings convert');
+});
+
+void test('the docs’ socket colours are the legend’s, row for row', () => {
+  // The reference page people read, kept from drifting from the canvas.
+  const docs = readFileSync(
+    new URL(
+      '../../../../apps/docs/content/docs/reference/lab-workflows.mdx',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const table = docs.slice(docs.indexOf('| Socket | Colour | Shape |'));
+  const rows = [...table.matchAll(/^\| `([a-z]+)`/gm)].map(match => match[1]);
+  assert.deepEqual(rows.slice(0, 8), Object.keys(LEGEND));
 });

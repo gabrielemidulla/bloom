@@ -120,6 +120,21 @@ export function refusal(
   return null;
 }
 
+/**
+ * What each socket's colour means, as ComfyUI colours them, in the
+ * legend's order; the docs' colour table holds the same rows.
+ */
+export const LEGEND: Record<Socket, string> = {
+  model: 'Model',
+  clip: 'CLIP',
+  conditioning: 'Conditioning',
+  latent: 'Latent',
+  vae: 'VAE',
+  image: 'Picture',
+  text: 'Text',
+  number: 'Number',
+};
+
 const NOUNS: Record<Socket, string> = {
   text: 'text',
   number: 'a number',

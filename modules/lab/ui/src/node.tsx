@@ -82,8 +82,8 @@ export function socketColour(type: Socket): CSSProperties {
 const HANDLE = 'w-4! rounded-full';
 const SHAPE: Record<Socket, string> = {
   text: 'rounded-full',
-  number: 'rotate-45 rounded-xs',
-  image: 'rounded-xs',
+  number: 'rotate-45',
+  image: '',
   model: HANDLE,
   clip: HANDLE,
   vae: HANDLE,
