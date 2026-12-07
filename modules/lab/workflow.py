@@ -139,8 +139,10 @@ class Field(pydantic.BaseModel):
     """How a person sets an input's literal.
 
     Attributes:
-        kind: `text` (one line), `long_text`, `number`, `choice` or
-            `picture` (one the person uploaded).
+        kind: `text` (one line), `long_text`, `number`, `choice`,
+            `picture` (one the person uploaded) or `lora` (the id of a
+            LoRA in the library, one the painter's model takes; see
+            `GET /loras`).
         default: What it is when left empty, if anything.
         minimum: The least a number may be.
         maximum: The most a number may be.
@@ -151,7 +153,7 @@ class Field(pydantic.BaseModel):
         max_length: The most characters a text may have.
     """
 
-    kind: Literal["text", "long_text", "number", "choice", "picture"]
+    kind: Literal["text", "long_text", "number", "choice", "picture", "lora"]
     default: str | float | None = None
     minimum: float | None = None
     maximum: float | None = None
@@ -258,6 +260,16 @@ def _text(placeholder: str | None = None) -> Field:
 _MODELS_OWN = "Model’s own"
 _SIDE = _number(integer=True, placeholder=_MODELS_OWN)
 _LATENT_SIDE = _number(16, 4096, integer=True, placeholder=_MODELS_OWN)
+# As ComfyUI's Load LoRA: 1 as trained, 0 not at all, below 0 the
+# opposite way.
+_STRENGTH = _number(-100, 100, default=1)
+_LORA = InputSpec(
+    name="lora_name",
+    label="LoRA",
+    # A library entry's id, as the model manager names it.
+    field=Field(kind="lora", max_length=64),
+    required=True,
+)
 _REFERENCES = [
     InputSpec(
         name=f"reference_{index}",
@@ -560,6 +572,58 @@ NODE_TYPES: list[NodeType] = [
             OutputSpec(name="vae", label="VAE", type="vae"),
         ],
         aliases=["CheckpointLoaderSimple"],
+    ),
+    NodeType(
+        type="sd.load_lora",
+        title="Load LoRA",
+        category="Sampling",
+        description=(
+            "Changes the model and its text encoder with a LoRA from the "
+            "library. Chain several to draw with each."
+        ),
+        inputs=[
+            InputSpec(name="model", label="Model", type="model", required=True),
+            InputSpec(name="clip", label="CLIP", type="clip", required=True),
+            _LORA,
+            InputSpec(
+                name="strength_model",
+                label="Model strength",
+                type="number",
+                field=_STRENGTH,
+            ),
+            InputSpec(
+                name="strength_clip",
+                label="CLIP strength",
+                type="number",
+                field=_STRENGTH,
+            ),
+        ],
+        outputs=[
+            OutputSpec(name="model", label="Model", type="model"),
+            OutputSpec(name="clip", label="CLIP", type="clip"),
+        ],
+        aliases=["LoraLoader"],
+    ),
+    NodeType(
+        type="sd.load_lora_model_only",
+        title="Load LoRA (model only)",
+        category="Sampling",
+        description=(
+            "Changes the model, and not its text encoder, with a LoRA from "
+            "the library."
+        ),
+        inputs=[
+            InputSpec(name="model", label="Model", type="model", required=True),
+            _LORA,
+            InputSpec(
+                name="strength_model",
+                label="Strength",
+                type="number",
+                field=_STRENGTH,
+            ),
+        ],
+        outputs=[OutputSpec(name="model", label="Model", type="model")],
+        aliases=["LoraLoaderModelOnly"],
     ),
     NodeType(
         type="sd.encode_prompt",
@@ -893,10 +957,15 @@ def _check_node(check: _Check, node_id: str, node: Node) -> None:
                 check.add(
                     node_id,
                     "missing_input",
-                    f"“{spec.title}” needs its {each.label.lower()}"
+                    f"“{spec.title}” needs its {_in_sentence(each.label)}"
                     + (" connected." if each.field is None else "."),
                     each.name,
                 )
+
+
+def _in_sentence(label: str) -> str:
+    """A label inside a sentence: CLIP and LoRA keep their capitals."""
+    return label if any(c.isupper() for c in label[1:]) else label.lower()
 
 
 def _unset(value: Value, spec: InputSpec) -> bool:
@@ -972,7 +1041,7 @@ def _check_literal(
     field = spec.field
     if field is None:
         bad(f"{spec.label} must be connected to {_A[spec.type or 'text']}.")
-    elif field.kind in ("text", "long_text", "choice"):
+    elif field.kind in ("text", "long_text", "choice", "lora"):
         if not isinstance(value, str):
             bad(f"{spec.label} must be text.")
         elif len(value) > (most := field.max_length or MAX_TEXT):

@@ -312,6 +312,42 @@ class Painter(pydantic.BaseModel):
     ref_images: int = 0
 
 
+class Lora(pydantic.BaseModel):
+    """A LoRA in the library that the Lab's image model can draw with.
+
+    Attributes:
+        id: Its id, which a Load LoRA's `lora_name` holds.
+        name: Its name for people.
+        trained_words: Words that call it up in a prompt.
+        covers: The parts of the model it changes: `model`,
+            `text_encoder`.
+    """
+
+    id: str
+    name: str
+    trained_words: list[str]
+    covers: list[str]
+
+
+class Loras(pydantic.BaseModel):
+    """The LoRAs the Lab's image model can take.
+
+    Attributes:
+        family: The model's family, or null when nothing serves the
+            painter or its model belongs to none.
+        family_name: The family's name for people.
+        supported: Whether Bloom applies LoRAs to that family.
+        why_not: Why not, in words, when it does not.
+        loras: The library's LoRAs for that family, newest first.
+    """
+
+    family: str | None
+    family_name: str | None
+    supported: bool
+    why_not: str | None
+    loras: list[Lora]
+
+
 def _now() -> str:
     return datetime.datetime.now(datetime.UTC).isoformat()
 
@@ -421,6 +457,15 @@ async def get_painter() -> Painter | None:
     """Says what the Lab's image model can do; null when none serves it."""
     found = await app.models.image("painter")
     return None if found is None else Painter.model_validate(found)
+
+
+@app.get("/loras")
+async def list_loras() -> Loras:
+    """Lists the library's LoRAs the Lab's image model can draw with.
+
+    An admin adds them in Models › Find; a Load LoRA offers these by name.
+    """
+    return Loras.model_validate(await app.models.loras("painter"))
 
 
 @app.get("/starters")

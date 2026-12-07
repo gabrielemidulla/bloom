@@ -55,6 +55,25 @@
         }
       }
     },
+    "/loras": {
+      "get": {
+        "summary": "List Loras",
+        "description": "Lists the library's LoRAs the Lab's image model can draw with.\n\nAn admin adds them in Models › Find; a Load LoRA offers these by name.",
+        "operationId": "list_loras",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Loras"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/starters": {
       "get": {
         "summary": "List Starters",
@@ -783,7 +802,8 @@
               "long_text",
               "number",
               "choice",
-              "picture"
+              "picture",
+              "lora"
             ],
             "title": "Kind"
           },
@@ -864,7 +884,7 @@
           "kind"
         ],
         "title": "Field",
-        "description": "How a person sets an input's literal.\n\nAttributes:\n    kind: `text` (one line), `long_text`, `number`, `choice` or\n        `picture` (one the person uploaded).\n    default: What it is when left empty, if anything.\n    minimum: The least a number may be.\n    maximum: The most a number may be.\n    integer: A number must be whole.\n    choices: What a `choice` may be. Empty for `sampler` and\n        `scheduler`, whose choices are the painter's model's.\n    placeholder: Shown in it while empty.\n    max_length: The most characters a text may have."
+        "description": "How a person sets an input's literal.\n\nAttributes:\n    kind: `text` (one line), `long_text`, `number`, `choice`,\n        `picture` (one the person uploaded) or `lora` (the id of a\n        LoRA in the library, one the painter's model takes; see\n        `GET /loras`).\n    default: What it is when left empty, if anything.\n    minimum: The least a number may be.\n    maximum: The most a number may be.\n    integer: A number must be whole.\n    choices: What a `choice` may be. Empty for `sampler` and\n        `scheduler`, whose choices are the painter's model's.\n    placeholder: Shown in it while empty.\n    max_length: The most characters a text may have."
       },
       "GalleryPicture": {
         "properties": {
@@ -1074,6 +1094,99 @@
         ],
         "title": "Link",
         "description": "An input fed by another node's output.\n\nAttributes:\n    from_: The node's id, as `from`.\n    output: The name of its output."
+      },
+      "Lora": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "trained_words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trained Words"
+          },
+          "covers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Covers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "trained_words",
+          "covers"
+        ],
+        "title": "Lora",
+        "description": "A LoRA in the library that the Lab's image model can draw with.\n\nAttributes:\n    id: Its id, which a Load LoRA's `lora_name` holds.\n    name: Its name for people.\n    trained_words: Words that call it up in a prompt.\n    covers: The parts of the model it changes: `model`,\n        `text_encoder`."
+      },
+      "Loras": {
+        "properties": {
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "family_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Name"
+          },
+          "supported": {
+            "type": "boolean",
+            "title": "Supported"
+          },
+          "why_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why Not"
+          },
+          "loras": {
+            "items": {
+              "$ref": "#/components/schemas/Lora"
+            },
+            "type": "array",
+            "title": "Loras"
+          }
+        },
+        "type": "object",
+        "required": [
+          "family",
+          "family_name",
+          "supported",
+          "why_not",
+          "loras"
+        ],
+        "title": "Loras",
+        "description": "The LoRAs the Lab's image model can take.\n\nAttributes:\n    family: The model's family, or null when nothing serves the\n        painter or its model belongs to none.\n    family_name: The family's name for people.\n    supported: Whether Bloom applies LoRAs to that family.\n    why_not: Why not, in words, when it does not.\n    loras: The library's LoRAs for that family, newest first."
       },
       "Node": {
         "properties": {

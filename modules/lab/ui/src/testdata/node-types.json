@@ -709,6 +709,168 @@
     "folded": true
   },
   {
+    "type": "sd.load_lora",
+    "version": 1,
+    "title": "Load LoRA",
+    "category": "Sampling",
+    "description": "Changes the model and its text encoder with a LoRA from the library. Chain several to draw with each.",
+    "inputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "clip",
+        "label": "CLIP",
+        "type": "clip",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "lora_name",
+        "label": "LoRA",
+        "type": null,
+        "field": {
+          "kind": "lora",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 64
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "strength_model",
+        "label": "Model strength",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": -100.0,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "strength_clip",
+        "label": "CLIP strength",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": -100.0,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model"
+      },
+      {
+        "name": "clip",
+        "label": "CLIP",
+        "type": "clip"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "LoraLoader"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.load_lora_model_only",
+    "version": 1,
+    "title": "Load LoRA (model only)",
+    "category": "Sampling",
+    "description": "Changes the model, and not its text encoder, with a LoRA from the library.",
+    "inputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "lora_name",
+        "label": "LoRA",
+        "type": null,
+        "field": {
+          "kind": "lora",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 64
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "strength_model",
+        "label": "Strength",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": -100.0,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "LoraLoaderModelOnly"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
     "type": "sd.encode_prompt",
     "version": 1,
     "title": "CLIP Text Encode",
