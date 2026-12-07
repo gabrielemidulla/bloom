@@ -614,7 +614,8 @@ class ProviderOut(pydantic.BaseModel):
         logo: A maker mark of `ModelMark`, or `cloud` for a letter.
         has_key: Whether it has an API key.
         private: Whether the URL is on this machine or a private network.
-        status: `ok`, `key_rejected` or `unreachable`, as last learnt.
+        status: `ok`, `key_rejected`, `unreachable` or, for a worker of
+            another release, `incompatible`, as last learnt.
         status_detail: The provider's own words for a failure.
         checked_at: When the status was learnt.
         models: The models it offers to roles.
@@ -628,7 +629,7 @@ class ProviderOut(pydantic.BaseModel):
     logo: str
     has_key: bool
     private: bool
-    status: Literal["ok", "key_rejected", "unreachable"]
+    status: Literal["ok", "key_rejected", "unreachable", "incompatible"]
     status_detail: str | None
     checked_at: datetime.datetime | None
     models: list[RemoteModelOut]

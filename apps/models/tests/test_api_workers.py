@@ -6,7 +6,8 @@ through the fake network, so every request takes the real path both ways.
 """
 
 import asyncio
-from collections.abc import Callable, Iterator
+import base64
+from collections.abc import AsyncIterator, Callable, Iterator
 import json
 import pathlib
 
@@ -30,8 +31,10 @@ _PASSED = (
     "authorization",
     "content-type",
     "x-bloom-variant",
+    "x-bloom-api",
     "x-bloom-unnamed",
 )
+_PROGRESS = b'data: {"type": "image_generation.progress", "progress": 0.5}\n\n'
 
 
 class _Worker:
@@ -419,7 +422,11 @@ def test_the_worker_draws_only_image_variants_of_its_catalog(
         response = worker.client.post(
             "/v1/images/generations",
             json=_IMAGE,
-            headers=auth | {"X-Bloom-Variant": variant},
+            headers=auth
+            | {
+                "X-Bloom-Variant": variant,
+                "X-Bloom-Api": str(providers.API_VERSION),
+            },
         )
         assert response.status_code == 404, variant
         assert response.json()["code"] == "variant_not_found"
@@ -452,7 +459,431 @@ def test_only_a_worker_has_a_library(
     response = client.get("/providers/your-server/library/entries")
 
     assert response.status_code == 400
-    assert response.json()["code"] == "not_a_worker"
+    assert response.json()["code"] == "provider_has_no_library"
+
+
+def test_a_request_of_another_version_is_refused_by_the_worker(
+    worker: _Worker,
+) -> None:
+    auth = {"Authorization": f"Bearer {conftest.TOKEN}"}
+
+    for api in (None, str(providers.API_VERSION + 1)):
+        sent = auth | {"X-Bloom-Variant": "painter-q4"}
+        if api:
+            sent["X-Bloom-Api"] = api
+        response = worker.client.post(
+            "/v1/images/generations", json=_IMAGE, headers=sent
+        )
+        assert response.status_code == 409, api
+        assert response.json()["code"] == "worker_incompatible"
+    assert worker.engine.generations == []
+
+
+class _Stream(httpx.AsyncByteStream):
+    """A worker's streamed answer, which may break off."""
+
+    def __init__(self, pieces: list[bytes], fail: bool = False) -> None:
+        self._pieces = pieces
+        self._fail = fail
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for piece in self._pieces:
+            yield piece
+            await asyncio.sleep(0)
+        if self._fail:
+            raise httpx.ReadError("connection reset")
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def _drawing(
+    worker: _Worker, answer: Callable[[], httpx.Response]
+) -> Callable[[httpx.Request], httpx.Response | None]:
+    """The worker, with `answer` for what it draws."""
+
+    def source(request: httpx.Request) -> httpx.Response | None:
+        if request.url.host == "worker.test" and request.url.path.startswith(
+            "/v1/"
+        ):
+            worker.sent.append(request)
+            return answer()
+        return worker(request)
+
+    return source
+
+
+def _events_of(stream: _Stream) -> Callable[[], httpx.Response]:
+    return lambda: httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=stream
+    )
+
+
+def test_a_stream_broken_midway_ends_with_an_error(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    stream = _Stream([_PROGRESS], fail=True)
+    network.sources = _drawing(worker, _events_of(stream))
+
+    with client.stream(
+        "POST", "/v1/images/generations", json={**_IMAGE, "stream": True}
+    ) as response:
+        events = _events(response)
+
+    assert [e["type"] for e in events] == [
+        "image_generation.progress",
+        "error",
+    ]
+    assert events[1]["code"] == "provider_unreachable"
+    assert "stopped answering midway" in events[1]["detail"]
+    assert stream.closed
+
+
+def test_an_event_bloom_does_not_know_ends_the_stream(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    stream = _Stream([_PROGRESS, b'data: {"type": "script"}\n\n', _PROGRESS])
+    network.sources = _drawing(worker, _events_of(stream))
+
+    with client.stream(
+        "POST", "/v1/images/generations", json={**_IMAGE, "stream": True}
+    ) as response:
+        events = _events(response)
+
+    assert [e["type"] for e in events] == [
+        "image_generation.progress",
+        "error",
+    ]
+    assert events[1]["code"] == "provider_error"
+
+
+def test_a_client_that_leaves_closes_the_workers_stream(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    stream = _Stream([_PROGRESS] * 1000)
+    network.sources = _drawing(worker, _events_of(stream))
+    body = json.dumps({**_IMAGE, "stream": True}).encode()
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/v1/images/generations",
+        "raw_path": b"/v1/images/generations",
+        "query_string": b"",
+        "root_path": "",
+        "headers": [
+            (b"authorization", f"Bearer {conftest.TOKEN}".encode()),
+            (b"content-type", b"application/json"),
+        ],
+        "client": ("test", 1),
+        "server": ("test", 80),
+    }
+
+    async def leave_after_the_first_event() -> None:
+        started = asyncio.Event()
+        asked = 0
+
+        async def receive() -> dict:
+            nonlocal asked
+            asked += 1
+            if asked == 1:
+                return {"type": "http.request", "body": body}
+            await started.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message: dict) -> None:
+            if message["type"] == "http.response.body" and message["body"]:
+                started.set()
+                await asyncio.sleep(1)
+
+        await client.app(scope, receive, send)
+
+    client.portal.call(leave_after_the_first_event)
+
+    assert stream.closed
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (
+            lambda: httpx.Response(200, text="<html>", headers={}),
+            "something other than pictures",
+        ),
+        (
+            lambda: httpx.Response(
+                200, json={"data": [{"b64_json": "aGVsbG8="}]}
+            ),
+            "something other than pictures",
+        ),
+        (
+            lambda: httpx.Response(
+                200,
+                content=b" " * 200 * 2**20,
+                headers={"content-type": "application/json"},
+            ),
+            "larger than",
+        ),
+        (
+            lambda: httpx.Response(503, text="Bad gateway"),
+            "Bad gateway",
+        ),
+        (
+            lambda: httpx.Response(
+                307, headers={"location": "https://elsewhere.test/v1"}
+            ),
+            "elsewhere.test",
+        ),
+    ],
+    ids=["html", "not-images", "too-large", "5xx", "redirect"],
+)
+def test_an_answer_bloom_cannot_use_is_a_provider_error(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+    answer: Callable[[], httpx.Response],
+    said: str,
+) -> None:
+    _bound(client)
+    network.sources = _drawing(worker, answer)
+    sent = len(worker.sent)
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    assert response.status_code == 502, response.text
+    assert response.json()["code"] == "provider_error"
+    assert said in response.json()["detail"]
+    assert len(worker.sent) == sent + 1
+
+
+def test_a_picture_that_is_no_png_is_refused(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    drawn = client.post("/v1/images/generations", json=_IMAGE).json()
+    script = base64.b64encode(b"<script>alert(1)</script>").decode()
+    drawn["data"][0]["b64_json"] = script
+    network.sources = _drawing(worker, lambda: httpx.Response(200, json=drawn))
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    assert response.status_code == 502
+    assert "no PNG" in response.json()["detail"]
+
+
+def test_a_model_gone_from_the_worker_says_where_to_fetch_it(
+    client: testclient.TestClient, worker: _Worker
+) -> None:
+    _bound(client)
+    worker.client.delete(
+        "/storage/painter-q4",
+        headers={"Authorization": f"Bearer {conftest.TOKEN}"},
+    )
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "worker_model_missing"
+    assert "Worker no longer has Painter" in response.json()["detail"]
+
+
+def test_the_workers_token_is_cut_from_what_it_says(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    echo = {
+        "type": "about:blank",
+        "title": "Odd",
+        "status": 400,
+        "code": "odd",
+        "detail": f"Your token {conftest.TOKEN} is odd.",
+        "errors": [{"loc": ["body"], "message": conftest.TOKEN}],
+    }
+    network.sources = _drawing(worker, lambda: httpx.Response(400, json=echo))
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    assert response.json()["code"] == "odd"
+    assert conftest.TOKEN not in response.text
+    assert "[token]" in response.json()["detail"]
+
+
+def test_a_worker_of_another_version_now_is_marked(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+
+    def older(request: httpx.Request) -> httpx.Response | None:
+        if request.url.host == "worker.test":
+            request.headers["X-Bloom-Api"] = str(providers.API_VERSION + 1)
+        return worker(request)
+
+    network.sources = older
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "worker_incompatible"
+    assert "Update the worker" in response.json()["detail"]
+    assert client.get("/providers/worker").json()["status"] == "incompatible"
+    assert worker.sent[-1].headers["x-bloom-api"] == str(
+        providers.API_VERSION + 1
+    )
+
+
+def test_a_refused_token_says_token(
+    client: testclient.TestClient, worker: _Worker
+) -> None:
+    response = _add(client, api_key="not-the-token")
+
+    assert response.json()["title"] == "Token refused"
+    assert "BLOOM_MODELS_TOKEN" in response.json()["detail"]
+
+
+def test_removing_the_worker_unbinds_its_roles(
+    client: testclient.TestClient, worker: _Worker
+) -> None:
+    _bound(client)
+
+    assert client.delete("/providers/worker").status_code == 204
+
+    roles = client.get("/roles").json()
+    assert [r for r in roles if r["role"] == _ROLE] == []
+
+
+def _catalog_changed(
+    worker: _Worker, change: Callable[[dict], None]
+) -> Callable[[httpx.Request], httpx.Response | None]:
+    """The worker, its catalog changed by `change`."""
+
+    def source(request: httpx.Request) -> httpx.Response | None:
+        answer = worker(request)
+        if answer is None or request.url.path != "/catalog":
+            return answer
+        body = answer.json()
+        change(body)
+        return httpx.Response(200, json=body)
+
+    return source
+
+
+def _painter_of(body: dict) -> dict:
+    return next(m for m in body["models"] if m["id"] == "painter")
+
+
+def test_a_test_takes_what_the_worker_says_now_and_keeps_the_rest(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+
+    def update(body: dict) -> None:
+        _painter_of(body)["family"] = "sdxl"
+        _painter_of(body)["image"]["max_steps"] = 30
+
+    network.sources = _catalog_changed(worker, update)
+
+    assert client.post("/providers/worker/test").status_code == 200
+    [model] = client.get("/providers/worker").json()["models"]
+    assert model["family"] == "sdxl"
+    assert model["image"]["max_steps"] == 30
+
+    worker.client.delete(
+        "/storage/painter-q4",
+        headers={"Authorization": f"Bearer {conftest.TOKEN}"},
+    )
+    response = client.post("/providers/worker/test")
+
+    assert response.status_code == 200
+    assert response.json()["available"] == []
+    [kept] = client.get("/providers/worker").json()["models"]
+    assert kept["model"] == "painter-q4"
+
+
+def test_models_save_in_one_step_while_a_bound_one_is_gone(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+
+    def regrown(body: dict) -> None:
+        painter = _painter_of(body)
+        painter["variants"] = [{**painter["variants"][0], "id": "painter-q8"}]
+
+    network.sources = _catalog_changed(worker, regrown)
+
+    response = client.put(
+        "/providers/worker/models",
+        json={"models": [{"model": "painter-q4"}, {"model": "painter-q8"}]},
+    )
+
+    assert response.status_code == 200, response.text
+    assert [m["model"] for m in response.json()["models"]] == [
+        "painter-q4",
+        "painter-q8",
+    ]
+
+
+def test_two_builds_of_a_model_are_told_apart(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    def two(body: dict) -> None:
+        painter = _painter_of(body)
+        first = painter["variants"][0]
+        painter["variants"] = [first, {**first, "id": "painter-q8_0"}]
+
+    network.sources = _catalog_changed(worker, two)
+
+    offered = _add(client).json()["available"]
+
+    assert [m["name"] for m in offered] == ["Painter · q4", "Painter · q8_0"]
+
+
+def test_a_module_slot_takes_no_model_of_another_capability(
+    client: testclient.TestClient, worker: _Worker
+) -> None:
+    _bound(client)
+    response = client.put(
+        "/roles/assistant.chat",
+        json={"variant": _VARIANT, "origin": "admin"},
+    )
+    assert response.status_code == 200, response.text
+
+    plan = client.post(
+        "/plan",
+        json={
+            "slots": [
+                {"role": "assistant.chat", "capability": "chat", "tiers": []}
+            ]
+        },
+    )
+
+    assert plan.status_code == 200, plan.text
+    [slot] = plan.json()["slots"]
+    assert slot["status"] == "unsatisfied"
+    assert "needs a chat model" in slot["reason"]
 
 
 def test_the_catalog_says_its_version(client: testclient.TestClient) -> None:

@@ -48,6 +48,7 @@ from app import providers
 from app import runtime
 from app import schemas
 from app import state
+from app import workers
 from app.api import deps
 from app.engines import sdcpp
 
@@ -310,6 +311,15 @@ _Variant = Annotated[
         "people and modules draw with their roles' models.",
     ),
 ]
+_Api = Annotated[
+    int | None,
+    fastapi.Header(
+        alias="X-Bloom-Api",
+        description="The version of this API the Bloom drawing through this "
+        "one speaks, with `X-Bloom-Variant`; another than this one's is "
+        "refused (`worker_incompatible`).",
+    ),
+]
 
 
 @router.post(
@@ -323,6 +333,7 @@ async def create_image(
     unnamed: _Unnamed = False,
     local_only: _LocalOnly = "",
     variant: _Variant = "",
+    api: _Api = None,
 ) -> responses.Response:
     """Draws pictures with the role's model.
 
@@ -353,7 +364,7 @@ async def create_image(
     (`<provider>:<variant>`). A role named in `X-Bloom-Local-Only` is
     never sent to one (`slot_local_only`).
     """
-    binding = _image_binding(rt, body.model, variant, local_only)
+    binding = _image_binding(rt, body.model, variant, local_only, api)
     if binding.remote:
         return await _to_worker(
             rt, binding, body, "/images/generations", unnamed=unnamed
@@ -372,6 +383,7 @@ async def create_image_from_graph(
     unnamed: _Unnamed = False,
     local_only: _LocalOnly = "",
     variant: _Variant = "",
+    api: _Api = None,
 ) -> responses.Response:
     """Draws the picture a graph of ComfyUI's classic nodes makes.
 
@@ -393,7 +405,7 @@ async def create_image_from_graph(
     A role bound to a worker's model has the worker fold and draw the
     graph, as `images/generations` has it draw a request.
     """
-    binding = _image_binding(rt, body.model, variant, local_only)
+    binding = _image_binding(rt, body.model, variant, local_only, api)
     if binding.remote:
         return await _to_worker(
             rt, binding, body, "/images/graph", unnamed=unnamed
@@ -429,19 +441,37 @@ class _Painter:
 
 
 def _image_binding(
-    rt: runtime.Runtime, role: str, variant: str, local_only: str
+    rt: runtime.Runtime,
+    role: str,
+    variant: str,
+    local_only: str,
+    api: int | None,
 ) -> state.Binding:
     """What a picture is drawn with: the role's model, or the one named.
 
     Another Bloom names the variant it draws with here (`X-Bloom-Variant`):
     one of this catalog's image variants, never a provider's model, so a
-    picture is never sent on again.
+    picture is never sent on again. It says which version of this API it
+    wrote the request for (`X-Bloom-Api`), so that a worker updated since
+    it was added refuses what it would misread.
     """
     if not variant:
         binding = rt.binding(role, catalog.Capability.IMAGE)
         if binding.remote:
             _keep_local(role, local_only)
         return binding
+    if api != providers.API_VERSION:
+        # Without the header, the sender predates it.
+        newer = api is not None and api > providers.API_VERSION
+        raise problems.ProblemError(
+            409,
+            "worker_incompatible",
+            "Versions differ",
+            f"The worker runs {'an older' if newer else 'a newer'} Bloom "
+            "than the one that sent this picture, and cannot draw it. "
+            f"Update {'the worker' if newer else 'the Bloom that sent it'} "
+            "so that both run the same release.",
+        )
     found = rt.catalog.variant(variant)
     if found is None or found[0].capability != catalog.Capability.IMAGE:
         raise problems.ProblemError(
@@ -1179,96 +1209,11 @@ async def _to_worker(
     *,
     unnamed: bool,
 ) -> responses.Response:
-    """Has a worker draw a picture request, and relays its answer.
-
-    The request was checked here by the schema the worker checks it with,
-    and goes as it came; the worker draws it with the variant named in
-    `X-Bloom-Variant`, its own LoRAs and its own limits. Its answer and
-    events come back one for one, its refusals in its own words and codes,
-    only the variant named as this Bloom names it.
-    """
+    """Has the worker a role is bound to draw a picture request."""
     provider, model = _offered(rt, binding)
-    await providers.check_base_url(provider.base_url)
-    api_key = rt.api_key(provider)
-    sent = providers.headers(provider.kind, api_key) | {
-        "X-Bloom-Variant": model.model
-    }
-    if unnamed:
-        sent["X-Bloom-Unnamed"] = "true"
-    request = rt.client.build_request(
-        "POST",
-        f"{provider.base_url}/v1{path}",
-        json=body.model_dump(mode="json", exclude_unset=True),
-        headers=sent,
-        timeout=providers.TIMEOUT,
+    return await workers.draw(
+        rt, provider, model, binding.variant, body, path, unnamed=unnamed
     )
-    try:
-        reply = await rt.client.send(
-            request, stream=True, follow_redirects=False
-        )
-    except httpx.HTTPError as error:
-        problem = providers.unreachable(provider, error)
-        providers.record(rt.state, provider, problem)
-        raise problem from None
-    if not reply.is_success:
-        content = await reply.aread()
-        await reply.aclose()
-        problem = providers.worker_problem(provider, reply, content, api_key)
-        providers.record(rt.state, provider, problem)
-        raise problem
-    if provider.status != "ok":
-        providers.record(rt.state, provider, None)
-    media_type = reply.headers.get("content-type", "application/json")
-    if media_type.startswith("text/event-stream"):
-        return responses.StreamingResponse(
-            _worker_events(provider, reply, binding.variant),
-            media_type=media_type,
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            background=background.BackgroundTask(reply.aclose),
-        )
-    try:
-        content = await reply.aread()
-    except httpx.HTTPError as error:
-        raise providers.unreachable(provider, error) from None
-    finally:
-        await reply.aclose()
-    return responses.Response(
-        _ours(content, binding.variant), media_type=media_type
-    )
-
-
-def _ours(data: bytes, variant: str) -> bytes:
-    """A worker's answer or event, its `variant` named as this Bloom does."""
-    try:
-        found = json.loads(data)
-    except ValueError:
-        return data
-    if not isinstance(found, dict) or "variant" not in found:
-        return data
-    return json.dumps(found | {"variant": variant}).encode()
-
-
-async def _worker_events(
-    provider: state.Provider, reply: httpx.Response, variant: str
-) -> AsyncIterator[bytes]:
-    """Relays a worker's events; one that stops midway ends with an error."""
-    try:
-        async for line in reply.aiter_lines():
-            sent = line.encode()
-            if line.startswith("data:"):
-                sent = b"data: " + _ours(sent[5:], variant)
-            yield sent + b"\n"
-    except httpx.HTTPError:
-        yield _sse(
-            {
-                "type": "error",
-                "code": "provider_unreachable",
-                "detail": f"{provider.name} stopped answering midway, so "
-                "the pictures were not all drawn. Try again.",
-            }
-        )
-    finally:
-        await reply.aclose()
 
 
 async def _remote_events(

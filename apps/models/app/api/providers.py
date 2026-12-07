@@ -207,7 +207,9 @@ async def set_provider_models(
     A model a role is bound to stays offered until that role is changed.
     A worker's models are its downloaded image models, asked of it now:
     their features, family and settings are what its catalog says, not
-    the request's.
+    the request's. One it offered and no longer has stays as it was, so
+    that the others can be saved; a role bound to it is told so when it
+    draws (`worker_model_missing`).
     """
     provider = _get(rt, provider_id)
     listed: dict[str, state.RemoteModel] | None = None
@@ -216,6 +218,9 @@ async def set_provider_models(
             rt.client, provider, rt.api_key(provider)
         )
         listed = {model.model: model for model in found}
+        # What changed while the worker was asked is kept.
+        provider = _get(rt, provider_id)
+    offered = {model.model: model for model in provider.models}
     roles = _roles(rt)
     kept = {model.model for model in body.models}
     for model in provider.models:
@@ -241,6 +246,8 @@ async def set_provider_models(
             )
         elif model.model in listed:
             chosen.append(_named(listed[model.model], model.name))
+        elif model.model in offered:
+            chosen.append(_named(offered[model.model], model.name))
         else:
             raise problems.ProblemError(
                 404,
@@ -268,8 +275,8 @@ async def list_worker_library_entries(
     if provider.kind != state.Kind.BLOOM:
         raise problems.ProblemError(
             400,
-            "not_a_worker",
-            "Not a Bloom worker",
+            "provider_has_no_library",
+            "No library",
             f"{provider.name} is not a Bloom worker, so it has no library.",
         )
     try:

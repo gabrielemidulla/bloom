@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator, Callable
 import contextlib
 import logging
+import os
 
 import fastapi
 
@@ -71,7 +72,14 @@ def create_app(
         )
         rt = make_runtime(settings)
         app.state.runtime = rt
-        await rt.start()
+        try:
+            await rt.start()
+        except ValueError as error:
+            # A mistake in the settings: its message says what to change,
+            # which a traceback from the server would bury. Nothing has
+            # started yet that needs stopping.
+            _LOG.critical("%s", error)
+            os._exit(1)
         try:
             yield
         finally:

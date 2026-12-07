@@ -99,8 +99,9 @@ class Provider(pydantic.BaseModel):
         name: Its name for people.
         base_url: Base URL up to and including the API version.
         private: Whether the URL is on this machine or a private network.
-        status: `ok`, `key_rejected` (the provider refused the key) or
-            `unreachable`, as of the last request or test.
+        status: `ok`, `key_rejected` (the provider refused the key),
+            `unreachable` or `incompatible` (a worker of another release),
+            as of the last request or test.
         status_detail: The provider's own words for a failure.
         checked_at: When the status was last learnt.
         models: The models it offers to roles.
@@ -111,7 +112,7 @@ class Provider(pydantic.BaseModel):
     name: str
     base_url: str
     private: bool = False
-    status: Literal["ok", "key_rejected", "unreachable"] = "ok"
+    status: Literal["ok", "key_rejected", "unreachable", "incompatible"] = "ok"
     status_detail: str | None = None
     checked_at: datetime.datetime | None = None
     models: list[RemoteModel] = []
