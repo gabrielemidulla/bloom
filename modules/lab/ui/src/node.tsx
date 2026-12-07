@@ -49,7 +49,6 @@ import {
 import type {InputSpec, Link, Node, NodeType, Painter} from './api';
 import {
   connect,
-  folded,
   inputsOf,
   isLink,
   limits,
@@ -727,7 +726,7 @@ function Made({
       )}
       {run.state === 'skipped' && (
         <p className="text-caption text-muted-foreground">
-          {folded(type)
+          {type.folded
             ? 'Not run: the picture it is part of was not drawn.'
             : 'Not run: a node it takes from did not finish.'}
         </p>
@@ -839,7 +838,7 @@ export function NodeCard({
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             {/* It runs in the call of the VAE Decode it feeds. */}
-            {!folded(type) && (
+            {!type.folded && (
               <DropdownMenuItem onSelect={() => lab.runTo(id)}>
                 <PlayIcon />
                 Run to here

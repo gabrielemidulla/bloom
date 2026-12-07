@@ -7,7 +7,6 @@ import {
   arrange,
   connect,
   duplicate,
-  folded,
   inputsOf,
   limits,
   order,
@@ -204,35 +203,31 @@ void test('steps are listed in the order a run takes them', () => {
   assert.deepEqual(order(later), ['idea', 'seed', 'ask', 'draw']);
 });
 
-void test('classic steps read as ComfyUI’s, whatever they are called', () => {
-  const doc: WorkflowIn = {
-    name: 'Test',
-    nodes: {
-      a: {type: 'sd.vae_decode', inputs: {samples: {from: 'b', output: 'l'}}},
-      b: {
-        type: 'sd.sampler',
-        inputs: {
-          model: {from: 'z', output: 'model'},
-          positive: {from: 'y', output: 'c'},
-          negative: {from: 'x', output: 'c'},
-          latent_image: {from: 'c', output: 'l'},
+void test('converted steps read as ComfyUI’s', () => {
+  const doc = toClassic(
+    {
+      name: 'Test',
+      nodes: {
+        draw: {type: 'model.generate_image', ui: {x: 400, y: 0}},
+        keep: {
+          type: 'lab.save_image',
+          inputs: {images: {from: 'draw', output: 'image'}},
+          ui: {x: 100, y: 0},
         },
       },
-      c: {type: 'sd.empty_latent', ui: {x: 0, y: 0}},
-      x: {
-        type: 'sd.encode_prompt',
-        inputs: {clip: {from: 'z', output: 'clip'}},
-        ui: {x: 300, y: 300},
-      },
-      y: {
-        type: 'sd.encode_prompt',
-        inputs: {clip: {from: 'z', output: 'clip'}},
-        ui: {x: 300, y: 0},
-      },
-      z: {type: 'sd.load_checkpoint', ui: {x: 900, y: 0}},
     },
-  };
-  assert.deepEqual(order(doc), ['z', 'y', 'x', 'c', 'b', 'a']);
+    'draw',
+    TYPES,
+  );
+  assert.deepEqual(order(doc), [
+    'draw_checkpoint',
+    'draw_positive',
+    'draw_negative',
+    'draw_latent',
+    'draw_sampler',
+    'draw',
+    'keep',
+  ]);
 });
 
 void test('nodes in a column stack as measured, a gap apart', () => {
@@ -390,17 +385,4 @@ void test('converted ids never collide and stay short', () => {
   assert.ok(ids.includes(`${long.slice(0, 27)}_checkpoint_2`));
   assert.ok(ids.every(id => id.length <= 40));
   assert.equal(new Set(ids).size, ids.length);
-});
-
-void test('handle nodes fold into the call of what they feed', () => {
-  const sampler = {
-    type: 'sd.sampler',
-    title: 'KSampler',
-    category: 'Sampling',
-    description: '',
-    outputs: [{name: 'latent', label: 'Latent', type: 'latent'}],
-  } as NodeType;
-  assert.equal(folded(sampler), true);
-  assert.equal(folded(TYPES.get('model.chat')!), false);
-  assert.equal(folded(TYPES.get('lab.text')!), false);
 });

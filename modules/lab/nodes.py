@@ -291,6 +291,8 @@ async def _vae_decode(context: Context, values: Values) -> Outputs:
     return {"image": await _keep_drawn(context, image)}
 
 
+# How each node type that runs on its own runs; what it is, `workflow`
+# says (a test holds the two to the same types).
 RUNS: dict[str, Run] = {
     "lab.text": _text_node,
     "lab.template": _template,
@@ -305,11 +307,6 @@ RUNS: dict[str, Run] = {
     # The other classic nodes run in its call: see `workflow.segment`.
     "sd.vae_decode": _vae_decode,
 }
-# Whose results are worth keeping: the rest cost less than a lookup, or
-# do something each time.
-CACHED = frozenset(
-    {"lab.resize", "model.chat", "model.generate_image", "sd.vae_decode"}
-)
 
 
 def draw_seed() -> int:

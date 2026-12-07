@@ -135,24 +135,6 @@ export function noun(socket: Socket): string {
   return NOUNS[socket];
 }
 
-/** Sockets that name a value inside one model manager call: never data. */
-export const HANDLES: ReadonlySet<Socket> = new Set<Socket>([
-  'model',
-  'clip',
-  'vae',
-  'conditioning',
-  'latent',
-]);
-
-/**
- * Whether a node gives handles only: it runs in the call of the VAE
- * Decode it feeds, never on its own.
- */
-export function folded(type: NodeType): boolean {
-  const outputs = type.outputs ?? [];
-  return outputs.length > 0 && outputs.every(each => HANDLES.has(each.type));
-}
-
 function withNode(doc: WorkflowIn, id: string, node: Node): WorkflowIn {
   return {...doc, nodes: {...doc.nodes, [id]: node}};
 }
@@ -255,21 +237,12 @@ export function move(
   return {...doc, nodes};
 }
 
-/** Where a classic node is read in a text to image chain, as ComfyUI's. */
-const READING: Record<string, number> = {
-  'sd.load_checkpoint': 0,
-  'sd.encode_prompt': 1,
-  'sd.empty_latent': 2,
-  'sd.vae_encode': 2,
-  'sd.sampler': 3,
-  'sd.vae_decode': 4,
-};
-
 /**
  * The nodes in an order a run can take them, each after those feeding it,
  * for the phone's list of steps. Of the nodes ready at each step comes the
- * one read first: loader, prompts, latent, sampler, decode; then the one
- * leftmost on the canvas, then the highest.
+ * one read first on the canvas: leftmost, then highest. Converted nodes
+ * are laid out as ComfyUI's, so they read loader, prompts, latent,
+ * sampler, decode.
  */
 export function order(doc: WorkflowIn): string[] {
   const nodes = doc.nodes ?? {};
@@ -288,7 +261,7 @@ export function order(doc: WorkflowIn): string[] {
   }
   const rank = (id: string) => {
     const node = nodes[id];
-    return [READING[node.type] ?? 0, node.ui?.x ?? 0, node.ui?.y ?? 0];
+    return [node.ui?.x ?? 0, node.ui?.y ?? 0];
   };
   const before = (a: string, b: string) => {
     const [left, right] = [rank(a), rank(b)];
@@ -375,16 +348,10 @@ const CLASSIC = {
     scheduler: 'scheduler',
   },
 } as const;
-/** What the classic nodes cannot say of Generate image yet. */
-const BEYOND = [
-  'guidance',
-  'init_image',
-  'strength',
-  'reference_1',
-  'reference_2',
-  'reference_3',
-  'reference_4',
-];
+/** The settings of Generate image the classic nodes say. */
+const SAID = new Set<string>(
+  Object.values(CLASSIC).flatMap(part => Object.values(part)),
+);
 /**
  * The distance between columns of nodes a conversion lays out, and its
  * guess at a row's height: the canvas then stacks them as measured.
@@ -399,10 +366,10 @@ const ROW = 300;
 export function unconvertible(doc: WorkflowIn, id: string): string | null {
   const node = doc.nodes?.[id];
   if (node?.type !== 'model.generate_image') return 'Only Generate image.';
-  const set = BEYOND.filter(name => {
-    const value = node.inputs?.[name];
-    return value !== null && value !== undefined && value !== '';
-  });
+  const set = Object.entries(node.inputs ?? {}).filter(
+    ([name, value]) =>
+      !SAID.has(name) && value !== null && value !== undefined && value !== '',
+  );
   if (set.length) {
     return 'Classic nodes do not take a starting picture, references or guidance yet.';
   }

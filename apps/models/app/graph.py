@@ -35,9 +35,10 @@ NodeId = Annotated[
 ]
 # Ten times the core pipeline: a graph draws one picture.
 MAX_NODES = 50
-# What `images/generations` takes as a negative prompt.
-_NEGATIVE_LENGTH = 2000
-_Text = Annotated[str, pydantic.StringConstraints(max_length=20_000)]
+_NEGATIVE_LENGTH = schemas.NEGATIVE_PROMPT_LENGTH
+# `images/generations` takes a prompt of any length; a graph, of up to
+# fifty nodes, one as long as a chat model's longest answer.
+_Text = Annotated[str, pydantic.StringConstraints(max_length=100_000)]
 # The sides a picture may be drawn at, as `images/generations` takes them.
 _SIDES = (16, 4096)
 _Side = Annotated[int, pydantic.Field(ge=_SIDES[0], le=_SIDES[1])]
@@ -281,7 +282,7 @@ class SamplerInputs(_Inputs):
         cfg: Classifier-free guidance; the model's own when unset.
         sampler_name: A sampling method the model declares.
         scheduler: A sigma scheduler the model declares.
-        denoise: The part of the schedule it runs, above 0 up to 1.
+        denoise: The part of the schedule it runs, 0.01 to 1.
     """
 
     model: Link = _handle("model")
@@ -297,7 +298,7 @@ class SamplerInputs(_Inputs):
     scheduler: (
         Annotated[str, pydantic.StringConstraints(max_length=40)] | None
     ) = None
-    denoise: Annotated[float, pydantic.Field(gt=0, le=1)] = 1.0
+    denoise: Annotated[float, pydantic.Field(ge=0.01, le=1)] = 1.0
 
 
 class SamplerNode(_Node):

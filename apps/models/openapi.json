@@ -3242,7 +3242,7 @@
           },
           "text": {
             "type": "string",
-            "maxLength": 20000,
+            "maxLength": 100000,
             "title": "Text",
             "default": ""
           }
@@ -5364,7 +5364,7 @@
           "denoise": {
             "type": "number",
             "maximum": 1.0,
-            "exclusiveMinimum": 0.0,
+            "minimum": 0.01,
             "title": "Denoise",
             "default": 1.0
           }
@@ -5378,7 +5378,7 @@
           "latent_image"
         ],
         "title": "SamplerInputs",
-        "description": "KSampler's inputs, as ComfyUI names them.\n\nAttributes:\n    model: The diffusion model.\n    positive: What to draw.\n    negative: What to keep out.\n    latent_image: What to start from.\n    seed: The noise's seed; drawn at random when unset.\n    steps: The steps it runs; the model's own when unset.\n    cfg: Classifier-free guidance; the model's own when unset.\n    sampler_name: A sampling method the model declares.\n    scheduler: A sigma scheduler the model declares.\n    denoise: The part of the schedule it runs, above 0 up to 1."
+        "description": "KSampler's inputs, as ComfyUI names them.\n\nAttributes:\n    model: The diffusion model.\n    positive: What to draw.\n    negative: What to keep out.\n    latent_image: What to start from.\n    seed: The noise's seed; drawn at random when unset.\n    steps: The steps it runs; the model's own when unset.\n    cfg: Classifier-free guidance; the model's own when unset.\n    sampler_name: A sampling method the model declares.\n    scheduler: A sigma scheduler the model declares.\n    denoise: The part of the schedule it runs, 0.01 to 1."
       },
       "SamplerNode": {
         "properties": {

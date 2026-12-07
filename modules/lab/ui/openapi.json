@@ -1281,6 +1281,22 @@
             "type": "array",
             "title": "Aliases",
             "default": []
+          },
+          "cached": {
+            "type": "boolean",
+            "title": "Cached",
+            "default": false
+          },
+          "seeded": {
+            "type": "boolean",
+            "title": "Seeded",
+            "default": false
+          },
+          "folded": {
+            "type": "boolean",
+            "title": "Folded",
+            "description": "It gives handles only: it runs in the calls they reach.",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -1288,10 +1304,11 @@
           "type",
           "title",
           "category",
-          "description"
+          "description",
+          "folded"
         ],
         "title": "NodeType",
-        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes.\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's for its nodes."
+        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,\n        `sd.*` for ComfyUI's classic nodes.\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's for its nodes.\n    cached: Its result is kept, and reused while what it takes is the\n        same; the rest cost less than a lookup, or act each time.\n    seeded: It is asked again each run unless given a seed."
       },
       "NumberOutput": {
         "properties": {

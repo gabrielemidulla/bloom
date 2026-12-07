@@ -1,8 +1,8 @@
 """Runs a workflow: its nodes in order, one at a time, with a cache.
 
 Each node gets its literals and what the nodes feeding it made. A node
-whose inputs are the same as before reuses its earlier result (`CACHED`
-types only); one fed by a node that failed is skipped, and the rest of the
+whose inputs are the same as before reuses its earlier result (types
+`cached` only); one fed by a node that failed is skipped, and the rest of the
 workflow goes on. Every step is an event in the run's log.
 
 Classic nodes that give only handles (a model, a latent) do not run on
@@ -36,8 +36,6 @@ WAIT_MOST = 600.0
 # when that changes what a segment draws, so no picture drawn the old way
 # is reused: 2 keeps the steps of a partial denoise as ComfyUI does.
 _FOLD = 2
-# Nodes asked again only with a seed: without one, each run should differ.
-_SEEDED = frozenset({"model.chat", "model.generate_image", "sd.sampler"})
 
 _logger = logging.getLogger(__name__)
 
@@ -127,7 +125,7 @@ def _segment(
         values, signed = _prepare(node, made)
         # Drawn here rather than by the model manager, so the node can say
         # which seed it was and the person can keep it.
-        if node.type in _SEEDED and values["seed"] is None:
+        if workflow.TYPES[node.type].seeded and values["seed"] is None:
             if member not in seeds:
                 seeds[member] = nodes.draw_seed()
             values["seed"] = drawn[member] = seeds[member]
@@ -213,7 +211,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     for node_id in workflow.order(document, job.target):
         node = document.nodes[node_id]
         spec = workflow.TYPES[node.type]
-        if workflow.folded(spec):
+        if spec.folded:
             continue
         members = workflow.segment(document, node_id)
         if not _ready(document, members, made):
@@ -226,7 +224,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             if seed is not None
         }
         key = None
-        if node.type in nodes.CACHED and not drawn:
+        if spec.cached and not drawn:
             key = _key(user_id, node, signature, variants.get(spec.slot or ""))
             found = await _cached(app, user_id, key)
             if found is not None:
@@ -270,7 +268,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     return all(
         node_id in made
         for node_id in workflow.order(document, job.target)
-        if not workflow.folded(workflow.TYPES[document.nodes[node_id].type])
+        if not workflow.TYPES[document.nodes[node_id].type].folded
     )
 
 
@@ -294,7 +292,7 @@ def _call(
     values, signature = _prepare(node, made)
     if node.type == "lab.seed" and values["seed"] is None:
         values["seed"] = signature["seed"] = nodes.draw_seed()
-    fresh = node.type in _SEEDED and values["seed"] is None
+    fresh = workflow.TYPES[node.type].seeded and values["seed"] is None
     return values, signature, {members[0]: None} if fresh else {}
 
 

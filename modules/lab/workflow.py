@@ -193,7 +193,8 @@ class NodeType(pydantic.BaseModel):
     """What a node of this type takes, makes and means.
 
     Attributes:
-        type: Its id: `lab.*` for Lab ops, `model.*` for model nodes.
+        type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
+            `sd.*` for ComfyUI's classic nodes.
         version: Its current version.
         title: Its name for people.
         category: Where the menu lists it.
@@ -204,6 +205,9 @@ class NodeType(pydantic.BaseModel):
         template_fields: Each `{field}` of its `template` input becomes
             a `text` input of that name.
         aliases: Other names it is found by: ComfyUI's for its nodes.
+        cached: Its result is kept, and reused while what it takes is the
+            same; the rest cost less than a lookup, or act each time.
+        seeded: It is asked again each run unless given a seed.
     """
 
     type: str
@@ -216,6 +220,15 @@ class NodeType(pydantic.BaseModel):
     slot: str | None = None
     template_fields: bool = False
     aliases: list[str] = []
+    cached: bool = False
+    seeded: bool = False
+
+    @pydantic.computed_field
+    @property
+    def folded(self) -> bool:
+        """It gives handles only: it runs in the calls they reach."""
+        outputs = self.outputs
+        return bool(outputs) and all(o.type in HANDLES for o in outputs)
 
 
 def _number(
@@ -340,6 +353,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="lab.resize",
+        cached=True,
         title="Resize",
         category="Pictures",
         description=(
@@ -408,6 +422,8 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="model.chat",
+        cached=True,
+        seeded=True,
         title="Chat",
         category="Models",
         description=(
@@ -441,6 +457,8 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="model.generate_image",
+        cached=True,
+        seeded=True,
         title="Generate image",
         category="Models",
         description=(
@@ -586,6 +604,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.sampler",
+        seeded=True,
         title="KSampler",
         category="Sampling",
         description=(
@@ -623,14 +642,14 @@ NODE_TYPES: list[NodeType] = [
                 name="steps",
                 label="Steps",
                 type="number",
-                field=_number(integer=True, placeholder=_MODELS_OWN),
+                field=_number(1, 100, integer=True, placeholder=_MODELS_OWN),
                 feature="steps",
             ),
             InputSpec(
                 name="cfg",
                 label="CFG",
                 type="number",
-                field=_number(placeholder=_MODELS_OWN),
+                field=_number(1, 30, placeholder=_MODELS_OWN),
                 feature="cfg_scale",
             ),
             InputSpec(
@@ -671,6 +690,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.vae_decode",
+        cached=True,
         title="VAE Decode",
         category="Sampling",
         description=(
@@ -982,11 +1002,6 @@ def links(node: Node) -> Iterator[tuple[str, Link]]:
     for name, value in node.inputs.items():
         if isinstance(value, Link):
             yield name, value
-
-
-def folded(spec: NodeType) -> bool:
-    """Whether a node gives handles only: it runs in the calls they reach."""
-    return bool(spec.outputs) and all(o.type in HANDLES for o in spec.outputs)
 
 
 def segment(workflow: WorkflowIn, node_id: str) -> list[str]:

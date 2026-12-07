@@ -37,26 +37,28 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 
 ## Node types
 
-`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node, or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it.
+`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node, or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it. A type is `cached` when a run reuses its result while what it takes is the same, `seeded` when without a seed it is asked again each run, and `folded` when it gives only handles and runs inside the VAE Decode it feeds ([classic nodes](#classic-nodes)). KSampler's ranges are the model manager's: `steps` 1 to 100, `cfg` 1 to 30, `denoise` 0.01 to 1.
 
-| Type | Inputs | Outputs |
-| --- | --- | --- |
-| `lab.text` | `text` | `text` |
-| `lab.template` | `template`; each `{name}` in it becomes a `text` input, unless it is `{template}` | `text` |
-| `lab.number` | `value` | `number` |
-| `lab.seed` | `seed`; empty draws a new one each run | `seed` |
-| `lab.picture` | `picture`, the id of an upload | `image` |
-| `lab.resize` | `image`, `width`, `height`, `mode` (`fill`, `fit` or `stretch`) | `image` |
-| `lab.save_image` | `images` | |
-| `lab.preview_image` | `images` | |
-| `model.chat` | `prompt`, `instructions`, `seed` | `text` |
-| `model.generate_image` | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1` to `reference_4` | `image`, `seed` |
-| `sd.load_checkpoint` | | `model`, `clip`, `vae` |
-| `sd.encode_prompt` | `clip`, `text` | `conditioning` |
-| `sd.empty_latent` | `width`, `height` | `latent` |
-| `sd.sampler` | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
-| `sd.vae_encode` | `pixels`, `vae` | `latent` |
-| `sd.vae_decode` | `samples`, `vae` | `image` |
+| Type | Title | Inputs | Outputs |
+| --- | --- | --- | --- |
+| `lab.text` | Text | `text` | `text` |
+| `lab.template` | Template | `template` | `text` |
+| `lab.number` | Number | `value` | `number` |
+| `lab.seed` | Seed | `seed` | `seed` |
+| `lab.picture` | Picture | `picture` | `image` |
+| `lab.resize` | Resize | `image`, `width`, `height`, `mode` | `image` |
+| `lab.save_image` | Save to gallery | `images` | |
+| `lab.preview_image` | Preview | `images` | |
+| `model.chat` | Chat | `prompt`, `instructions`, `seed` | `text` |
+| `model.generate_image` | Generate image | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1`, `reference_2`, `reference_3`, `reference_4` | `image`, `seed` |
+| `sd.load_checkpoint` | Load Checkpoint | | `model`, `clip`, `vae` |
+| `sd.encode_prompt` | CLIP Text Encode | `clip`, `text` | `conditioning` |
+| `sd.empty_latent` | Empty Latent Image | `width`, `height` | `latent` |
+| `sd.sampler` | KSampler | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
+| `sd.vae_encode` | VAE Encode | `pixels`, `vae` | `latent` |
+| `sd.vae_decode` | VAE Decode | `samples`, `vae` | `image` |
+
+Each `{name}` in a Template's `template` becomes a `text` input of that name, except `{template}`. A Seed left empty draws a new one each run. A Picture's `picture` is the id of an upload. Resize's `mode` is `fill`, `fit` or `stretch`. Save to gallery took `image` in its version 1.
 
 Generate image takes one side alone as a square, and neither as the model's own size. `sampler` and `scheduler` are set on the node only, from what the model offers (`GET /api/modules/lab/painter`). Its settings have no range of their own: the model manager checks them against the model, and a node it refuses fails with its code and words. The canvas shows each setting's range as the model declares it.
 

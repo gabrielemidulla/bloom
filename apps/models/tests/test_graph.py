@@ -8,8 +8,10 @@ that a graph is drawn as the request it folds into would be.
 import base64
 import io
 import math
+import pathlib
 import random
 import struct
+import typing
 from typing import Any
 
 from fastapi import testclient
@@ -606,6 +608,35 @@ def test_every_link_input_says_its_socket_in_the_schema() -> None:
         "x-bloom-socket"
     ] == ("conditioning")
     assert "x-bloom-socket" not in schema["SamplerInputs"]["properties"]["seed"]
+
+
+# The reference documents each node as the schema has it.
+_REFERENCE = (
+    pathlib.Path(__file__).parents[3]
+    / "apps/docs/content/docs/reference/model-manager-api.mdx"
+)
+
+
+def _table() -> str:
+    def names(items: list[str]) -> str:
+        return ", ".join(f"`{name}`" for name in items)
+
+    rows = ["| Type | Title | Inputs | Outputs |", "| --- | --- | --- | --- |"]
+    for node in typing.get_args(typing.get_args(graph.Node)[0]):
+        [node_type] = typing.get_args(node.model_fields["type"].annotation)
+        inputs = node.model_fields["inputs"].annotation
+        cells = [
+            f"`{node_type}`",
+            node.title,
+            names(list(inputs.model_fields)),
+            names(list(node.outputs)),
+        ]
+        rows.append("|" + "".join(f" {c} |" if c else " |" for c in cells))
+    return "\n".join(rows)
+
+
+def test_the_reference_lists_every_node_as_it_is() -> None:
+    assert _table() in _REFERENCE.read_text()
 
 
 # The endpoint.

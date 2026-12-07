@@ -549,9 +549,7 @@ async def start_run(found: Owned, body: RunIn, user: bloom_sdk.User) -> Run:
     ]
     if problems:
         raise _InvalidError(problems, running=True)
-    if body.to is not None and workflow.folded(
-        workflow.TYPES[found.nodes[body.to].type]
-    ):
+    if body.to is not None and workflow.TYPES[found.nodes[body.to].type].folded:
         raise bloom_sdk.ProblemError(
             http.HTTPStatus.UNPROCESSABLE_CONTENT,
             "not_runnable",

@@ -8,6 +8,9 @@ import bloom_sdk
 from bloom_sdk import testing
 from PIL import Image
 
+import nodes
+import workflow
+
 _OTHER = testing.headers(
     bloom_sdk.UserInfo("u-2", "Grace Hopper", "grace@example.com", "member")
 )
@@ -30,6 +33,12 @@ def _data_url(width: int = 64, height: int = 48, kind: str = "PNG") -> str:
     out = io.BytesIO()
     Image.new("RGB", (width, height), "teal").save(out, format=kind)
     return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+
+
+def test_every_node_that_runs_on_its_own_has_its_run() -> None:
+    assert set(nodes.RUNS) == {
+        spec.type for spec in workflow.NODE_TYPES if not spec.folded
+    }
 
 
 def test_node_types_list_every_node(core: testing.FakeCore) -> None:

@@ -1,7 +1,6 @@
 """Tests of the workflow format, the validator and the order of a run."""
 
 import pathlib
-import re
 
 import pydantic
 import pytest
@@ -10,6 +9,8 @@ import starters
 import workflow
 
 # The node types' reference, which says what `NODE_TYPES` says.
+# Read rather than generated into the page, which has prose around it.
+# A module never imports from `apps/`; this only reads a file there.
 _DOCS = (
     pathlib.Path(__file__).parents[3]
     / "apps/docs/content/docs/reference/lab-workflows.mdx"
@@ -348,7 +349,7 @@ def test_a_segment_is_a_decode_and_its_handles() -> None:
     folded = [
         node_id
         for node_id, node in found.nodes.items()
-        if workflow.folded(workflow.TYPES[node.type])
+        if workflow.TYPES[node.type].folded
     ]
     assert folded == ["ckpt", "pos", "neg", "empty", "k"]
 
@@ -379,25 +380,22 @@ def test_save_image_version_one_is_migrated() -> None:
     assert _codes(migrated, complete=False) == []
 
 
-def test_the_reference_lists_every_node_type_as_it_is() -> None:
-    page = _DOCS.read_text()
-    rows = {
-        found[1]: found[0]
-        for found in re.finditer(r"^\| `([a-z]+\.[a-z_]+)` \|.*$", page, re.M)
-    }
+def _table() -> str:
+    """The reference's table of node types, as the types are."""
 
-    assert set(rows) == set(workflow.TYPES)
+    def names(items: list) -> str:
+        return ", ".join(f"`{each.name}`" for each in items)
+
+    rows = ["| Type | Title | Inputs | Outputs |", "| --- | --- | --- | --- |"]
     for spec in workflow.NODE_TYPES:
-        _, inputs, outputs = rows[spec.type].split("|")[1:4]
-        named = set(re.findall(r"`([a-z_0-9]+)`", inputs))
-        # `reference_1` to `reference_4` names the two between.
-        assert {i.name for i in spec.inputs} - named <= {
-            "reference_2",
-            "reference_3",
-        }, spec.type
-        assert set(re.findall(r"`([a-z_]+)`", outputs)) == {
-            o.name for o in spec.outputs
-        }, spec.type
+        cells = [f"`{spec.type}`", spec.title, names(spec.inputs)]
+        cells.append(names(spec.outputs))
+        rows.append("|" + "".join(f" {c} |" if c else " |" for c in cells))
+    return "\n".join(rows)
+
+
+def test_the_reference_lists_every_node_type_as_it_is() -> None:
+    assert _table() in _DOCS.read_text()
 
 
 def test_every_older_version_has_a_migration() -> None:

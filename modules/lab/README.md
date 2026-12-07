@@ -16,24 +16,9 @@ person sees only their own workflows, runs and pictures.
 
 ## Nodes
 
-| Type | Title | Inputs | Outputs |
-| ---- | ----- | ------ | ------- |
-| `lab.text` | Text | `text` | `text` |
-| `lab.template` | Template | `template`; each `{name}` in it becomes a `text` input | `text` |
-| `lab.number` | Number | `value` | `number` |
-| `lab.seed` | Seed | `seed`; empty draws a new one each run | `seed` |
-| `lab.picture` | Picture | `picture`, the id of an upload | `image` |
-| `lab.resize` | Resize | `image`, `width`, `height`, `mode` (`fill`, `fit`, `stretch`) | `image` |
-| `lab.save_image` | Save to gallery | `images` (`image` in version 1) | |
-| `lab.preview_image` | Preview | `images` | |
-| `model.chat` | Chat | `prompt`, `instructions`, `seed` | `text` |
-| `model.generate_image` | Generate image | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1`–`reference_4` | `image`, `seed` |
-| `sd.load_checkpoint` | Load Checkpoint | | `model`, `clip`, `vae` |
-| `sd.encode_prompt` | CLIP Text Encode | `clip`, `text` | `conditioning` |
-| `sd.empty_latent` | Empty Latent Image | `width`, `height` | `latent` |
-| `sd.sampler` | KSampler | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
-| `sd.vae_encode` | VAE Encode | `pixels`, `vae` | `latent` |
-| `sd.vae_decode` | VAE Decode | `samples`, `vae` | `image` |
+The node types, their inputs and outputs are listed in the
+documentation: `apps/docs/content/docs/reference/lab-workflows.mdx`,
+which a test holds to `workflow.NODE_TYPES`.
 
 `GET /node-types` gives each with its labels, sockets and fields. A
 `number` output also feeds a `text` input. Generate image's settings

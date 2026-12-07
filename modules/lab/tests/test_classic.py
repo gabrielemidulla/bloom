@@ -19,7 +19,9 @@ import workflow
 
 _GRAPH = "/inference/v1/images/graph"
 _SEED = 7
-# The model manager's contract, as `make api` exports it.
+# The model manager's contract, as `make api` exports it. A module never
+# imports from `apps/`, and the repository has no suite of its own for a
+# contract between two of its parts, so the Lab's tests read the file.
 _MANAGER = pathlib.Path(__file__).parents[3] / "apps/models/openapi.json"
 
 
@@ -330,7 +332,8 @@ def test_a_workflow_saved_before_is_read_as_made_now(
     }
 
 
-def _manager_inputs() -> dict[str, set[str]]:
+def _manager_inputs() -> dict[str, dict[str, dict[str, Any]]]:
+    """Each classic node's inputs, as the model manager's schema has them."""
     schemas = json.loads(_MANAGER.read_text())["components"]["schemas"]
     found = {}
     for schema in schemas.values():
@@ -340,8 +343,35 @@ def _manager_inputs() -> dict[str, set[str]]:
             name = (inputs.get("$ref") or inputs["anyOf"][0]["$ref"]).split(
                 "/"
             )[-1]
-            found[node_type] = set(schemas[name].get("properties", {}))
+            found[node_type] = schemas[name].get("properties", {})
     return found
+
+
+def _contract(prop: dict[str, Any]) -> dict[str, Any]:
+    """An input's socket and range, from its schema, null left out."""
+    kinds = [k for k in prop.get("anyOf", [prop]) if k.get("type") != "null"]
+    [kind] = kinds
+    most = kind.get("maximum")
+    if "exclusiveMaximum" in kind:
+        most = kind["exclusiveMaximum"] - 1
+    return {
+        "socket": prop.get("x-bloom-socket"),
+        "minimum": kind.get("minimum"),
+        "maximum": most,
+        "integer": kind.get("type") == "integer",
+        "max_length": kind.get("maxLength"),
+    }
+
+
+def _lab_contract(spec: workflow.InputSpec) -> dict[str, Any]:
+    field = spec.field
+    number = field is not None and field.kind == "number"
+    return {
+        "socket": spec.type if spec.type in workflow.HANDLES else None,
+        "minimum": field.minimum if number else None,
+        "maximum": field.maximum if number else None,
+        "integer": bool(field and field.integer),
+    }
 
 
 def test_classic_nodes_match_the_model_managers() -> None:
@@ -350,14 +380,25 @@ def test_classic_nodes_match_the_model_managers() -> None:
     assert set(manager) == {
         t.type for t in workflow.NODE_TYPES if t.type.startswith("sd.")
     }
-    for node_type, names in manager.items():
-        lab = {each.name for each in workflow.TYPES[node_type].inputs}
-        assert lab == names, node_type
+    for node_type, props in manager.items():
+        lab = {each.name: each for each in workflow.TYPES[node_type].inputs}
+        assert set(lab) == set(props), node_type
+        for name, prop in props.items():
+            theirs = _contract(prop)
+            length = theirs.pop("max_length")
+            # Whatever the Lab sends, the manager takes: a choice is the
+            # model's own, a picture is checked by the manager.
+            if lab[name].field and lab[name].field.kind != "number":
+                theirs |= {"minimum": None, "maximum": None, "integer": False}
+            assert _lab_contract(lab[name]) == theirs, (node_type, name)
+            if lab[name].type == "text":
+                # Text made by a node, such as a Chat's answer, can feed it.
+                assert length >= workflow.MAX_MADE_TEXT, (node_type, name)
 
 
 @pytest.mark.parametrize("node_type", ["sd.sampler", "sd.encode_prompt"])
 def test_classic_node_sockets_are_handles(node_type: str) -> None:
     spec = workflow.TYPES[node_type]
 
-    assert workflow.folded(spec)
+    assert spec.folded
     assert all(o.type in workflow.HANDLES for o in spec.outputs)
