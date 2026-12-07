@@ -636,12 +636,23 @@ first-party module with no private doors: its model nodes use its own slots
   the module: Text, Template (each `{field}` of its text becomes an input;
   a field may not be named as a declared input), Number, Seed (fixed, or
   drawn at each run), Picture (one the person uploaded), Resize (fit, fill
-  by cropping, or stretch), Save to gallery and Preview.
+  by cropping, or stretch), Save to gallery and Preview; and ComfyUI's
+  picture and mask nodes under its names, inputs and ranges, done in
+  numpy as ComfyUI does them (`ops.py`, pure and tested against it):
+  Crop Image, Upscale Image By, Invert Image Colors, Blend Images, Pad
+  Image for Outpainting, and in category Masks Create Solid Mask, Invert
+  Mask, Grow Mask, Feather Mask, Combine Masks, Threshold Mask and
+  Convert Image to Mask and back. A **mask** is its own socket (`mask`,
+  the `socket-mask` token), kept as a one-channel PNG like a picture;
+  only a mask feeds a mask.
 - **Classic nodes** (category Sampling; Advanced only, as the whole Lab
   is) are ComfyUI's core image pipeline under its display names, with
   Bloom type ids: Load Checkpoint (`sd.load_checkpoint`: the painter's
-  model), CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and
-  VAE Decode.
+  model), CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode,
+  VAE Encode (for Inpainting), Set Latent Noise Mask, Upscale Latent (By),
+  CLIP Set Last Layer, Model Sampling SD3, AuraFlow and Flux, Flux
+  Guidance and VAE Decode. Starters build text to image, a hires fix
+  and an inpaint from them.
   Their sockets `model`, `clip`, `vae`, `conditioning` and `latent` are
   **handles**: they name values inside one model manager call and are
   never data, never in `run_events` or the cache. A VAE Decode and the
@@ -654,13 +665,14 @@ first-party module with no private doors: its model nodes use its own slots
   and of the fold's version, so a change to how a graph is folded never
   reuses a picture drawn the old way. A KSampler without a seed gets one
   drawn by the Lab once a run, the same for every VAE Decode that takes
-  its latent; the node shows it after the run with **Keep**, which sets
+  its latent, and a second KSampler that samples what a first made has
+  the first's (the engine seeds both passes alike); the node shows it after the run with **Keep**, which sets
   it. The segment is cached under the seed drawn, so a new run draws
   again and Keep reuses the picture. The manager names the node it
   refuses, and the run says it there.
-  "Convert to nodes" turns a Generate image without a starting picture,
-  references or guidance, whose seed output feeds nothing, into the
-  classic chain that draws the same picture; it keeps the node's id on
+  "Convert to nodes" turns a Generate image without a starting picture
+  or references, whose seed output feeds nothing, into the classic chain
+  that draws the same picture (guidance a Flux Guidance on each prompt); it keeps the node's id on
   the VAE Decode, so what took its picture still does.
 - **Node types are versioned.** A type's `version` moves on when its
   inputs change, with a step that rewrites a node of the version before;
@@ -674,7 +686,9 @@ first-party module with no private doors: its model nodes use its own slots
   before a Template is filled, and a Chat stopped once past it
   (`text_too_long`); pictures it decodes (uploads under 40 MP, kept at
   most 2048 pixels on a side; what a model sends at most 16 MP; Resize from
-  16 to 4096 pixels a side); and 16 model nodes a run (`too_large`), since
+  16 to 4096 pixels a side; a mask or picture step's result at most
+  16 MP, refused before it is made with `picture_too_large`); and 16
+  model nodes a run (`too_large`), since
   each holds the one GPU for up to about a minute.
 - **Runs** belong to the module's process, not to the page: a run is a
   snapshot of the saved workflow, whole or up to one node ("Run to here":
@@ -1014,8 +1028,10 @@ in tiles to fit a grant below its want.
 **Image graphs** (`POST /v1/images/graph`) take the same picture as a
 graph of ComfyUI's classic nodes (`app/graph.py`): `model`, `stream` and
 `nodes` by id, each a `type` (`sd.load_checkpoint`, `sd.encode_prompt`,
-`sd.empty_latent`, `sd.sampler`, `sd.vae_encode`, `sd.vae_decode`) with
-its `inputs`, literals or links `{"from", "output"}` typed by socket. One
+`sd.empty_latent`, `sd.sampler`, `sd.vae_encode`, `sd.vae_encode_inpaint`,
+`sd.set_latent_noise_mask`, `sd.latent_upscale(_by)`,
+`sd.clip_set_last_layer`, `sd.model_sampling_{sd3,auraflow,flux}`,
+`sd.flux_guidance`, `sd.vae_decode`) with its `inputs`, literals or links `{"from", "output"}` typed by socket. One
 compiler, in layers: the schema checks each node; `lower` follows the
 links from the one VAE Decode into frozen IR values, refusing a broken or
 mistyped link with `invalid_graph`; a back-end turns the IR into a
@@ -1030,11 +1046,24 @@ CFG, sampler and scheduler. `denoise` means what it means in ComfyUI:
 the sampler runs the last `steps` steps of a schedule of `int(steps /
 denoise)`, which B asks of `sd-server` as that many steps and a
 strength its templates turn back into exactly `steps` (they keep
-`min(floor(total × strength) + 1, total)`). What B cannot say (a
-sampler fed by another sampler, denoise below 1 without a starting
-picture, a VAE Decode straight from a latent it did not sample) is
-refused with `not_expressible`, and every refusal of a graph names its
-`node`. The handles never leave the request;
+`min(floor(total × strength) + 1, total)`). A second KSampler on what
+the first made, directly or through an Upscale Latent, is `sd-server`'s
+`hires` pass (its steps, a strength found the same way, the upscale's
+size and method), which shares the first's prompts, CFG, sampler,
+scheduler, model and seed, so the two must agree; both passes are
+scaled together so the second fits the model's native area. A mask
+(Set Latent Noise Mask, or VAE Encode (for Inpainting), which greys the
+picture and grows the mask as ComfyUI does) is `mask_image`, worked out
+at the size drawn. CLIP Set Last Layer is `clip_skip`, Flux Guidance
+`guidance`, and a Model Sampling node `flow_shift`, each only on a model
+whose catalog entry declares it (`clip_skip`, `model_sampling`: the
+schedule the engine shifts it by). What B cannot say (a third sampler,
+two passes that disagree, an upscale by area, bislerp or with a crop, a
+mask between passes or over an empty latent, prompts from two CLIP
+layers, a shift the model does not take as that node's, denoise below 1
+without a starting picture, a VAE Decode straight from a latent it did
+not sample) is refused with `not_expressible` and a sentence saying
+what to change, and every refusal of a graph names its `node`. The handles never leave the request;
 Bloom's engine reads no workflow and no node ever becomes engine source.
 
 `models` trusts its caller (core) via a shared secret, `BLOOM_MODELS_TOKEN`.
