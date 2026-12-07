@@ -115,6 +115,12 @@ BLOOM_MODELS_RAM_MB=16384
 
 Then `./bloom up` to apply them. `BLOOM_MODELS_GPU_MB` must be a JSON list: `[10240]`, not `10240`. Leave a variable out, or empty, to use what was detected.
 
+To have the model manager download models as it starts, as a [GPU worker](/run/cloud/bloom-worker) does, set one more:
+
+| Variable | Meaning |
+| --- | --- |
+| `BLOOM_MODELS_PULL` | Variant ids from `GET /catalog`, separated by commas, such as `flux.2-klein-4b-q4_0`. Each is downloaded at start unless it already is; an id the catalog does not have stops the model manager, naming it. |
+
 ## Gated models
 
 Some models on Hugging Face are gated: you accept their terms on the model's page before you can download them. Accept them with your account, create an access token, and put it in `.env`:
