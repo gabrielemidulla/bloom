@@ -194,7 +194,7 @@ Model manager, passed through by core unchanged. A refusal of an offer comes in 
 | <span id="version_unavailable" />`version_unavailable` | 409 | The version is archived or taken down at the source. |
 | <span id="not_a_lora" />`not_a_lora` | 409 | It is not a LoRA. Bloom's library takes LoRAs only. |
 | <span id="not_downloadable" />`not_downloadable` | 409 | The source does not offer it for download yet (early access, or generation only). |
-| <span id="disk_full" />`disk_full` | 409 | Adding it would leave less than 10 GB or 10% of the disk free, counting imports already running. Free space in Models › Storage. |
+| <span id="disk_full" />`disk_full` | 409 | Adding it would leave less than 10 GB free, or a tenth of a disk smaller than 100 GB, counting imports already running. Free space in Models › Storage. |
 | <span id="no_hash" />`no_hash` | 409 | The source gives no SHA-256 for the file, so Bloom cannot check what arrives. Choose another version. |
 | <span id="too_large" />`too_large` | — | A failed import: the source sent more than the size it gave. |
 | <span id="hash_mismatch" />`hash_mismatch` | — | A failed import: what arrived is not the file the source describes. Try again. |

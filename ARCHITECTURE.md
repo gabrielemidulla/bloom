@@ -1110,7 +1110,8 @@ the settings, who is then responsible for what they add. Whatever the
 settings, Bloom refuses a minor in anything past PG-13, a pickle or a file
 whose scans failed (they can run code), an archived, taken-down or
 early-access version, a family the engine at the pin cannot apply LoRAs
-to, and a disk left under 10 GB or 10% (counting running imports).
+to, and a disk left under 10 GB free, or a tenth of a smaller disk
+(counting running imports).
 Hugging Face rates nothing and marks no real people or minors, so its
 offers say Bloom cannot check what they depict. Thumbnails are fetched
 here and re-encoded as WebP; past PG they are blurred until a person
