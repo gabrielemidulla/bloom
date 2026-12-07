@@ -466,6 +466,36 @@ async def test_a_request_needing_more_restarts_its_instance_once_idle() -> None:
     scheduler.release(grown)
 
 
+async def test_a_request_waiting_to_restart_its_instance_keeps_its_place() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 6000
+    first = await scheduler.acquire(_spec("b", 8000, min_mb=2000))
+    devices.foreign["cuda:0"] = 0
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=5000))
+    )
+    await _turns()
+
+    # Served now, it would keep the instance busy: it waits behind.
+    later = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=2000))
+    )
+    await _turns()
+    assert not later.done()
+    scheduler.release(first)
+    grown = await asyncio.wait_for(larger, 1)
+    after = await asyncio.wait_for(later, 1)
+
+    assert grown.reserved_mb == 8000
+    assert after is grown
+    scheduler.release(grown)
+    scheduler.release(after)
+
+
 async def test_a_request_needing_more_never_unloads_a_neighbour() -> None:
     engine = FakeEngine()
     scheduler = _scheduler(engine, FakeClock())

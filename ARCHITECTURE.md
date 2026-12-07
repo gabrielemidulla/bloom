@@ -883,6 +883,9 @@ engines** — never another model manager, or two things would own the VRAM.
   warm, leaving the warm room to come back at their least where all
   fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
+  A request waiting for its instance to be idle, to restart it with more
+  memory, keeps its place in a line of that instance's own, in the
+  queue's bound: later requests for it wait behind it.
   The `Scheduler` reserves the plan atomically, stops victims, starts the
   engine once its devices are read to fit, and measures it; the reaper
   keeps the ledger true, and unloads idle instances for other programs

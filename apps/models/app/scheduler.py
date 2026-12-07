@@ -8,7 +8,10 @@ demand:
 - Capacity is read before every decision (`ledger.reading()`), and
   `plan.plan()` decides what to do with it.
 - Waiting requests form a bounded FIFO queue; past its length or its timeout
-  the caller gets `QueueFullError`.
+  the caller gets `QueueFullError`. A request that waits for its loaded
+  instance to be idle, to restart it with more memory, waits in a line of
+  that instance's own, counted in the queue's length: later requests for
+  it wait behind it, or they would keep it busy for ever.
 - Just before an engine starts, its devices are read again, and it starts
   only once the ledger fits them: an evicted engine's memory, or another
   program's, may take a moment to come back. Spawns on one device run one
@@ -182,6 +185,8 @@ class Scheduler:
         self._load_timeout = load_timeout
         self._instances: dict[str, ledger.Instance] = {}
         self._queue: collections.deque[object] = collections.deque()
+        # Per key, requests waiting for their instance (`_reuse`).
+        self._lines: dict[str, collections.deque[object]] = {}
         self._changed = asyncio.Condition()
         # Spawns on a device run one at a time, so its growth during a load
         # is that load's when nothing else there started, ended or stopped
@@ -367,10 +372,11 @@ class Scheduler:
             while True:
                 instance = await self._live(spec.key)
                 if instance is not None:
-                    reused = await self._reuse(instance, spec, deadline)
+                    reused = await self._reuse(instance, spec, deadline, ticket)
                     if reused is not None:
                         return reused
                     continue
+                self._leave_line(spec.key, ticket)
                 if not self._queue or self._queue[0] is ticket:
                     decided = self._plan(spec)
                     if decided.step is plan.Step.REFUSE:
@@ -386,18 +392,33 @@ class Scheduler:
                         # Its memory did not come back: planned again.
                         continue
                 if ticket not in self._queue:
-                    if len(self._queue) >= self._queue_max:
-                        raise QueueFullError(
-                            "Too many requests are waiting for a model to "
-                            "finish.",
-                            retry_after=_RETRY_AFTER,
-                        )
+                    self._check_room_to_wait()
                     self._queue.append(ticket)
                 await self._wait_for_change(deadline)
         finally:
+            self._leave_line(spec.key, ticket)
             if ticket in self._queue:
                 self._queue.remove(ticket)
                 await self._notify()
+
+    def _check_room_to_wait(self) -> None:
+        """Raises `QueueFullError` if no other request may wait."""
+        waiting = len(self._queue) + sum(map(len, self._lines.values()))
+        if waiting >= self._queue_max:
+            raise QueueFullError(
+                "Too many requests are waiting for a model to finish.",
+                retry_after=_RETRY_AFTER,
+            )
+
+    def _leave_line(self, key: str, ticket: object) -> None:
+        """Takes a request out of its instance's line, if it is in it."""
+        line = self._lines.get(key)
+        if line is None or ticket not in line:
+            return
+        line.remove(ticket)
+        if not line:
+            del self._lines[key]
+        self._notify_soon()
 
     def release(self, instance: ledger.Instance) -> None:
         """Ends one request on `instance`."""
@@ -548,9 +569,16 @@ class Scheduler:
         await self._stop_strays()
 
     async def _reuse(
-        self, instance: ledger.Instance, spec: ledger.LoadSpec, deadline: float
+        self,
+        instance: ledger.Instance,
+        spec: ledger.LoadSpec,
+        deadline: float,
+        ticket: object,
     ) -> ledger.Instance | None:
         """Starts a request on an existing instance, or on its restart.
+
+        It waits in the instance's line while it waits for the instance to
+        be idle, or behind one that does.
 
         Returns:
             The instance serving the request; None after waiting for a
@@ -566,10 +594,18 @@ class Scheduler:
         decided = self._plan(spec)
         if decided.step is plan.Step.REFUSE:
             raise InsufficientMemoryError(decided.reason, decided.causes)
-        if decided.step is plan.Step.WAIT:
-            # It serves requests that need less than this one does.
+        line = self._lines.get(spec.key)
+        if decided.step is plan.Step.WAIT or (line and line[0] is not ticket):
+            # It waits for the instance to be idle, or behind one that
+            # does: requests it served meanwhile would keep it busy.
+            if line is None or ticket not in line:
+                self._check_room_to_wait()
+                self._lines.setdefault(spec.key, collections.deque()).append(
+                    ticket
+                )
             await self._wait_for_change(deadline)
             return None
+        self._leave_line(spec.key, ticket)
         if decided.step is plan.Step.RESTART:
             _LOG.info("Restarting %s: %s", instance.key, decided.reason)
             restarted = await self._place(decided.spec, decided)
