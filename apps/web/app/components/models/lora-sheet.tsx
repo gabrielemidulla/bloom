@@ -317,6 +317,9 @@ function OfferBody({
         )}
         <dl className="divide-y border-y text-caption">
           <Fact label="Family">{offer.family_name ?? 'Unknown'}</Fact>
+          {offer.trained_on && (
+            <Fact label="Trained on">{offer.trained_on}</Fact>
+          )}
           {offer.bytes !== null && offer.bytes !== undefined && (
             <Fact label="Disk">
               Uses {formatBytes(offer.bytes)}
