@@ -103,3 +103,22 @@ def test_refuses_a_gguf_whose_tensors_run_past_its_end(
 ) -> None:
     with pytest.raises(tensors.InvalidFileError, match="past its end"):
         tensors.read(_write(tmp_path, _gguf(8, 64)))
+
+
+@pytest.mark.parametrize(
+    ("dtype", "quantized"),
+    [
+        ("2", True),  # GGUF Q4_0
+        ("8", True),  # GGUF Q8_0
+        ("F8_E5M2", True),
+        ("0", False),  # GGUF F32
+        ("1", False),  # GGUF F16
+        ("30", False),  # GGUF BF16
+        ("F16", False),
+        ("F8_E4M3", False),
+    ],
+)
+def test_quantized_says_what_sd_server_cannot_merge_into(
+    dtype: str, quantized: bool
+) -> None:
+    assert tensors.quantized(tensors.Tensor(dtype, (32,), 18)) is quantized

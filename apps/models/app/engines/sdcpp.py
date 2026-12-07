@@ -354,30 +354,39 @@ def for_references(
     )
 
 
+# RAM a LoRA applied as the model samples holds beside its file: measured
+# +90 to +180 MiB for a 353 MiB file on klein 4B q4_0, so its file and this
+# margin cover it.
+RUNTIME_LORA_MB = 64
+
+
 def for_loras(
-    spec: ledger.LoadSpec, file_mb: int, covered_mb: int
+    spec: ledger.LoadSpec, file_mb: int, beside_mb: int
 ) -> ledger.LoadSpec:
     """Returns `spec` with what a request's LoRAs add to its need.
 
-    Not measured: a conservative prior. `sd-server` reads each LoRA into
-    RAM, and keeps on the GPU what its `--max-vram` budget allows, which
-    covers LoRAs and merged weights as it covers the rest. Merging into
-    weights kept in RAM copies them there. So the files and the weights
-    they change are RAM held beside the grant (`Need.ram_mb`), on any
-    device; on a GPU the least also grows by the files, that they fit
-    beside the least it samples in. The want stays the model's: the plan
-    grows an instance whose want is the request's (`plan._short`). As
-    with reference pictures (`for_references`), the request runs on no
-    slower kind of device than the model alone would (`plain`).
+    `sd-server` reads each LoRA's file onto the device that samples. A
+    LoRA it applies as it samples (a quantized model, `lora.Fit`) holds
+    no more: applied at runtime, measured on FLUX.2 klein 4B q4_0 (a
+    353 MiB file: +354 MiB on the GPU, +90 to +180 MiB of RAM), so RAM
+    beside its file is `RUNTIME_LORA_MB`. One merged into the weights
+    may copy every weight it changes into RAM: a prior, not measured,
+    so RAM beside its file is those weights. Either way the files and
+    what is beside them are RAM held beside the grant (`Need.ram_mb`),
+    on any device; on a GPU the least also grows by the files, that they
+    fit beside the least it samples in. The want stays the model's: the
+    plan grows an instance whose want is the request's (`plan._short`).
+    As with reference pictures (`for_references`), the request runs on
+    no slower kind of device than the model alone would (`plain`).
 
     Args:
         spec: What to load.
         file_mb: The LoRAs' files, in MiB.
-        covered_mb: The model's weights they change, in MiB.
+        beside_mb: What they hold in RAM beside their files, in MiB.
     """
     if not file_mb:
         return spec
-    ram = file_mb + covered_mb
+    ram = file_mb + beside_mb
     placements = []
     for placement in spec.placements:
         need = dataclasses.replace(

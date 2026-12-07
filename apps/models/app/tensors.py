@@ -115,6 +115,22 @@ class Header:
     metadata: dict[str, str]
 
 
+# GGUF's block-quantized types: those whose block holds many elements.
+_GGML_QUANTIZED = frozenset(
+    str(kind) for kind, (elements, _) in _GGML.items() if elements > 1
+)
+
+
+def quantized(tensor: Tensor) -> bool:
+    """Whether a tensor is stored in a type `sd-server` cannot merge into.
+
+    GGUF's block-quantized types, and fp8 E5M2, which `sd-server` at the
+    pin never writes a merged sum back to. fp8 E4M3 depends on the GPU's
+    backend, so it counts as merging: the costlier guess.
+    """
+    return tensor.dtype in _GGML_QUANTIZED or tensor.dtype == "F8_E5M2"
+
+
 def read(path: pathlib.Path) -> Header:
     """Reads and checks a file's tensor table.
 

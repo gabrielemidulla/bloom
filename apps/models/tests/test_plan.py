@@ -1261,6 +1261,48 @@ def test_loras_a_cpu_can_never_hold_are_refused() -> None:
     assert "of RAM" in decided.reason
 
 
+@pytest.mark.parametrize("after_loras", [False, True])
+def test_a_neighbour_never_takes_the_room_a_lora_request_reserved(
+    after_loras: bool,
+) -> None:
+    # sd-server keeps the last request's LoRAs until another request with
+    # LoRAs replaces them, so the instance keeps the spec it grew for.
+    text, _ = _klein()
+    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    want = text.placements[0].need.want_mb
+    klein = _instance(
+        "klein", want, spec=loras if after_loras else text, last_used=_WARM
+    )
+    plain_ram = ledger.held(_instance("klein", want, spec=text), "cpu")
+    chat = _spec("chat", 4000, devices=("cpu",))
+    # RAM for chat beside klein alone, not beside klein and its LoRAs.
+    readings = {
+        "cuda:0": _reading(want),
+        "cpu": _reading(plain_ram + 4000 + _LORA_FILES),
+    }
+
+    decided = _plan(chat, [klein], readings)
+
+    if after_loras:
+        assert decided.step is not plan.Step.FREE
+        assert klein in decided.victims
+    else:
+        assert (decided.step, decided.victims) == (plan.Step.FREE, ())
+
+
+def test_a_request_without_loras_keeps_the_room_they_reserved() -> None:
+    text, _ = _klein()
+    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    want = text.placements[0].need.want_mb
+    klein = _instance("klein", want, spec=loras, last_used=_WARM)
+
+    decided = _plan(text, [klein])
+
+    assert decided.step is plan.Step.REUSE
+    assert decided.placement is klein.placement
+    assert decided.spec is None
+
+
 def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_loras() -> None:
     text, _ = _klein(cpu=True)
     loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)

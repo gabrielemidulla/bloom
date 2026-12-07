@@ -406,7 +406,7 @@ async def _draw(
     model, variant = painter.model, painter.variant
     body, ignored = strip_lora_tags(body)
     inputs = image_inputs(body, model.name, model.image)
-    loras, file_mb, covered_mb = _loras(rt, body, painter)
+    loras, file_mb, beside_mb = _loras(rt, body, painter)
     inputs = dataclasses.replace(inputs, loras=loras)
     references = len(inputs.ref_images)
     without_loras = [
@@ -414,7 +414,7 @@ async def _draw(
         for count in range(references, -1, -1)
     ]
     spec, *fewer = [
-        sdcpp.for_loras(plain, file_mb, covered_mb) for plain in without_loras
+        sdcpp.for_loras(plain, file_mb, beside_mb) for plain in without_loras
     ]
     width, height = sdcpp.fit_size(body.size, model.image.size)
     drawn = (width, height)
@@ -574,8 +574,8 @@ def _loras(
     """Checks a request's LoRAs against its model.
 
     Returns:
-        The LoRAs to apply; their files' MiB; the MiB of the model's
-        weights they change.
+        The LoRAs to apply; their files' MiB; the MiB they hold in RAM
+        beside their files (`sdcpp.for_loras`).
 
     Raises:
         problems.ProblemError: One is not in the library, or not made for
@@ -595,7 +595,7 @@ def _loras(
             field="loras.0",
         )
     found = []
-    file_bytes = covered_bytes = 0
+    file_bytes = beside_bytes = 0
     for index, asked in enumerate(body.loras):
         field = f"loras.{index}"
         entry = rt.library.entries.get(asked.id)
@@ -635,20 +635,23 @@ def _loras(
             )
         )
         file_bytes += entry.bytes
-        # Unread, it may change every weight of the diffusion model.
-        covered_bytes += (
-            fit.covered_bytes
-            if fit
-            else sum(
+        if fit is None:
+            # Unread, it may change every weight of the diffusion model.
+            beside_bytes += sum(
                 file.bytes
                 for file in painter.variant.source.files
                 if file.component in ("model", "diffusion_model")
             )
-        )
+        else:
+            beside_bytes += (
+                sdcpp.RUNTIME_LORA_MB * 2**20
+                if fit.at_runtime
+                else fit.covered_bytes
+            )
     return (
         tuple(found),
         math.ceil(file_bytes / 2**20),
-        math.ceil(covered_bytes / 2**20),
+        math.ceil(beside_bytes / 2**20),
     )
 
 

@@ -21,6 +21,7 @@ import pytest
 from app import library
 from app import problems
 from app import schemas
+from app import tensors
 from app.api import inference
 from app.engines import sdcpp
 from tests import conftest
@@ -950,16 +951,41 @@ def test_a_lora_is_priced_into_the_load(
     priced = []
     for_loras = sdcpp.for_loras
 
-    def spy(spec: object, file_mb: int, covered_mb: int) -> object:
-        priced.append((file_mb, covered_mb))
-        return for_loras(spec, file_mb, covered_mb)
+    def spy(spec: object, file_mb: int, beside_mb: int) -> object:
+        priced.append((file_mb, beside_mb))
+        return for_loras(spec, file_mb, beside_mb)
 
     monkeypatch.setattr(sdcpp, "for_loras", spy)
 
     _draw(client, loras=[{"id": entry}])
 
-    # Its file, and the base's layers it changes: one element each here.
+    # Merged: its file, and the base's layers it changes (one element
+    # each here).
     assert priced == [(-(-len(content) // 2**20), 1)]
+
+
+def test_a_lora_applied_at_runtime_is_priced_at_its_file_and_margin(
+    client: testclient.TestClient,
+    sources: Sources,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = loras.lora("lora-sdxl")
+    entry = _add(client, "civitai", sources.add_civitai(content))["entry"]
+    _ready(client, "painter-xl-f16")
+    priced = []
+    for_loras = sdcpp.for_loras
+
+    def spy(spec: object, file_mb: int, beside_mb: int) -> object:
+        priced.append((file_mb, beside_mb))
+        return for_loras(spec, file_mb, beside_mb)
+
+    monkeypatch.setattr(sdcpp, "for_loras", spy)
+    # As if the model were quantized, as klein's q4_0 is.
+    monkeypatch.setattr(tensors, "quantized", lambda tensor: True)
+
+    _draw(client, loras=[{"id": entry}])
+
+    assert priced == [(-(-len(content) // 2**20), sdcpp.RUNTIME_LORA_MB)]
 
 
 def test_loras_no_device_can_hold_are_refused_naming_them(
@@ -975,9 +1001,9 @@ def test_loras_no_device_can_hold_are_refused_naming_them(
     _ready(client, "painter-xl-f16")
     for_loras = sdcpp.for_loras
 
-    def heavy(spec: object, file_mb: int, covered_mb: int) -> object:
+    def heavy(spec: object, file_mb: int, beside_mb: int) -> object:
         # As if it changed a terabyte of weights: no RAM holds that.
-        return for_loras(spec, file_mb, covered_mb + 2**20 if file_mb else 0)
+        return for_loras(spec, file_mb, beside_mb + 2**20 if file_mb else 0)
 
     monkeypatch.setattr(sdcpp, "for_loras", heavy)
 

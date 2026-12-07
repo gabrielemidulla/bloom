@@ -61,6 +61,24 @@ def test_a_lora_covers_all_of_its_own_base(name: str, family: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("name", "base", "at_runtime"),
+    [
+        # A quantized model's LoRAs are applied as it samples.
+        ("lora-klein4b", "base-klein4b", True),
+        ("lora-flux1", "base-flux1", True),
+        # An f16 checkpoint's are merged into its weights.
+        ("lora-sdxl", "base-sdxl", False),
+    ],
+)
+def test_a_fit_says_whether_it_is_applied_at_runtime(
+    name: str, base: str, at_runtime: bool
+) -> None:
+    shape = lora.shape(loras.header(name))
+
+    assert lora.fit(shape, [loras.header(base)]).at_runtime is at_runtime
+
+
+@pytest.mark.parametrize(
     ("name", "base"),
     [
         # SDXS is a pruned SD 1.5: most of an SD 1.5 LoRA misses it.
