@@ -369,7 +369,6 @@ async def _draw(
     priced alike: memory for each reference picture included.
     """
     model, variant = painter.model, painter.variant
-    assert model.image is not None
     inputs = image_inputs(body, model.name, model.image)
     spec = sdcpp.for_references(
         painter.spec, variant.memory, len(inputs.ref_images)

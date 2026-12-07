@@ -989,7 +989,9 @@ request. Back-end B, the only one so far, folds the IR into one
 `images/generations` request, so the answer, the checks, the memory and
 the stream are that endpoint's: CLIP Text Encode is the prompt or the
 negative prompt, sent as typed as Generate image sends it (empty is none), Empty Latent Image the size, VAE Encode
-the starting picture at its own size, KSampler the seed, steps, CFG,
+the starting picture at its own proportions (both sizes scaled down
+to the model's native area and rounded to 16, as a plain request's
+are), KSampler the seed, steps, CFG,
 sampler and scheduler. `denoise` means what it means in ComfyUI: the
 sampler runs the last `steps` steps of a schedule of `int(steps /
 denoise)`, which B asks of `sd-server` as that many steps and a strength

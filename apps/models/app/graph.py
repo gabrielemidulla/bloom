@@ -449,7 +449,7 @@ def lower(graph: ImageGraphIn) -> Decoded:
     ]
     if len(decodes) != 1:
         raise _invalid(
-            decodes[1] if decodes else next(iter(graph.nodes)),
+            decodes[1] if decodes else _where_a_decode_goes(graph),
             "A graph draws one picture, so it needs exactly one VAE Decode "
             f"(this one has {len(decodes)}). Send each picture as a graph "
             "of its own.",
@@ -485,6 +485,14 @@ def lower(graph: ImageGraphIn) -> Decoded:
                 "in the graph. Link it again.",
             )
         given = source.outputs.get(link.output)
+        if given is None and isinstance(source, VaeDecodeNode):
+            raise _invalid(
+                node,
+                f"{what} takes {_A[socket]} as its {name}, and “{link.from_}” "
+                "is a VAE Decode: it gives the graph's picture, not a handle. "
+                "To start from that picture, send it to a VAE Encode in "
+                "another graph.",
+            )
         if given is None:
             raise _invalid(
                 node,
@@ -502,6 +510,22 @@ def lower(graph: ImageGraphIn) -> Decoded:
     return outputs(decodes[0])["image"]
 
 
+def _where_a_decode_goes(graph: ImageGraphIn) -> str:
+    """The node a graph with no VAE Decode most likely misses one after.
+
+    A KSampler nothing takes from, else any node nothing takes from.
+    """
+    taken = {
+        value.from_
+        for each in graph.nodes.values()
+        for value in dict(each.inputs).values()
+        if isinstance(value, Link)
+    }
+    ends = [node for node in graph.nodes if node not in taken]
+    samplers = [n for n in ends if isinstance(graph.nodes[n], SamplerNode)]
+    return (samplers or ends or list(graph.nodes))[0]
+
+
 def fold(
     picture: Decoded,
     image: catalog.ImageDefaults,
@@ -512,11 +536,13 @@ def fold(
     """Back-end B: the one picture request a lowered graph amounts to.
 
     CLIP Text Encode is the prompt or the negative prompt, Empty Latent
-    Image the size, VAE Encode the picture to start from at its own size,
-    and KSampler the rest. A KSampler at `denoise` below 1 runs the last
-    `steps` steps of a schedule of `int(steps / denoise)` (ComfyUI's
-    meaning): the request asks for that schedule, with a strength that
-    keeps exactly `steps` of it.
+    Image the size, VAE Encode the picture to start from at its own
+    proportions, and KSampler the rest. Either size is scaled down to the
+    model's native area and rounded to 16, as `images/generations` does.
+    A KSampler at `denoise` below 1 runs the last `steps` steps of a
+    schedule of `int(steps / denoise)` (ComfyUI's meaning): the request
+    asks for that schedule, with a strength that keeps exactly `steps`
+    of it.
 
     Args:
         picture: What the graph's VAE Decode draws.

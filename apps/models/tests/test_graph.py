@@ -375,6 +375,12 @@ def _two_decodes() -> dict[str, Any]:
     return body
 
 
+def _no_decode() -> dict[str, Any]:
+    body = _chain({"prompt": "a fox"})
+    del body["nodes"]["decode"]
+    return body
+
+
 def _loop() -> dict[str, Any]:
     body = _chain({"prompt": "a fox"})
     body["nodes"]["sampler"]["inputs"]["latent_image"] = _link(
@@ -403,6 +409,12 @@ def _loop() -> dict[str, Any]:
             "CLIP",
         ),
         (_two_decodes(), "decode_2", "exactly one VAE Decode (this one has 2)"),
+        (_no_decode(), "sampler", "exactly one VAE Decode (this one has 0)"),
+        (
+            _rewired("latent_image", _link("decode", "image")),
+            "sampler",
+            "is a VAE Decode: it gives the graph's picture",
+        ),
         (_loop(), "sampler", "takes from itself"),
     ],
 )
