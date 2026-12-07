@@ -326,6 +326,7 @@ def test_offer_says_what_a_file_is_before_it_downloads(
     assert offer["name"] == "Detail Tweaker XL"
     assert offer["creator"] == "w4r10ck"
     assert offer["family"] == "sdxl" and offer["family_name"] == "SDXL"
+    assert offer["trained_on"] == "SDXL 1.0"
     assert offer["bytes"] == len(content)
     assert offer["disk_free_after_bytes"] == (
         offer["disk_free_bytes"] - len(content)
@@ -776,6 +777,7 @@ def test_hugging_face_search_and_import(
         "base_model:adapter:stabilityai/stable-diffusion-xl-base-1.0",
     ]
     assert offer["file"] == "pixel-art-xl.safetensors"
+    assert offer["trained_on"] == "stabilityai/stable-diffusion-xl-base-1.0"
     assert offer["trained_words"] == ["pixel art"]
     assert offer["license"]["spdx"] == "creativeml-openrail-m"
     assert "cannot check what it depicts" in offer["unchecked"]

@@ -7209,6 +7209,17 @@
             ],
             "title": "Version"
           },
+          "trained_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained On"
+          },
           "file": {
             "anyOf": [
               {
@@ -7279,7 +7290,7 @@
           "url"
         ],
         "title": "LibraryOffer",
-        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    refusal: Why Bloom cannot add it, if it cannot."
+        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    trained_on: The model it was trained on, as the source names it.\n    refusal: Why Bloom cannot add it, if it cannot."
       },
       "LibraryOrigin": {
         "properties": {

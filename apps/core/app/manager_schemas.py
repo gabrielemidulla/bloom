@@ -712,10 +712,12 @@ class LibraryOffer(LibraryCard):
     """What a person is shown before anything downloads.
 
     Attributes:
+        trained_on: The model it was trained on, as the source names it.
         refusal: Why Bloom cannot add it, if it cannot.
     """
 
     version: str | None = None
+    trained_on: str | None = None
     file: str | None = None
     license: LibraryLicense = LibraryLicense()
     disk_free_bytes: int | None = None

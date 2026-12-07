@@ -1313,6 +1313,7 @@ export type LibraryLicense = {
  * What a person is shown before anything downloads.
  *
  * Attributes:
+ * trained_on: The model it was trained on, as the source names it.
  * refusal: Why Bloom cannot add it, if it cannot.
  */
 export type LibraryOffer = {
@@ -1372,6 +1373,10 @@ export type LibraryOffer = {
      * Version
      */
     version?: string | null;
+    /**
+     * Trained On
+     */
+    trained_on?: string | null;
     /**
      * File
      */

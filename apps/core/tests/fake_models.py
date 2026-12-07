@@ -712,6 +712,7 @@ def get_library_version(source: str, version_id: str) -> dict[str, Any] | Any:
     return {
         **_card(version_id),
         "version": "v1.0",
+        "trained_on": "SDXL 1.0",
         "file": f"{_slug(lora['name'])}.safetensors",
         "license": {
             "terms": [

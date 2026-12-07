@@ -217,6 +217,10 @@ test('a LoRA’s file and version are in Advanced only', async ({page, mode}) =>
   await card(page, 'Film Grain').click();
   const sheet = page.getByRole('dialog');
   await expect(sheet.getByText('Family', {exact: true})).toBeVisible();
+  // What it was trained on is for everyone: it may act weakly on another
+  // model of its family.
+  await expect(sheet.getByText('Trained on', {exact: true})).toBeVisible();
+  await expect(sheet.getByText('SDXL 1.0', {exact: true})).toBeVisible();
   await expect(sheet.getByText('File', {exact: true})).toHaveCount(count);
   await expect(sheet.getByText('film-grain.safetensors')).toHaveCount(count);
 });

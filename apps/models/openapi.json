@@ -5892,6 +5892,17 @@
             ],
             "title": "Version"
           },
+          "trained_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained On"
+          },
           "file": {
             "anyOf": [
               {
@@ -5962,7 +5973,7 @@
           "url"
         ],
         "title": "LibraryOffer",
-        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    version: Its version's name, where the source has versions.\n    file: The file that would be added.\n    license: Its licence, in words.\n    disk_free_bytes: What the disk has free now.\n    disk_free_after_bytes: What it would have free after.\n    refusal: Why Bloom cannot add it, if it cannot.\n    unchecked: What Bloom could not check about it, in words, for the\n        admin to look at on the source's page before adding it."
+        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    version: Its version's name, where the source has versions.\n    trained_on: The model it was trained on, as the source names it:\n        one family's LoRAs may act weakly on another of its models.\n    file: The file that would be added.\n    license: Its licence, in words.\n    disk_free_bytes: What the disk has free now.\n    disk_free_after_bytes: What it would have free after.\n    refusal: Why Bloom cannot add it, if it cannot.\n    unchecked: What Bloom could not check about it, in words, for the\n        admin to look at on the source's page before adding it."
       },
       "LibraryOrigin": {
         "properties": {

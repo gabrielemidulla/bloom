@@ -198,6 +198,8 @@ class LibraryOffer(LibraryCard):
 
     Attributes:
         version: Its version's name, where the source has versions.
+        trained_on: The model it was trained on, as the source names it:
+            one family's LoRAs may act weakly on another of its models.
         file: The file that would be added.
         license: Its licence, in words.
         disk_free_bytes: What the disk has free now.
@@ -208,6 +210,7 @@ class LibraryOffer(LibraryCard):
     """
 
     version: str | None = None
+    trained_on: str | None = None
     file: str | None = None
     license: LibraryLicense = LibraryLicense()
     disk_free_bytes: int | None = None
@@ -759,6 +762,7 @@ class Library:
             f"?modelVersionId={version.get('id')}",
             family=family.id if family else None,
             family_name=family.name if family else None,
+            trained_on=str(version.get("baseModel") or "")[:200] or None,
             bytes=_kib(main.get("sizeKB")),
             file=main.get("name"),
             nsfw_level=level,
@@ -880,6 +884,7 @@ class Library:
             version=str(model.get("sha") or "")[:12] or None,
             family=family.id if family else None,
             family_name=family.name if family else None,
+            trained_on=next(iter(_hf_bases(tags)), None),
             bytes=int(main["lfs"]["size"]) if main else None,
             file=main["rfilename"] if main else None,
             nsfw_level=level,
@@ -1663,14 +1668,19 @@ def _hf_level(tags: list[str]) -> int:
     return 8 if "not-for-all-audiences" in tags else _PG
 
 
-def _hf_family(
-    tags: list[str], families: list[lora.Family]
-) -> lora.Family | None:
-    bases = {
+def _hf_bases(tags: list[str]) -> list[str]:
+    """The repositories a Hugging Face LoRA says it adapts."""
+    return [
         tag.removeprefix("base_model:adapter:")
         for tag in tags
         if tag.startswith("base_model:adapter:")
-    }
+    ]
+
+
+def _hf_family(
+    tags: list[str], families: list[lora.Family]
+) -> lora.Family | None:
+    bases = set(_hf_bases(tags))
     return next((f for f in families if bases & set(f.hf)), None)
 
 
