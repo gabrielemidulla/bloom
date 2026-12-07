@@ -36,6 +36,7 @@ export type {
   ModuleItem as Item,
   ModuleItems as ItemPage,
   ModuleSettings,
+  ModelsGetLibraryThumbnailData,
   Pairing,
   PasswordChange,
   ProfileUpdate,
