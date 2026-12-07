@@ -1913,7 +1913,7 @@ async def test_an_instance_leaves_room_only_while_the_model_may_come_back() -> (
     await scheduler.unload("a")
 
     # Nor once it is cold.
-    clock.now += 60
+    clock.now += 300
     assert scheduler.notes(b)[0].message == (
         "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, which was all the "
         "GPU had for it when it loaded, so it is slower."
