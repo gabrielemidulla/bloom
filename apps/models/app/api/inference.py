@@ -537,8 +537,8 @@ def strip_lora_tags(
     Returns:
         The request without them, and whether there were any.
     """
-    prompt = _LORA_TAG.sub("", body.prompt)
-    negative = body.negative_prompt and _LORA_TAG.sub("", body.negative_prompt)
+    prompt = _untagged(body.prompt)
+    negative = body.negative_prompt and _untagged(body.negative_prompt)
     if prompt == body.prompt and negative == body.negative_prompt:
         return body, False
     # A prompt of nothing but tags draws from nothing, as an empty one.
@@ -547,6 +547,15 @@ def strip_lora_tags(
         update={"prompt": prompt, "negative_prompt": negative}
     )
     return changed, True
+
+
+def _untagged(text: str) -> str:
+    """`text` without `<lora:…>`, even one that removing another forms."""
+    while True:
+        stripped = _LORA_TAG.sub("", text)
+        if stripped == text:
+            return text
+        text = stripped
 
 
 def _loras(
