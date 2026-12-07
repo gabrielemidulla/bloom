@@ -626,7 +626,7 @@ class ClipSetLastLayerNode(_Node):
 
 
 # A shift of 0 squeezes the whole schedule to no noise.
-_Shift = Annotated[float, pydantic.Field(gt=0, le=100)]
+_Shift = Annotated[float, pydantic.Field(ge=0.01, le=100)]
 
 
 class ModelSamplingSd3Inputs(_Inputs):
@@ -987,33 +987,9 @@ def _passes(picture: Decoded) -> _Passes:
                 "Encode between two of them.",
             )
         assert mask is not None  # Else `start` is a second pass's.
-        raise _inexpressible(
-            mask.node,
-            f"Set Latent Noise Mask “{mask.node}” masks what a KSampler "
-            f"made for KSampler “{last.node}” to sample again, and Bloom’s "
-            "engine keeps the first pass’s mask in the second. Set the mask "
-            "before the first KSampler.",
-        )
+        raise _mask_between(mask, last)
     if isinstance(start, UpscaledLatent):
-        what, instead = {
-            EmptyLatent: (
-                "an Empty Latent Image",
-                "Set the Empty Latent Image’s size instead.",
-            ),
-            EncodedLatent: (
-                "a picture’s latent",
-                "Scale the picture before it is encoded instead.",
-            ),
-        }.get(
-            type(start.samples),
-            ("a latent no KSampler made", "Enlarge between two KSamplers."),
-        )
-        raise _inexpressible(
-            start.node,
-            f"{_upscale_title(start)} “{start.node}” enlarges {what}, and "
-            "Bloom’s engine enlarges only between two KSamplers. "
-            f"{instead}",
-        )
+        raise _enlarged_start(start, last)
     if isinstance(start, EncodedLatent) and start.mask is not None:
         mask = mask or start
     if isinstance(start, EmptyLatent) and mask is not None:
@@ -1024,6 +1000,75 @@ def _passes(picture: Decoded) -> _Passes:
             "from a VAE Encode.",
         )
     return _Passes(first, start, mask, second, upscale)
+
+
+def _enlarged_start(
+    start: UpscaledLatent, last: SampledLatent
+) -> problems.ProblemError:
+    """The refusal of a first pass that starts from an enlarged latent."""
+    # What it enlarges, under any masks or other enlargements.
+    below, inner_mask, inner_upscale = start.samples, None, None
+    while isinstance(below, MaskedLatent | UpscaledLatent):
+        if isinstance(below, MaskedLatent):
+            inner_mask = inner_mask or below
+        else:
+            inner_upscale = inner_upscale or below
+        below = below.samples
+    if isinstance(below, SampledLatent) and inner_mask is not None:
+        return _mask_between(inner_mask, last)
+    if isinstance(below, SampledLatent) and inner_upscale is not None:
+        return _inexpressible(
+            start.node,
+            f"{_upscale_title(start)} “{start.node}” enlarges again what "
+            f"{_upscale_title(inner_upscale)} “{inner_upscale.node}” "
+            "enlarged, and Bloom’s engine enlarges once between two "
+            "KSamplers. Use one Upscale Latent.",
+        )
+    what, instead = {
+        EmptyLatent: (
+            "an Empty Latent Image",
+            "Set the Empty Latent Image’s size instead.",
+        ),
+        EncodedLatent: (
+            "a picture’s latent",
+            "Scale the picture before it is encoded instead.",
+        ),
+    }.get(
+        type(start.samples),
+        ("a latent no KSampler made", "Enlarge between two KSamplers."),
+    )
+    return _inexpressible(
+        start.node,
+        f"{_upscale_title(start)} “{start.node}” enlarges {what}, and "
+        f"Bloom’s engine enlarges only between two KSamplers. {instead}",
+    )
+
+
+def _first_drawn(
+    request: dict[str, Any],
+    size: tuple[int, int],
+    image: catalog.ImageDefaults,
+) -> tuple[int, int]:
+    """The size the first pass is drawn: smaller under a large second."""
+    if "hires" not in request:
+        return size
+    first, _ = sdcpp.fit_hires(
+        request["size"], request["hires"]["size"], image.size
+    )
+    return first
+
+
+def _mask_between(
+    mask: MaskedLatent, last: SampledLatent
+) -> problems.ProblemError:
+    """The refusal of a mask set between a hires fix's two passes."""
+    return _inexpressible(
+        mask.node,
+        f"Set Latent Noise Mask “{mask.node}” masks what a KSampler made for "
+        f"KSampler “{last.node}” to sample again, and Bloom’s engine keeps "
+        "the first pass’s mask in the second. Set the mask before the first "
+        "KSampler.",
+    )
 
 
 def fold(
@@ -1083,6 +1128,8 @@ def fold(
             "it.",
         )
     layer = _clip_layer(positive.clip)
+    # The negative, when sampled, must take the same layer: see below.
+    _within_encoder(layer, image, name)
     # Below a CFG scale of 1 the negative is never sampled, as in ComfyUI.
     if _cfg(first, image) > 1:
         negative_layer = _clip_layer(negative.clip)
@@ -1150,12 +1197,13 @@ def fold(
         request["size"] = f"{width}x{height}"
         request["init_image"] = start.pixels
         request["steps"], request["strength"] = _schedule(first, image)
-        if passes.mask is not None:
-            request["init_image"], request["mask_image"] = _masked(
-                start, passes.mask, (width, height)
-            )
     if passes.second is not None:
         request["seed"], request["hires"] = _hires(passes, latent, image)
+    if passes.mask is not None:
+        assert isinstance(start, EncodedLatent)
+        request["init_image"], request["mask_image"] = _masked(
+            start, passes.mask, _first_drawn(request, (width, height), image)
+        )
     request["flow_shift"] = _flow_shift(
         _sampling(first.model),
         image,
@@ -1207,6 +1255,22 @@ def _prompt(prompt: Prompt) -> tuple[Conditioning, Guided | None]:
 def _clip_layer(clip: Clip) -> ClipLayer | None:
     """The CLIP Set Last Layer applied last, which ComfyUI keeps."""
     return clip if isinstance(clip, ClipLayer) else None
+
+
+def _within_encoder(
+    layer: ClipLayer | None, image: catalog.ImageDefaults, name: str
+) -> None:
+    """Refuses a CLIP layer deeper than the model's text encoder."""
+    if layer and image.clip_skip and -layer.layer > image.clip_skip:
+        raise problems.ProblemError(
+            400,
+            "parameter_out_of_range",
+            "Setting out of range",
+            f"CLIP Set Last Layer “{layer.node}” takes layer {layer.layer}, "
+            f"and {name}’s text encoder has {image.clip_skip} layers. Choose "
+            f"−1 to −{image.clip_skip}.",
+            node=layer.node,
+        )
 
 
 def _sampling(model: Model) -> ModelSampling | None:
@@ -1476,13 +1540,13 @@ def _flow_shift(
         )
     if kind is None:
         instead = (
-            f"and {name} is not a flow model whose schedule Bloom’s engine "
-            "shifts. Remove it."
+            f"and Bloom’s engine runs {name}’s schedule as it is, unshifted. "
+            "Remove the node."
         )
     elif kind == "flux":
         instead = (
-            f"and Bloom’s engine shifts {name}’s schedule only by the size "
-            "drawn, as Model Sampling Flux does. Remove it."
+            f"and Bloom’s engine sets {name}’s schedule itself, by the size "
+            "drawn. Remove the node."
         )
     else:
         instead = (

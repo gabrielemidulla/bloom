@@ -446,6 +446,20 @@ async def _draw(
                 "takes a few seconds longer.",
             )
         )
+    native = model.image.size
+    if (
+        body.hires is not None
+        and math.prod(int(side) for side in body.hires.size.split("x"))
+        > native * native
+    ):
+        notes.append(
+            schemas.Note(
+                code="scaled",
+                message=f"Drawn at {width} × {height}, then {drawn[0]} × "
+                f"{drawn[1]}: the second pass is kept within what "
+                f"{model.name} draws well.",
+            )
+        )
     done = {
         "size": f"{drawn[0]}x{drawn[1]}",
         "steps": steps,
@@ -624,6 +638,12 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
         )
     if body.clip_skip is not None and not image.clip_skip:
         raise unsupported("a CLIP layer", "Leave it to the model.", "clip_skip")
+    if body.clip_skip is not None and body.clip_skip > image.clip_skip:
+        raise out_of_range(
+            f"{name}’s text encoder has {image.clip_skip} layers; choose a "
+            f"clip_skip of 1 to {image.clip_skip}.",
+            "clip_skip",
+        )
     if body.flow_shift is not None and image.model_sampling not in {
         "sd3",
         "auraflow",

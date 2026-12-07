@@ -51,7 +51,7 @@ An image model's `image` declares what a request may change. A setting it does n
 | `init_image`, `strength` | Whether it starts from a picture (image to image), and how far it moves from it when a request does not say, above 0 up to 1. They go together. |
 | `mask` | Whether it repaints only the white of a mask over that picture; needs `init_image`. |
 | `ref_images` | How many reference pictures it takes as conditioning, such as FLUX.2's, up to 4; 0 for none. |
-| `clip_skip` | Whether a request may choose the layer of its CLIP text encoder the prompt is taken from (`clip_skip`): only where that is its only text encoder. |
+| `clip_skip` | How many layers its text encoders have, where they are CLIP and a request may choose the layer the prompt is taken from (`clip_skip`, 1 to this); the fewest where it has two. Unset where a request may not. |
 | `model_sampling` | Which of ComfyUI's Model Sampling nodes describes its schedule: `sd3` or `auraflow`, a flow a request may shift (`flow_shift`); `flux`, a flow the engine shifts by the size drawn, which a request cannot change; unset for the rest. |
 
 A file of an image variant names its `component`: `model` (a whole checkpoint), or the parts `diffusion_model`, `llm` (a text encoder that is a language model), `clip_l`, `clip_g`, `t5xxl` and `vae`. Two models may share a component file; it is downloaded once.

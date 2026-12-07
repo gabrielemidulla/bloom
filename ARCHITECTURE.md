@@ -666,14 +666,17 @@ first-party module with no private doors: its model nodes use its own slots
   reuses a picture drawn the old way. A KSampler without a seed gets one
   drawn by the Lab once a run, the same for every VAE Decode that takes
   its latent, and a second KSampler that samples what a first made has
-  the first's (the engine seeds both passes alike); the node shows it after the run with **Keep**, which sets
-  it. The segment is cached under the seed drawn, so a new run draws
-  again and Keep reuses the picture. The manager names the node it
-  refuses, and the run says it there.
+  the first's (the engine seeds both passes alike); the node shows it
+  after the run with **Keep**, which sets it. The segment is cached under
+  the seed drawn, so a new run draws again and Keep reuses the picture.
+  The manager names the node it refuses, and the run says it there; what
+  the manager notes of a picture it drew (a hires fix drawn smaller than
+  asked) is the VAE Decode's `done` event's `notes`, shown on the node.
   "Convert to nodes" turns a Generate image without a starting picture
   or references, whose seed output feeds nothing, into the classic chain
-  that draws the same picture (guidance a Flux Guidance on each prompt); it keeps the node's id on
-  the VAE Decode, so what took its picture still does.
+  that draws the same picture (guidance a Flux Guidance on each
+  prompt); it keeps the node's id on the VAE Decode, so what took its
+  picture still does.
 - **Node types are versioned.** A type's `version` moves on when its
   inputs change, with a step that rewrites a node of the version before;
   a workflow is migrated when it is read or saved, so the code only ever
@@ -1031,8 +1034,8 @@ graph of ComfyUI's classic nodes (`app/graph.py`): `model`, `stream` and
 `sd.empty_latent`, `sd.sampler`, `sd.vae_encode`, `sd.vae_encode_inpaint`,
 `sd.set_latent_noise_mask`, `sd.latent_upscale(_by)`,
 `sd.clip_set_last_layer`, `sd.model_sampling_{sd3,auraflow,flux}`,
-`sd.flux_guidance`, `sd.vae_decode`) with its `inputs`, literals or links `{"from", "output"}` typed by socket. One
-compiler, in layers: the schema checks each node; `lower` follows the
+`sd.flux_guidance`, `sd.vae_decode`) with its `inputs`, literals or
+links `{"from", "output"}` typed by socket. One compiler, in layers: the schema checks each node; `lower` follows the
 links from the one VAE Decode into frozen IR values, refusing a broken or
 mistyped link with `invalid_graph`; a back-end turns the IR into a
 request. Back-end B, the only one so far, folds the IR into one
@@ -1051,7 +1054,8 @@ the first made, directly or through an Upscale Latent, is `sd-server`'s
 `hires` pass (its steps, a strength found the same way, the upscale's
 size and method), which shares the first's prompts, CFG, sampler,
 scheduler, model and seed, so the two must agree; both passes are
-scaled together so the second fits the model's native area. A mask
+scaled together so the second fits the model's native area, and the
+picture's notes then say so (`scaled`, with both sizes). A mask
 (Set Latent Noise Mask, or VAE Encode (for Inpainting), which greys the
 picture and grows the mask as ComfyUI does) is `mask_image`, worked out
 at the size drawn. CLIP Set Last Layer is `clip_skip`, Flux Guidance
@@ -1063,8 +1067,9 @@ mask between passes or over an empty latent, prompts from two CLIP
 layers, a shift the model does not take as that node's, denoise below 1
 without a starting picture, a VAE Decode straight from a latent it did
 not sample) is refused with `not_expressible` and a sentence saying
-what to change, and every refusal of a graph names its `node`. The handles never leave the request;
-Bloom's engine reads no workflow and no node ever becomes engine source.
+what to change, and every refusal of a graph names its `node`. The
+handles never leave the request; Bloom's engine reads no workflow and no
+node ever becomes engine source.
 
 `models` trusts its caller (core) via a shared secret, `BLOOM_MODELS_TOKEN`.
 It runs on Python 3.13, the newest version its speech dependencies support, and
@@ -1143,6 +1148,7 @@ container-per-module sandboxing, remote access/VPN. For the Lab: tool
 nodes, runs that act with a person's delegation or a run grant, editing by
 the assistant, LoRAs and checkpoints, classic nodes beyond the core
 pipeline and a back-end that runs any graph of them (sd.cpp's DGL),
+a larger second pass than the model's native area (priced, tiled),
 choosing a checkpoint per node, batches, vision models (`onnx`),
 ComfyUI import and sharing workflows as apps. For the agent: stdio and OAuth
 connectors, OAuth and elicitation for Bloom's own MCP server, runs

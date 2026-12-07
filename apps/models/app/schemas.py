@@ -155,7 +155,8 @@ class Note(pydantic.BaseModel):
     Attributes:
         code: Stable identifier: `shared` (less memory than it wants, next
             to other models or programs), `cpu` (on the CPU, slowly) or,
-            on a picture, `tiled` (decoded in tiles); only while it loads,
+            on a picture, `tiled` (decoded in tiles) or `scaled` (a hires
+            fix's passes drawn smaller than asked); only while it loads,
             `reloaded` (it was unloaded for another model or for other
             programs, which the message names) or `restarted` (to run
             faster).
@@ -342,8 +343,10 @@ NEGATIVE_PROMPT_LENGTH = 2000
 PROMPT_LENGTH = 100_000
 
 
+# No side starts with 0, so none is 0 pixels.
+_SIDES = r"[1-9]\d{1,3}x[1-9]\d{1,3}"
 _Size = Annotated[
-    str, pydantic.StringConstraints(pattern=r"^(auto|\d{2,4}x\d{2,4})$")
+    str, pydantic.StringConstraints(pattern=rf"^(auto|{_SIDES})$")
 ]
 
 
@@ -367,9 +370,7 @@ class Hires(pydantic.BaseModel):
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
-    size: Annotated[
-        str, pydantic.StringConstraints(pattern=r"^\d{2,4}x\d{2,4}$")
-    ]
+    size: Annotated[str, pydantic.StringConstraints(pattern=rf"^{_SIDES}$")]
     steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
     denoise: Annotated[float, pydantic.Field(gt=0, le=1)] = 1.0
     upscaler: Literal["latent", "latent_nearest_exact", "latent_bicubic"] = (

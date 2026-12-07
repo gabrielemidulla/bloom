@@ -65,7 +65,7 @@ _FULL = _image(
     strength=0.75,
     mask=True,
     ref_images=2,
-    clip_skip=True,
+    clip_skip=12,
     model_sampling="sd3",
 )
 
@@ -171,6 +171,7 @@ def test_a_setting_the_model_does_not_declare_is_refused(
         ({"cfg_scale": 6}, "takes CFG scale up to 5"),
         ({"guidance": 11}, "takes guidance up to 10"),
         ({"ref_images": [_PNG] * 3}, "at most 2 reference"),
+        ({"clip_skip": 13}, "text encoder has 12 layers; choose a clip_skip"),
         ({"hires": {"size": "768x768", "steps": 9}}, "of 9 is too many"),
         (
             {"steps": 8, "hires": {"size": "768x768", "denoise": 0.0008}},
@@ -808,6 +809,57 @@ def test_endpoint_draws_a_second_pass_and_answers_its_size(
     assert (sent["width"], sent["height"], sent["steps"]) == (208, 304, 6)
     assert sent["inputs"].hires == sdcpp.Hires(416, 624, 6, 6 / 12.5, "latent")
     assert (body["size"], body["steps"]) == ("416x624", 6)
+    # Over the native area: both passes drawn smaller, which a note says.
+    assert body["notes"] == [
+        {
+            "code": "scaled",
+            "message": "Drawn at 208 × 304, then 416 × 624: the second pass "
+            "is kept within what Painter draws well.",
+        }
+    ]
+
+
+def test_a_second_pass_within_the_native_area_has_no_note(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client)
+
+    body = client.post(
+        "/v1/images/generations",
+        json={
+            "model": "image.default",
+            "prompt": "a fox",
+            "size": "256x256",
+            "hires": {"size": "512x512", "denoise": 0.5},
+        },
+    ).json()
+
+    assert body["notes"] == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"size": "00x512"},
+        {"size": "512x00"},
+        {"size": "00x00"},
+        {"hires": {"size": "00x512"}},
+        {"hires": {"size": "512x0000"}},
+    ],
+)
+def test_a_side_of_0_pixels_is_refused(
+    client: testclient.TestClient, fields: dict[str, Any]
+) -> None:
+    _bind(client)
+
+    response = client.post(
+        "/v1/images/generations",
+        json={"model": "image.default", "prompt": "a fox", **fields},
+    )
+
+    # Refused as invalid, never drawn: it was a division by 0.
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "validation_failed"
 
 
 def test_catalog_api_tells_what_an_image_model_can_do(

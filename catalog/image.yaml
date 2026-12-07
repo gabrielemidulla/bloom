@@ -77,7 +77,8 @@ models:
       init_image: true
       strength: 0.75
       mask: true
-      clip_skip: true
+      # SD 1.5's CLIP ViT-L.
+      clip_skip: 12
     description: One-step pictures at 512 pixels; rough on hands and text.
     details: >-
       One-step pictures at 512 pixels in a few seconds, even on a CPU. Rough
@@ -123,7 +124,8 @@ models:
       init_image: true
       strength: 0.75
       mask: true
-      clip_skip: true
+      # CLIP ViT-L's 12, beside OpenCLIP bigG's 32.
+      clip_skip: 12
     description: SDXL in four steps; the widest choice of LoRAs and styles.
     details: >-
       Stable Diffusion XL distilled to four steps: 1024-pixel pictures

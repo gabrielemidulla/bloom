@@ -3606,7 +3606,7 @@
         "properties": {
           "size": {
             "type": "string",
-            "pattern": "^\\d{2,4}x\\d{2,4}$",
+            "pattern": "^[1-9]\\d{1,3}x[1-9]\\d{1,3}$",
             "title": "Size"
           },
           "steps": {
@@ -3796,9 +3796,17 @@
             "default": 0
           },
           "clip_skip": {
-            "type": "boolean",
-            "title": "Clip Skip",
-            "default": false
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 48.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clip Skip"
           },
           "model_sampling": {
             "anyOf": [
@@ -3824,7 +3832,7 @@
           "steps"
         ],
         "title": "ImageDefaults",
-        "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed: a request that sets it is\nrefused, never silently ignored. Every model takes a seed.\n\nAttributes:\n    size: Side of its native square, in pixels; larger requests are\n        scaled down to this area.\n    steps: Sampling steps.\n    max_steps: The most steps worth asking for; without it, `steps`\n        is fixed.\n    cfg_scale: Classifier-free guidance; 1 (none) for distilled models.\n    max_cfg_scale: The most guidance worth asking for; without it,\n        `cfg_scale` is fixed.\n    guidance: The guidance a guidance-distilled model (FLUX.1 dev)\n        takes as an input, if it takes one.\n    max_guidance: The most of it worth asking for; without it,\n        `guidance` is fixed.\n    negative_prompt: Whether a negative prompt does something: only\n        with classifier-free guidance above 1, so only where\n        `max_cfg_scale` lets a request raise it.\n    samplers: Sampling methods a request may choose.\n    sampler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    schedulers: Sigma schedulers a request may choose.\n    scheduler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    init_image: Whether it starts from a picture (`init_image` and\n        `strength`): image to image.\n    strength: How far it moves from a picture to start from when a\n        request does not say, above 0 up to 1; with `init_image` only.\n    mask: Whether it repaints only the white of a mask over the\n        starting picture: inpainting, which needs `init_image`.\n    ref_images: How many reference pictures it takes as conditioning\n        (FLUX.2, Kontext-style editing), up to 4; 0 for none.\n    clip_skip: Whether a request may choose the layer of its CLIP\n        text encoder the prompt is taken from: only where that is its\n        only text encoder.\n    model_sampling: Which of ComfyUI's Model Sampling nodes describes\n        its schedule: `sd3` or `auraflow`, a flow a request may shift\n        (`flow_shift`); `flux`, a flow shifted by the size drawn,\n        which a request cannot change; unset for the rest."
+        "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed: a request that sets it is\nrefused, never silently ignored. Every model takes a seed.\n\nAttributes:\n    size: Side of its native square, in pixels; larger requests are\n        scaled down to this area.\n    steps: Sampling steps.\n    max_steps: The most steps worth asking for; without it, `steps`\n        is fixed.\n    cfg_scale: Classifier-free guidance; 1 (none) for distilled models.\n    max_cfg_scale: The most guidance worth asking for; without it,\n        `cfg_scale` is fixed.\n    guidance: The guidance a guidance-distilled model (FLUX.1 dev)\n        takes as an input, if it takes one.\n    max_guidance: The most of it worth asking for; without it,\n        `guidance` is fixed.\n    negative_prompt: Whether a negative prompt does something: only\n        with classifier-free guidance above 1, so only where\n        `max_cfg_scale` lets a request raise it.\n    samplers: Sampling methods a request may choose.\n    sampler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    schedulers: Sigma schedulers a request may choose.\n    scheduler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    init_image: Whether it starts from a picture (`init_image` and\n        `strength`): image to image.\n    strength: How far it moves from a picture to start from when a\n        request does not say, above 0 up to 1; with `init_image` only.\n    mask: Whether it repaints only the white of a mask over the\n        starting picture: inpainting, which needs `init_image`.\n    ref_images: How many reference pictures it takes as conditioning\n        (FLUX.2, Kontext-style editing), up to 4; 0 for none.\n    clip_skip: How many layers its text encoders have, where they are\n        CLIP and a request may choose the layer the prompt is taken\n        from (`clip_skip`, 1 to this); the fewest where it has two.\n        Unset where a request may not.\n    model_sampling: Which of ComfyUI's Model Sampling nodes describes\n        its schedule: `sd3` or `auraflow`, a flow a request may shift\n        (`flow_shift`); `flux`, a flow shifted by the size drawn,\n        which a request cannot change; unset for the rest."
       },
       "ImageGraphIn": {
         "properties": {
@@ -3964,7 +3972,7 @@
           },
           "size": {
             "type": "string",
-            "pattern": "^(auto|\\d{2,4}x\\d{2,4})$",
+            "pattern": "^(auto|[1-9]\\d{1,3}x[1-9]\\d{1,3})$",
             "title": "Size",
             "default": "auto"
           },
@@ -4914,7 +4922,7 @@
           "shift": {
             "type": "number",
             "maximum": 100.0,
-            "exclusiveMinimum": 0.0,
+            "minimum": 0.01,
             "title": "Shift",
             "default": 1.73
           }
@@ -5021,7 +5029,7 @@
           "shift": {
             "type": "number",
             "maximum": 100.0,
-            "exclusiveMinimum": 0.0,
+            "minimum": 0.01,
             "title": "Shift",
             "default": 3.0
           }
@@ -5071,7 +5079,7 @@
           "message"
         ],
         "title": "Note",
-        "description": "Something a model gave up to run, or why it loads, for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles); only while it loads,\n        `reloaded` (it was unloaded for another model or for other\n        programs, which the message names) or `restarted` (to run\n        faster).\n    message: A sentence saying what and why."
+        "description": "Something a model gave up to run, or why it loads, for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles) or `scaled` (a hires\n        fix's passes drawn smaller than asked); only while it loads,\n        `reloaded` (it was unloaded for another model or for other\n        programs, which the message names) or `restarted` (to run\n        faster).\n    message: A sentence saying what and why."
       },
       "PinIn": {
         "properties": {

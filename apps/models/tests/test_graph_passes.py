@@ -230,6 +230,26 @@ def _upscaled_last() -> dict[str, Any]:
     return body
 
 
+def _masked_then_upscaled() -> dict[str, Any]:
+    body = _hires(_node("latent_upscale_by"))
+    body["nodes"]["mask"] = _node(
+        "set_latent_noise_mask",
+        samples=_link("sampler", "latent"),
+        mask=_picture(8, 8),
+    )
+    body["nodes"]["up"]["inputs"]["samples"] = _link("mask", "latent")
+    return body
+
+
+def _upscaled_twice() -> dict[str, Any]:
+    body = _hires(_node("latent_upscale_by"))
+    body["nodes"]["again"] = _node(
+        "latent_upscale_by", samples=_link("up", "latent")
+    )
+    body["nodes"]["second"]["inputs"]["latent_image"] = _link("again", "latent")
+    return body
+
+
 def _masked_second() -> dict[str, Any]:
     body = _hires()
     body["nodes"]["mask"] = _node(
@@ -297,6 +317,20 @@ def _masked_second() -> dict[str, Any]:
         ),
         (_upscaled_last(), "decode", "decodes a latent no KSampler made"),
         (_masked_second(), "mask", "Set the mask before the first KSampler."),
+        (
+            _masked_then_upscaled(),
+            "mask",
+            "masks what a KSampler made for KSampler “second” to sample "
+            "again, and Bloom’s engine keeps the first pass’s mask in the "
+            "second. Set the mask before the first KSampler.",
+        ),
+        (
+            _upscaled_twice(),
+            "again",
+            "Upscale Latent By “again” enlarges again what Upscale Latent By "
+            "“up” enlarged, and Bloom’s engine enlarges once between two "
+            "KSamplers. Use one Upscale Latent.",
+        ),
     ],
 )
 def test_a_second_pass_the_engine_cannot_run_names_the_node(
@@ -483,6 +517,27 @@ def test_a_mask_carries_into_a_second_pass() -> None:
     assert request.mask_image is not None
 
 
+def test_a_mask_is_made_at_the_size_a_scaled_first_pass_is_drawn() -> None:
+    body = _hires(_node("latent_upscale_by"))
+    body["nodes"]["start"] = _node(
+        "vae_encode", pixels=_picture(512, 512), vae=_link("checkpoint", "vae")
+    )
+    body["nodes"]["mask"] = _node(
+        "set_latent_noise_mask",
+        samples=_link("start", "latent"),
+        mask=_mask((512, 512), (0, 0, 256, 256)),
+    )
+    body["nodes"]["sampler"]["inputs"]["latent_image"] = _link("mask", "latent")
+
+    request = _compile(body)
+
+    # 768 × 768 is over the native 512²: both passes are drawn two thirds
+    # as large, the first at 336 × 336, so the mask is not resampled.
+    assert request.hires is not None and request.hires.size == "768x768"
+    assert request.mask_image is not None
+    assert _read(request.mask_image).size == (336, 336)
+
+
 @pytest.mark.parametrize(
     ("body", "code", "node", "says"),
     [
@@ -535,7 +590,7 @@ def _between(
     return body
 
 
-_CLIP_SKIP = _IMAGE.model_copy(update={"clip_skip": True})
+_CLIP_SKIP = _IMAGE.model_copy(update={"clip_skip": 12})
 
 
 def _layered(*layers: int, cfg: float = 3) -> dict[str, Any]:
@@ -592,6 +647,19 @@ def test_prompts_at_two_clip_layers_are_refused_naming_the_negatives() -> None:
 
 def test_a_negative_never_sampled_may_take_any_layer() -> None:
     assert _compile(_layered(-2, cfg=1), _CLIP_SKIP).clip_skip == 2
+
+
+def test_a_layer_deeper_than_the_text_encoder_is_refused_on_its_node() -> None:
+    problem = _refusal(_layered(-13, -13), _CLIP_SKIP)
+
+    assert (problem.code, problem.node) == (
+        "parameter_out_of_range",
+        "clip_set_last_layer_positive",
+    )
+    assert problem.detail == (
+        "CLIP Set Last Layer “clip_set_last_layer_positive” takes layer -13, "
+        "and Painter’s text encoder has 12 layers. Choose −1 to −12."
+    )
 
 
 _GUIDED = _IMAGE.model_copy(update={"guidance": 3.5, "max_guidance": 10})
@@ -677,14 +745,14 @@ def test_model_sampling_shifts_the_schedule_as_the_model_does(
             {},
             None,
             "Model Sampling SD3 “model_sampling_sd3_sampler” shifts the "
-            "schedule its way, and Painter is not a flow model whose schedule "
-            "Bloom’s engine shifts. Remove it.",
+            "schedule its way, and Bloom’s engine runs Painter’s schedule as "
+            "it is, unshifted. Remove the node.",
         ),
-        ("flux", {}, None, "Painter is not a flow model"),
+        ("flux", {}, None, "runs Painter’s schedule as it is"),
         ("sd3", {}, "auraflow", "Use that node instead"),
         ("auraflow", {}, "sd3", "shifted as Model Sampling SD3 shifts it"),
-        ("sd3", {}, "flux", "only by the size drawn"),
-        ("auraflow", {}, "flux", "only by the size drawn"),
+        ("sd3", {}, "flux", "sets Painter’s schedule itself, by the size"),
+        ("auraflow", {}, "flux", "itself, by the size drawn"),
         (
             "flux",
             {},
