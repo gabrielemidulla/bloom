@@ -25,7 +25,7 @@ def get_storage(rt: deps.Runtime) -> schemas.StorageOut:
     """
     sizes = rt.store.sizes()
     keep = _referenced(rt)
-    active = rt.downloader.active_files()
+    active = _active(rt)
     kept_files = _files(rt, keep) | active
     stored = [
         (model, variant, rt.store.missing_bytes(variant) == 0)
@@ -104,11 +104,12 @@ def get_storage(rt: deps.Runtime) -> schemas.StorageOut:
 async def reclaim_storage(rt: deps.Runtime) -> schemas.ReclaimOut:
     """Deletes what no role references (mark and sweep).
 
-    Kept: variants bound to a role or loaded, and running downloads.
+    Kept: variants bound to a role or loaded, running downloads, and the
+    library's LoRAs (deleted only from the library).
     Everything else in the store goes, unfinished downloads included.
     """
     keep = _referenced(rt)
-    files = _files(rt, keep) | rt.downloader.active_files()
+    files = _files(rt, keep) | _active(rt)
     freed, removed = await asyncio.to_thread(rt.store.reclaim, keep, files)
     return schemas.ReclaimOut(freed_bytes=freed, removed_files=removed)
 
@@ -166,7 +167,7 @@ async def delete_stored_variant(
         for other in other_model.variants
         if other.id != variant_id and rt.store.missing_bytes(other) == 0
     }
-    keep = _files(rt, others | _referenced(rt)) | rt.downloader.active_files()
+    keep = _files(rt, others | _referenced(rt)) | _active(rt)
     freed, removed = await asyncio.to_thread(rt.store.remove, variant, keep)
     for download in downloads:
         await rt.downloader.cancel(download.id)
@@ -182,6 +183,21 @@ def _referenced(rt: runtime.Runtime) -> set[str]:
     }
     loaded = {instance.key for instance in rt.scheduler.instances()}
     return bound | loaded
+
+
+def catalog_files(rt: runtime.Runtime) -> set[str]:
+    """Every file a catalog variant names, which no library entry owns."""
+    return {
+        file.sha256
+        for model in rt.catalog.models.values()
+        for variant in model.variants
+        for file in variant.source.files
+    }
+
+
+def _active(rt: runtime.Runtime) -> set[str]:
+    """Files to keep whatever is bound: downloads, the library's."""
+    return rt.downloader.active_files() | rt.library.active_files()
 
 
 def _files(rt: runtime.Runtime, variants: set[str]) -> set[str]:

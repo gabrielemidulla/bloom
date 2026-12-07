@@ -668,7 +668,9 @@ def _klein(cpu: bool = False) -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant("flux.2-klein-4b-q4_0")
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     placements = [ledger.Placement("cuda:0", engine.need(variant, "cuda", 0))]
     if cpu:
         placements.append(
@@ -729,7 +731,9 @@ def _klein_q8() -> tuple[ledger.LoadSpec, catalog.Memory]:
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant("flux.2-klein-4b-q8_0")
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     need = engine.need(variant, "cuda", 0)
     spec = ledger.LoadSpec(
         "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 300
@@ -1202,3 +1206,120 @@ def test_plan_reads_only_the_devices_it_needs() -> None:
     plan.plan(_spec("b", 6000), [], Readings(), _NOW, warm_for=_WARM_FOR)
 
     assert set(looked_up) == {"cuda:0"}
+
+
+# LoRAs: RAM beside the grant (`sdcpp.for_loras`), never a move to the CPU.
+
+# Two LoRAs of 200 MiB that change 2,000 MiB of the model's weights.
+_LORA_FILES, _LORA_COVERED = 400, 2000
+
+
+def _klein_on_cpu() -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
+    """Klein on the CPU alone, and as asked with two LoRAs."""
+    text, _ = _klein(cpu=True)
+    text = dataclasses.replace(
+        text, placements=tuple(p for p in text.placements if p.device == "cpu")
+    )
+    return text, sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+
+
+def test_loras_on_a_cpu_instance_are_reserved_in_place() -> None:
+    text, loras = _klein_on_cpu()
+    want = text.placements[0].need.want_mb
+    klein = _instance("klein", want, spec=text, last_used=_WARM, device="cpu")
+
+    decided = _plan(loras, [klein], {"cpu": _reading(want + 3000)})
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, want)
+    assert decided.spec is loras
+    assert ledger.needs(decided.placement, want) == {"cpu": want + 2400}
+
+
+def test_loras_on_a_cpu_instance_unload_an_idle_neighbour() -> None:
+    text, loras = _klein_on_cpu()
+    want = text.placements[0].need.want_mb
+    klein = _instance("klein", want, spec=text, last_used=_WARM, device="cpu")
+    chat = _instance(
+        "chat", 4000, device="cpu", spec=_spec("chat", 4000, devices=("cpu",))
+    )
+
+    decided = _plan(loras, [klein, chat], {"cpu": _reading(want + 4000)})
+
+    assert decided.step is plan.Step.RESTART
+    assert set(decided.victims) == {klein, chat}
+    assert decided.spec is loras
+
+
+def test_loras_a_cpu_can_never_hold_are_refused() -> None:
+    text, loras = _klein_on_cpu()
+    want = text.placements[0].need.want_mb
+    klein = _instance("klein", want, spec=text, last_used=_WARM, device="cpu")
+
+    decided = _plan(loras, [klein], {"cpu": _reading(want + 1000)})
+
+    assert decided.step is plan.Step.REFUSE
+    assert "of RAM" in decided.reason
+
+
+@pytest.mark.parametrize("after_loras", [False, True])
+def test_a_neighbour_never_takes_the_room_a_lora_request_reserved(
+    after_loras: bool,
+) -> None:
+    # sd-server keeps the last request's LoRAs until another request with
+    # LoRAs replaces them, so the instance keeps the spec it grew for.
+    text, _ = _klein()
+    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    want = text.placements[0].need.want_mb
+    klein = _instance(
+        "klein", want, spec=loras if after_loras else text, last_used=_WARM
+    )
+    plain_ram = ledger.held(_instance("klein", want, spec=text), "cpu")
+    chat = _spec("chat", 4000, devices=("cpu",))
+    # RAM for chat beside klein alone, not beside klein and its LoRAs.
+    readings = {
+        "cuda:0": _reading(want),
+        "cpu": _reading(plain_ram + 4000 + _LORA_FILES),
+    }
+
+    decided = _plan(chat, [klein], readings)
+
+    if after_loras:
+        assert decided.step is not plan.Step.FREE
+        assert klein in decided.victims
+    else:
+        assert (decided.step, decided.victims) == (plan.Step.FREE, ())
+
+
+def test_a_request_without_loras_keeps_the_room_they_reserved() -> None:
+    text, _ = _klein()
+    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    want = text.placements[0].need.want_mb
+    klein = _instance("klein", want, spec=loras, last_used=_WARM)
+
+    decided = _plan(text, [klein])
+
+    assert decided.step is plan.Step.REUSE
+    assert decided.placement is klein.placement
+    assert decided.spec is None
+
+
+def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_loras() -> None:
+    text, _ = _klein(cpu=True)
+    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    qwen = _instance(
+        "qwen", 8821, spec=_spec("qwen", 8821), last_used=_WARM, pinned=True
+    )
+    klein = _instance("klein", 2576, spec=text, last_used=_WARM)
+    # Beside the pinned model the GPU holds klein at its least, not with
+    # the LoRAs' files as well. The CPU could, minutes a picture: refused.
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
+    assert _plan(text, [qwen], readings).placement.device == "cuda:0"
+
+    loaded = _plan(loras, [qwen, klein], readings)
+    fresh = _plan(loras, [qwen], readings)
+
+    assert (loaded.step, loaded.causes) == (plan.Step.REFUSE, {"pinned"})
+    assert (fresh.step, fresh.causes) == (plan.Step.REFUSE, {"pinned"})
+    # Without `plain`, it would run on the CPU.
+    slower = _plan(dataclasses.replace(loras, plain=None), [qwen], readings)
+    assert (slower.step, slower.placement.device) == (plan.Step.SLOWER, "cpu")

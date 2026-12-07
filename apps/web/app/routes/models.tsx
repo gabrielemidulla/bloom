@@ -3,6 +3,7 @@ import {
   GaugeIcon,
   HardDriveIcon,
   LibraryIcon,
+  TelescopeIcon,
   WaypointsIcon,
 } from 'lucide-react';
 import {useSearchParams} from 'react-router';
@@ -10,13 +11,21 @@ import {useSearchParams} from 'react-router';
 import {Advanced, Tabs, TabsContent, TabsList, TabsTrigger} from '@bloom/ui';
 import {PartOfAdvanced} from '~/components/mode';
 import {AssignmentsTab} from '~/components/models/assignments';
+import {FindTab} from '~/components/models/find';
 import {LibraryTab} from '~/components/models/library';
 import {OverviewTab} from '~/components/models/overview';
 import {ProvidersTab} from '~/components/models/providers';
 import {StorageTab} from '~/components/models/storage';
 import {useCrumbs} from '~/components/shell/crumbs';
 
-const TABS = ['overview', 'library', 'assignments', 'providers', 'storage'];
+const TABS = [
+  'overview',
+  'library',
+  'find',
+  'assignments',
+  'providers',
+  'storage',
+];
 
 export default function Models() {
   useCrumbs({label: 'Models'});
@@ -42,6 +51,10 @@ export default function Models() {
             <LibraryIcon />
             Library
           </TabsTrigger>
+          <TabsTrigger value="find">
+            <TelescopeIcon />
+            Find
+          </TabsTrigger>
           <Advanced>
             <TabsTrigger value="assignments">
               <WaypointsIcon />
@@ -64,6 +77,9 @@ export default function Models() {
         </TabsContent>
         <TabsContent value="library">
           <LibraryTab />
+        </TabsContent>
+        <TabsContent value="find">
+          <FindTab />
         </TabsContent>
         <TabsContent value="assignments">
           {/* Simple lets Bloom assign; a shared link says where this lives. */}

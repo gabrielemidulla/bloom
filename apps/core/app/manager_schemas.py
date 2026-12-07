@@ -211,6 +211,7 @@ class Model(pydantic.BaseModel):
             for an open-weight model whose maker has none.
         description: One clause for people choosing a model.
         details: The longer description.
+        family: An image model's family, as LoRAs are made for it.
         sampling: Sampling for what a request does not set.
     """
 
@@ -224,6 +225,7 @@ class Model(pydantic.BaseModel):
     context_max: int | None = None
     dimensions: int | None = None
     image: ImageDefaults | None = None
+    family: str | None = None
     description: str
     details: str | None = None
     sampling: Sampling | None = None
@@ -643,6 +645,183 @@ class ProviderModelsIn(_Request):
     """The models a provider offers to roles, replacing the list."""
 
     models: list[RemoteModelIn]
+
+
+LibrarySource = Literal["civitai", "hf"]
+
+
+class LibraryLicense(pydantic.BaseModel):
+    """A file's licence, in words.
+
+    Attributes:
+        terms: What its creator allows, one sentence each.
+        base: The licence of each model of its family it runs on.
+        spdx: The licence's id, where the source names one.
+    """
+
+    terms: list[str] = []
+    base: list[str] = []
+    spdx: str | None = None
+
+
+class LibraryRefusal(pydantic.BaseModel):
+    """Why Bloom cannot add a file: a stable `code`, and what to do."""
+
+    code: str
+    detail: str
+
+
+class LibraryCard(pydantic.BaseModel):
+    """One search result.
+
+    Attributes:
+        id: Its version's id at the source.
+        url: Its page at the source, for people.
+        family: The family it was made for, as the source says.
+        bytes: Its size, where the source says it.
+        nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).
+        thumbnail: A picture of it, for `GET /models/library/thumbnails`.
+        blurred: Whether that picture comes blurred.
+        trained_words: Words that call it up in a prompt.
+        added: The entry it already is, if added.
+    """
+
+    source: LibrarySource
+    id: str
+    name: str
+    creator: str | None = None
+    url: str
+    family: str | None = None
+    family_name: str | None = None
+    bytes: int | None = None
+    nsfw_level: int = 1
+    thumbnail: str | None = None
+    blurred: bool = False
+    trained_words: list[str] = []
+    added: str | None = None
+
+
+class LibraryPage(pydantic.BaseModel):
+    """A page of search results; `next` is the next page's cursor."""
+
+    items: list[LibraryCard]
+    next: str | None = None
+
+
+class LibraryOffer(LibraryCard):
+    """What a person is shown before anything downloads.
+
+    Attributes:
+        trained_on: The model it was trained on, as the source names it.
+        refusal: Why Bloom cannot add it, if it cannot.
+    """
+
+    version: str | None = None
+    trained_on: str | None = None
+    file: str | None = None
+    license: LibraryLicense = LibraryLicense()
+    disk_free_bytes: int | None = None
+    disk_free_after_bytes: int | None = None
+    refusal: LibraryRefusal | None = None
+    unchecked: str | None = None
+
+
+class LibraryOrigin(pydantic.BaseModel):
+    """Where an entry came from."""
+
+    source: LibrarySource
+    id: str
+    url: str
+    download: str
+
+
+class LibraryEntryOut(pydantic.BaseModel):
+    """A LoRA in the library.
+
+    Attributes:
+        id: Its id, which requests and Load LoRA nodes name.
+        family: The family its layers say it was made for.
+        covers: The parts of a model it changes: `model`, `text_encoder`.
+        in_use: Whether a picture is being drawn with it now.
+    """
+
+    id: str
+    kind: Literal["lora"] = "lora"
+    name: str
+    creator: str | None = None
+    origin: LibraryOrigin
+    sha256: str
+    bytes: int
+    format: Literal["safetensors", "gguf"] = "safetensors"
+    family: str
+    license: LibraryLicense = LibraryLicense()
+    nsfw_level: int = 1
+    covers: list[Literal["model", "text_encoder"]] = ["model"]
+    trained_words: list[str] = []
+    added_at: datetime.datetime
+    family_name: str
+    in_use: bool
+
+
+class LibraryImport(pydantic.BaseModel):
+    """An import of one file, and how far it is."""
+
+    id: str
+    source: LibrarySource
+    version: str
+    entry: str
+    name: str
+    status: Literal["running", "completed", "failed"]
+    stage: Literal["downloading", "checking"] = "downloading"
+    bytes_total: int
+    bytes_done: int = 0
+    error: LibraryRefusal | None = None
+    started_at: datetime.datetime
+    finished_at: datetime.datetime | None = None
+
+
+class LibraryImportIn(_Request):
+    """What to add: a version's id at its source."""
+
+    source: LibrarySource
+    id: str
+
+
+class LibraryFamily(pydantic.BaseModel):
+    """A model family, and whether Bloom takes LoRAs for it."""
+
+    id: str
+    name: str
+    loras: bool
+    why_not: str | None = None
+    models: list[str] = []
+
+
+LibraryLevel = Literal["pg13", "r", "x", "xxx"]
+
+
+class LibrarySettingsOut(pydantic.BaseModel):
+    """The library's settings, which keys are set, and the families."""
+
+    max_level: LibraryLevel = "pg13"
+    allow_real_people: bool = False
+    civitai_key: bool
+    hf_token: bool
+    families: list[LibraryFamily]
+
+
+class LibrarySettingsIn(_Request):
+    """A change to the library's settings; what is left out stays.
+
+    Attributes:
+        civitai_key: A Civitai API key; empty removes it.
+        hf_token: A Hugging Face read token; empty removes it.
+    """
+
+    max_level: LibraryLevel | None = None
+    allow_real_people: bool | None = None
+    civitai_key: str | None = None
+    hf_token: str | None = None
 
 
 def body(request: pydantic.BaseModel) -> dict[str, Any]:

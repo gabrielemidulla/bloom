@@ -880,3 +880,110 @@ def test_a_second_pass_the_model_cannot_take_is_refused_on_its_sampler(
         "parameter_out_of_range",
         "second",
     )
+
+
+# Load LoRA beside the nodes that wrap a MODEL or a CLIP.
+
+_COVERS = {"detail": ("model", "text_encoder")}
+_WRAPPED = _IMAGE.model_copy(update={"model_sampling": "sd3", "clip_skip": 12})
+
+
+def _lora_and_wrappers(
+    body: dict[str, Any], *, model_first: bool, clip_first: bool
+) -> dict[str, Any]:
+    """`body` with a Load LoRA, a Model Sampling and a CLIP Set Last Layer.
+
+    The LoRA comes before Model Sampling when `model_first`, and before
+    CLIP Set Last Layer when `clip_first`; after it otherwise.
+    """
+    nodes = body["nodes"]
+    lora = _node(
+        "load_lora", lora_name="detail", strength_model=0.5, strength_clip=0.5
+    )
+    sampling = _node("model_sampling_sd3", shift=6)
+    layer = _node("clip_set_last_layer", stop_at_clip_layer=-2)
+    model, clip = _link("checkpoint", "model"), _link("checkpoint", "clip")
+    if model_first:
+        lora["inputs"]["model"] = model
+        sampling["inputs"]["model"] = _link("lora", "model")
+        model = _link("sampling", "model")
+    else:
+        sampling["inputs"]["model"] = model
+        lora["inputs"]["model"] = _link("sampling", "model")
+        model = _link("lora", "model")
+    if clip_first:
+        lora["inputs"]["clip"] = clip
+        layer["inputs"]["clip"] = _link("lora", "clip")
+        clip = _link("layer", "clip")
+    else:
+        layer["inputs"]["clip"] = clip
+        lora["inputs"]["clip"] = _link("layer", "clip")
+        clip = _link("lora", "clip")
+    nodes |= {"lora": lora, "sampling": sampling, "layer": layer}
+    for sampler in ("sampler", "second"):
+        if sampler in nodes:
+            nodes[sampler]["inputs"]["model"] = model
+    for prompt in ("positive", "negative"):
+        nodes[prompt]["inputs"]["clip"] = clip
+    return body
+
+
+def _fold(body: dict[str, Any]) -> tuple[schemas.ImagesIn, dict[str, str]]:
+    lowered = graph.lower(graph.ImageGraphIn.model_validate(body))
+    request = graph.fold(
+        lowered, _WRAPPED, name="Painter", role=_ROLE, covers=_COVERS
+    )
+    return request, graph.places(lowered)
+
+
+@pytest.mark.parametrize("model_first", [True, False])
+@pytest.mark.parametrize("clip_first", [True, False])
+def test_load_lora_folds_before_or_after_the_wrapping_nodes(
+    model_first: bool, clip_first: bool
+) -> None:
+    body = _lora_and_wrappers(
+        _chain({"prompt": "a fox", "negative_prompt": "blur", "cfg_scale": 3}),
+        model_first=model_first,
+        clip_first=clip_first,
+    )
+
+    request, places = _fold(body)
+
+    assert request == _request(
+        negative_prompt="blur",
+        cfg_scale=3,
+        clip_skip=2,
+        flow_shift=6,
+        loras=[{"id": "detail", "strength": 0.5}],
+    )
+    assert (places["loras.0"], places["flow_shift"], places["clip_skip"]) == (
+        "lora",
+        "sampling",
+        "layer",
+    )
+
+
+def test_two_passes_through_one_lora_chain_fold_into_one_request() -> None:
+    body = _lora_and_wrappers(_hires(), model_first=True, clip_first=True)
+
+    request, _ = _fold(body)
+
+    assert request.loras == [schemas.LoraIn(id="detail", strength=0.5)]
+    assert request.hires is not None
+
+
+def test_a_second_pass_with_other_loras_is_refused_on_its_sampler() -> None:
+    body = _lora_and_wrappers(_hires(), model_first=True, clip_first=True)
+    # The same schedule, without the LoRA.
+    body["nodes"]["plain"] = _node(
+        "model_sampling_sd3", model=_link("checkpoint", "model"), shift=6
+    )
+    body["nodes"]["second"]["inputs"]["model"] = _link("plain", "model")
+
+    with pytest.raises(problems.ProblemError) as caught:
+        _fold(body)
+
+    problem = caught.value.problem
+    assert (problem.code, problem.node) == ("not_expressible", "second")
+    assert "with other LoRAs" in problem.detail
+    assert "Give both the same Load LoRAs." in problem.detail

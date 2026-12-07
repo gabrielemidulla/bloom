@@ -135,7 +135,9 @@ def test_with_references_the_ram_at_the_least_stays_reserved() -> None:
         ram_mb=2816,
         min_ram_mb=6144,
     )
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     need = engine.need(types.SimpleNamespace(memory=memory), "cuda", 0)
     spec = ledger.LoadSpec(
         "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 60
@@ -178,7 +180,9 @@ def test_measured_ram_is_reserved_on_a_line_between_least_and_want(
         ram_mb=2816,
         min_ram_mb=6144,
     )
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     need = engine.need(types.SimpleNamespace(memory=memory), "cuda", 0)
     placement = ledger.Placement("cuda:0", need)
 
@@ -503,7 +507,9 @@ class _Handle:
 
 def _engine(server: _Server) -> sdcpp.SdCpp:
     client = httpx.AsyncClient(transport=httpx.MockTransport(server))
-    return sdcpp.SdCpp("sd-server", None, pathlib.Path("."), client)
+    return sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), client, pathlib.Path(".")
+    )
 
 
 async def _collect(events: AsyncIterator[dict]) -> list[dict]:
@@ -666,7 +672,11 @@ def _spawn(
     monkeypatch.setattr(sdcpp.tempfile, "tempdir", str(tmp_path))
     monkeypatch.setenv("BLOOM_MODELS_HF_TOKEN", "hf_secret")
     engine = sdcpp.SdCpp(
-        "/opt/sd/sd-server", sdcpp.process.Ports(4300), tmp_path, None
+        "/opt/sd/sd-server",
+        sdcpp.process.Ports(4300),
+        tmp_path,
+        None,
+        tmp_path / "loras",
     )
     spec = ledger.LoadSpec(
         key="painter-q4",
@@ -802,6 +812,114 @@ def test_sdcpp_stop_removes_the_directory(
     assert not started["cwd"].exists()
 
 
+def test_sdcpp_gives_each_instance_a_lora_directory_it_removes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    engine, started = _spawn(monkeypatch, tmp_path, "cpu")
+    command = started["command"]
+    loras = pathlib.Path(command[command.index("--lora-model-dir") + 1])
+
+    async def stop(handle: object) -> None:
+        del handle  # Unused.
+
+    monkeypatch.setattr(sdcpp.process, "stop", stop)
+    exists = loras.is_dir()
+    asyncio.run(engine.stop(started["handle"], keep=True))
+
+    assert exists and loras.parent == tmp_path / "loras"
+    assert not loras.exists()
+
+
+def test_sdcpp_links_a_jobs_loras_for_it_alone(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(sdcpp, "_POLL", 0)
+    engine, started = _spawn(monkeypatch, tmp_path, "cpu")
+    command = started["command"]
+    directory = pathlib.Path(command[command.index("--lora-model-dir") + 1])
+    blob = tmp_path / "blob"
+    blob.write_bytes(b"lora")
+    seen: list[list[str]] = []
+    server = _Server([{"status": "completed", "result": {"images": []}}])
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(sorted(p.name for p in directory.iterdir()))
+        return server(request)
+
+    engine._client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+    started["handle"].headers["Authorization"] = "Bearer k"
+    lora = sdcpp.Lora("civitai-1.safetensors", blob, 0.8)
+
+    asyncio.run(
+        _collect(
+            engine.generate(
+                started["handle"],
+                prompt="x",
+                width=64,
+                height=64,
+                seed=0,
+                steps=1,
+                n=1,
+                tiled=False,
+                inputs=sdcpp.Inputs(loras=(lora,)),
+            )
+        )
+    )
+
+    assert server.submitted[0]["lora"] == [
+        {"path": "civitai-1.safetensors", "multiplier": 0.8}
+    ]
+    assert seen[0] == ["civitai-1.safetensors"]
+    # A hard link: `sd-server` skips a symbolic link out of its directory.
+    assert not list(directory.iterdir())
+    assert blob.stat().st_nlink == 1
+
+
+def test_a_lora_link_stays_until_the_last_job_drawing_with_it_ends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    engine, started = _spawn(monkeypatch, tmp_path, "cpu")
+    blob = tmp_path / "blob"
+    blob.write_bytes(b"lora")
+    lora = sdcpp.Lora("civitai-1.safetensors", blob, 0.8)
+    handle = started["handle"]
+
+    first = engine._link(handle, (lora,))
+    second = engine._link(handle, (lora,))
+    engine._release(first)
+    kept = second[0].exists()
+    engine._release(second)
+
+    assert kept
+    assert not second[0].exists()
+    assert blob.stat().st_nlink == 1
+
+
+def test_loras_add_their_files_and_what_they_change_to_the_need() -> None:
+    need = ledger.Need(6000, 2000, 2500, 3000)
+    spec = ledger.LoadSpec(
+        key="painter-q4",
+        engine="sdcpp",
+        placements=(
+            ledger.Placement("cuda:0", need),
+            ledger.Placement("cpu", ledger.Need(7000, 7000)),
+        ),
+        keep_alive=60,
+        config=None,
+    )
+
+    found = sdcpp.for_loras(spec, 200, 900)
+
+    gpu, cpu = (p.need for p in found.placements)
+    # The want stays: the plan grows only an instance of the same want.
+    assert gpu == ledger.Need(6000, 2200, 3600, 4100)
+    # On the CPU, RAM beside the grant (`ledger.needs`).
+    assert cpu == ledger.Need(7000, 7000, 1100)
+    # Never on a slower kind of device than the model alone.
+    assert found.plain is spec
+    assert sdcpp.for_loras(spec, 0, 0) is spec
+
+
 def test_sdcpp_spawn_failure_removes_the_directory(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
@@ -813,7 +931,9 @@ def test_sdcpp_spawn_failure_removes_the_directory(
     directories = []
     monkeypatch.setattr(sdcpp.process, "start", start)
     monkeypatch.setattr(sdcpp.tempfile, "tempdir", str(tmp_path))
-    engine = sdcpp.SdCpp("sd-server", sdcpp.process.Ports(4300), tmp_path, None)
+    engine = sdcpp.SdCpp(
+        "sd-server", sdcpp.process.Ports(4300), tmp_path, None, tmp_path
+    )
     spec = ledger.LoadSpec(
         key="painter-q4",
         engine="sdcpp",
@@ -869,7 +989,7 @@ def test_shipped_image_default_runs_klein_only_on_a_gpu(
         bindings={},
         context=4096,
         embed_context=512,
-        need=sdcpp.SdCpp("sd-server", None, tmp_path, None).need,
+        need=sdcpp.SdCpp("sd-server", None, tmp_path, None, tmp_path).need,
         store=store.BlobStore(tmp_path),
     )
     slot = resolve.SlotIn(role="image.default", capability="image")

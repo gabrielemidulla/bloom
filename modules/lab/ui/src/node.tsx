@@ -16,7 +16,9 @@ import {
   Progress,
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
   StatusDot,
@@ -24,7 +26,10 @@ import {
   Tooltip,
 } from '@bloom/ui';
 import {Handle, type NodeProps, Position} from '@xyflow/react';
+import {useBloom} from '@bloom/ui/react';
 import {
+  ArrowUpRightIcon,
+  CheckIcon,
   CopyIcon,
   DicesIcon,
   EllipsisIcon,
@@ -53,6 +58,7 @@ import {
   inputsOf,
   isLink,
   limits,
+  loraOffer,
   role as roleOf,
   refusal,
   setInput,
@@ -294,6 +300,17 @@ function Field({
       </Select>
     );
   }
+  if (field.kind === 'lora') {
+    return (
+      <LoraField
+        node={node}
+        input={input}
+        value={value}
+        invalid={invalid}
+        id={id}
+      />
+    );
+  }
   if (field.kind === 'picture') {
     return (
       <div className="flex basis-full flex-col gap-2">
@@ -362,9 +379,187 @@ function Field({
 }
 
 /** How far a stepper's − and + move a number. */
-function stepOf(integer: boolean, maximum: number | undefined): number {
-  if (integer) return 1;
-  return given(maximum) && maximum <= 1 ? 0.05 : 0.5;
+function stepOf(input: InputSpec, maximum: number | undefined): number {
+  if (input.field?.integer) return 1;
+  // A LoRA's strength is tuned around 1, as a denoise is below it.
+  const fine =
+    (given(maximum) && maximum <= 1) || input.name.startsWith('strength_');
+  return fine ? 0.05 : 0.5;
+}
+
+// Where an admin adds LoRAs to the library.
+const FIND_LORAS = '/models?tab=find';
+
+/** A sentence in place of a control. */
+function Note({children, alert}: {children: ReactNode; alert?: boolean}) {
+  return (
+    <p
+      role={alert ? 'alert' : undefined}
+      className={cn(
+        'basis-full text-caption text-pretty',
+        alert ? 'text-destructive' : 'text-muted-foreground',
+      )}
+    >
+      {children}
+    </p>
+  );
+}
+
+/** A trigger word: a click copies it, to paste into a prompt. */
+function TriggerWord({word}: {word: string}) {
+  const bloom = useBloom();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <button
+      type="button"
+      aria-label={copied ? `Copied “${word}”` : `Copy “${word}”`}
+      title="Copy, to paste into a prompt"
+      className="nodrag inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background px-2.5 font-mono text-caption transition-colors duration-(--duration-fast) ease-out hover:bg-accent [&_svg]:size-3 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+      onClick={() =>
+        navigator.clipboard.writeText(word).then(
+          () => setCopied(true),
+          () =>
+            bloom.toast(
+              'The page may not copy here. Select the word and copy it.',
+              'error',
+            ),
+        )
+      }
+    >
+      <span className="truncate">{word}</span>
+      {copied ? <CheckIcon /> : <CopyIcon />}
+    </button>
+  );
+}
+
+/**
+ * A Load LoRA's choice among the library's LoRAs that the painter's model
+ * takes, by name, with the chosen one's trigger words; or, when it can
+ * take none, a sentence that says why and where to find some.
+ */
+function LoraField({
+  node,
+  input,
+  value,
+  invalid,
+  id,
+}: {
+  node: string;
+  input: InputSpec;
+  value: Value | undefined;
+  invalid: boolean;
+  id: string;
+}) {
+  const {loras, change} = useLab();
+  const bloom = useBloom();
+  // Listed in a moment: nothing yet rather than a sentence that changes.
+  if (loras === undefined) return null;
+  if (loras === null) {
+    return (
+      <Note>
+        The library’s LoRAs could not be listed. Reload the page to try again.
+      </Note>
+    );
+  }
+  const offer = loraOffer(loras, value);
+  if (offer.kind === 'unsupported') {
+    return <Note>The Lab’s image model takes no LoRAs. {offer.why}</Note>;
+  }
+  const {chosen, missing} = offer;
+  // Only an admin fills the library.
+  const admin = bloom.user.role === 'admin';
+  const find = (label: string) =>
+    admin && (
+      <Button
+        variant="link"
+        size="sm"
+        className="nodrag h-auto self-start px-0 text-caption text-muted-foreground hover:text-foreground"
+        onClick={() => bloom.navigate(FIND_LORAS, {host: true})}
+      >
+        {label}
+        <ArrowUpRightIcon />
+      </Button>
+    );
+  const family = loras.family_name ? `${loras.family_name} ` : '';
+  if (offer.loras.length === 0 && !missing) {
+    return (
+      <div className="flex basis-full flex-col gap-1">
+        <Note>
+          The library has no {family}LoRAs yet.
+          {!admin && ' An admin adds them in Models › Find.'}
+        </Note>
+        {find('Find LoRAs')}
+      </div>
+    );
+  }
+  return (
+    <div className="flex basis-full flex-col gap-2">
+      <Select
+        value={chosen?.id ?? missing ?? ''}
+        onValueChange={next =>
+          change(
+            doc => setInput(doc, node, input.name, next),
+            `${node}.${input.name}`,
+          )
+        }
+      >
+        <SelectTrigger
+          id={id}
+          className="nodrag h-8 w-full rounded-md px-2.5 text-label aria-invalid:border-destructive"
+          aria-invalid={invalid || missing !== null}
+        >
+          <SelectValue placeholder="Choose a LoRA" />
+        </SelectTrigger>
+        <SelectContent>
+          {missing && (
+            <SelectItem value={missing} disabled>
+              {missing} (missing)
+            </SelectItem>
+          )}
+          <SelectGroup>
+            {/* Only these fit the painter's model: say which family. */}
+            <SelectLabel>{family}LoRAs in the library</SelectLabel>
+            {offer.loras.map(each => (
+              <SelectItem key={each.id} value={each.id}>
+                {each.name}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+      {missing && (
+        <Note alert>
+          “{missing}” is no longer in the library. Choose another
+          {admin ? ', or add it again in Models › Find.' : '.'}
+        </Note>
+      )}
+      {chosen &&
+        (chosen.trained_words.length > 0 ? (
+          <div
+            role="group"
+            aria-label="Trigger words"
+            className="flex flex-col gap-1.5"
+          >
+            <p className="text-caption text-muted-foreground">
+              Put one in the prompt to call it up:
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {chosen.trained_words.map(word => (
+                <TriggerWord key={word} word={word} />
+              ))}
+            </div>
+          </div>
+        ) : (
+          <Note>It has no trigger words: it works on any prompt.</Note>
+        ))}
+      {find('Find more LoRAs')}
+    </div>
+  );
 }
 
 /**
@@ -417,7 +612,7 @@ function NumberField({
           : 'A number.';
 
   const seed = input.name === 'seed';
-  const step = stepOf(integer, maximum);
+  const step = stepOf(input, maximum);
   const by = (times: number) => {
     const start = typeof field.default === 'number' ? field.default : null;
     const from = value ?? start ?? minimum ?? 0;
@@ -552,12 +747,15 @@ function InputRow({
   input,
   invalid,
   sockets,
+  stacked,
 }: {
   node: string;
   data: Node;
   input: InputSpec;
   invalid: boolean;
   sockets: boolean;
+  /** Its control under its label, as in a node that picks a LoRA. */
+  stacked: boolean;
 }) {
   const {painter, change} = useLab();
   const id = useId();
@@ -565,7 +763,10 @@ function InputRow({
   const link = isLink(value) ? value : null;
   const wide =
     !link &&
-    (input.field?.kind === 'long_text' || input.field?.kind === 'picture');
+    (stacked ||
+      input.field?.kind === 'long_text' ||
+      input.field?.kind === 'picture' ||
+      input.field?.kind === 'lora');
   let end: ReactNode = null;
   if (link) {
     end = (
@@ -588,14 +789,27 @@ function InputRow({
     end = (
       <>
         {input.type && <ConnectMenu node={node} input={input} quiet />}
-        <Field
-          node={node}
-          input={input}
-          value={value}
-          invalid={invalid}
-          painter={painter}
-          id={id}
-        />
+        {stacked ? (
+          <div className="flex basis-full flex-wrap gap-y-1.5">
+            <Field
+              node={node}
+              input={input}
+              value={value}
+              invalid={invalid}
+              painter={painter}
+              id={id}
+            />
+          </div>
+        ) : (
+          <Field
+            node={node}
+            input={input}
+            value={value}
+            invalid={invalid}
+            painter={painter}
+            id={id}
+          />
+        )}
       </>
     );
   } else if (input.type) {
@@ -623,8 +837,12 @@ function InputRow({
       <label
         htmlFor={input.field && !link ? id : undefined}
         className={cn(
-          'min-w-0 flex-1 truncate text-caption',
-          link ? 'text-foreground' : 'text-muted-foreground',
+          'min-w-0 flex-1 text-caption',
+          // Beside a control, a long label takes a second line rather than
+          // losing its end.
+          link
+            ? 'truncate text-foreground'
+            : 'line-clamp-2 text-muted-foreground',
           // The label is the row's; where it comes from gives way first.
           link && !sockets && 'flex-none',
           invalid && 'text-destructive',
@@ -825,6 +1043,10 @@ export function NodeCard({
   let beside = 0;
   while (sockets && beside < shown.length && !shown[beside].field) beside++;
   const rest = shown.length > beside || folding;
+  // A LoRA's strengths, "Model strength" and "CLIP strength", are too
+  // long to sit beside their controls: like its picker, each goes under
+  // its label, and the node reads as one column.
+  const stacked = all.some(input => input.field?.kind === 'lora');
   const inputRow = (input: InputSpec) => (
     <InputRow
       key={input.name}
@@ -833,6 +1055,7 @@ export function NodeCard({
       input={input}
       invalid={problems.some(problem => problem.input === input.name)}
       sockets={sockets}
+      stacked={stacked && Boolean(input.field)}
     />
   );
   const convertible = type.type === 'model.generate_image';

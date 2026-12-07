@@ -89,6 +89,20 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 | `POST` | `/storage/reclaim` | Bearer token | Deletes what no role references (mark and sweep). |
 | `DELETE` | `/storage/{variant_id}` | Bearer token | Deletes one variant's files: a downloaded model, or a partial one. |
 
+### Library
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/library/search` | Bearer token | Searches a source for LoRAs Bloom could add, a page at a time. |
+| `GET` | `/library/sources/{source}/versions/{version_id}` | Bearer token | Says what a file is before anything downloads, and if Bloom can add it. |
+| `GET` | `/library/imports` | Bearer token | Lists this run's imports, newest first, with their progress. |
+| `POST` | `/library/imports` | Bearer token | Starts adding a file to the library; follow it on `GET /library/imports`. |
+| `GET` | `/library/entries` | Bearer token | Lists what was added to the library, newest first. |
+| `DELETE` | `/library/entries/{entry_id}` | Bearer token | Deletes an entry and its file; refused while a picture uses it. |
+| `GET` | `/library/settings` | Bearer token | The admin's settings, which keys are set and the families. |
+| `PATCH` | `/library/settings` | Bearer token | Changes the settings; what is left out stays. |
+| `GET` | `/library/thumbnails/{thumbnail_id}` | Bearer token | A search result's picture, fetched and re-encoded here as WebP. |
+
 ### Events
 
 | Method | Path | Who | What it does |
@@ -216,6 +230,14 @@ With `"stream": true`, the answer is Server-Sent Events: `image_generation.progr
 
 A picture is one request on the same ledger as chat: it loads the model when needed, may unload idle models to make room, and waits in the same queue (`queue_full` when it is long). Next to a chat model in use, an image model runs in less memory rather than unload it. A prompt the engine refuses fails with `generation_failed`; a picture that needs more memory than its model was given while drawing, with `insufficient_memory`.
 
+`loras` is a list of library LoRAs, `[{"id": "paper-cut", "strength": 0.8}]`, at most 8 and each once; strength is -100 to 100 (1 is full, negative inverts). A LoRA must be in the library (`lora_not_found`) and made for the bound model's family (`lora_incompatible`; `lora_unsupported` when the family takes none), each refusal naming its field (`loras.0`). The manager links the files into the instance's own LoRA directory for the one request: no text in a request becomes a path. A `<lora:…>` tag in a prompt does nothing and is stripped, with a `lora_tag_ignored` note. LoRAs cost memory, counted before the model loads: their files on the GPU, and their files in RAM with, beside them, 64 MiB each on a quantized model (sd.cpp applies them as it samples, as measured on FLUX.2 klein 4B q4_0) or the weights they change on any other (sd.cpp merges them, an unmeasured estimate). The model keeps the last request's LoRAs, and the memory counted for them, until it restarts or unloads. The answer's `loras` says what was applied.
+
+### Library [#library]
+
+The library holds LoRAs found on Civitai (`source=civitai`) or Hugging Face (`hf`). `GET /library/search` takes `q`, `family` and the `cursor` of the page before; it lists only LoRAs for families the engine can apply them to and within the admin's ceiling. `GET /library/sources/{source}/versions/{id}` is the offer: name, creator, licence in words, size and the disk free after, family, what the source says it was trained on (`trained_on`) and trigger words, and `refusal` (`code`, `detail`) when Bloom cannot add it: `not_a_lora`, `version_unavailable`, `not_downloadable`, `minor_mature`, `too_mature`, `real_person`, `unsafe_format`, `scan_failed`, `family_unsupported`, `key_required`, `disk_full` (under 10 GB left, or a tenth of a smaller disk) or `already_added`. `POST /library/imports` refuses the same way (`409`) and otherwise streams the file in, then checks it; a file without a SHA-256 is refused with `no_hash` and one another import is downloading with `import_running`; a failed import's `error` is `too_large`, `hash_mismatch`, `invalid_file`, `lora_unrecognized`, `lora_incompatible` or `download_failed`. Deleting an entry a picture is using is `409 in_use`. Sources that rate-limit answer `429 source_rate_limited` with `Retry-After`; one that cannot be reached is `502 source_unreachable`.
+
+`PATCH /library/settings` takes `max_level` (`pg13`, the default, `r`, `x` or `xxx`; Civitai content not rated yet counts as R), `allow_real_people` (off by default; Civitai marks real people, Hugging Face does not), and `civitai_key` and `hf_token`, which are stored encrypted, never returned (`GET` says only whether each is set), sent only to their own host over https and never across a redirect; an empty one removes it. A minor in anything past PG-13, a pickle or a file that failed its scans, and an archived version are refused whatever the settings. A Hugging Face offer's `unchecked` says Bloom cannot check what it depicts. Thumbnails come from `GET /library/thumbnails/{id}`, fetched here and re-encoded as WebP; past PG they are blurred unless `reveal=true`, and none past the ceiling is served (`404`).
+
 ### Image graphs [#image-graphs]
 
 `POST /v1/images/graph` draws the picture a graph of ComfyUI's classic nodes makes. `nodes` are by id, each `{"type", "inputs"}`, with inputs by name: a value, or a link `{"from": <node id>, "output": <output name>}`. It takes at most 50 nodes.
@@ -247,6 +269,8 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 | Type | Title | Inputs | Outputs |
 | --- | --- | --- | --- |
 | `sd.load_checkpoint` | Load Checkpoint | | `model`, `clip`, `vae` |
+| `sd.load_lora` | Load LoRA | `model`, `clip`, `lora_name`, `strength_model`, `strength_clip` | `model`, `clip` |
+| `sd.load_lora_model_only` | Load LoRA (model only) | `model`, `lora_name`, `strength_model` | `model` |
 | `sd.encode_prompt` | CLIP Text Encode | `clip`, `text` | `conditioning` |
 | `sd.empty_latent` | Empty Latent Image | `width`, `height` | `latent` |
 | `sd.sampler` | KSampler | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
@@ -262,7 +286,7 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 | `sd.flux_guidance` | Flux Guidance | `conditioning`, `guidance` | `conditioning` |
 | `sd.vae_decode` | VAE Decode | `samples`, `vae` | |
 
-Load Checkpoint takes nothing: its checkpoint is the role's model. CLIP Text Encode's `text` is sent as typed, up to 100,000 characters; empty is none. Empty Latent Image's sides are 16 to 4,096: one alone makes a square, neither is the model's native size. VAE Encode's `pixels` is a picture as `init_image` takes it. KSampler's `steps` are 1 to 100, `cfg` 1 to 30 and `denoise` 0.01 to 1 (default 1). VAE Decode's picture is the answer. The other nodes take ComfyUI's inputs, with its defaults and ranges: a `mask` is a picture as `mask_image` takes it.
+Load Checkpoint takes nothing: its checkpoint is the role's model. Load LoRA's `lora_name` is a library entry's id (`GET /library/entries`), never a file name; its strengths are -100 to 100 (default 1). A chain of them folds into the request's `loras`, a LoRA met twice with its strengths added; the sums must stay within -100 to 100, and a KSampler draws with at most 8 LoRAs. A Load LoRA is the same before or after Model Sampling or CLIP Set Last Layer, and both passes of a hires fix must draw with the same LoRAs. Bloom's engine applies a LoRA at one strength to the model and the text encoder, so a LoRA that changes the text encoder needs `strength_model` equal to `strength_clip` (`not_expressible` otherwise); for one that changes the model alone, `strength_clip` does nothing. CLIP Text Encode's `text` is sent as typed, up to 100,000 characters; empty is none. Empty Latent Image's sides are 16 to 4,096: one alone makes a square, neither is the model's native size. VAE Encode's `pixels` is a picture as `init_image` takes it. KSampler's `steps` are 1 to 100, `cfg` 1 to 30 and `denoise` 0.01 to 1 (default 1). VAE Decode's picture is the answer. The other nodes take ComfyUI's inputs, with its defaults and ranges: a `mask` is a picture as `mask_image` takes it.
 
 The manager folds the graph into the one [picture request](#images) it amounts to, and draws and answers it exactly as `POST /v1/images/generations` would, stream and checks included: the positive text is the `prompt`, the negative the `negative_prompt`, Empty Latent Image the `size`, VAE Encode the `init_image` at that picture's own proportions (either size scaled down to the model's native area and rounded to 16, as a `size` is), and KSampler's settings the request's `seed`, `steps`, `cfg_scale`, `sampler` and `scheduler`. Nodes the VAE Decode does not take from are ignored. A graph and the request it folds into draw the same picture.
 

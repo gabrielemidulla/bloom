@@ -3,7 +3,16 @@
  * and the rules a connection must keep (the same as the module's check).
  */
 
-import type {InputSpec, Link, Node, NodeType, Painter, WorkflowIn} from './api';
+import type {
+  InputSpec,
+  Link,
+  Lora,
+  Loras,
+  Node,
+  NodeType,
+  Painter,
+  WorkflowIn,
+} from './api';
 
 export type Socket = NonNullable<InputSpec['type']>;
 /** What an input holds: a link, or a value set on the node. */
@@ -583,4 +592,34 @@ export function limits(
     default:
       return {minimum: least, maximum: input.field?.maximum ?? undefined};
   }
+}
+
+/** What a Load LoRA's picker offers. */
+export type LoraOffer =
+  /** The painter's model takes none, and why, in words. */
+  | {kind: 'unsupported'; why: string}
+  | {
+      kind: 'offered';
+      loras: Lora[];
+      chosen: Lora | null;
+      /** A LoRA the node names that the library no longer has. */
+      missing: string | null;
+    };
+
+/** What a Load LoRA set to `value` offers, from the painter's LoRAs. */
+export function loraOffer(loras: Loras, value: unknown): LoraOffer {
+  if (!loras.supported) {
+    return {
+      kind: 'unsupported',
+      why: loras.why_not ?? 'Bloom applies no LoRAs to it.',
+    };
+  }
+  const named = typeof value === 'string' && value !== '' ? value : null;
+  const chosen = loras.loras.find(each => each.id === named) ?? null;
+  return {
+    kind: 'offered',
+    loras: loras.loras,
+    chosen,
+    missing: named !== null && !chosen ? named : null,
+  };
 }

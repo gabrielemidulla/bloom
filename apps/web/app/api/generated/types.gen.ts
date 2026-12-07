@@ -1043,6 +1043,473 @@ export type ItemsChanged = {
 };
 
 /**
+ * LibraryCard
+ *
+ * One search result.
+ *
+ * Attributes:
+ * id: Its version's id at the source.
+ * url: Its page at the source, for people.
+ * family: The family it was made for, as the source says.
+ * bytes: Its size, where the source says it.
+ * nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).
+ * thumbnail: A picture of it, for `GET /models/library/thumbnails`.
+ * blurred: Whether that picture comes blurred.
+ * trained_words: Words that call it up in a prompt.
+ * added: The entry it already is, if added.
+ */
+export type LibraryCard = {
+    /**
+     * Source
+     */
+    source: 'civitai' | 'hf';
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Creator
+     */
+    creator?: string | null;
+    /**
+     * Url
+     */
+    url: string;
+    /**
+     * Family
+     */
+    family?: string | null;
+    /**
+     * Family Name
+     */
+    family_name?: string | null;
+    /**
+     * Bytes
+     */
+    bytes?: number | null;
+    /**
+     * Nsfw Level
+     */
+    nsfw_level?: number;
+    /**
+     * Thumbnail
+     */
+    thumbnail?: string | null;
+    /**
+     * Blurred
+     */
+    blurred?: boolean;
+    /**
+     * Trained Words
+     */
+    trained_words?: Array<string>;
+    /**
+     * Added
+     */
+    added?: string | null;
+};
+
+/**
+ * LibraryEntryOut
+ *
+ * A LoRA in the library.
+ *
+ * Attributes:
+ * id: Its id, which requests and Load LoRA nodes name.
+ * family: The family its layers say it was made for.
+ * covers: The parts of a model it changes: `model`, `text_encoder`.
+ * in_use: Whether a picture is being drawn with it now.
+ */
+export type LibraryEntryOut = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Kind
+     */
+    kind?: 'lora';
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Creator
+     */
+    creator?: string | null;
+    origin: LibraryOrigin;
+    /**
+     * Sha256
+     */
+    sha256: string;
+    /**
+     * Bytes
+     */
+    bytes: number;
+    /**
+     * Format
+     */
+    format?: 'safetensors' | 'gguf';
+    /**
+     * Family
+     */
+    family: string;
+    license?: LibraryLicense;
+    /**
+     * Nsfw Level
+     */
+    nsfw_level?: number;
+    /**
+     * Covers
+     */
+    covers?: Array<'model' | 'text_encoder'>;
+    /**
+     * Trained Words
+     */
+    trained_words?: Array<string>;
+    /**
+     * Added At
+     */
+    added_at: string;
+    /**
+     * Family Name
+     */
+    family_name: string;
+    /**
+     * In Use
+     */
+    in_use: boolean;
+};
+
+/**
+ * LibraryFamily
+ *
+ * A model family, and whether Bloom takes LoRAs for it.
+ */
+export type LibraryFamily = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Loras
+     */
+    loras: boolean;
+    /**
+     * Why Not
+     */
+    why_not?: string | null;
+    /**
+     * Models
+     */
+    models?: Array<string>;
+};
+
+/**
+ * LibraryImport
+ *
+ * An import of one file, and how far it is.
+ */
+export type LibraryImport = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Source
+     */
+    source: 'civitai' | 'hf';
+    /**
+     * Version
+     */
+    version: string;
+    /**
+     * Entry
+     */
+    entry: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Status
+     */
+    status: 'running' | 'completed' | 'failed';
+    /**
+     * Stage
+     */
+    stage?: 'downloading' | 'checking';
+    /**
+     * Bytes Total
+     */
+    bytes_total: number;
+    /**
+     * Bytes Done
+     */
+    bytes_done?: number;
+    error?: LibraryRefusal | null;
+    /**
+     * Started At
+     */
+    started_at: string;
+    /**
+     * Finished At
+     */
+    finished_at?: string | null;
+};
+
+/**
+ * LibraryImportIn
+ *
+ * What to add: a version's id at its source.
+ */
+export type LibraryImportIn = {
+    /**
+     * Source
+     */
+    source: 'civitai' | 'hf';
+    /**
+     * Id
+     */
+    id: string;
+};
+
+/**
+ * LibraryLicense
+ *
+ * A file's licence, in words.
+ *
+ * Attributes:
+ * terms: What its creator allows, one sentence each.
+ * base: The licence of each model of its family it runs on.
+ * spdx: The licence's id, where the source names one.
+ */
+export type LibraryLicense = {
+    /**
+     * Terms
+     */
+    terms?: Array<string>;
+    /**
+     * Base
+     */
+    base?: Array<string>;
+    /**
+     * Spdx
+     */
+    spdx?: string | null;
+};
+
+/**
+ * LibraryOffer
+ *
+ * What a person is shown before anything downloads.
+ *
+ * Attributes:
+ * trained_on: The model it was trained on, as the source names it.
+ * refusal: Why Bloom cannot add it, if it cannot.
+ */
+export type LibraryOffer = {
+    /**
+     * Source
+     */
+    source: 'civitai' | 'hf';
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Creator
+     */
+    creator?: string | null;
+    /**
+     * Url
+     */
+    url: string;
+    /**
+     * Family
+     */
+    family?: string | null;
+    /**
+     * Family Name
+     */
+    family_name?: string | null;
+    /**
+     * Bytes
+     */
+    bytes?: number | null;
+    /**
+     * Nsfw Level
+     */
+    nsfw_level?: number;
+    /**
+     * Thumbnail
+     */
+    thumbnail?: string | null;
+    /**
+     * Blurred
+     */
+    blurred?: boolean;
+    /**
+     * Trained Words
+     */
+    trained_words?: Array<string>;
+    /**
+     * Added
+     */
+    added?: string | null;
+    /**
+     * Version
+     */
+    version?: string | null;
+    /**
+     * Trained On
+     */
+    trained_on?: string | null;
+    /**
+     * File
+     */
+    file?: string | null;
+    license?: LibraryLicense;
+    /**
+     * Disk Free Bytes
+     */
+    disk_free_bytes?: number | null;
+    /**
+     * Disk Free After Bytes
+     */
+    disk_free_after_bytes?: number | null;
+    refusal?: LibraryRefusal | null;
+    /**
+     * Unchecked
+     */
+    unchecked?: string | null;
+};
+
+/**
+ * LibraryOrigin
+ *
+ * Where an entry came from.
+ */
+export type LibraryOrigin = {
+    /**
+     * Source
+     */
+    source: 'civitai' | 'hf';
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Url
+     */
+    url: string;
+    /**
+     * Download
+     */
+    download: string;
+};
+
+/**
+ * LibraryPage
+ *
+ * A page of search results; `next` is the next page's cursor.
+ */
+export type LibraryPage = {
+    /**
+     * Items
+     */
+    items: Array<LibraryCard>;
+    /**
+     * Next
+     */
+    next?: string | null;
+};
+
+/**
+ * LibraryRefusal
+ *
+ * Why Bloom cannot add a file: a stable `code`, and what to do.
+ */
+export type LibraryRefusal = {
+    /**
+     * Code
+     */
+    code: string;
+    /**
+     * Detail
+     */
+    detail: string;
+};
+
+/**
+ * LibrarySettingsIn
+ *
+ * A change to the library's settings; what is left out stays.
+ *
+ * Attributes:
+ * civitai_key: A Civitai API key; empty removes it.
+ * hf_token: A Hugging Face read token; empty removes it.
+ */
+export type LibrarySettingsIn = {
+    /**
+     * Max Level
+     */
+    max_level?: 'pg13' | 'r' | 'x' | 'xxx' | null;
+    /**
+     * Allow Real People
+     */
+    allow_real_people?: boolean | null;
+    /**
+     * Civitai Key
+     */
+    civitai_key?: string | null;
+    /**
+     * Hf Token
+     */
+    hf_token?: string | null;
+};
+
+/**
+ * LibrarySettingsOut
+ *
+ * The library's settings, which keys are set, and the families.
+ */
+export type LibrarySettingsOut = {
+    /**
+     * Max Level
+     */
+    max_level?: 'pg13' | 'r' | 'x' | 'xxx';
+    /**
+     * Allow Real People
+     */
+    allow_real_people?: boolean;
+    /**
+     * Civitai Key
+     */
+    civitai_key: boolean;
+    /**
+     * Hf Token
+     */
+    hf_token: boolean;
+    /**
+     * Families
+     */
+    families: Array<LibraryFamily>;
+};
+
+/**
  * License
  *
  * License terms of a model, shown before download.
@@ -1281,6 +1748,7 @@ export type Memory = {
  * for an open-weight model whose maker has none.
  * description: One clause for people choosing a model.
  * details: The longer description.
+ * family: An image model's family, as LoRAs are made for it.
  * sampling: Sampling for what a request does not set.
  */
 export type Model = {
@@ -1315,6 +1783,10 @@ export type Model = {
      */
     dimensions?: number | null;
     image?: ImageDefaults | null;
+    /**
+     * Family
+     */
+    family?: string | null;
     /**
      * Description
      */
@@ -1643,6 +2115,74 @@ export type ModuleLogs = {
      * Lines
      */
     lines: Array<string>;
+};
+
+/**
+ * ModuleLora
+ *
+ * A LoRA in the library that a slot's model can draw with.
+ *
+ * Attributes:
+ * id: Its id, which `loras` in an image request and Load LoRA name.
+ * name: Its name for people.
+ * trained_words: Words that call it up in a prompt.
+ * covers: The parts of the model it changes: `model`,
+ * `text_encoder`.
+ */
+export type ModuleLora = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Trained Words
+     */
+    trained_words: Array<string>;
+    /**
+     * Covers
+     */
+    covers: Array<string>;
+};
+
+/**
+ * ModuleLoras
+ *
+ * The LoRAs a slot's image model can take.
+ *
+ * Attributes:
+ * family: The model's family, or None when nothing serves the slot
+ * or its model belongs to none.
+ * family_name: The family's name for people.
+ * supported: Whether Bloom applies LoRAs to that family.
+ * why_not: Why not, in words, when it does not.
+ * loras: The library's LoRAs for that family, newest first; empty
+ * when it takes none.
+ */
+export type ModuleLoras = {
+    /**
+     * Family
+     */
+    family: string | null;
+    /**
+     * Family Name
+     */
+    family_name: string | null;
+    /**
+     * Supported
+     */
+    supported: boolean;
+    /**
+     * Why Not
+     */
+    why_not: string | null;
+    /**
+     * Loras
+     */
+    loras: Array<ModuleLora>;
 };
 
 /**
@@ -4788,6 +5328,40 @@ export type GetOwnModelPlanResponses = {
 
 export type GetOwnModelPlanResponse = GetOwnModelPlanResponses[keyof GetOwnModelPlanResponses];
 
+export type ListOwnSlotLorasData = {
+    body?: never;
+    path: {
+        /**
+         * Slot
+         */
+        slot: string;
+    };
+    query?: never;
+    url: '/api/v1/module/models/{slot}/loras';
+};
+
+export type ListOwnSlotLorasErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListOwnSlotLorasError = ListOwnSlotLorasErrors[keyof ListOwnSlotLorasErrors];
+
+export type ListOwnSlotLorasResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModuleLoras;
+};
+
+export type ListOwnSlotLorasResponse = ListOwnSlotLorasResponses[keyof ListOwnSlotLorasResponses];
+
 export type PublishEventData = {
     body: ModuleEvent;
     path?: never;
@@ -5546,6 +6120,310 @@ export type ModelsSetProviderModelsResponses = {
 };
 
 export type ModelsSetProviderModelsResponse = ModelsSetProviderModelsResponses[keyof ModelsSetProviderModelsResponses];
+
+export type ModelsSearchLibraryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Source
+         */
+        source?: 'civitai' | 'hf';
+        /**
+         * Q
+         */
+        q?: string | null;
+        /**
+         * Family
+         */
+        family?: string | null;
+        /**
+         * Cursor
+         */
+        cursor?: string | null;
+    };
+    url: '/api/v1/models/library/search';
+};
+
+export type ModelsSearchLibraryErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsSearchLibraryError = ModelsSearchLibraryErrors[keyof ModelsSearchLibraryErrors];
+
+export type ModelsSearchLibraryResponses = {
+    /**
+     * Successful Response
+     */
+    200: LibraryPage;
+};
+
+export type ModelsSearchLibraryResponse = ModelsSearchLibraryResponses[keyof ModelsSearchLibraryResponses];
+
+export type ModelsGetLibraryVersionData = {
+    body?: never;
+    path: {
+        /**
+         * Source
+         */
+        source: 'civitai' | 'hf';
+        /**
+         * Version Id
+         */
+        version_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/library/sources/{source}/versions/{version_id}';
+};
+
+export type ModelsGetLibraryVersionErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsGetLibraryVersionError = ModelsGetLibraryVersionErrors[keyof ModelsGetLibraryVersionErrors];
+
+export type ModelsGetLibraryVersionResponses = {
+    /**
+     * Successful Response
+     */
+    200: LibraryOffer;
+};
+
+export type ModelsGetLibraryVersionResponse = ModelsGetLibraryVersionResponses[keyof ModelsGetLibraryVersionResponses];
+
+export type ModelsListLibraryImportsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/library/imports';
+};
+
+export type ModelsListLibraryImportsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsListLibraryImportsError = ModelsListLibraryImportsErrors[keyof ModelsListLibraryImportsErrors];
+
+export type ModelsListLibraryImportsResponses = {
+    /**
+     * Response Models List Library Imports
+     *
+     * Successful Response
+     */
+    200: Array<LibraryImport>;
+};
+
+export type ModelsListLibraryImportsResponse = ModelsListLibraryImportsResponses[keyof ModelsListLibraryImportsResponses];
+
+export type ModelsCreateLibraryImportData = {
+    body: LibraryImportIn;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/library/imports';
+};
+
+export type ModelsCreateLibraryImportErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsCreateLibraryImportError = ModelsCreateLibraryImportErrors[keyof ModelsCreateLibraryImportErrors];
+
+export type ModelsCreateLibraryImportResponses = {
+    /**
+     * Successful Response
+     */
+    202: LibraryImport;
+};
+
+export type ModelsCreateLibraryImportResponse = ModelsCreateLibraryImportResponses[keyof ModelsCreateLibraryImportResponses];
+
+export type ModelsListLibraryEntriesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/library/entries';
+};
+
+export type ModelsListLibraryEntriesErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsListLibraryEntriesError = ModelsListLibraryEntriesErrors[keyof ModelsListLibraryEntriesErrors];
+
+export type ModelsListLibraryEntriesResponses = {
+    /**
+     * Response Models List Library Entries
+     *
+     * Successful Response
+     */
+    200: Array<LibraryEntryOut>;
+};
+
+export type ModelsListLibraryEntriesResponse = ModelsListLibraryEntriesResponses[keyof ModelsListLibraryEntriesResponses];
+
+export type ModelsDeleteLibraryEntryData = {
+    body?: never;
+    path: {
+        /**
+         * Entry Id
+         */
+        entry_id: string;
+    };
+    query?: never;
+    url: '/api/v1/models/library/entries/{entry_id}';
+};
+
+export type ModelsDeleteLibraryEntryErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsDeleteLibraryEntryError = ModelsDeleteLibraryEntryErrors[keyof ModelsDeleteLibraryEntryErrors];
+
+export type ModelsDeleteLibraryEntryResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ModelsDeleteLibraryEntryResponse = ModelsDeleteLibraryEntryResponses[keyof ModelsDeleteLibraryEntryResponses];
+
+export type ModelsGetLibrarySettingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/library/settings';
+};
+
+export type ModelsGetLibrarySettingsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsGetLibrarySettingsError = ModelsGetLibrarySettingsErrors[keyof ModelsGetLibrarySettingsErrors];
+
+export type ModelsGetLibrarySettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: LibrarySettingsOut;
+};
+
+export type ModelsGetLibrarySettingsResponse = ModelsGetLibrarySettingsResponses[keyof ModelsGetLibrarySettingsResponses];
+
+export type ModelsUpdateLibrarySettingsData = {
+    body: LibrarySettingsIn;
+    path?: never;
+    query?: never;
+    url: '/api/v1/models/library/settings';
+};
+
+export type ModelsUpdateLibrarySettingsErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsUpdateLibrarySettingsError = ModelsUpdateLibrarySettingsErrors[keyof ModelsUpdateLibrarySettingsErrors];
+
+export type ModelsUpdateLibrarySettingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: LibrarySettingsOut;
+};
+
+export type ModelsUpdateLibrarySettingsResponse = ModelsUpdateLibrarySettingsResponses[keyof ModelsUpdateLibrarySettingsResponses];
+
+export type ModelsGetLibraryThumbnailData = {
+    body?: never;
+    path: {
+        /**
+         * Thumbnail Id
+         */
+        thumbnail_id: string;
+    };
+    query?: {
+        /**
+         * Reveal
+         */
+        reveal?: boolean;
+    };
+    url: '/api/v1/models/library/thumbnails/{thumbnail_id}';
+};
+
+export type ModelsGetLibraryThumbnailErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ModelsGetLibraryThumbnailError = ModelsGetLibraryThumbnailErrors[keyof ModelsGetLibraryThumbnailErrors];
+
+export type ModelsGetLibraryThumbnailResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
 
 export type ListToolsData = {
     body?: never;

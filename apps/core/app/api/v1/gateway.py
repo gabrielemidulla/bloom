@@ -15,6 +15,7 @@ their delegation.
 import http
 import json
 from typing import Annotated, Any
+from urllib import parse
 
 import fastapi
 from fastapi import concurrency
@@ -433,6 +434,120 @@ async def models_set_provider_models(
     """Chooses which of a provider's models roles may be bound to."""
     return await model_manager.call(
         client, "PUT", f"/providers/{provider_id}/models", body
+    )
+
+
+@models_router.get("/library/search")
+async def models_search_library(
+    _: Reader,
+    client: deps.ModelsClient,
+    source: ms.LibrarySource = "civitai",
+    q: Annotated[str | None, fastapi.Query(max_length=100)] = None,
+    family: Annotated[str | None, fastapi.Query(max_length=64)] = None,
+    cursor: Annotated[str | None, fastapi.Query(max_length=400)] = None,
+) -> ms.LibraryPage:
+    """Searches Civitai or Hugging Face for LoRAs Bloom could add.
+
+    What the admin's settings leave out is never listed.
+    """
+    query = {"source": source, "q": q, "family": family, "cursor": cursor}
+    given = {name: value for name, value in query.items() if value}
+    return await model_manager.call(
+        client, "GET", f"/library/search?{parse.urlencode(given)}"
+    )
+
+
+@models_router.get("/library/sources/{source}/versions/{version_id}")
+async def models_get_library_version(
+    source: ms.LibrarySource,
+    version_id: Annotated[str, fastapi.Path(max_length=200)],
+    _: Reader,
+    client: deps.ModelsClient,
+) -> ms.LibraryOffer:
+    """Says what a file is before it downloads, and if Bloom can add it."""
+    return await model_manager.call(
+        client,
+        "GET",
+        f"/library/sources/{source}/versions/{parse.quote(version_id, '')}",
+    )
+
+
+@models_router.post("/library/imports", status_code=http.HTTPStatus.ACCEPTED)
+async def models_create_library_import(
+    body: ms.LibraryImportIn, _: Manager, client: deps.ModelsClient
+) -> ms.LibraryImport:
+    """Starts adding a file to the library, once it passes every check."""
+    return await model_manager.call(client, "POST", "/library/imports", body)
+
+
+@models_router.get("/library/imports")
+async def models_list_library_imports(
+    _: Reader, client: deps.ModelsClient
+) -> list[ms.LibraryImport]:
+    """Lists the imports since the model manager started, newest first."""
+    return await model_manager.call(client, "GET", "/library/imports")
+
+
+@models_router.get("/library/entries")
+async def models_list_library_entries(
+    _: Reader, client: deps.ModelsClient
+) -> list[ms.LibraryEntryOut]:
+    """Lists the LoRAs in the library, newest first."""
+    return await model_manager.call(client, "GET", "/library/entries")
+
+
+@models_router.delete(
+    "/library/entries/{entry_id}", status_code=http.HTTPStatus.NO_CONTENT
+)
+async def models_delete_library_entry(
+    entry_id: Annotated[str, fastapi.Path(pattern=r"^[a-z0-9][a-z0-9-]*$")],
+    _: Manager,
+    client: deps.ModelsClient,
+) -> None:
+    """Deletes a LoRA and its file, unless a picture is using it now."""
+    await model_manager.call(client, "DELETE", f"/library/entries/{entry_id}")
+
+
+@models_router.get("/library/settings")
+async def models_get_library_settings(
+    _: Reader, client: deps.ModelsClient
+) -> ms.LibrarySettingsOut:
+    """The library's settings and families; keys are never shown."""
+    return await model_manager.call(client, "GET", "/library/settings")
+
+
+@models_router.patch("/library/settings")
+async def models_update_library_settings(
+    body: ms.LibrarySettingsIn, _: Manager, client: deps.ModelsClient
+) -> ms.LibrarySettingsOut:
+    """Changes what the library shows and allows, and its keys."""
+    return await model_manager.call(client, "PATCH", "/library/settings", body)
+
+
+@models_router.get(
+    "/library/thumbnails/{thumbnail_id}",
+    response_class=fastapi.Response,
+    responses={http.HTTPStatus.OK: {"content": {"image/webp": {}}}},
+)
+async def models_get_library_thumbnail(
+    thumbnail_id: Annotated[str, fastapi.Path(pattern=r"^[0-9a-f]{32}$")],
+    _: Reader,
+    client: deps.ModelsClient,
+    reveal: bool = False,
+) -> fastapi.Response:
+    """A search result's picture, re-encoded by the model manager.
+
+    Past PG it comes blurred unless `reveal` is set, as when a person
+    clicks to see it.
+    """
+    query = "?reveal=true" if reveal else ""
+    data = await model_manager.picture(
+        client, f"/library/thumbnails/{thumbnail_id}{query}"
+    )
+    return fastapi.Response(
+        data,
+        media_type="image/webp",
+        headers={"Cache-Control": "private, max-age=86400"},
     )
 
 

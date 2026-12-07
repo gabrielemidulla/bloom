@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal, Self
 import pydantic
 
 from app import catalog
+from app import library
 from app import providers
 from app import resolve
 from app import state
@@ -341,6 +342,9 @@ NEGATIVE_PROMPT_LENGTH = 2000
 # A prompt, and a graph's every text: past any a person writes or a
 # template fills, short of a body that ties the manager up.
 PROMPT_LENGTH = 100_000
+# The most LoRAs a picture is drawn with, and the strongest either way.
+MOST_LORAS = 8
+LORA_STRENGTH = 100
 
 
 # No side starts with 0, so none is 0 pixels.
@@ -378,6 +382,23 @@ class Hires(pydantic.BaseModel):
     )
 
 
+class LoraIn(pydantic.BaseModel):
+    """A LoRA a picture is drawn with.
+
+    Attributes:
+        id: Its library entry (`GET /library/entries`).
+        strength: How strongly it applies, as ComfyUI's Load LoRA has it:
+            1 as trained, 0 not at all, negative the opposite way.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    id: library.EntryId
+    strength: Annotated[
+        float, pydantic.Field(ge=-LORA_STRENGTH, le=LORA_STRENGTH)
+    ] = 1.0
+
+
 class ImagesIn(pydantic.BaseModel):
     """OpenAI image generation request; `model` is a role name.
 
@@ -406,6 +427,9 @@ class ImagesIn(pydantic.BaseModel):
             black kept; with `init_image` only, cropped as it is.
         ref_images: Pictures to condition on, as many as the model
             declares (at most 4), shrunk to 1 MP between them.
+        loras: LoRAs from the library, each once, made for the model's
+            family. `<lora:…>` in a prompt is not one: it is left out of
+            the prompt, and a note says so.
         clip_skip: Which layer of its CLIP text encoder the prompt is
             taken from, counted from the last (1); only where the model
             declares `clip_skip`.
@@ -450,11 +474,19 @@ class ImagesIn(pydantic.BaseModel):
     strength: Annotated[float, pydantic.Field(gt=0, le=1)] | None = None
     mask_image: Picture | None = None
     ref_images: Annotated[list[Picture], pydantic.Field(max_length=4)] = []
+    loras: Annotated[list[LoraIn], pydantic.Field(max_length=MOST_LORAS)] = []
     clip_skip: Annotated[int, pydantic.Field(ge=1, le=24)] | None = None
     flow_shift: Annotated[float, pydantic.Field(gt=0, le=100)] | None = None
     hires: Hires | None = None
     response_format: Literal["b64_json"] = "b64_json"
     stream: bool = False
+
+    @pydantic.field_validator("loras")
+    @classmethod
+    def _once(cls, loras: list[LoraIn]) -> list[LoraIn]:
+        if len({lora.id for lora in loras}) != len(loras):
+            raise ValueError("name each LoRA once")
+        return loras
 
 
 class ImageOut(pydantic.BaseModel):
@@ -487,7 +519,9 @@ class ImagesOut(pydantic.BaseModel):
         model: The catalog model.
         variant: The catalog variant: with `model`, what makes the
             pictures again.
-        notes: What the model gave up to make them.
+        loras: The LoRAs applied, and their strengths.
+        notes: What the model gave up to make them, and what of the
+            request was left out (`lora_tag_ignored`).
     """
 
     created: int
@@ -502,6 +536,7 @@ class ImagesOut(pydantic.BaseModel):
     scheduler: str | None = None
     model: str
     variant: str
+    loras: list[LoraIn] = []
     notes: list[Note] = []
 
 
