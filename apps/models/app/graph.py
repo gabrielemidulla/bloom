@@ -634,17 +634,7 @@ def fold(
         request["size"] = f"{width}x{height}"
         request["init_image"] = start.pixels
         request["steps"], request["strength"] = _schedule(sampled, image)
-    try:
-        return schemas.ImagesIn(**request)
-    except pydantic.ValidationError as error:
-        # The checks above should leave nothing for the request to refuse;
-        # were one missed, it is still a refusal, never a failure.
-        raise _invalid(
-            picture.node,
-            f"VAE Decode “{picture.node}” draws a picture the model manager "
-            f"cannot ask for: {error.errors()[0]['msg']}. Change the nodes "
-            "it takes from.",
-        ) from None
+    return schemas.ImagesIn(**request)
 
 
 def places(picture: Decoded) -> dict[str, str]:
@@ -652,20 +642,12 @@ def places(picture: Decoded) -> dict[str, str]:
     sampled = picture.samples
     if not isinstance(sampled, SampledLatent):
         return {}
+    # Only the fields a check of the request refuses with a `field`.
     at = {
-        "prompt": sampled.positive.node,
         "negative_prompt": sampled.negative.node,
-        "size": sampled.latent.node,
         "init_image": sampled.latent.node,
     }
-    for field in (
-        "seed",
-        "steps",
-        "cfg_scale",
-        "sampler",
-        "scheduler",
-        "strength",
-    ):
+    for field in ("steps", "cfg_scale", "sampler", "scheduler"):
         at[field] = sampled.node
     return at
 

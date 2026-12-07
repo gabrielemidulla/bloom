@@ -820,6 +820,9 @@ def test_a_graph_refused_names_its_node_before_anything_loads(
             "negative_prompt_unused",
             "negative",
         ),
+        ({"cfg_scale": 9}, "parameter_out_of_range", "sampler"),
+        ({"scheduler": "nonesuch"}, "feature_unsupported", "sampler"),
+        ({"pixels": "bm90IGEgcGljdHVyZQ=="}, "invalid_image", "start"),
     ],
 )
 def test_a_graph_the_model_cannot_take_is_refused_on_its_node(
