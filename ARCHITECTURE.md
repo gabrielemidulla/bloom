@@ -650,8 +650,13 @@ first-party module with no private doors: its model nodes use its own slots
   `generate_image_graph`) with every other input resolved to a value; the
   other classic nodes run as part of the segments they feed, and nothing
   else, nor are they a run's `to`. A segment's result is cached under a
-  key of its structure (types, current versions, values; not node ids).
-  The manager names the node it refuses, and the run says it there.
+  key of its structure (types, current versions, values; not node ids)
+  and of the fold's version, so a change to how a graph is folded never
+  reuses a picture drawn the old way. A KSampler without a seed gets one
+  drawn by the Lab once a run, the same for every VAE Decode that takes
+  its latent; the node shows it after the run with **Keep**, which sets
+  it, and such a segment is never cached. The manager names the node it
+  refuses, and the run says it there.
   "Convert to nodes" turns a Generate image without a starting picture,
   references or guidance, whose seed output feeds nothing, into the
   classic chain that draws the same picture; it keeps the node's id on
@@ -1010,18 +1015,19 @@ mistyped link with `invalid_graph`; a back-end turns the IR into a
 request. Back-end B, the only one so far, folds the IR into one
 `images/generations` request, so the answer, the checks, the memory and
 the stream are that endpoint's: CLIP Text Encode is the prompt or the
-negative prompt, sent as typed as Generate image sends it (empty is none), Empty Latent Image the size, VAE Encode
-the starting picture at its own proportions (both sizes scaled down
-to the model's native area and rounded to 16, as a plain request's
-are), KSampler the seed, steps, CFG,
-sampler and scheduler. `denoise` means what it means in ComfyUI: the
-sampler runs the last `steps` steps of a schedule of `int(steps /
-denoise)`, which B asks of `sd-server` as that many steps and a strength
-its templates turn back into exactly `steps` (they keep
-`min(floor(total × strength) + 1, total)`). What B cannot say (a sampler fed by another sampler,
-denoise below 1 without a starting picture, a VAE Decode straight from
-a latent it did not sample) is refused with `not_expressible`, and every
-refusal of a graph names its `node`. The handles never leave the request;
+negative prompt, sent as typed as Generate image sends it (empty is
+none), Empty Latent Image the size, VAE Encode the starting picture at
+its own proportions (both sizes scaled down to the model's native area
+and rounded to 16, as a plain request's are), KSampler the seed, steps,
+CFG, sampler and scheduler. `denoise` means what it means in ComfyUI:
+the sampler runs the last `steps` steps of a schedule of `int(steps /
+denoise)`, which B asks of `sd-server` as that many steps and a
+strength its templates turn back into exactly `steps` (they keep
+`min(floor(total × strength) + 1, total)`). What B cannot say (a
+sampler fed by another sampler, denoise below 1 without a starting
+picture, a VAE Decode straight from a latent it did not sample) is
+refused with `not_expressible`, and every refusal of a graph names its
+`node`. The handles never leave the request;
 Bloom's engine reads no workflow and no node ever becomes engine source.
 
 `models` trusts its caller (core) via a shared secret, `BLOOM_MODELS_TOKEN`.
