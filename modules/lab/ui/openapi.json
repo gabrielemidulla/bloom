@@ -846,6 +846,17 @@
               }
             ],
             "title": "Placeholder"
+          },
+          "max_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
           }
         },
         "type": "object",
@@ -853,7 +864,7 @@
           "kind"
         ],
         "title": "Field",
-        "description": "How a person sets an input's literal.\n\nAttributes:\n    kind: `text` (one line), `long_text`, `number`, `choice` or\n        `picture` (one the person uploaded).\n    default: What it is when left empty, if anything.\n    minimum: The least a number may be.\n    maximum: The most a number may be.\n    integer: A number must be whole.\n    choices: What a `choice` may be. Empty for `sampler` and\n        `scheduler`, whose choices are the painter's model's.\n    placeholder: Shown in it while empty."
+        "description": "How a person sets an input's literal.\n\nAttributes:\n    kind: `text` (one line), `long_text`, `number`, `choice` or\n        `picture` (one the person uploaded).\n    default: What it is when left empty, if anything.\n    minimum: The least a number may be.\n    maximum: The most a number may be.\n    integer: A number must be whole.\n    choices: What a `choice` may be. Empty for `sampler` and\n        `scheduler`, whose choices are the painter's model's.\n    placeholder: Shown in it while empty.\n    max_length: The most characters a text may have."
       },
       "GalleryPicture": {
         "properties": {

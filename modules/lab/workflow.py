@@ -148,6 +148,7 @@ class Field(pydantic.BaseModel):
         choices: What a `choice` may be. Empty for `sampler` and
             `scheduler`, whose choices are the painter's model's.
         placeholder: Shown in it while empty.
+        max_length: The most characters a text may have.
     """
 
     kind: Literal["text", "long_text", "number", "choice", "picture"]
@@ -157,6 +158,7 @@ class Field(pydantic.BaseModel):
     integer: bool = False
     choices: list[Choice] = []
     placeholder: str | None = None
+    max_length: int | None = None
 
 
 class InputSpec(pydantic.BaseModel):
@@ -250,7 +252,7 @@ def _number(
 
 
 def _text(placeholder: str | None = None) -> Field:
-    return Field(kind="long_text", placeholder=placeholder)
+    return Field(kind="long_text", placeholder=placeholder, max_length=MAX_TEXT)
 
 
 _MODELS_OWN = "Model’s own"
@@ -973,8 +975,8 @@ def _check_literal(
     elif field.kind in ("text", "long_text", "choice"):
         if not isinstance(value, str):
             bad(f"{spec.label} must be text.")
-        elif len(value) > MAX_TEXT:
-            bad(f"{spec.label} may be at most {MAX_TEXT:,} characters.")
+        elif len(value) > (most := field.max_length or MAX_TEXT):
+            bad(f"{spec.label} may be at most {most:,} characters.")
         elif field.choices and value not in {c.value for c in field.choices}:
             names = ", ".join(c.label for c in field.choices)
             bad(f"{spec.label} must be one of: {names}.")

@@ -91,6 +91,7 @@ export type Failure = {
  * choices: What a `choice` may be. Empty for `sampler` and
  * `scheduler`, whose choices are the painter's model's.
  * placeholder: Shown in it while empty.
+ * max_length: The most characters a text may have.
  */
 export type Field = {
     /**
@@ -121,6 +122,10 @@ export type Field = {
      * Placeholder
      */
     placeholder?: string | null;
+    /**
+     * Max Length
+     */
+    max_length?: number | null;
 };
 
 /**

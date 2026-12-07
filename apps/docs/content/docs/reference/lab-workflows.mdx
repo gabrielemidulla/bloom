@@ -37,7 +37,7 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 
 ## Node types
 
-`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node, or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it. A type is `cached` when a run reuses its result while what it takes is the same, `seeded` when without a seed it is asked again each run, and `folded` when it gives only handles and runs inside the VAE Decode it feeds ([classic nodes](#classic-nodes)). KSampler's ranges are the model manager's: `steps` 1 to 100, `cfg` 1 to 30, `denoise` 0.01 to 1.
+`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node (with its range, or a text's `max_length`), or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it. A type is `cached` when a run reuses its result while what it takes is the same, `seeded` when without a seed it is asked again each run, and `folded` when it gives only handles and runs inside the VAE Decode it feeds ([classic nodes](#classic-nodes)). KSampler's ranges are the model manager's: `steps` 1 to 100, `cfg` 1 to 30, `denoise` 0.01 to 1.
 
 | Type | Title | Inputs | Outputs |
 | --- | --- | --- | --- |

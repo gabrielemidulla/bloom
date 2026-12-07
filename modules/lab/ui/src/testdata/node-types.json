@@ -17,7 +17,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "Write something"
+          "placeholder": "Write something",
+          "max_length": 20000
         },
         "required": true,
         "feature": null
@@ -55,7 +56,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "A {subject} in the style of {style}"
+          "placeholder": "A {subject} in the style of {style}",
+          "max_length": 20000
         },
         "required": true,
         "feature": null
@@ -93,7 +95,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": true,
         "feature": null
@@ -131,7 +134,8 @@
           "maximum": 2147483647.0,
           "integer": true,
           "choices": [],
-          "placeholder": "New each run"
+          "placeholder": "New each run",
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -169,7 +173,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": true,
         "feature": null
@@ -218,7 +223,8 @@
           "maximum": 4096.0,
           "integer": true,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": true,
         "feature": null
@@ -234,7 +240,8 @@
           "maximum": 4096.0,
           "integer": true,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": true,
         "feature": null
@@ -263,7 +270,8 @@
               "label": "Stretch"
             }
           ],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -358,7 +366,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "What to ask"
+          "placeholder": "What to ask",
+          "max_length": 20000
         },
         "required": true,
         "feature": null
@@ -374,7 +383,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "How to answer, e.g. in one short paragraph"
+          "placeholder": "How to answer, e.g. in one short paragraph",
+          "max_length": 20000
         },
         "required": false,
         "feature": null
@@ -390,7 +400,8 @@
           "maximum": 2147483647.0,
           "integer": true,
           "choices": [],
-          "placeholder": "Random"
+          "placeholder": "Random",
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -428,7 +439,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "What to draw"
+          "placeholder": "What to draw",
+          "max_length": 20000
         },
         "required": true,
         "feature": null
@@ -444,7 +456,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "What to keep out"
+          "placeholder": "What to keep out",
+          "max_length": 20000
         },
         "required": false,
         "feature": "negative_prompt"
@@ -460,7 +473,8 @@
           "maximum": null,
           "integer": true,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -476,7 +490,8 @@
           "maximum": null,
           "integer": true,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -492,7 +507,8 @@
           "maximum": 2147483647.0,
           "integer": true,
           "choices": [],
-          "placeholder": "Random"
+          "placeholder": "Random",
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -508,7 +524,8 @@
           "maximum": null,
           "integer": true,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": "steps"
@@ -524,7 +541,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": "cfg_scale"
@@ -540,7 +558,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": "guidance"
@@ -556,7 +575,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": false,
         "feature": "sampler"
@@ -572,7 +592,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": false,
         "feature": "scheduler"
@@ -596,7 +617,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": "init_image"
@@ -712,7 +734,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": "What to draw, or what to keep out"
+          "placeholder": "What to draw, or what to keep out",
+          "max_length": 20000
         },
         "required": false,
         "feature": null
@@ -753,7 +776,8 @@
           "maximum": 4096.0,
           "integer": true,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -769,7 +793,8 @@
           "maximum": 4096.0,
           "integer": true,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -842,7 +867,8 @@
           "maximum": 2147483647.0,
           "integer": true,
           "choices": [],
-          "placeholder": "Random"
+          "placeholder": "Random",
+          "max_length": null
         },
         "required": false,
         "feature": null
@@ -858,7 +884,8 @@
           "maximum": 100.0,
           "integer": true,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": "steps"
@@ -874,7 +901,8 @@
           "maximum": 30.0,
           "integer": false,
           "choices": [],
-          "placeholder": "Model\u2019s own"
+          "placeholder": "Model\u2019s own",
+          "max_length": null
         },
         "required": false,
         "feature": "cfg_scale"
@@ -890,7 +918,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": false,
         "feature": "sampler"
@@ -906,7 +935,8 @@
           "maximum": null,
           "integer": false,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": false,
         "feature": "scheduler"
@@ -922,7 +952,8 @@
           "maximum": 1.0,
           "integer": false,
           "choices": [],
-          "placeholder": null
+          "placeholder": null,
+          "max_length": null
         },
         "required": false,
         "feature": null

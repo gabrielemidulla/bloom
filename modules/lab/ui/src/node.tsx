@@ -347,7 +347,7 @@ function Field({
       id={id}
       value={text}
       placeholder={field.placeholder ?? undefined}
-      maxLength={20_000}
+      maxLength={field.max_length ?? undefined}
       aria-invalid={invalid}
       className={cn(
         'nodrag nowheel',
