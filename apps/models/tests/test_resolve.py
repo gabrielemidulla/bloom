@@ -17,6 +17,7 @@ from app import state
 from app import store
 from app.engines import llamacpp
 from app.engines import process
+from app.engines import sdcpp
 from tests import conftest
 
 
@@ -457,16 +458,24 @@ def test_fit_ignores_what_is_loaded_but_uses_measured_usage(
 
 
 def _shipped_facts(
-    tmp_path: pathlib.Path, gpu_mb: int, ram_mb: int
+    tmp_path: pathlib.Path,
+    gpu_mb: int,
+    ram_mb: int,
+    available_mb: int | None = None,
 ) -> resolve.Facts:
-    """A machine with one GPU of `gpu_mb` and `ram_mb` of RAM."""
+    """A machine with one GPU of `gpu_mb` and `ram_mb` of RAM.
+
+    `available_mb` of it is available at start: all of it by default.
+    """
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
     )
+    available = ram_mb if available_mb is None else available_mb
     # The 379 MiB an RTX 3060's driver keeps, as on the machine measured.
     machine = conftest.make_hardware(
         gpu_total_mb=gpu_mb,
         gpu_budget_mb=gpu_mb - 379 - hardware.GPU_RESERVE_MB,
+        cpu_budget_mb=available - hardware.RAM_RESERVE_MB,
     )
     machine = machine.model_copy(update={"ram_total_mb": ram_mb})
     engine = llamacpp.LlamaCpp("llama-server", process.Ports(1), tmp_path)
@@ -590,6 +599,34 @@ def test_a_ram_refusal_gives_mib_where_gb_would_read_the_same(
         "Needs 15,784 MiB of RAM beside the GPU to keep its weights at hand; "
         "Bloom may use 15,783 MiB of this machine's 16.4 GB."
     )
+
+
+@pytest.mark.parametrize(
+    ("variant", "fits"),
+    [
+        ("flux.1-schnell-q8_0", False),
+        ("flux.2-klein-9b-q8_0", False),
+        ("flux.2-klein-4b-q4_0", True),
+    ],
+)
+def test_an_image_model_ram_cannot_hold_is_not_offered_on_16_gb(
+    tmp_path: pathlib.Path, variant: str, fits: bool
+) -> None:
+    # 16 GB, of which the system, Bloom's services and a browser hold 5.
+    facts = _shipped_facts(tmp_path, 12_288, 16_000, available_mb=11_000)
+    engine = sdcpp.SdCpp("sd-server", None, tmp_path, None)
+    facts = dataclasses.replace(facts, need=engine.need)
+    model, found = facts.catalog.variant(variant)
+
+    fit = resolve.fit(facts, model, found)
+
+    assert (fit.kind != "none") == fits
+    if not fits:
+        assert fit.reason.startswith("Needs ")
+        assert fit.reason.endswith(
+            " of RAM beside the GPU to keep its weights at hand; Bloom may "
+            "use 9.7 GB of this machine's 15.6 GB."
+        )
 
 
 def test_a_refusal_gives_mib_where_gb_would_read_the_same(

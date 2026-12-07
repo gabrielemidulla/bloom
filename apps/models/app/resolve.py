@@ -253,9 +253,7 @@ def fit(facts: Facts, model: catalog.Model, variant: catalog.Variant) -> Fit:
     ram = _ram_short(facts, closest, found)
     if ram and found.min_mb <= closest.budget_mb:
         total = _round_gb(facts.hardware.ram_total_mb / 1024)
-        need, may = _amounts(
-            ram, facts.hardware.ram_total_mb - hardware.RAM_RESERVE_MB
-        )
+        need, may = _amounts(ram, _ram_room(facts))
         return Fit(
             kind="none",
             device=None,
@@ -319,8 +317,10 @@ def _ram_short(facts: Facts, device: hardware.Device, need: ledger.Need) -> int:
     """Returns the RAM a GPU placement keeps beside it, if more than fits.
 
     It keeps the most granted the least, but the grant a device can give
-    it is what counts. As a GPU is sized empty, this compares with the
-    machine's RAM, not what is available.
+    it is what counts. It is compared with the RAM models may use
+    (`_ram_room`), not the machine's total: the system, Bloom's own
+    services and a browser hold several GB of it for good, and a variant
+    that only fits the total would be refused after its download.
 
     Returns:
         The RAM it needs, or 0 when the machine's RAM can hold it.
@@ -329,8 +329,16 @@ def _ram_short(facts: Facts, device: hardware.Device, need: ledger.Need) -> int:
         return 0
     grant = min(need.want_mb, device.budget_mb)
     ram = ledger.needs(ledger.Placement(device.id, need), grant).get("cpu", 0)
-    room = facts.hardware.ram_total_mb - hardware.RAM_RESERVE_MB
-    return ram if ram > room else 0
+    return ram if ram > _ram_room(facts) else 0
+
+
+def _ram_room(facts: Facts) -> int:
+    """Returns the RAM models may use: available at start, less a reserve."""
+    return next(
+        d.budget_mb
+        for d in facts.hardware.devices
+        if d.kind == catalog.DeviceKind.CPU
+    )
 
 
 def _gpu_name(hw: hardware.Hardware, device: hardware.Device) -> str:
@@ -606,9 +614,7 @@ def _too_big(
     ram = _ram_short(facts, device, need)
     if ram and need.min_mb <= device.budget_mb:
         total = _round_gb(facts.hardware.ram_total_mb / 1024)
-        least, may = _amounts(
-            ram, facts.hardware.ram_total_mb - hardware.RAM_RESERVE_MB
-        )
+        least, may = _amounts(ram, _ram_room(facts))
         return (
             f"{model.name} needs {least} of RAM beside the GPU to keep its "
             f"weights at hand; Bloom may use {may} of this machine's {total} "
