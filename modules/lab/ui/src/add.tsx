@@ -8,6 +8,7 @@ const CATEGORIES: NodeType['category'][] = [
   'Text',
   'Numbers',
   'Pictures',
+  'Masks',
   'Sampling',
 ];
 

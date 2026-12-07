@@ -17,11 +17,9 @@ that fails is a problem document, before the stream begins.
 """
 
 import asyncio
-import base64
 from collections.abc import AsyncIterator
 import contextlib
 import dataclasses
-import io
 import json
 import math
 import re
@@ -32,7 +30,6 @@ from typing import Annotated, Any
 import fastapi
 from fastapi import responses
 import httpx
-from PIL import Image
 from PIL import ImageOps
 from starlette import background
 
@@ -40,6 +37,7 @@ from app import catalog
 from app import graph
 from app import ledger
 from app import lora
+from app import pictures
 from app import plan
 from app import problems
 from app import providers
@@ -360,6 +358,7 @@ async def create_image_from_graph(
     request = graph.fold(
         picture,
         painter.model.image,
+        name=painter.model.name,
         role=body.model,
         stream=body.stream,
         covers={
@@ -416,7 +415,7 @@ async def _draw(
             file_mb,
             covered_mb,
         )
-        for count in range(references - 1, 0, -1)
+        for count in range(references - 1, -1, -1)
     ]
     spec = sdcpp.for_loras(
         sdcpp.for_references(painter.spec, variant.memory, references),
@@ -424,6 +423,11 @@ async def _draw(
         covered_mb,
     )
     width, height = sdcpp.fit_size(body.size, model.image.size)
+    drawn = (width, height)
+    if body.hires is not None:
+        (width, height), drawn = sdcpp.fit_hires(
+            body.size, body.hires.size, model.image.size
+        )
     inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
@@ -462,8 +466,22 @@ async def _draw(
         )
     if ignored:
         notes.append(_LORA_TAGS)
+    native = model.image.size
+    if (
+        body.hires is not None
+        and math.prod(int(side) for side in body.hires.size.split("x"))
+        > native * native
+    ):
+        notes.append(
+            schemas.Note(
+                code="scaled",
+                message=f"Drawn at {width} × {height}, then {drawn[0]} × "
+                f"{drawn[1]}: the second pass is kept within what "
+                f"{model.name} draws well.",
+            )
+        )
     done = {
-        "size": f"{width}x{height}",
+        "size": f"{drawn[0]}x{drawn[1]}",
         "steps": steps,
         "cfg_scale": inputs.cfg_scale or model.image.cfg_scale,
         "guidance": inputs.guidance,
@@ -752,6 +770,50 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
             "send fewer.",
             "ref_images",
         )
+    if body.clip_skip is not None and not image.clip_skip:
+        raise unsupported("a CLIP layer", "Leave it to the model.", "clip_skip")
+    if body.clip_skip is not None and body.clip_skip > image.clip_skip:
+        raise out_of_range(
+            f"{name}’s text encoder has {image.clip_skip} layers; choose a "
+            f"clip_skip of 1 to {image.clip_skip}.",
+            "clip_skip",
+        )
+    if body.flow_shift is not None and image.model_sampling not in {
+        "sd3",
+        "auraflow",
+    }:
+        raise unsupported(
+            "a flow shift", "Leave its schedule to it.", "flow_shift"
+        )
+    hires = None
+    if body.hires is not None:
+        steps = body.hires.steps or body.steps or image.steps
+        if steps != image.steps and (image.max_steps or 0) < steps:
+            raise out_of_range(
+                f"{name} takes up to {image.max_steps or image.steps} "
+                f"steps; a second pass of {steps} is too many.",
+                "hires",
+            )
+        # ComfyUI's KSampler, truncated as Python does.
+        schedule = int(steps / body.hires.denoise)
+        if schedule > sdcpp.HIRES_SCHEDULE:
+            raise out_of_range(
+                f"A second pass of {steps} steps at denoise "
+                f"{body.hires.denoise:g} runs the end of a schedule of "
+                f"{schedule} steps, and the engine makes at most "
+                f"{sdcpp.HIRES_SCHEDULE}. Raise its denoise.",
+                "hires",
+            )
+        _, (width, height) = sdcpp.fit_hires(
+            body.size, body.hires.size, image.size
+        )
+        hires = sdcpp.Hires(
+            width=width,
+            height=height,
+            steps=steps,
+            strength=sdcpp.hires_strength(steps, schedule),
+            upscaler=body.hires.upscaler,
+        )
     started = body.init_image is not None
     return sdcpp.Inputs(
         negative_prompt=body.negative_prompt or None,
@@ -763,17 +825,16 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
         strength=(body.strength or image.strength) if started else None,
         mask_image=body.mask_image,
         ref_images=tuple(body.ref_images),
+        clip_skip=body.clip_skip,
+        flow_shift=body.flow_shift,
+        hires=hires,
     )
 
 
-# The most pixels a picture sent with a request may have: about 64 MB
-# decoded. Pictures are decoded here, never by `sd-server`'s C decoder.
-PICTURE_PIXELS = 16_000_000
 # What reference pictures share: each adds its own tokens to what the model
 # attends to. Their memory grows with how many there are (the catalog's
 # `ref_mb` each), not with this size; none larger has been tried.
 REFERENCE_PIXELS = 1024 * 1024
-_FORMATS = ("PNG", "JPEG", "WEBP")
 
 
 def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
@@ -796,17 +857,15 @@ def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
     size = (width, height)
     start = mask = None
     if inputs.init_image is not None:
-        start = _png(
-            ImageOps.fit(_decode(inputs.init_image, "RGB", "init_image"), size)
-        )
+        picture = pictures.decode(inputs.init_image, "RGB", "init_image")
+        start = pictures.png(ImageOps.fit(picture, size))
     if inputs.mask_image is not None:
-        mask = _png(
-            ImageOps.fit(_decode(inputs.mask_image, "L", "mask_image"), size)
-        )
+        picture = pictures.decode(inputs.mask_image, "L", "mask_image")
+        mask = pictures.png(ImageOps.fit(picture, size))
     share = REFERENCE_PIXELS / max(1, len(inputs.ref_images))
     references = []
     for sent in inputs.ref_images:
-        picture = _decode(sent, "RGB", "ref_images")
+        picture = pictures.decode(sent, "RGB", "ref_images")
         scale = min(1.0, math.sqrt(share / (picture.width * picture.height)))
         picture.thumbnail(
             (
@@ -814,55 +873,13 @@ def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
                 max(16, int(picture.height * scale)),
             )
         )
-        references.append(_png(picture))
+        references.append(pictures.png(picture))
     return dataclasses.replace(
         inputs,
         init_image=start,
         mask_image=mask,
         ref_images=tuple(references),
     )
-
-
-def _decode(sent: str, mode: str, field: str) -> Image.Image:
-    """A base64 PNG, JPEG or WebP, or a data URL of one, upright."""
-
-    def too_large(size: str) -> problems.ProblemError:
-        return problems.ProblemError(
-            400,
-            "invalid_image",
-            "Picture too large",
-            f"A picture sent with the request is {size}more than "
-            f"{PICTURE_PIXELS // 1_000_000} MP. Send a smaller one.",
-            field=field,
-        )
-
-    if sent.startswith("data:"):
-        header, _, sent = sent.partition(",")
-        if not header.endswith(";base64"):
-            sent = ""
-    try:
-        raw = base64.b64decode(sent, validate=True)
-        with Image.open(io.BytesIO(raw), formats=_FORMATS) as picture:
-            if picture.width * picture.height > PICTURE_PIXELS:
-                raise too_large(f"{picture.width}×{picture.height}, ")
-            return ImageOps.exif_transpose(picture).convert(mode)
-    except (Image.DecompressionBombError, MemoryError) as error:
-        raise too_large("") from error
-    except (ValueError, OSError) as error:
-        raise problems.ProblemError(
-            400,
-            "invalid_image",
-            "Not a picture",
-            "A picture sent with the request is not a base64 PNG, JPEG or "
-            "WebP. Send it again as one.",
-            field=field,
-        ) from error
-
-
-def _png(picture: Image.Image) -> str:
-    out = io.BytesIO()
-    picture.save(out, format="PNG")
-    return base64.b64encode(out.getvalue()).decode()
 
 
 async def _image_events(

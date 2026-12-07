@@ -139,6 +139,8 @@ def test_a_link_to_a_missing_node_or_output_is_named() -> None:
         ({"prompt": "x", "seed": -1}, "Seed must be from 0 to 2,147,483,647."),
         ({"prompt": "x", "steps": 2.5}, "Steps must be a whole number."),
         ({"prompt": "x", "seed": "seven"}, "Seed must be a number."),
+        ({"prompt": "x", "seed": float("inf")}, "Seed must be a number."),
+        ({"prompt": "x", "steps": float("nan")}, "Steps must be a number."),
         ({"prompt": 3}, "Prompt must be text."),
         ({"prompt": "x" * 20_001}, "Prompt may be at most 20,000 characters."),
         (

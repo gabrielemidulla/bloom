@@ -146,6 +146,7 @@ def _compile(body: dict[str, Any]) -> schemas.ImagesIn:
     return graph.fold(
         graph.lower(graph.ImageGraphIn.model_validate(body)),
         _IMAGE,
+        name="Painter",
         role=_ROLE,
     )
 
@@ -297,16 +298,17 @@ def test_a_schedule_too_long_for_the_model_names_the_sampler() -> None:
     assert "schedule of 60" in problem.detail
 
 
-def _sampler_fed_by_a_sampler() -> dict[str, Any]:
+def _three_samplers() -> dict[str, Any]:
     body = _chain({"prompt": "a fox"})
-    body["nodes"]["again"] = {
-        "type": "sd.sampler",
-        "inputs": {
-            **body["nodes"]["sampler"]["inputs"],
-            "latent_image": _link("sampler", "latent"),
-        },
-    }
-    body["nodes"]["decode"]["inputs"]["samples"] = _link("again", "latent")
+    for before, sampler in (("sampler", "again"), ("again", "third")):
+        body["nodes"][sampler] = {
+            "type": "sd.sampler",
+            "inputs": {
+                **body["nodes"]["sampler"]["inputs"],
+                "latent_image": _link(before, "latent"),
+            },
+        }
+    body["nodes"]["decode"]["inputs"]["samples"] = _link("third", "latent")
     return body
 
 
@@ -319,10 +321,10 @@ def _decoded_straight(body: dict[str, Any]) -> dict[str, Any]:
     ("body", "code", "node", "says"),
     [
         (
-            _sampler_fed_by_a_sampler(),
+            _three_samplers(),
             "not_expressible",
-            "again",
-            "samples again what KSampler “sampler” made",
+            "third",
+            "samples a third time what other KSamplers made",
         ),
         (
             _chain({"prompt": "a fox", "denoise": 0.5}),
@@ -517,6 +519,87 @@ _any_node = strategies.one_of(
             "type": strategies.just("sd.vae_decode"),
             "inputs": strategies.fixed_dictionaries(
                 {"samples": _any_link, "vae": _any_link}
+            ),
+        }
+    ),
+    strategies.fixed_dictionaries(
+        {
+            "type": strategies.just("sd.vae_encode_inpaint"),
+            "inputs": strategies.fixed_dictionaries(
+                {
+                    "pixels": strategies.just(_picture(32, 48)),
+                    "vae": _any_link,
+                    "mask": strategies.sampled_from(
+                        [_picture(8, 8), "bm90IGEgcGljdHVyZQ=="]
+                    ),
+                    "grow_mask_by": strategies.integers(0, 64),
+                }
+            ),
+        }
+    ),
+    strategies.fixed_dictionaries(
+        {
+            "type": strategies.just("sd.set_latent_noise_mask"),
+            "inputs": strategies.fixed_dictionaries(
+                {"samples": _any_link, "mask": strategies.just(_picture(8, 8))}
+            ),
+        }
+    ),
+    strategies.fixed_dictionaries(
+        {
+            "type": strategies.just("sd.latent_upscale"),
+            "inputs": strategies.fixed_dictionaries(
+                {
+                    "samples": _any_link,
+                    "upscale_method": strategies.sampled_from(
+                        ["nearest-exact", "bilinear", "area"]
+                    ),
+                    "width": strategies.integers(0, 16384),
+                    "height": strategies.integers(0, 16384),
+                    "crop": strategies.sampled_from(["disabled", "center"]),
+                }
+            ),
+        }
+    ),
+    strategies.fixed_dictionaries(
+        {
+            "type": strategies.just("sd.latent_upscale_by"),
+            "inputs": strategies.fixed_dictionaries(
+                {"samples": _any_link, "scale_by": strategies.floats(0.01, 8)}
+            ),
+        }
+    ),
+    strategies.fixed_dictionaries(
+        {
+            "type": strategies.just("sd.clip_set_last_layer"),
+            "inputs": strategies.fixed_dictionaries(
+                {
+                    "clip": _any_link,
+                    "stop_at_clip_layer": strategies.integers(-24, -1),
+                }
+            ),
+        }
+    ),
+    strategies.fixed_dictionaries(
+        {
+            "type": strategies.sampled_from(
+                [
+                    "sd.model_sampling_sd3",
+                    "sd.model_sampling_auraflow",
+                    "sd.model_sampling_flux",
+                ]
+            ),
+            "inputs": strategies.fixed_dictionaries({"model": _any_link}),
+        }
+    ),
+    strategies.fixed_dictionaries(
+        {
+            "type": strategies.just("sd.flux_guidance"),
+            "inputs": strategies.fixed_dictionaries(
+                {
+                    "conditioning": _any_link,
+                    "guidance": strategies.floats(0, 100),
+                }
             ),
         }
     ),
@@ -799,13 +882,13 @@ def test_a_graph_refused_names_its_node_before_anything_loads(
 ) -> None:
     _bind(client)
 
-    response = client.post("/v1/images/graph", json=_sampler_fed_by_a_sampler())
+    response = client.post("/v1/images/graph", json=_three_samplers())
 
     assert response.status_code == 400
     assert response.headers["content-type"] == problems.MEDIA_TYPE
     assert (response.json()["code"], response.json()["node"]) == (
         "not_expressible",
-        "again",
+        "third",
     )
     assert engine.generations == []
 
@@ -889,6 +972,7 @@ def _fold_loras(body: dict[str, Any]) -> schemas.ImagesIn:
     return graph.fold(
         graph.lower(graph.ImageGraphIn.model_validate(body)),
         _IMAGE,
+        name="Painter",
         role=_ROLE,
         covers=_COVERS,
     )
@@ -991,3 +1075,39 @@ def test_prompts_through_different_loras_are_not_expressible() -> None:
     found = _lora_refusal(body)
 
     assert (found.code, found.node) == ("not_expressible", "lora0")
+
+
+def test_strengths_that_add_up_past_the_engines_are_refused() -> None:
+    once = {"type": "sd.load_lora_model_only", "lora_name": "style"}
+
+    found = _lora_refusal(
+        _with_loras(
+            {**once, "strength_model": 60}, {**once, "strength_model": 60}
+        )
+    )
+
+    assert (found.code, found.node) == ("not_expressible", "lora0")
+    assert "at 120 in all" in found.detail
+
+
+def test_more_loras_than_the_engine_takes_are_refused_on_the_ninth() -> None:
+    names = [f"style{index}" for index in range(9)]
+    body = _with_loras(
+        *(
+            {"type": "sd.load_lora_model_only", "lora_name": name}
+            for name in names
+        )
+    )
+
+    with pytest.raises(problems.ProblemError) as caught:
+        graph.fold(
+            graph.lower(graph.ImageGraphIn.model_validate(body)),
+            _IMAGE,
+            name="Painter",
+            role=_ROLE,
+            covers=dict.fromkeys(names, ("model",)),
+        )
+
+    found = caught.value.problem
+    assert (found.code, found.node) == ("not_expressible", "lora8")
+    assert "at most 8" in found.detail

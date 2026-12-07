@@ -82,6 +82,9 @@ class LoadSpec:
         keep_alive: Seconds the instance stays loaded when idle.
         config: Engine-specific settings (files, context size, ...).
         name: What people call it; its key if empty.
+        plain: For a request that needs more than the model's own least
+            (reference pictures), the spec without that: the request runs
+            on no slower kind of device than it would (`plan`).
     """
 
     key: str
@@ -90,6 +93,7 @@ class LoadSpec:
     keep_alive: float
     config: Any = None
     name: str = ""
+    plain: "LoadSpec | None" = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -147,6 +151,8 @@ class Instance:
         measured_exactly: Whether the driver attributed `measured_mb` to
             its process, rather than it being the device's growth.
         notes: What it gave up to run.
+        room_for: The instances its load unloaded, and was granted less
+            to leave room for (`plan.Plan.room_for`), as they were then.
         pinned: Never unloaded automatically.
         busy: Requests in flight.
         keep_alive: Seconds it stays loaded when idle.
@@ -164,6 +170,7 @@ class Instance:
     measured_mb: int | None = None
     measured_exactly: bool = False
     notes: tuple[Note, ...] = ()
+    room_for: tuple["Instance", ...] = ()
     pinned: bool = False
     busy: int = 0
     keep_alive: float = 0

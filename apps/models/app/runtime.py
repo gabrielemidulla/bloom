@@ -343,10 +343,10 @@ class Runtime:
 
         Args:
             spec: What to load.
-            fewer_references: For a request with reference pictures past
-                the first, which need more memory: `spec` with one fewer,
-                two fewer and so on, down to one. Where it does not fit,
-                the refusal says how many would.
+            fewer_references: For a request with reference pictures,
+                which need more memory: `spec` with one fewer, two fewer
+                and so on, down to none. Where it does not fit, the
+                refusal says how many would.
 
         Yields:
             The ready instance.
@@ -368,9 +368,10 @@ class Runtime:
             ) from None
         except sched.InsufficientMemoryError as error:
             name = self.name(spec.key)
+            asked = len(fewer_references)
             most = next(
                 (
-                    len(fewer_references) - index
+                    asked - 1 - index
                     for index, fewer in enumerate(fewer_references)
                     if not self.scheduler.refuses(fewer)
                 ),
@@ -382,14 +383,18 @@ class Runtime:
                     for cause, action in _ACTIONS.items()
                     if cause in error.causes
                 ]
-                pictures = "picture" if most == 1 else "pictures"
+                if most:
+                    pictures = "picture" if most == 1 else "pictures"
+                    instead = f"Send at most {most} reference {pictures}"
+                else:
+                    instead = "Send it without reference pictures"
                 raise problems.ProblemError(
                     503,
                     "insufficient_memory",
                     "Not enough memory",
-                    f"{name} cannot take {len(fewer_references) + 1} "
-                    f"reference pictures: {error}. Send at most {most} "
-                    f"reference {pictures}"
+                    f"{name} cannot take {asked} reference "
+                    f"{'picture' if asked == 1 else 'pictures'}: {error}. "
+                    f"{instead}"
                     + "".join(f", or {action}" for action in actions)
                     + ".",
                 ) from None

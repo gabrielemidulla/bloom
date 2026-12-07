@@ -79,7 +79,8 @@ export interface Problem {
 }
 
 /** How many reference pictures the model manager says would fit. */
-const AT_MOST = /Send at most (\d+) reference pictures?\b/;
+const AT_MOST =
+  /Send at most (\d+) reference pictures?\b|Send it without reference pictures/;
 
 /**
  * Says what went wrong, as a title and a hint. An unknown problem's detail
@@ -96,6 +97,12 @@ export function explain(problem: Problem | null | undefined): [string, string] {
       ? AT_MOST.exec(detail)
       : null;
   if (!most) return known;
+  if (most[1] === undefined) {
+    return [
+      'Reference pictures do not fit in memory now.',
+      'Try without reference pictures, or ask an admin to choose a smaller model.',
+    ];
+  }
   const count = Number(most[1]);
   const pictures = count === 1 ? 'picture' : 'pictures';
   return [

@@ -131,7 +131,7 @@ Model manager, passed through by core unchanged.
 | <span id="init_image_required" />`init_image_required` | 400 | A `strength` or a mask needs a starting picture. Add an `init_image`, or leave them out. |
 | <span id="invalid_image" />`invalid_image` | 400 | A picture sent is not a PNG, JPEG or WebP in base64, or is too large (16 MP to the model manager, 40 MP to Images and the Lab). Send one of those, smaller. |
 | <span id="invalid_graph" />`invalid_graph` | 400 | An [image graph](/reference/model-manager-api#image-graphs) cannot run as given: a link to a node or output that is not there or of the wrong kind, a loop, not exactly one VAE Decode, or no prompt. `node` names the node; connect it again, or set what it lacks. |
-| <span id="not_expressible" />`not_expressible` | 400 | An image graph says something one picture request cannot, such as a KSampler that starts from another KSampler's latent. `node` names the node, and `detail` what to change. |
+| <span id="not_expressible" />`not_expressible` | 400 | An image graph says something one picture request cannot, such as a third KSampler, or a second that differs from the first in its prompts. `node` names the node, and `detail` what to change. |
 | <span id="unreadable_audio" />`unreadable_audio` | 400 | A transcription upload could not be decoded as audio: it is empty, damaged or in an unsupported format. Send a recording in a common format, such as WAV, MP3, M4A, OGG or WebM. |
 | <span id="unauthorized" />`unauthorized` | 401 | The model manager's own token is missing or wrong. Only seen by a direct caller; core reports it as `models_unauthorized`. |
 

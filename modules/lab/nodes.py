@@ -21,6 +21,7 @@ from PIL import Image
 from PIL import ImageOps
 
 import media
+import ops
 import runlog
 import workflow
 
@@ -56,12 +57,14 @@ class Context:
         workflow_id: The workflow it runs.
         tell: Hands readers the node's progress, its fraction done and
             text so far.
+        notes: What its model said it gave up or changed, for people.
     """
 
     app: bloom_sdk.Module
     user_id: str
     workflow_id: str
     tell: Callable[[float | None, str | None], None]
+    notes: list[str] = dataclasses.field(default_factory=list)
 
 
 Run = Callable[[Context, Values], Awaitable[Outputs]]
@@ -165,6 +168,171 @@ async def _resize(context: Context, values: Values) -> Outputs:
     return {"image": await _keep(context, made)}
 
 
+# The most pixels Grow Mask's tapered canvas may have: a few times a
+# picture's, as each of its passes keeps a copy.
+_GROW_CANVAS = 4 * media.MAX_PIXELS
+
+
+def _bounded(width: int, height: int) -> None:
+    """Refuses to make a picture over `media.MAX_PIXELS`, before it does."""
+    if min(width, height) < 1:
+        side = "wide" if width < 1 else "high"
+        raise NodeError(
+            "picture_too_small",
+            f"This would make a picture 0 pixels {side}. Scale it by more.",
+        )
+    if width * height > media.MAX_PIXELS:
+        raise NodeError(
+            "picture_too_large",
+            f"This would make a picture of {width:,} × {height:,} pixels, "
+            f"and the Lab makes up to {media.MAX_PIXELS:,}. Make it smaller.",
+        )
+
+
+async def _mask(context: Context, mask: runlog.ImageOutput) -> Image.Image:
+    return (await _read(context, mask)).convert("L")
+
+
+async def _crop(context: Context, values: Values) -> Outputs:
+    picture = await _read(context, values["image"])
+    made = await asyncio.to_thread(
+        ops.crop_image,
+        picture,
+        values["width"],
+        values["height"],
+        values["x"],
+        values["y"],
+    )
+    return {"image": await _keep(context, made)}
+
+
+async def _scale_by(context: Context, values: Values) -> Outputs:
+    picture = await _read(context, values["image"])
+    scale = values["scale_by"]
+    _bounded(round(picture.width * scale), round(picture.height * scale))
+    made = await asyncio.to_thread(
+        ops.scale_by, picture, values["upscale_method"], scale
+    )
+    return {"image": await _keep(context, made)}
+
+
+async def _invert(context: Context, values: Values) -> Outputs:
+    picture = await _read(context, values["image"])
+    made = await asyncio.to_thread(ops.invert_image, picture)
+    return {"image": await _keep(context, made)}
+
+
+async def _blend(context: Context, values: Values) -> Outputs:
+    first = await _read(context, values["image1"])
+    second = await _read(context, values["image2"])
+    made = await asyncio.to_thread(
+        ops.blend_images,
+        first,
+        second,
+        values["blend_factor"],
+        values["blend_mode"],
+    )
+    return {"image": await _keep(context, made)}
+
+
+async def _pad_for_outpaint(context: Context, values: Values) -> Outputs:
+    picture = await _read(context, values["image"])
+    margins = tuple(values[side] for side in ("left", "top", "right", "bottom"))
+    _bounded(
+        picture.width + margins[0] + margins[2],
+        picture.height + margins[1] + margins[3],
+    )
+    padded, mask = await asyncio.to_thread(
+        ops.pad_for_outpaint, picture, margins, values["feathering"]
+    )
+    return {
+        "image": await _keep(context, padded),
+        "mask": await _keep(context, mask),
+    }
+
+
+async def _solid_mask(context: Context, values: Values) -> Outputs:
+    _bounded(values["width"], values["height"])
+    made = await asyncio.to_thread(
+        ops.solid_mask,
+        values["value"],
+        values["width"],
+        values["height"],
+    )
+    return {"mask": await _keep(context, made)}
+
+
+async def _invert_mask(context: Context, values: Values) -> Outputs:
+    mask = await _mask(context, values["mask"])
+    made = await asyncio.to_thread(ops.invert_mask, mask)
+    return {"mask": await _keep(context, made)}
+
+
+async def _grow_mask(context: Context, values: Values) -> Outputs:
+    mask = await _mask(context, values["mask"])
+    tapered = values["tapered_corners"] != "false"
+    steps = ops.grow_steps((mask.height, mask.width), values["expand"], tapered)
+    # A tapered mask is grown on a canvas wider by `steps` each side, unless
+    # it becomes solid.
+    canvas = (mask.height + 2 * steps) * (mask.width + 2 * steps)
+    if (
+        tapered
+        and steps < mask.height + mask.width - 1
+        and (canvas > _GROW_CANVAS)
+    ):
+        raise NodeError(
+            "picture_too_large",
+            f"Growing this {mask.width:,} × {mask.height:,} mask by {steps:,} "
+            "pixels with tapered corners takes more memory than the Lab "
+            "gives a step. Grow it by less, or set Tapered to false.",
+        )
+    made = await asyncio.to_thread(
+        ops.grow_mask, mask, values["expand"], tapered
+    )
+    return {"mask": await _keep(context, made)}
+
+
+async def _feather_mask(context: Context, values: Values) -> Outputs:
+    mask = await _mask(context, values["mask"])
+    sides = [values[side] for side in ("left", "top", "right", "bottom")]
+    made = await asyncio.to_thread(ops.feather_mask, mask, *sides)
+    return {"mask": await _keep(context, made)}
+
+
+async def _composite_masks(context: Context, values: Values) -> Outputs:
+    destination = await _mask(context, values["destination"])
+    source = await _mask(context, values["source"])
+    made = await asyncio.to_thread(
+        ops.composite_masks,
+        destination,
+        source,
+        values["x"],
+        values["y"],
+        values["operation"],
+    )
+    return {"mask": await _keep(context, made)}
+
+
+async def _threshold_mask(context: Context, values: Values) -> Outputs:
+    mask = await _mask(context, values["mask"])
+    made = await asyncio.to_thread(ops.threshold_mask, mask, values["value"])
+    return {"mask": await _keep(context, made)}
+
+
+async def _image_to_mask(context: Context, values: Values) -> Outputs:
+    picture = await _read(context, values["image"])
+    made = await asyncio.to_thread(
+        ops.image_to_mask, picture, values["channel"]
+    )
+    return {"mask": await _keep(context, made)}
+
+
+async def _mask_to_image(context: Context, values: Values) -> Outputs:
+    mask = await _mask(context, values["mask"])
+    made = await asyncio.to_thread(ops.mask_to_image, mask)
+    return {"image": await _keep(context, made)}
+
+
 async def _preview_image(_: Context, __: Values) -> Outputs:
     # The canvas shows the picture it is given.
     return {}
@@ -254,6 +422,7 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
         on_progress=lambda fraction: context.tell(fraction, None),
         **pictures,
     )
+    context.notes.extend(image.notes)
     return {
         "image": await _keep_drawn(context, image),
         "seed": _number(image.seed),
@@ -288,6 +457,7 @@ async def _vae_decode(context: Context, values: Values) -> Outputs:
         graph,
         on_progress=lambda fraction: context.tell(fraction, None),
     )
+    context.notes.extend(image.notes)
     return {"image": await _keep_drawn(context, image)}
 
 
@@ -302,6 +472,19 @@ RUNS: dict[str, Run] = {
     "lab.resize": _resize,
     "lab.save_image": _save_image,
     "lab.preview_image": _preview_image,
+    "lab.crop": _crop,
+    "lab.scale_by": _scale_by,
+    "lab.invert": _invert,
+    "lab.blend": _blend,
+    "lab.pad_for_outpaint": _pad_for_outpaint,
+    "lab.solid_mask": _solid_mask,
+    "lab.invert_mask": _invert_mask,
+    "lab.grow_mask": _grow_mask,
+    "lab.feather_mask": _feather_mask,
+    "lab.composite_masks": _composite_masks,
+    "lab.threshold_mask": _threshold_mask,
+    "lab.image_to_mask": _image_to_mask,
+    "lab.mask_to_image": _mask_to_image,
     "model.chat": _chat,
     "model.generate_image": _generate_image,
     # The other classic nodes run in its call: see `workflow.segment`.

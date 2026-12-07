@@ -243,8 +243,9 @@ class Scheduler:
         Its notes from the load (why it loads, only while it does), and,
         if it was granted less than it wants, what it shares its device
         with now: other models (by name unless `unnamed`), other programs,
-        an admin's cap; or, if nothing is there any more, that it was all
-        the device had when it loaded.
+        an admin's cap; with none of those, the models it left room for
+        that may come back yet (`plan.awaited`); or that it was all the
+        device had when it loaded.
         """
         notes = instance.notes
         if instance.state is not ledger.State.LOADING:
@@ -259,14 +260,25 @@ class Scheduler:
             and other.state is not ledger.State.STOPPING
             and ledger.held(other, device)
         ]
-        if unnamed and neighbours:
-            neighbours = ["other models"]
+        room_for = [
+            i.spec.name or i.key
+            for i in plan.awaited(
+                instance,
+                self._instances.values(),
+                self._clock(),
+                self._warm_for,
+            )
+        ]
+        if unnamed:
+            neighbours = ["other models"] if neighbours else []
+            room_for = ["other models"] if room_for else []
         note = plan.shared(
             instance,
             self._called(device),
             neighbours,
             self._read(device),
             self._cap_mb.get(device),
+            room_for,
         )
         return (*notes, note)
 
@@ -757,6 +769,7 @@ class Scheduler:
             placement=decided.placement,
             reserved_mb=decided.grant_mb,
             notes=notes,
+            room_for=decided.room_for,
             keep_alive=spec.keep_alive,
             last_used=self._clock(),
             pinned=pinned,
@@ -768,6 +781,9 @@ class Scheduler:
     def _evict(self, victim: ledger.Instance, by: str | None) -> None:
         """Remembers that `victim` goes for `by` (None: other programs)."""
         self._evicted[victim.key] = (by, victim.last_used + victim.keep_alive)
+        # It leaves room for no one now; kept, the models it left room for
+        # would chain every instance unloaded since start, one per swap.
+        victim.room_for = ()
 
     async def _load(
         self,
@@ -859,7 +875,10 @@ class Scheduler:
             # anywhere else.
             spec = fallback.spec
             decided = plan.Plan(
-                plan.Step.SHRINK, fallback.placement, fallback.reserved_mb
+                plan.Step.SHRINK,
+                fallback.placement,
+                fallback.reserved_mb,
+                room_for=fallback.room_for,
             )
         else:
             devices = [placement.device for placement in spec.placements]

@@ -155,4 +155,141 @@ STARTERS = [
             },
         ),
     ),
+    Starter(
+        id="hires_fix",
+        description=(
+            "Text to image in two passes, as ComfyUI's hires fix: the "
+            "latent enlarged half again, and a second KSampler finishes it."
+        ),
+        workflow=workflow.WorkflowIn(
+            name="Hires fix (nodes)",
+            nodes={
+                "checkpoint": _node("sd.load_checkpoint", 0, 0),
+                "positive": _node(
+                    "sd.encode_prompt",
+                    320,
+                    0,
+                    clip=_link("checkpoint", "clip"),
+                    text="a lighthouse on a quiet winter sea, fine detail",
+                ),
+                "negative": _node(
+                    "sd.encode_prompt",
+                    320,
+                    300,
+                    clip=_link("checkpoint", "clip"),
+                ),
+                "latent": _node("sd.empty_latent", 320, 600),
+                "sampler": _node(
+                    "sd.sampler",
+                    640,
+                    0,
+                    model=_link("checkpoint", "model"),
+                    positive=_link("positive", "conditioning"),
+                    negative=_link("negative", "conditioning"),
+                    latent_image=_link("latent", "latent"),
+                ),
+                "upscale": _node(
+                    "sd.latent_upscale_by",
+                    960,
+                    0,
+                    samples=_link("sampler", "latent"),
+                    # Smoother than ComfyUI's nearest-exact, which leaves a
+                    # grid where the first pass is kept.
+                    upscale_method="bilinear",
+                    scale_by=1.5,
+                ),
+                "finish": _node(
+                    "sd.sampler",
+                    1280,
+                    0,
+                    model=_link("checkpoint", "model"),
+                    positive=_link("positive", "conditioning"),
+                    negative=_link("negative", "conditioning"),
+                    latent_image=_link("upscale", "latent"),
+                    denoise=0.5,
+                ),
+                "decode": _node(
+                    "sd.vae_decode",
+                    1600,
+                    0,
+                    samples=_link("finish", "latent"),
+                    vae=_link("checkpoint", "vae"),
+                ),
+                "keep": _node(
+                    "lab.save_image", 1920, 0, images=_link("decode", "image")
+                ),
+            },
+        ),
+    ),
+    Starter(
+        id="inpaint",
+        description=(
+            "A picture repainted where a second, black and white one is "
+            "white, as ComfyUI inpaints with Set Latent Noise Mask: upload "
+            "both."
+        ),
+        workflow=workflow.WorkflowIn(
+            name="Inpaint (nodes)",
+            nodes={
+                "checkpoint": _node("sd.load_checkpoint", 0, 0),
+                "photo": _node("lab.picture", 0, 300),
+                "painted": _node("lab.picture", 0, 700),
+                "positive": _node(
+                    "sd.encode_prompt",
+                    320,
+                    0,
+                    clip=_link("checkpoint", "clip"),
+                    text="a vase of white tulips",
+                ),
+                "negative": _node(
+                    "sd.encode_prompt",
+                    320,
+                    300,
+                    clip=_link("checkpoint", "clip"),
+                ),
+                "mask": _node(
+                    "lab.image_to_mask",
+                    320,
+                    700,
+                    image=_link("painted", "image"),
+                ),
+                "encode": _node(
+                    "sd.vae_encode",
+                    640,
+                    300,
+                    pixels=_link("photo", "image"),
+                    vae=_link("checkpoint", "vae"),
+                ),
+                # Rather than VAE Encode (for Inpainting), whose repainted
+                # part shows a faint seam: what is kept blends in.
+                "masked": _node(
+                    "sd.set_latent_noise_mask",
+                    640,
+                    600,
+                    samples=_link("encode", "latent"),
+                    mask=_link("mask", "mask"),
+                ),
+                "sampler": _node(
+                    "sd.sampler",
+                    960,
+                    0,
+                    model=_link("checkpoint", "model"),
+                    positive=_link("positive", "conditioning"),
+                    negative=_link("negative", "conditioning"),
+                    latent_image=_link("masked", "latent"),
+                    denoise=0.75,
+                ),
+                "decode": _node(
+                    "sd.vae_decode",
+                    1280,
+                    0,
+                    samples=_link("sampler", "latent"),
+                    vae=_link("checkpoint", "vae"),
+                ),
+                "keep": _node(
+                    "lab.save_image", 1600, 0, images=_link("decode", "image")
+                ),
+            },
+        ),
+    ),
 ]

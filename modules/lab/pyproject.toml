@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Wire models and small steps into workflows, and run them."
 authors = [{ name = "Bloom team" }]
 requires-python = ">=3.12"
-dependencies = ["bloom-sdk>=0.1,<0.2", "pillow>=11.0"]
+dependencies = [
+    "bloom-sdk>=0.1,<0.2",
+    "numpy>=2.0",
+    "pillow>=11.0",
+]
 
 [dependency-groups]
 dev = ["pytest>=9.0", "ruff>=0.15"]

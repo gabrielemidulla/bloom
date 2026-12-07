@@ -3933,6 +3933,49 @@
         "title": "ChatIn",
         "description": "OpenAI chat completion request; `model` is a role name.\n\nFields other than these are passed to the engine unchanged.\n\nAttributes:\n    model: The role to answer with.\n    messages: OpenAI-style messages.\n    stream: Whether to answer with server-sent chunks.\n    thinking: Whether a reasoning model may think before it answers;\n        unset leaves it to the model. Bloom's own field: each engine\n        gets it in its own form, or not at all if it has none."
       },
+      "ClipSetLastLayerInputs": {
+        "properties": {
+          "clip": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a CLIP.",
+            "x-bloom-socket": "clip"
+          },
+          "stop_at_clip_layer": {
+            "type": "integer",
+            "maximum": -1.0,
+            "minimum": -24.0,
+            "title": "Stop At Clip Layer",
+            "default": -1
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "clip"
+        ],
+        "title": "ClipSetLastLayerInputs",
+        "description": "CLIP Set Last Layer's inputs.\n\nAttributes:\n    clip: The text encoder.\n    stop_at_clip_layer: The layer the prompt is taken from, counted\n        back from the last (-1)."
+      },
+      "ClipSetLastLayerNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.clip_set_last_layer",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ClipSetLastLayerInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "ClipSetLastLayerNode",
+        "description": "CLIP Set Last Layer: a CLIP that stops at an earlier layer."
+      },
       "Device": {
         "properties": {
           "id": {
@@ -4305,6 +4348,49 @@
         "title": "Fit",
         "description": "How a variant fits this machine when nothing else is loaded.\n\nAttributes:\n    kind: `gpu`, `cpu`, or `none` when it fits no device.\n    device: Device it would load on, e.g. `cuda:0`.\n    memory_mb: Memory it is expected to need there (on the closest\n        device when it fits none).\n    reason: A sentence for people."
       },
+      "FluxGuidanceInputs": {
+        "properties": {
+          "conditioning": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a CONDITIONING.",
+            "x-bloom-socket": "conditioning"
+          },
+          "guidance": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Guidance",
+            "default": 3.5
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conditioning"
+        ],
+        "title": "FluxGuidanceInputs",
+        "description": "Flux Guidance's inputs.\n\nAttributes:\n    conditioning: The encoded prompt.\n    guidance: The guidance a distilled model takes as an input."
+      },
+      "FluxGuidanceNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.flux_guidance",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/FluxGuidanceInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "FluxGuidanceNode",
+        "description": "Flux Guidance: conditioning with a distilled model's guidance."
+      },
       "Gpu": {
         "properties": {
           "index": {
@@ -4418,6 +4504,52 @@
         ],
         "title": "Hardware",
         "description": "What this machine offers.\n\nAttributes:\n    platform: OS and architecture, e.g. `linux-x86_64`.\n    cpu_name: CPU model name, if the OS says.\n    cpu_count: Logical CPUs available to this process.\n    ram_total_mb: RAM, honouring a cgroup limit.\n    ram_available_mb: RAM available when Bloom started.\n    gpus: NVIDIA GPUs.\n    metal: Whether Apple Metal is available.\n    overridden: Whether an admin override replaced detected values.\n    devices: Devices with Bloom's memory budget on each."
+      },
+      "Hires": {
+        "properties": {
+          "size": {
+            "type": "string",
+            "pattern": "^[1-9]\\d{1,3}x[1-9]\\d{1,3}$",
+            "title": "Size"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
+          },
+          "denoise": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Denoise",
+            "default": 1.0
+          },
+          "upscaler": {
+            "type": "string",
+            "enum": [
+              "latent",
+              "latent_nearest_exact",
+              "latent_bicubic"
+            ],
+            "title": "Upscaler",
+            "default": "latent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "size"
+        ],
+        "title": "Hires",
+        "description": "A second pass over the first's latent, enlarged: a hires fix.\n\nIt runs with the first pass's prompts, seed, CFG scale, sampler and\nscheduler, as ComfyUI's second KSampler does when given the same.\n\nAttributes:\n    size: `WxH` of the picture drawn, kept up to the model's native\n        area and scaled down, aspect kept, beyond it; the first pass\n        (`size`) is scaled down with it.\n    steps: The steps it runs; the first pass's when unset.\n    denoise: The part of its schedule it runs, as ComfyUI's KSampler\n        means it: `steps` steps of a schedule of `int(steps /\n        denoise)`.\n    upscaler: How the latent is enlarged: `latent` (bilinear),\n        `latent_nearest_exact` or `latent_bicubic`."
       },
       "ImageDefaults": {
         "properties": {
@@ -4565,6 +4697,35 @@
             "minimum": 0.0,
             "title": "Ref Images",
             "default": 0
+          },
+          "clip_skip": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 48.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clip Skip"
+          },
+          "model_sampling": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sd3",
+                  "auraflow",
+                  "flux"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Sampling"
           }
         },
         "additionalProperties": false,
@@ -4574,7 +4735,7 @@
           "steps"
         ],
         "title": "ImageDefaults",
-        "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed: a request that sets it is\nrefused, never silently ignored. Every model takes a seed.\n\nAttributes:\n    size: Side of its native square, in pixels; larger requests are\n        scaled down to this area.\n    steps: Sampling steps.\n    max_steps: The most steps worth asking for; without it, `steps`\n        is fixed.\n    cfg_scale: Classifier-free guidance; 1 (none) for distilled models.\n    max_cfg_scale: The most guidance worth asking for; without it,\n        `cfg_scale` is fixed.\n    guidance: The guidance a guidance-distilled model (FLUX.1 dev)\n        takes as an input, if it takes one.\n    max_guidance: The most of it worth asking for; without it,\n        `guidance` is fixed.\n    negative_prompt: Whether a negative prompt does something: only\n        with classifier-free guidance above 1, so only where\n        `max_cfg_scale` lets a request raise it.\n    samplers: Sampling methods a request may choose.\n    sampler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    schedulers: Sigma schedulers a request may choose.\n    scheduler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    init_image: Whether it starts from a picture (`init_image` and\n        `strength`): image to image.\n    strength: How far it moves from a picture to start from when a\n        request does not say, above 0 up to 1; with `init_image` only.\n    mask: Whether it repaints only the white of a mask over the\n        starting picture: inpainting, which needs `init_image`.\n    ref_images: How many reference pictures it takes as conditioning\n        (FLUX.2, Kontext-style editing), up to 4; 0 for none."
+        "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed: a request that sets it is\nrefused, never silently ignored. Every model takes a seed.\n\nAttributes:\n    size: Side of its native square, in pixels; larger requests are\n        scaled down to this area.\n    steps: Sampling steps.\n    max_steps: The most steps worth asking for; without it, `steps`\n        is fixed.\n    cfg_scale: Classifier-free guidance; 1 (none) for distilled models.\n    max_cfg_scale: The most guidance worth asking for; without it,\n        `cfg_scale` is fixed.\n    guidance: The guidance a guidance-distilled model (FLUX.1 dev)\n        takes as an input, if it takes one.\n    max_guidance: The most of it worth asking for; without it,\n        `guidance` is fixed.\n    negative_prompt: Whether a negative prompt does something: only\n        with classifier-free guidance above 1, so only where\n        `max_cfg_scale` lets a request raise it.\n    samplers: Sampling methods a request may choose.\n    sampler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    schedulers: Sigma schedulers a request may choose.\n    scheduler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    init_image: Whether it starts from a picture (`init_image` and\n        `strength`): image to image.\n    strength: How far it moves from a picture to start from when a\n        request does not say, above 0 up to 1; with `init_image` only.\n    mask: Whether it repaints only the white of a mask over the\n        starting picture: inpainting, which needs `init_image`.\n    ref_images: How many reference pictures it takes as conditioning\n        (FLUX.2, Kontext-style editing), up to 4; 0 for none.\n    clip_skip: How many layers its text encoders have, where they are\n        CLIP and a request may choose the layer the prompt is taken\n        from (`clip_skip`, 1 to this); the fewest where it has two.\n        Unset where a request may not.\n    model_sampling: Which of ComfyUI's Model Sampling nodes describes\n        its schedule: `sd3` or `auraflow`, a flow a request may shift\n        (`flow_shift`); `flux`, a flow shifted by the size drawn,\n        which a request cannot change; unset for the rest."
       },
       "ImageGraphIn": {
         "properties": {
@@ -4608,20 +4769,56 @@
                     "$ref": "#/components/schemas/VaeEncodeNode"
                   },
                   {
+                    "$ref": "#/components/schemas/VaeEncodeInpaintNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SetLatentNoiseMaskNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LatentUpscaleNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LatentUpscaleByNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ClipSetLastLayerNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ModelSamplingSd3Node"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ModelSamplingAuraFlowNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ModelSamplingFluxNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/FluxGuidanceNode"
+                  },
+                  {
                     "$ref": "#/components/schemas/VaeDecodeNode"
                   }
                 ],
                 "discriminator": {
                   "propertyName": "type",
                   "mapping": {
+                    "sd.clip_set_last_layer": "#/components/schemas/ClipSetLastLayerNode",
                     "sd.empty_latent": "#/components/schemas/EmptyLatentNode",
                     "sd.encode_prompt": "#/components/schemas/EncodePromptNode",
+                    "sd.flux_guidance": "#/components/schemas/FluxGuidanceNode",
+                    "sd.latent_upscale": "#/components/schemas/LatentUpscaleNode",
+                    "sd.latent_upscale_by": "#/components/schemas/LatentUpscaleByNode",
                     "sd.load_checkpoint": "#/components/schemas/LoadCheckpointNode",
                     "sd.load_lora": "#/components/schemas/LoadLoraNode",
                     "sd.load_lora_model_only": "#/components/schemas/LoadLoraModelOnlyNode",
+                    "sd.model_sampling_auraflow": "#/components/schemas/ModelSamplingAuraFlowNode",
+                    "sd.model_sampling_flux": "#/components/schemas/ModelSamplingFluxNode",
+                    "sd.model_sampling_sd3": "#/components/schemas/ModelSamplingSd3Node",
                     "sd.sampler": "#/components/schemas/SamplerNode",
+                    "sd.set_latent_noise_mask": "#/components/schemas/SetLatentNoiseMaskNode",
                     "sd.vae_decode": "#/components/schemas/VaeDecodeNode",
-                    "sd.vae_encode": "#/components/schemas/VaeEncodeNode"
+                    "sd.vae_encode": "#/components/schemas/VaeEncodeNode",
+                    "sd.vae_encode_inpaint": "#/components/schemas/VaeEncodeInpaintNode"
                   }
                 }
               }
@@ -4686,7 +4883,7 @@
           },
           "size": {
             "type": "string",
-            "pattern": "^(auto|\\d{2,4}x\\d{2,4})$",
+            "pattern": "^(auto|[1-9]\\d{1,3}x[1-9]\\d{1,3})$",
             "title": "Size",
             "default": "auto"
           },
@@ -4835,6 +5032,42 @@
             "title": "Loras",
             "default": []
           },
+          "clip_skip": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 24.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clip Skip"
+          },
+          "flow_shift": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Flow Shift"
+          },
+          "hires": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hires"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "response_format": {
             "type": "string",
             "const": "b64_json",
@@ -4854,7 +5087,7 @@
           "prompt"
         ],
         "title": "ImagesIn",
-        "description": "OpenAI image generation request; `model` is a role name.\n\nAttributes:\n    model: The role to draw with.\n    prompt: What to draw.\n    n: How many pictures; picture *i* uses `seed + i`.\n    size: `WxH`, kept up to the model's native area and scaled down,\n        aspect kept, beyond it; `auto` is the native square.\n    seed: Makes a picture repeatable; drawn at random when unset.\n    steps: Sampling steps; the model's own default when unset.\n    negative_prompt: What to steer away from; only for a model that\n        declares `negative_prompt`, with guidance above 1.\n    cfg_scale: Classifier-free guidance; only within the model's\n        declared `max_cfg_scale`.\n    guidance: The guidance a distilled model such as FLUX.1 dev\n        takes as an input; only where the model declares it.\n    sampler: A sampling method the model declares.\n    scheduler: A sigma scheduler the model declares.\n    init_image: A picture to start from (image to image), base64 PNG,\n        JPEG or WebP, plain or as a data URL, at most 16 MP; cropped\n        to fill the size drawn.\n    strength: How far to move from `init_image`, from 0 (not at all)\n        to 1 (a new picture); with `init_image` only.\n    mask_image: Where to repaint over `init_image`: white is repainted,\n        black kept; with `init_image` only, cropped as it is.\n    ref_images: Pictures to condition on, as many as the model\n        declares (at most 4), shrunk to 1 MP between them.\n    loras: LoRAs from the library, each once, made for the model's\n        family. `<lora:…>` in a prompt is not one: it is left out of\n        the prompt, and a note says so.\n    response_format: Only `b64_json`: Bloom keeps no pictures.\n    stream: Answer with server-sent events: `image_generation.progress`\n        while it works, one `image_generation.completed` per picture,\n        or an `error`.\n\nA setting the model does not declare (`image` in its catalog entry) is\nrefused with `feature_unsupported`, one beyond its range with\n`parameter_out_of_range`: never silently ignored."
+        "description": "OpenAI image generation request; `model` is a role name.\n\nAttributes:\n    model: The role to draw with.\n    prompt: What to draw.\n    n: How many pictures; picture *i* uses `seed + i`.\n    size: `WxH`, kept up to the model's native area and scaled down,\n        aspect kept, beyond it; `auto` is the native square.\n    seed: Makes a picture repeatable; drawn at random when unset.\n    steps: Sampling steps; the model's own default when unset.\n    negative_prompt: What to steer away from; only for a model that\n        declares `negative_prompt`, with guidance above 1.\n    cfg_scale: Classifier-free guidance; only within the model's\n        declared `max_cfg_scale`.\n    guidance: The guidance a distilled model such as FLUX.1 dev\n        takes as an input; only where the model declares it.\n    sampler: A sampling method the model declares.\n    scheduler: A sigma scheduler the model declares.\n    init_image: A picture to start from (image to image), base64 PNG,\n        JPEG or WebP, plain or as a data URL, at most 16 MP; cropped\n        to fill the size drawn.\n    strength: How far to move from `init_image`, from 0 (not at all)\n        to 1 (a new picture); with `init_image` only.\n    mask_image: Where to repaint over `init_image`: white is repainted,\n        black kept; with `init_image` only, cropped as it is.\n    ref_images: Pictures to condition on, as many as the model\n        declares (at most 4), shrunk to 1 MP between them.\n    loras: LoRAs from the library, each once, made for the model's\n        family. `<lora:…>` in a prompt is not one: it is left out of\n        the prompt, and a note says so.\n    clip_skip: Which layer of its CLIP text encoder the prompt is\n        taken from, counted from the last (1); only where the model\n        declares `clip_skip`.\n    flow_shift: How far a flow model's schedule is shifted toward\n        noise, ComfyUI's `shift` (sigma = shift·t / (1 + (shift −\n        1)·t)); only where the model declares `model_sampling` `sd3`\n        or `auraflow`.\n    hires: A second pass at a larger size; the answer's `size` is\n        then its size.\n    response_format: Only `b64_json`: Bloom keeps no pictures.\n    stream: Answer with server-sent events: `image_generation.progress`\n        while it works, one `image_generation.completed` per picture,\n        or an `error`.\n\nA setting the model does not declare (`image` in its catalog entry) is\nrefused with `feature_unsupported`, one beyond its range with\n`parameter_out_of_range`: never silently ignored."
       },
       "ImagesOut": {
         "properties": {
@@ -4980,6 +5213,132 @@
         ],
         "title": "Kind",
         "description": "Kinds of cloud provider; each speaks OpenAI's chat completions."
+      },
+      "LatentUpscaleByInputs": {
+        "properties": {
+          "samples": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a LATENT.",
+            "x-bloom-socket": "latent"
+          },
+          "upscale_method": {
+            "type": "string",
+            "enum": [
+              "nearest-exact",
+              "bilinear",
+              "area",
+              "bicubic",
+              "bislerp"
+            ],
+            "title": "Upscale Method",
+            "default": "nearest-exact"
+          },
+          "scale_by": {
+            "type": "number",
+            "maximum": 8.0,
+            "minimum": 0.01,
+            "title": "Scale By",
+            "default": 1.5
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "samples"
+        ],
+        "title": "LatentUpscaleByInputs",
+        "description": "Upscale Latent By's inputs.\n\nAttributes:\n    samples: The latent.\n    upscale_method: How it is enlarged.\n    scale_by: By how much, each side rounded to whole latent pixels."
+      },
+      "LatentUpscaleByNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.latent_upscale_by",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/LatentUpscaleByInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "LatentUpscaleByNode",
+        "description": "Upscale Latent By: a latent enlarged by a factor."
+      },
+      "LatentUpscaleInputs": {
+        "properties": {
+          "samples": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a LATENT.",
+            "x-bloom-socket": "latent"
+          },
+          "upscale_method": {
+            "type": "string",
+            "enum": [
+              "nearest-exact",
+              "bilinear",
+              "area",
+              "bicubic",
+              "bislerp"
+            ],
+            "title": "Upscale Method",
+            "default": "nearest-exact"
+          },
+          "width": {
+            "type": "integer",
+            "maximum": 16384.0,
+            "minimum": 0.0,
+            "title": "Width",
+            "default": 512
+          },
+          "height": {
+            "type": "integer",
+            "maximum": 16384.0,
+            "minimum": 0.0,
+            "title": "Height",
+            "default": 512
+          },
+          "crop": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "center"
+            ],
+            "title": "Crop",
+            "default": "disabled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "samples"
+        ],
+        "title": "LatentUpscaleInputs",
+        "description": "Upscale Latent's inputs.\n\nAttributes:\n    samples: The latent.\n    upscale_method: How it is enlarged.\n    width: Width in pixels; 0 keeps the latent's proportion.\n    height: Height in pixels; 0 keeps the latent's proportion.\n    crop: `center` crops the latent to the new proportion first."
+      },
+      "LatentUpscaleNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.latent_upscale",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/LatentUpscaleInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "LatentUpscaleNode",
+        "description": "Upscale Latent: a latent enlarged to a size."
       },
       "LibraryCard": {
         "properties": {
@@ -6436,6 +6795,156 @@
         "title": "ModelOut",
         "description": "A catalog model whose variants say how they fit this machine."
       },
+      "ModelSamplingAuraFlowInputs": {
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a MODEL.",
+            "x-bloom-socket": "model"
+          },
+          "shift": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.01,
+            "title": "Shift",
+            "default": 1.73
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "title": "ModelSamplingAuraFlowInputs",
+        "description": "Model Sampling AuraFlow's inputs.\n\nAttributes:\n    model: The diffusion model.\n    shift: How far its schedule is shifted toward noise."
+      },
+      "ModelSamplingAuraFlowNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.model_sampling_auraflow",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ModelSamplingAuraFlowInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "ModelSamplingAuraFlowNode",
+        "description": "Model Sampling AuraFlow: a flow schedule shifted, as AuraFlow's is."
+      },
+      "ModelSamplingFluxInputs": {
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a MODEL.",
+            "x-bloom-socket": "model"
+          },
+          "max_shift": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Max Shift",
+            "default": 1.15
+          },
+          "base_shift": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Base Shift",
+            "default": 0.5
+          },
+          "width": {
+            "type": "integer",
+            "maximum": 16384.0,
+            "minimum": 16.0,
+            "title": "Width",
+            "default": 1024
+          },
+          "height": {
+            "type": "integer",
+            "maximum": 16384.0,
+            "minimum": 16.0,
+            "title": "Height",
+            "default": 1024
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "title": "ModelSamplingFluxInputs",
+        "description": "Model Sampling Flux's inputs.\n\nAttributes:\n    model: The diffusion model.\n    max_shift: The shift at 4096 latent patches (1024 × 1024).\n    base_shift: The shift at 256 (256 × 256).\n    width: Width of the picture the shift is for, in pixels.\n    height: Its height."
+      },
+      "ModelSamplingFluxNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.model_sampling_flux",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ModelSamplingFluxInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "ModelSamplingFluxNode",
+        "description": "Model Sampling Flux: a flow schedule shifted by a picture's size."
+      },
+      "ModelSamplingSd3Inputs": {
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a MODEL.",
+            "x-bloom-socket": "model"
+          },
+          "shift": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.01,
+            "title": "Shift",
+            "default": 3.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model"
+        ],
+        "title": "ModelSamplingSd3Inputs",
+        "description": "Model Sampling SD3's inputs.\n\nAttributes:\n    model: The diffusion model.\n    shift: How far its schedule is shifted toward noise."
+      },
+      "ModelSamplingSd3Node": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.model_sampling_sd3",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/ModelSamplingSd3Inputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "ModelSamplingSd3Node",
+        "description": "Model Sampling SD3: a flow schedule shifted, as SD3's is."
+      },
       "Note": {
         "properties": {
           "code": {
@@ -6453,7 +6962,7 @@
           "message"
         ],
         "title": "Note",
-        "description": "Something a model gave up to run, or why it loads, for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles); only while it loads,\n        `reloaded` (it was unloaded for another model or for other\n        programs, which the message names) or `restarted` (to run\n        faster).\n    message: A sentence saying what and why."
+        "description": "Something a model gave up to run, or why it loads, for people.\n\nAttributes:\n    code: Stable identifier: `shared` (less memory than it wants, next\n        to other models or programs), `cpu` (on the CPU, slowly) or,\n        on a picture, `tiled` (decoded in tiles) or `scaled` (a hires\n        fix's passes drawn smaller than asked); only while it loads,\n        `reloaded` (it was unloaded for another model or for other\n        programs, which the message names) or `restarted` (to run\n        faster).\n    message: A sentence saying what and why."
       },
       "PinIn": {
         "properties": {
@@ -7336,6 +7845,49 @@
         "title": "Sampling",
         "description": "How a chat model samples when a request does not say.\n\nAttributes:\n    thinking: When it may think first (a request that does not say\n        whether leaves that to the model, which thinks).\n    non_thinking: When a request asks it not to think."
       },
+      "SetLatentNoiseMaskInputs": {
+        "properties": {
+          "samples": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a LATENT.",
+            "x-bloom-socket": "latent"
+          },
+          "mask": {
+            "type": "string",
+            "maxLength": 12000000,
+            "minLength": 1,
+            "title": "Mask"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "samples",
+          "mask"
+        ],
+        "title": "SetLatentNoiseMaskInputs",
+        "description": "Set Latent Noise Mask's inputs.\n\nAttributes:\n    samples: The latent.\n    mask: Where to repaint, as VAE Encode (for Inpainting) takes it."
+      },
+      "SetLatentNoiseMaskNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.set_latent_noise_mask",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/SetLatentNoiseMaskInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "SetLatentNoiseMaskNode",
+        "description": "Set Latent Noise Mask: a latent sampled only under a mask."
+      },
       "SlotIn": {
         "properties": {
           "role": {
@@ -7861,6 +8413,63 @@
         ],
         "title": "VaeDecodeNode",
         "description": "VAE Decode: the latent, as the picture the graph draws."
+      },
+      "VaeEncodeInpaintInputs": {
+        "properties": {
+          "pixels": {
+            "type": "string",
+            "maxLength": 12000000,
+            "minLength": 1,
+            "title": "Pixels"
+          },
+          "vae": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a VAE.",
+            "x-bloom-socket": "vae"
+          },
+          "mask": {
+            "type": "string",
+            "maxLength": 12000000,
+            "minLength": 1,
+            "title": "Mask"
+          },
+          "grow_mask_by": {
+            "type": "integer",
+            "maximum": 64.0,
+            "minimum": 0.0,
+            "title": "Grow Mask By",
+            "default": 6
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pixels",
+          "vae",
+          "mask"
+        ],
+        "title": "VaeEncodeInpaintInputs",
+        "description": "VAE Encode (for Inpainting)'s inputs.\n\nAttributes:\n    pixels: The picture, as VAE Encode takes it.\n    vae: The VAE.\n    mask: Where to repaint: white is repainted, black kept. A base64\n        PNG, JPEG or WebP, stretched to the picture.\n    grow_mask_by: Pixels the mask grows by, to blend what is\n        repainted into the rest."
+      },
+      "VaeEncodeInpaintNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.vae_encode_inpaint",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/VaeEncodeInpaintInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "VaeEncodeInpaintNode",
+        "description": "VAE Encode (for Inpainting): a picture, greyed where it repaints."
       },
       "VaeEncodeInputs": {
         "properties": {

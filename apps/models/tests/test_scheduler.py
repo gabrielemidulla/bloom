@@ -349,6 +349,52 @@ async def test_falls_back_to_cpu_when_engine_fails_on_gpu() -> None:
     assert scheduler.used_mb("cuda:0") == 0
 
 
+async def test_a_request_needing_more_falls_back_to_cpu_too() -> None:
+    engine = FakeEngine(fail_on=("cuda:0",))
+    scheduler = _scheduler(engine, FakeClock())
+    plain = _spec("a", 1000, ("cuda:0", "cpu"))
+    gpu, cpu = plain.placements
+    gpu = dataclasses.replace(gpu, need=ledger.Need(3000, 3000))
+    # As with reference pictures: more on the GPU, where the model alone
+    # would fit.
+    more = dataclasses.replace(plain, placements=(gpu, cpu), plain=plain)
+
+    for _ in range(2):
+        async with scheduler.use(more) as instance:
+            assert instance.placement.device == "cpu"
+            assert [n.code for n in scheduler.notes(instance)] == ["cpu"]
+
+    assert engine.spawned == [("a", "cpu")]
+
+
+async def test_a_model_moved_to_the_gpu_for_more_stays_on_cpu_if_it_fails() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    plain = _spec("a", 2000, ("cuda:0", "cpu"))
+    gpu, cpu = plain.placements
+    gpu = dataclasses.replace(gpu, need=ledger.Need(3000, 3000))
+    more = dataclasses.replace(plain, placements=(gpu, cpu), plain=plain)
+    # Loaded on the CPU while other programs held the GPU.
+    devices.foreign["cuda:0"] = 9000
+    async with scheduler.use(plain) as instance:
+        assert instance.placement.device == "cpu"
+    devices.foreign["cuda:0"] = 0
+    engine.fail_on = ("cuda:0",)
+
+    # The GPU holds it now, with more: it moves there, fails, and stays
+    # on the CPU, saying so, as any model that failed on the GPU.
+    for _ in range(2):
+        async with scheduler.use(more) as instance:
+            assert instance.placement.device == "cpu"
+            assert [n.code for n in scheduler.notes(instance)] == ["cpu"]
+            assert "it failed on the GPU" in instance.notes[0].message
+
+    assert engine.spawned == [("a", "cpu"), ("a", "cpu")]
+
+
 async def test_load_failure_reaches_every_waiter() -> None:
     engine = FakeEngine(fail_on=("cuda:0",))
     events = []
@@ -1288,7 +1334,7 @@ async def test_a_shrunk_instance_regrows_once_its_neighbour_unloads(
     [
         # Qwen4 32k: both fit at their least, so the picture leaves the
         # chat room to come back shrunk beside it, and nothing loads again.
-        (8807, 32_768, [11_397, 2590, 8807], [("image", 2590), ("chat", 8807)]),
+        (8807, 32_768, [11_397, 2574, 8823], [("image", 2574), ("chat", 8823)]),
         # Qwen4 131k: they never fit together, so each evicts the other.
         (10_027, 32_768, [11_397, 8488] * 3, [("image", 8488)]),
         # 32k, but RAM cannot hold the experts and the picture's weights
@@ -1378,8 +1424,8 @@ async def test_a_shared_gpu_stays_shared_after_a_pause(
     assert (
         sorted(i.reserved_mb for i in scheduler.instances())
         == {
-            "chat": [2590, 8807],
-            "image": [2560, 8837],
+            "chat": [2574, 8823],
+            "image": [2576, 8821],
         }[first]
     )
     assert machine.raw_ooms == []
@@ -1794,6 +1840,96 @@ async def test_a_shrunk_instance_says_what_it_shares_its_device_with() -> None:
         "the GPU had for it when it loaded, so it is slower."
     ]
     scheduler.release(b)
+
+
+async def test_an_instance_says_it_left_room_for_a_model_it_unloaded() -> None:
+    clock = FakeClock()
+    scheduler = _scheduler(FakeEngine(), clock)
+    scheduler.release(await scheduler.acquire(_spec("a", 8000, min_mb=4000)))
+
+    # `a` holds the GPU: `b` unloads it, and leaves it room to come back.
+    b = await scheduler.acquire(_spec("b", 7000, min_mb=3000))
+
+    assert b.reserved_mb == 5984
+    assert [note.message for note in scheduler.notes(b)] == [
+        "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, leaving room for "
+        "a to come back, so it is slower."
+    ]
+    assert [note.message for note in scheduler.notes(b, unnamed=True)] == [
+        "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, leaving room for "
+        "other models to come back, so it is slower."
+    ]
+    scheduler.release(b)
+    a = await scheduler.acquire(_spec("a", 8000, min_mb=4000))
+    assert a.reserved_mb == 4016
+    assert [note.message for note in scheduler.notes(b)] == [
+        "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, next to a, so it "
+        "is slower."
+    ]
+    scheduler.release(a)
+
+
+_ROOM = "leaving room for a to come back"
+
+
+async def test_an_instance_leaves_room_only_while_the_model_may_come_back() -> (
+    None
+):
+    clock = FakeClock()
+    engine = FakeEngine()
+    scheduler = _scheduler(
+        engine, clock, sizes={"cuda:0": 10_000, "cuda:1": 10_000, "cpu": 20_000}
+    )
+    a = _spec("a", 8000, min_mb=4000)
+    scheduler.release(await scheduler.acquire(a))
+    b = await scheduler.acquire(_spec("b", 7000, min_mb=3000))
+    scheduler.release(b)
+    assert _ROOM in scheduler.notes(b)[0].message
+
+    # A restart that fails starts again as it was, room and all.
+    spawn = engine.spawn
+
+    async def only_smaller(
+        spec: ledger.LoadSpec, device: str, grant_mb: int
+    ) -> FakeHandle:
+        if grant_mb > b.reserved_mb:
+            raise RuntimeError("out of memory")
+        return await spawn(spec, device, grant_mb)
+
+    engine.spawn = only_smaller
+    with pytest.raises(sched.LoadFailedError, match="runs again as it was"):
+        await scheduler.acquire(_spec("b", 7000, min_mb=6500))
+    engine.spawn = spawn
+    (b,) = scheduler.instances()
+    assert _ROOM in scheduler.notes(b)[0].message
+
+    # Loaded again elsewhere, `a` comes back no more.
+    elsewhere = _spec("a", 8000, ("cuda:1",), min_mb=4000)
+    scheduler.release(await scheduler.acquire(elsewhere))
+    assert _ROOM not in scheduler.notes(b)[0].message
+    await scheduler.unload("a")
+
+    # Nor once it is cold.
+    clock.now += 60
+    assert scheduler.notes(b)[0].message == (
+        "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, which was all the "
+        "GPU had for it when it loaded, so it is slower."
+    )
+
+
+async def test_an_unloaded_instance_leaves_room_for_no_one() -> None:
+    scheduler = _scheduler(FakeEngine(), FakeClock())
+    scheduler.release(await scheduler.acquire(_spec("c", 8000, min_mb=4000)))
+    a = await scheduler.acquire(_spec("a", 8000, min_mb=4000))
+    scheduler.release(a)
+    assert [i.key for i in a.room_for] == ["c"]
+
+    scheduler.release(await scheduler.acquire(_spec("b", 7000, min_mb=6500)))
+
+    # Unloaded, or unloaded instances would hold each other, more at every
+    # swap.
+    assert a not in scheduler.instances()
+    assert a.room_for == ()
 
 
 async def test_a_shrunk_instance_names_an_admin_cap() -> None:

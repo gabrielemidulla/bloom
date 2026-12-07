@@ -41,6 +41,18 @@ void test('a picture that ran out of memory while drawing gets the hint', () => 
   ]);
 });
 
+void test('a picture that fits only without references is told so', () => {
+  const detail =
+    'FLUX.2 klein 4B cannot take 1 reference picture: it needs at least ' +
+    '3.0 GB on the GPU, where pinned models hold 8.6 GB, leaving 2.5 GB. ' +
+    'Send it without reference pictures, or unpin a model.';
+
+  assert.deepEqual(explain({code: 'insufficient_memory', detail}), [
+    'Reference pictures do not fit in memory now.',
+    'Try without reference pictures, or ask an admin to choose a smaller model.',
+  ]);
+});
+
 void test('an unknown problem says so', () => {
   assert.deepEqual(explain({code: 'nope'}), [
     'Something went wrong.',
