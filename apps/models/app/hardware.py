@@ -39,12 +39,14 @@ class Usage:
             to processes.
         shared_mb: Of `held_mb`, what is shared memory, by PID, where it
             can be told apart.
+        shmem_mb: RAM: the shared memory every program holds in RAM.
     """
 
     total_mb: int
     used_mb: int
     held_mb: dict[int, int] | None
     shared_mb: dict[int, int] = dataclasses.field(default_factory=dict)
+    shmem_mb: int = 0
 
 
 class Gpu(pydantic.BaseModel):
@@ -136,7 +138,7 @@ def detect(
     """
     system = platform.system().lower()
     machine = platform.machine().lower()
-    ram_total, ram_available = _ram_mb()
+    ram_total, ram_available, _ = _ram_mb()
     gpus = _nvidia_gpus()
     metal = _has_metal()
     devices: list[Device] = []
@@ -223,8 +225,8 @@ def _cpu_name(
         return None
 
 
-def _ram_mb() -> tuple[int, int]:
-    """Returns (total, available) RAM in MiB, within any cgroup limit."""
+def _ram_mb() -> tuple[int, int, int]:
+    """Returns (total, available, shared) RAM in MiB, within a cgroup limit."""
     memory = psutil.virtual_memory()
     total, available = memory.total, memory.available
     limit, usage = _cgroup_memory()
@@ -232,7 +234,9 @@ def _ram_mb() -> tuple[int, int]:
         total = limit
         if usage is not None:
             available = min(available, max(0, limit - usage))
-    return total // _MIB, available // _MIB
+    # `shared` is /proc/meminfo's Shmem; macOS has none.
+    shared = getattr(memory, "shared", 0)
+    return total // _MIB, available // _MIB, shared // _MIB
 
 
 def _cgroup_memory(
@@ -361,7 +365,7 @@ def usage(device: str, pids: Collection[int] = ()) -> Usage | None:
     """
     if kind(device) == "cuda":
         return _gpu_usage(int(device.partition(":")[2]), pids)
-    total, available = _ram_mb()
+    total, available, shmem = _ram_mb()
     metal_share = total * 3 // 4 if _has_metal() else 0
     if kind(device) == "metal":
         # Unified memory, and no Mac to test a live reading on: Metal keeps
@@ -373,6 +377,7 @@ def usage(device: str, pids: Collection[int] = ()) -> Usage | None:
         used_mb=total - available,
         held_mb={pid: held for pid, (held, _) in own.items()},
         shared_mb={pid: shared for pid, (_, shared) in own.items()},
+        shmem_mb=shmem,
     )
 
 

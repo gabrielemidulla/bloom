@@ -283,7 +283,12 @@ class Scheduler:
         return (*notes, note)
 
     def _read(self, device: str) -> ledger.Reading | None:
-        """Reads a device and works out what the ledger may hold there."""
+        """Reads a device and works out what the ledger may hold there.
+
+        In RAM it also raises the most shared memory each engine was seen
+        to hold (`_ram_kept`): a side effect of a read, harmless since the
+        mark only ever rises and only stands for memory RAM still holds.
+        """
         if device not in self._reserve_mb:
             return None
         holders = [
@@ -324,18 +329,24 @@ class Scheduler:
         6 GB of shared memory out of its RSS, but not out of RAM (the
         system's shared memory and available RAM did not move): read as
         is, it turned into other programs' memory, and the reaper unloaded
-        a pair that fitted. Shared memory leaves RAM only when its engine
-        unmaps it, which sd-server does not, or exits; reclaimed, it waits
-        in the swap cache or in swap. Other memory counts as read: what an
-        engine frees, or the kernel swaps out, is free.
+        a pair that fitted. Taken out of RSS, shared pages wait in the
+        swap cache until written out; then, and when an engine unmaps them
+        or exits, they leave RAM. So no more is added back than the shared
+        memory RAM holds that no engine has resident; other programs'
+        (tmpfs, a browser's) is a few hundred MiB of that at most. Other
+        memory counts as read: what an engine frees, or the kernel swaps
+        out, is free.
         """
         held = dict(usage.held_mb)
+        left = max(0, usage.shmem_mb - sum(usage.shared_mb.values()))
         for i in engines:
             pid = None if i.handle is None else i.handle.pid
-            if pid in held and pid in usage.shared_mb:
+            if pid in held and pid in usage.shared_mb and not i.handle.exited:
                 shared = usage.shared_mb[pid]
                 i.shared_seen_mb = max(i.shared_seen_mb, shared)
-                held[pid] += i.shared_seen_mb - shared
+                kept = min(i.shared_seen_mb - shared, left)
+                held[pid] += kept
+                left -= kept
         return dataclasses.replace(usage, held_mb=held)
 
     def _usage(

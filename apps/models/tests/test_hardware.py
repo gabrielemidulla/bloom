@@ -42,7 +42,7 @@ def test_without_nvml_only_the_cpu_is_a_device() -> None:
 
 @pytest.fixture
 def ram(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(hardware, "_ram_mb", lambda: (32000, 20000))
+    monkeypatch.setattr(hardware, "_ram_mb", lambda: (32000, 20000, 300))
 
 
 @pytest.mark.usefixtures("two_gpus", "ram")
@@ -199,7 +199,11 @@ def test_ram_usage_counts_what_our_engines_hold(
     usage = hardware.usage("cpu", [10])
 
     assert usage == hardware.Usage(
-        total_mb=32000, used_mb=12000, held_mb={10: 1000}, shared_mb={10: 10}
+        total_mb=32000,
+        used_mb=12000,
+        held_mb={10: 1000},
+        shared_mb={10: 10},
+        shmem_mb=300,
     )
 
 
