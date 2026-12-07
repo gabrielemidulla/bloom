@@ -407,13 +407,20 @@ async def worker_models(
         problems.ProblemError: It is unreachable, refused the key, is not
             a Bloom model manager, or speaks another version of the API.
     """
-    body = await _get(
-        client,
-        provider,
-        f"{provider.base_url}/catalog",
-        headers(provider.kind, api_key),
-        api_key,
-    )
+    try:
+        body = await _get(
+            client,
+            provider,
+            f"{provider.base_url}/catalog",
+            headers(provider.kind, api_key),
+            api_key,
+        )
+    except problems.ProblemError as error:
+        # Any server answers a path it lacks with a 404, which a chat
+        # provider would mean as an unknown model.
+        if error.problem.code != "provider_model_not_found":
+            raise
+        body = None
     if not isinstance(body, dict) or not isinstance(body.get("models"), list):
         raise problems.ProblemError(
             502,

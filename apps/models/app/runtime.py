@@ -162,11 +162,13 @@ class Runtime:
             raise ValueError(message)
         for found in pulled:
             assert found is not None
-            download = self.downloader.start(*found)
+            missing = self.store.missing_bytes(found[1])
+            if not missing:
+                _LOG.info("Pulling %s: already downloaded", found[1].id)
+                continue
+            self.downloader.start(*found)
             _LOG.info(
-                "Pulling %s: %.1f GB to fetch",
-                download.variant,
-                download.bytes_total / 1e9,
+                "Pulling %s: %.1f GB to fetch", found[1].id, missing / 1e9
             )
         self._reaper = asyncio.create_task(self._reap_forever())
 
