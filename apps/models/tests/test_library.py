@@ -18,6 +18,8 @@ from PIL import Image
 import pytest
 
 from app import library
+from app import schemas
+from app.api import inference
 from app.engines import sdcpp
 from tests import conftest
 from tests import loras
@@ -1031,6 +1033,16 @@ def test_lora_tags_in_a_prompt_are_left_out_and_noted(
     assert engine.generations[0]["prompt"] == "a fox ,"
     assert engine.generations[0]["inputs"].negative_prompt == "blur "
     assert "lora_tag_ignored" in [n["code"] for n in reply.json()["notes"]]
+
+
+def test_a_lora_tag_that_stripping_another_forms_is_left_out() -> None:
+    body = schemas.ImagesIn(
+        model="image.default", prompt="a fox <lo<lora:a:1>ra:b:1>"
+    )
+
+    stripped, found = inference.strip_lora_tags(body)
+
+    assert (stripped.prompt, found) == ("a fox", True)
 
 
 def test_a_lora_is_named_once(client: testclient.TestClient) -> None:
