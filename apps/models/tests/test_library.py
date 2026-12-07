@@ -446,7 +446,10 @@ def test_an_admin_may_allow_real_people(
     offer = client.get(f"/library/sources/civitai/versions/{found}").json()
 
     assert "Models › Find › Settings" in refused["refusal"]["detail"]
+    # A real person's picture, PG or not, is blurred while refused.
+    assert refused["thumbnail"] and refused["blurred"] is True
     assert offer["refusal"] is None
+    assert offer["blurred"] is False
 
 
 def test_xxx_is_offered_only_when_the_admin_allows_it(

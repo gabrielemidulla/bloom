@@ -713,8 +713,16 @@ class Library:
         return None
 
     def _civitai_picture(
-        self, images: list[dict] | None, mask: int
+        self, images: list[dict] | None, mask: int, *, blur: bool = False
     ) -> tuple[str | None, bool]:
+        """Registers a version's first picture Bloom may show.
+
+        Args:
+            images: The version's pictures.
+            mask: The levels the ceiling allows.
+            blur: Whether to blur it whatever its level, as a picture past
+                PG is: a refused real person's.
+        """
         for image in images or []:
             level = _rated(image.get("nsfwLevel"))
             url = image.get("url") or ""
@@ -728,8 +736,10 @@ class Library:
             key = hashlib.sha256(url.encode()).hexdigest()[:32]
             if len(self._thumbnails) >= _THUMBNAILS_KNOWN:
                 self._thumbnails.pop(next(iter(self._thumbnails)))
-            self._thumbnails[key] = (url, level)
-            return key, level != _PG
+            # Counted PG-13 to blur it: within any ceiling, revealed alike.
+            shown = level | _PG13 if blur else level
+            self._thumbnails[key] = (url, shown)
+            return key, shown != _PG
         return None, False
 
     async def _civitai_offer(self, version_id: str) -> LibraryOffer:
@@ -779,11 +789,14 @@ class Library:
                 base=self._base_license(family.id if family else None),
             ),
         )
-        offer.thumbnail, offer.blurred = self._civitai_picture(
-            version.get("images"), mask
-        )
         offer.refusal = _civitai_refusal(
             model, version, main, family, level, settings
+        )
+        offer.thumbnail, offer.blurred = self._civitai_picture(
+            version.get("images"),
+            mask,
+            blur=offer.refusal is not None
+            and offer.refusal.code == "real_person",
         )
         return offer
 
