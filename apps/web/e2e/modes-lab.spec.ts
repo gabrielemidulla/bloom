@@ -94,7 +94,10 @@ test('a phone lists the steps, with the graph a tap away', async ({
     name: 'Steps, in the order a run takes them',
   });
   await expect(steps.getByRole('listitem')).toHaveCount(4);
-  await expect(steps.getByRole('listitem').first()).toContainText('idea');
+  await expect(steps.getByRole('listitem').first()).toHaveAttribute(
+    'data-step',
+    'idea',
+  );
   await expect(lab.getByRole('group', {name: 'Zoom'})).toHaveCount(0);
 
   await lab.getByRole('button', {name: 'Run', exact: true}).click();
@@ -140,7 +143,7 @@ test('nodes are added, wired and undone from the keyboard', async ({
     1,
   );
   await expect(
-    chat.getByRole('button', {name: 'Prompt in'}),
+    chat.getByLabel('Prompt in', {exact: true}),
   ).toHaveAttribute('data-socket', 'text');
 
   await disconnect.focus();
@@ -231,7 +234,7 @@ test('Generate image converts to classic nodes that draw the same', async ({
     0,
   );
   await expect(
-    sampler.getByRole('button', {name: 'Latent in'}),
+    sampler.getByLabel('Latent in', {exact: true}),
   ).toHaveAttribute('data-socket', 'latent');
   await expect(
     lab.locator('.react-flow__edge[data-socket="conditioning"]'),

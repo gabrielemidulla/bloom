@@ -64,6 +64,21 @@ Generate image takes one side alone as a square, and neither as the model's own 
 
 Chat with a `seed` gives the same answer to the same question; without one, each run asks again. Save Image keeps a picture in the gallery; Preview Image only shows it on the canvas.
 
+### Socket colours [#socket-colours]
+
+On the canvas a socket and the wires from it take the colour of what they carry, as in ComfyUI, and a shape that says it again without colour. The canvas's **Socket colours** button shows this legend.
+
+| Socket | Colour | Shape |
+| --- | --- | --- |
+| `model` | lavender | capsule |
+| `clip` | yellow | capsule |
+| `conditioning` | orange | capsule |
+| `latent` | pink | capsule |
+| `vae` | red | capsule |
+| `image` (a picture) | blue | square |
+| `text` | teal | circle |
+| `number` | grey | diamond |
+
 ### Classic nodes [#classic-nodes]
 
 The `sd.*` nodes are ComfyUI's classic image pipeline, under its names, inputs and outputs: Load Checkpoint, CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode. The menu finds them by ComfyUI's ids too, such as `KSampler` or `CLIPTextEncode`. Load Checkpoint is the Lab's image model (the `painter` slot); it takes no file. The starter **Text to image (nodes)** is ComfyUI's text to image chain, ready to run.
