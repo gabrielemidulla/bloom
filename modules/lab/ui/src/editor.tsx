@@ -572,9 +572,11 @@ function Canvas({
       .finally(() => setPainterKnown(true));
   }, []);
 
-  // Listed again on coming back, as from adding one in Models › Find.
+  // Listed again on coming back, as from adding one in Models › Find. A
+  // failed relisting keeps a list that worked.
   useEffect(() => {
-    const list = () => void listLoras().then(setLoras, () => setLoras(null));
+    const list = () =>
+      void listLoras().then(setLoras, () => setLoras(before => before ?? null));
     list();
     window.addEventListener('focus', list);
     return () => window.removeEventListener('focus', list);
