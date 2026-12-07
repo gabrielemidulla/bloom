@@ -89,7 +89,12 @@ _THUMBNAIL_SIDE = 512
 _THUMBNAIL_BYTES = 20 * 2**20
 _THUMBNAILS_KEPT = 256
 _THUMBNAILS_KNOWN = 4096
-_THUMBNAIL_PIXELS = 40_000_000
+# The largest picture decoded for a thumbnail: 4096 by 4096, past any
+# rendition a source links (Civitai's are 450 wide) and an SDXL picture
+# upscaled twice. Decoded, 48 MiB, and as much again converted.
+_THUMBNAIL_PIXELS = 4096 * 4096
+# Pictures decoded at once: their RAM is outside the ledger.
+_DECODES = 2
 _BLUR = 24
 # Seconds to wait when a source asks to slow down without saying, and the
 # most Bloom passes on.
@@ -454,6 +459,7 @@ class Library:
         self._importing: dict[str, str] = {}
         self._thumbnails: dict[str, tuple[str, int]] = {}
         self._encoded: dict[tuple[str, bool], bytes] = {}
+        self._decoding = asyncio.Semaphore(_DECODES)
         self._shapes: dict[str, lora.Shape] = {}
         self._bases: dict[str, list[tensors.Header]] = {}
         # By the file's SHA-256: an entry id can come back with another file.
@@ -1403,7 +1409,8 @@ class Library:
                 raw += chunk
                 if len(raw) > _THUMBNAIL_BYTES:
                     raise _picture_unreadable()
-        encoded = await asyncio.to_thread(_encode, bytes(raw), blur)
+        async with self._decoding:
+            encoded = await asyncio.to_thread(_encode, bytes(raw), blur)
         if len(self._encoded) >= _THUMBNAILS_KEPT:
             self._encoded.pop(next(iter(self._encoded)))
         self._encoded[thumbnail_id, blur] = encoded

@@ -1118,7 +1118,8 @@ to, and a disk left under 10 GB free, or a tenth of a smaller disk
 (counting running imports).
 Hugging Face rates nothing and marks no real people or minors, so its
 offers say Bloom cannot check what they depict. Thumbnails are fetched
-here and re-encoded as WebP; past PG they are blurred until a person
+here and re-encoded as WebP, two at a time and none past 4096 by 4096
+pixels, since their RAM is outside the ledger; past PG they are blurred until a person
 clicks to see them (`reveal`), and none past the ceiling is served.
 Redirects are followed only over https and never to this machine or a
 private address: not by name (`localhost.` too), not by any numeric
