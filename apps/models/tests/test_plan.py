@@ -1212,6 +1212,11 @@ def test_plan_reads_only_the_devices_it_needs() -> None:
 
 # Two LoRAs of 200 MiB that change 2,000 MiB of the model's weights.
 _LORA_FILES, _LORA_COVERED = 400, 2000
+# Two LoRAs klein applies as it samples.
+_APPLIED = (
+    sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0),
+    sdcpp.Lora("b.safetensors", pathlib.Path("b"), 0.5),
+)
 
 
 def _klein_on_cpu() -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
@@ -1220,7 +1225,7 @@ def _klein_on_cpu() -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
     text = dataclasses.replace(
         text, placements=tuple(p for p in text.placements if p.device == "cpu")
     )
-    return text, sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    return text, sdcpp.for_loras(text, _APPLIED, _LORA_FILES, _LORA_COVERED)
 
 
 def test_loras_on_a_cpu_instance_are_reserved_in_place() -> None:
@@ -1268,7 +1273,7 @@ def test_a_neighbour_never_takes_the_room_a_lora_request_reserved(
     # sd-server keeps the last request's LoRAs until another request with
     # LoRAs replaces them, so the instance keeps the spec it grew for.
     text, _ = _klein()
-    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    loras = sdcpp.for_loras(text, _APPLIED, _LORA_FILES, _LORA_COVERED)
     want = text.placements[0].need.want_mb
     klein = _instance(
         "klein", want, spec=loras if after_loras else text, last_used=_WARM
@@ -1292,7 +1297,7 @@ def test_a_neighbour_never_takes_the_room_a_lora_request_reserved(
 
 def test_a_request_without_loras_keeps_the_room_they_reserved() -> None:
     text, _ = _klein()
-    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    loras = sdcpp.for_loras(text, _APPLIED, _LORA_FILES, _LORA_COVERED)
     want = text.placements[0].need.want_mb
     klein = _instance("klein", want, spec=loras, last_used=_WARM)
 
@@ -1305,7 +1310,7 @@ def test_a_request_without_loras_keeps_the_room_they_reserved() -> None:
 
 def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_loras() -> None:
     text, _ = _klein(cpu=True)
-    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    loras = sdcpp.for_loras(text, _APPLIED, _LORA_FILES, _LORA_COVERED)
     qwen = _instance(
         "qwen", 8821, spec=_spec("qwen", 8821), last_used=_WARM, pinned=True
     )
@@ -1323,3 +1328,113 @@ def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_loras() -> None:
     # Without `plain`, it would run on the CPU.
     slower = _plan(dataclasses.replace(loras, plain=None), [qwen], readings)
     assert (slower.step, slower.placement.device) == (plan.Step.SLOWER, "cpu")
+
+
+# Merged LoRAs: an engine keeps a merged copy of the weights for every set
+# it is asked for until it stops, so a set runs only on an engine started
+# for it.
+
+
+def _sdxl(*loras: tuple[str, float]) -> ledger.LoadSpec:
+    """SDXL Lightning fp16 as shipped, asked with merged LoRAs."""
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant("sdxl-lightning-4step-fp16")
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
+    need = engine.need(variant, "cuda", 0)
+    spec = ledger.LoadSpec(
+        "sdxl", "sdcpp", (ledger.Placement("cuda:0", need),), 300
+    )
+    merged = tuple(
+        sdcpp.Lora(f"{name}.safetensors", pathlib.Path(name), strength, True)
+        for name, strength in loras
+    )
+    return sdcpp.for_loras(spec, merged, 163, 4213)
+
+
+def _sdxl_on(
+    spec: ledger.LoadSpec, *, busy: int = 0, grant: int | None = None
+) -> ledger.Instance:
+    """An idle SDXL instance started for `spec`, granted its want."""
+    want = spec.placements[0].need.want_mb
+    return _instance(
+        "sdxl", grant or want, spec=spec, last_used=_WARM, busy=busy
+    )
+
+
+def test_a_request_merging_loras_restarts_an_instance_started_without() -> None:
+    pixel = _sdxl(("pixel", 1.0))
+    sdxl = _sdxl_on(_sdxl())
+
+    decided = _plan(pixel, [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.RESTART
+    assert decided.victims == (sdxl,)
+    assert decided.spec is pixel
+    assert decided.grant_mb == pixel.placements[0].need.want_mb
+    assert decided.fallback is sdxl
+    assert [note.code for note in decided.notes] == ["restarted"]
+    assert "keeps every set it merged" in decided.notes[0].message
+
+
+def test_a_request_merging_the_same_loras_reuses_their_instance() -> None:
+    sdxl = _sdxl_on(_sdxl(("pixel", 1.0)))
+
+    decided = _plan(_sdxl(("pixel", 1.0)), [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.REUSE
+    assert decided.spec is None
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        (("pixel", 0.5),),
+        (("water", 1.0),),
+        (("pixel", 1.0), ("water", 0.8)),
+        (("water", 0.8), ("pixel", 1.0)),
+    ],
+)
+def test_other_merged_loras_or_strengths_restart_the_instance(
+    asked: tuple[tuple[str, float], ...],
+) -> None:
+    sdxl = _sdxl_on(_sdxl(("pixel", 1.0)))
+
+    decided = _plan(_sdxl(*asked), [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.RESTART
+    assert sdxl in decided.victims
+
+
+def test_a_busy_instance_with_other_merged_loras_is_waited_for() -> None:
+    sdxl = _sdxl_on(_sdxl(("pixel", 1.0)), busy=1)
+
+    decided = _plan(_sdxl(("pixel", 0.5)), [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.WAIT
+
+
+def test_a_request_merging_nothing_keeps_the_merged_loras_reservation() -> None:
+    pixel = _sdxl(("pixel", 1.0))
+    sdxl = _sdxl_on(pixel)
+
+    decided = _plan(_sdxl(), [sdxl], _readings(11_398, 26_000))
+
+    # Its engine keeps the merged copy, so it stays reserved.
+    assert (decided.step, decided.spec) == (plan.Step.REUSE, None)
+    assert decided.grant_mb == pixel.placements[0].need.want_mb
+
+
+def test_merged_loras_that_could_never_fit_are_refused_before_a_restart() -> (
+    None
+):
+    sdxl = _sdxl_on(_sdxl())
+
+    # Room in RAM for the model, not for a merged copy of what it changes.
+    decided = _plan(_sdxl(("pixel", 1.0)), [sdxl], _readings(11_398, 6000))
+
+    assert decided.step is plan.Step.REFUSE
+    assert "of RAM" in decided.reason

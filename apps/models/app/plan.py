@@ -35,6 +35,11 @@
   growing for speed, the request cannot run without that memory, so idle
   neighbours are unloaded by the same rules as for a first load. It is
   refused only where it could never fit, before it waits for anything.
+- A request that merges LoRAs into the weights (`LoadSpec.merged`) runs
+  only on an instance started for the same LoRAs at the same strengths,
+  and restarts any other as such a need: its engine would keep each set
+  it merged in memory until it stops. A request that merges none runs on
+  any.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -167,12 +172,23 @@ def plan(
         (p for p in spec.placements if p.device == existing.placement.device),
         None,
     )
-    if asked is None or not _short(asked, existing):
+    # An engine started for other merged LoRAs would keep another merged
+    # copy of the weights beside theirs, which nothing reserved.
+    remerge = bool(spec.merged) and spec.merged != existing.spec.merged
+    if not remerge and (asked is None or not _short(asked, existing)):
         return _keep_or_restart(
             spec, existing, instances, readings, now, warm_for, called
         )
     return _grow(
-        spec, asked, existing, instances, readings, now, warm_for, called
+        spec,
+        asked,
+        existing,
+        instances,
+        readings,
+        now,
+        warm_for,
+        called,
+        remerge=remerge,
     )
 
 
@@ -589,13 +605,15 @@ def _short(asked: ledger.Placement, existing: ledger.Instance) -> bool:
 
 def _grow(
     spec: ledger.LoadSpec,
-    asked: ledger.Placement,
+    asked: ledger.Placement | None,
     existing: ledger.Instance,
     instances: Sequence[ledger.Instance],
     readings: Mapping[str, ledger.Reading | None],
     now: float,
     warm_for: float,
     called: Callable[[str], str],
+    *,
+    remerge: bool = False,
 ) -> Plan:
     """Serves a request that needs more than `existing` holds (`plan()`).
 
@@ -606,8 +624,12 @@ def _grow(
     where it could never fit, before waiting for anything. Only on its own
     kind of device: a model on a GPU is never moved to the CPU, minutes a
     picture, for a request that could send fewer reference pictures.
+
+    A request that merges LoRAs other than those `existing` was started
+    for (`remerge`) always restarts it: its engine would keep their merged
+    copy beside the other, and frees neither until it stops.
     """
-    if existing.reserved_mb >= asked.need.min_mb:
+    if not remerge and existing.reserved_mb >= asked.need.min_mb:
         # Its grant is enough, only its RAM is short: no budget its engine
         # is told, so reserved in place where free.
         more = {
@@ -619,7 +641,7 @@ def _grow(
             room = _room(more, instances, readings)
             if all(mb <= room[d] for d, mb in more.items()):
                 return Plan(Step.REUSE, asked, existing.reserved_mb, spec=spec)
-    kind = hardware.kind(asked.device)
+    kind = hardware.kind(existing.placement.device)
     here = dataclasses.replace(
         spec,
         placements=tuple(
@@ -631,14 +653,19 @@ def _grow(
         return found
     if existing.busy or found.step is Step.WAIT:
         return Plan(Step.WAIT)
-    restart = _restart(
-        found,
-        existing,
-        spec,
-        f"this request needs at least {_gb(asked.need.min_mb)} on "
-        f"{asked.device}",
-        "Restarting with more memory, which this request needs.",
-    )
+    if remerge:
+        reason = "this request merges other LoRAs into its weights"
+        said = (
+            "Restarting for these LoRAs: it merges LoRAs into its weights "
+            "and keeps every set it merged in memory until it restarts."
+        )
+    else:
+        reason = (
+            f"this request needs at least {_gb(asked.need.min_mb)} on "
+            f"{asked.device}"
+        )
+        said = "Restarting with more memory, which this request needs."
+    restart = _restart(found, existing, spec, reason, said)
     return dataclasses.replace(restart, fallback=existing)
 
 
