@@ -636,14 +636,25 @@ first-party module with no private doors: its model nodes use its own slots
   the module: Text, Template (each `{field}` of its text becomes an input;
   a field may not be named as a declared input), Number, Seed (fixed, or
   drawn at each run), Picture (one the person uploaded), Resize (fit, fill
-  by cropping, or stretch), Save to gallery and Preview.
+  by cropping, or stretch), Save to gallery and Preview; and ComfyUI's
+  picture and mask nodes under its names, inputs and ranges, done in
+  numpy as ComfyUI does them (`ops.py`, pure and tested against it):
+  Crop Image, Upscale Image By, Invert Image Colors, Blend Images, Pad
+  Image for Outpainting, and in category Masks Create Solid Mask, Invert
+  Mask, Grow Mask, Feather Mask, Combine Masks, Threshold Mask and
+  Convert Image to Mask and back. A **mask** is its own socket (`mask`,
+  the `socket-mask` token), kept as a one-channel PNG like a picture;
+  only a mask feeds a mask.
 - **Classic nodes** (category Sampling; Advanced only, as the whole Lab
   is) are ComfyUI's core image pipeline under its display names, with
   Bloom type ids: Load Checkpoint (`sd.load_checkpoint`: the painter's
   model), Load LoRA and Load LoRA (model only) (a library LoRA picked by
   name from those the painter takes, `GET /loras`, with a link to Models ›
-  Find), CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and
-  VAE Decode.
+  Find), CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode,
+  VAE Encode (for Inpainting), Set Latent Noise Mask, Upscale Latent (By),
+  CLIP Set Last Layer, Model Sampling SD3, AuraFlow and Flux, Flux
+  Guidance and VAE Decode. Starters build text to image, a hires fix
+  and an inpaint from them.
   Their sockets `model`, `clip`, `vae`, `conditioning` and `latent` are
   **handles**: they name values inside one model manager call and are
   never data, never in `run_events` or the cache. A VAE Decode and the
@@ -656,14 +667,18 @@ first-party module with no private doors: its model nodes use its own slots
   and of the fold's version, so a change to how a graph is folded never
   reuses a picture drawn the old way. A KSampler without a seed gets one
   drawn by the Lab once a run, the same for every VAE Decode that takes
-  its latent; the node shows it after the run with **Keep**, which sets
-  it. The segment is cached under the seed drawn, so a new run draws
-  again and Keep reuses the picture. The manager names the node it
-  refuses, and the run says it there.
-  "Convert to nodes" turns a Generate image without a starting picture,
-  references or guidance, whose seed output feeds nothing, into the
-  classic chain that draws the same picture; it keeps the node's id on
-  the VAE Decode, so what took its picture still does.
+  its latent, and a second KSampler that samples what a first made has
+  the first's (the engine seeds both passes alike); the node shows it
+  after the run with **Keep**, which sets it. The segment is cached under
+  the seed drawn, so a new run draws again and Keep reuses the picture.
+  The manager names the node it refuses, and the run says it there; what
+  the manager notes of a picture it drew (a hires fix drawn smaller than
+  asked) is the VAE Decode's `done` event's `notes`, shown on the node.
+  "Convert to nodes" turns a Generate image without a starting picture
+  or references, whose seed output feeds nothing, into the classic chain
+  that draws the same picture (guidance a Flux Guidance on each
+  prompt); it keeps the node's id on the VAE Decode, so what took its
+  picture still does.
 - **Node types are versioned.** A type's `version` moves on when its
   inputs change, with a step that rewrites a node of the version before;
   a workflow is migrated when it is read or saved, so the code only ever
@@ -676,7 +691,9 @@ first-party module with no private doors: its model nodes use its own slots
   before a Template is filled, and a Chat stopped once past it
   (`text_too_long`); pictures it decodes (uploads under 40 MP, kept at
   most 2048 pixels on a side; what a model sends at most 16 MP; Resize from
-  16 to 4096 pixels a side); and 16 model nodes a run (`too_large`), since
+  16 to 4096 pixels a side; a mask or picture step's result at most
+  16 MP, refused before it is made with `picture_too_large`); and 16
+  model nodes a run (`too_large`), since
   each holds the one GPU for up to about a minute.
 - **Runs** belong to the module's process, not to the page: a run is a
   snapshot of the saved workflow, whole or up to one node ("Run to here":
@@ -849,8 +866,14 @@ engines** — never another model manager, or two things would own the VRAM.
   (the request cannot run without that memory: it is a need, not growth
   for speed), on its own kind of device: one on a GPU never moves to the
   CPU for it, minutes a picture, when fewer reference pictures would do.
-  It is refused only where it could never fit there, before it waits,
-  saying how many reference pictures would. Grown either way, it
+  Unloaded, or loaded unpinned on a slower kind, it answers the same:
+  such a request runs on no slower kind
+  of device than the model would without its reference pictures
+  (`LoadSpec.plain`); moved so to a GPU whose engine then fails, it
+  stays on the CPU, as any engine that fails on a GPU does (a pinned
+  model is never moved). It is refused only where it could never fit there,
+  before it waits, saying how many reference pictures would, down to
+  none. Grown either way, it
   keeps the larger least and RAM until it unloads (RAM after such a
   request was not measured to fall back), so a model asked for next
   shares with it at that least, or unloads it where they no longer fit. A
@@ -910,8 +933,13 @@ engines** — never another model manager, or two things would own the VRAM.
   started, ended or stopped meanwhile; that gives two bounds: busy and
   loading engines at that figure for what is free now, at their whole
   reservation for the reaper and, unpinned, for whether a model could ever
-  fit (a pinned one counts as it does for what is free now). RAM is
-  private RSS per engine; a cgroup's inactive page cache is not use.
+  fit (a pinned one counts as it does for what is free now). In RAM, an
+  engine holds what the kernel does not count as available: its
+  anonymous and shared
+  memory, RSS less file-backed pages, which are available without a
+  memory limit (sd-server keeps its weights in shared memory, which
+  would otherwise read as other programs'); a
+  cgroup's inactive page cache is not use.
   Engines see their GPU with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, NVML's order.
   Resolution sizes models by each GPU's size less the reserve (what other
   programs hold at start must not fix a smaller model or the CPU for good),
@@ -927,12 +955,18 @@ engines** — never another model manager, or two things would own the VRAM.
   (restarting an idle instance granted less to grow it only where its
   need `regrows`: llama-server only with a fixed window, whose KV cache
   is saved across the restart; and only into free memory: a restart to
-  grow never unloads another instance, so it never undoes a share; a
+  grow never unloads another instance, nor takes the room it left for a
+  warm one it unloaded while that one is not loaded again (`awaited`),
+  so it never undoes a share; a
   request that cannot run in what its instance holds is no growth for
   speed, and restarts it as a first load would load it), else
   the highest rung of a ladder (free, evict cold, grant less, evict
   warm, leaving the warm room to come back at their least where all
-  fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded
+  fit, on the device and in RAM, less on a GPU what its driver will
+  hold for the loading engine without listing it, which readings count
+  as other programs'; its `shared` note then says so
+  while they are warm and not loaded again) that
+  any device of the fastest kind offers, else wait in a bounded
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
   A request waiting for its instance to be idle, to restart it with more
   memory, keeps its place in a line of that instance's own, in the
@@ -1018,10 +1052,12 @@ in tiles to fit a grant below its want.
 graph of ComfyUI's classic nodes (`app/graph.py`): `model`, `stream` and
 `nodes` by id, each a `type` (`sd.load_checkpoint`, `sd.encode_prompt`,
 `sd.load_lora`, `sd.load_lora_model_only`, `sd.empty_latent`,
-`sd.sampler`, `sd.vae_encode`, `sd.vae_decode`) with
-its `inputs`, literals or links `{"from", "output"}` typed by socket. One
-compiler, in layers: the schema checks each node; `lower` follows the
-links from the one VAE Decode into frozen IR values, refusing a broken or
+`sd.sampler`, `sd.vae_encode`, `sd.vae_encode_inpaint`,
+`sd.set_latent_noise_mask`, `sd.latent_upscale(_by)`,
+`sd.clip_set_last_layer`, `sd.model_sampling_{sd3,auraflow,flux}`,
+`sd.flux_guidance`, `sd.vae_decode`) with its `inputs`, literals or
+links `{"from", "output"}` typed by socket. One compiler, in layers: the
+schema checks each node; `lower` follows the links from the one VAE Decode into frozen IR values, refusing a broken or
 mistyped link with `invalid_graph`; a back-end turns the IR into a
 request. Back-end B, the only one so far, folds the IR into one
 `images/generations` request, so the answer, the checks, the memory and
@@ -1033,16 +1069,32 @@ and rounded to 16, as a plain request's are), KSampler the seed, steps,
 CFG, sampler and scheduler. A chain of Load LoRA nodes is the
 request's `loras`; as the engine applies a LoRA at one strength, a
 Load LoRA whose LoRA changes the text encoder needs its two strengths
-equal. `denoise` means what it means in ComfyUI:
+equal, and a LoRA is the same before or after Model Sampling or CLIP Set
+Last Layer, as in ComfyUI. `denoise` means what it means in ComfyUI:
 the sampler runs the last `steps` steps of a schedule of `int(steps /
 denoise)`, which B asks of `sd-server` as that many steps and a
 strength its templates turn back into exactly `steps` (they keep
-`min(floor(total × strength) + 1, total)`). What B cannot say (a
-sampler fed by another sampler, denoise below 1 without a starting
-picture, a VAE Decode straight from a latent it did not sample) is
-refused with `not_expressible`, and every refusal of a graph names its
-`node`. The handles never leave the request;
-Bloom's engine reads no workflow and no node ever becomes engine source.
+`min(floor(total × strength) + 1, total)`). A second KSampler on what
+the first made, directly or through an Upscale Latent, is `sd-server`'s
+`hires` pass (its steps, a strength found the same way, the upscale's
+size and method), which shares the first's prompts, CFG, sampler,
+scheduler, model, LoRAs and seed, so the two must agree; both passes are
+scaled together so the second fits the model's native area, and the
+picture's notes then say so (`scaled`, with both sizes). A mask
+(Set Latent Noise Mask, or VAE Encode (for Inpainting), which greys the
+picture and grows the mask as ComfyUI does) is `mask_image`, worked out
+at the size drawn. CLIP Set Last Layer is `clip_skip`, Flux Guidance
+`guidance`, and a Model Sampling node `flow_shift`, each only on a model
+whose catalog entry declares it (`clip_skip`, `model_sampling`: the
+schedule the engine shifts it by). What B cannot say (a third sampler,
+two passes that disagree, an upscale by area, bislerp or with a crop, a
+mask between passes or over an empty latent, prompts from two CLIP
+layers, a shift the model does not take as that node's, denoise below 1
+without a starting picture, a VAE Decode straight from a latent it did
+not sample) is refused with `not_expressible` and a sentence saying
+what to change, and every refusal of a graph names its `node`. The
+handles never leave the request; Bloom's engine reads no workflow and no
+node ever becomes engine source.
 
 **The library** (`app/library.py`, Models › Find in the dashboard) holds
 LoRAs found on Civitai or Hugging Face. Search and an offer show, before
@@ -1164,9 +1216,15 @@ container-per-module sandboxing, remote access/VPN. For the Lab: tool
 nodes, runs that act with a person's delegation or a run grant, editing by
 the assistant, checkpoints, classic nodes beyond the core
 pipeline and a back-end that runs any graph of them (sd.cpp's DGL),
+a larger second pass than the model's native area (priced, tiled),
 choosing a checkpoint per node, batches, vision models (`onnx`),
 ComfyUI import and sharing workflows as apps. For the agent: stdio and OAuth
 connectors, OAuth and elicitation for Bloom's own MCP server, runs
 without a person (schedules, triggers, run grants), sub-agents, memory, embedding-based tool retrieval, per-tool "always
 allow". A typed query layer (ORM) for module databases: isolation comes from
 each module's own database, and SQL with Pydantic models is enough for now.
+A memory limit on the models container: under one, the cgroup counts
+the page cache an engine reads (mapped weights, Qwen4's 19 GB) as used,
+but the engine's own RAM leaves file pages out, so they would read as
+other programs' while it is loaded and not be freed when it unloads;
+the engine's file pages would have to count as its own there first.

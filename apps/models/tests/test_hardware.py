@@ -176,30 +176,76 @@ def test_unreadable_gpu_has_no_usage() -> None:
     assert hardware.usage("cuda:0") is None
 
 
+class _Process:
+    """A process with one child, 11, whose RSS is 3,000 MiB each."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def memory_info(self) -> types.SimpleNamespace:
+        return types.SimpleNamespace(rss=3000 * 1024 * 1024)
+
+    def children(self, recursive: bool) -> list:
+        del recursive  # Unused.
+        return [_Process(self.pid + 1)] if self.pid == 10 else []
+
+
 @pytest.mark.usefixtures("ram")
-def test_ram_usage_counts_our_private_memory(
+def test_ram_usage_counts_what_our_engines_hold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    mib = 1024 * 1024
-
-    class Process:
-        def __init__(self, pid: int) -> None:
-            self.pid = pid
-
-        def memory_info(self) -> types.SimpleNamespace:
-            return types.SimpleNamespace(rss=3000 * mib, shared=1000 * mib)
-
-        def children(self, recursive: bool) -> list:
-            del recursive  # Unused.
-            return [Process(self.pid + 1)] if self.pid == 10 else []
-
-    monkeypatch.setattr(psutil, "Process", Process)
+    monkeypatch.setattr(hardware, "_own_ram_mb", lambda pid: pid * 100)
 
     usage = hardware.usage("cpu", [10])
 
     assert usage == hardware.Usage(
-        total_mb=32000, used_mb=12000, held_mb={10: 4000}
+        total_mb=32000, used_mb=12000, held_mb={10: 1000}
     )
+
+
+def test_an_engine_holds_its_shared_memory_but_not_its_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(psutil, "Process", _Process)
+    # sd-server with FLUX.2 klein 4B q8 at its least, as measured: its
+    # weights in shared anonymous memory, which is not available RAM.
+    for pid, anon, files, shmem in [(10, 850, 200, 6010), (11, 100, 50, 0)]:
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "status").write_text(
+            f"Name:\tsd-server\nVmRSS:\t{(anon + files + shmem) * 1024} kB\n"
+            f"RssAnon:\t{anon * 1024} kB\nRssFile:\t{files * 1024} kB\n"
+            f"RssShmem:\t{shmem * 1024} kB\n"
+        )
+
+    assert hardware._own_ram_mb(10, tmp_path) == 850 + 6010 + 100
+
+
+def test_a_child_that_exits_mid_read_leaves_the_others_counted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    class Gone(_Process):
+        def memory_info(self) -> types.SimpleNamespace:
+            raise psutil.NoSuchProcess(self.pid)
+
+    class Parent(_Process):
+        def children(self, recursive: bool) -> list:
+            del recursive  # Unused.
+            return [Gone(11), _Process(12)]
+
+    monkeypatch.setattr(psutil, "Process", Parent)
+    for pid in (10, 12):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "status").write_text("RssAnon:\t102400 kB\n")
+
+    assert hardware._own_ram_mb(10, tmp_path) == 200
+
+
+def test_without_procfs_an_engine_holds_its_rss(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(psutil, "Process", _Process)
+
+    assert hardware._own_ram_mb(10, tmp_path) == 6000
 
 
 def test_cgroup_v2_limit(tmp_path: pathlib.Path) -> None:

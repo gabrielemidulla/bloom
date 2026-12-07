@@ -233,7 +233,7 @@ if found["supported"] and found["loras"]:
 
 What the library holds is the admin's choice within settings they control (a ceiling for mature content, PG-13 by default, and whether models of real people are allowed, off by default); a module offers what is there and adds nothing itself. Show a LoRA's `trained_words`: many do little until the prompt has them. When `supported` is false, `why_not` says why in words people can read. A LoRA the model cannot take fails with `lora_incompatible`, one no longer in the library with `lora_not_found`. A LoRA costs memory as the model does, and is counted before the model loads.
 
-A picture can also be asked as a graph of ComfyUI's classic nodes (Load Checkpoint, Load LoRA, CLIP Text Encode, Empty Latent Image or VAE Encode, KSampler, VAE Decode), as the Lab's Sampling nodes do. The model manager folds the graph into the same request, so the same checks apply; what one request cannot say fails with `not_expressible`, and the error's `node` names the node:
+A picture can also be asked as a graph of ComfyUI's classic nodes (Load Checkpoint, Load LoRA, CLIP Text Encode, Empty Latent Image or VAE Encode, KSampler, VAE Decode, and those for a second pass, masks, CLIP layers, shifts and Flux guidance; see [image graphs](/reference/model-manager-api#image-graphs)), as the Lab's Sampling nodes do. The model manager folds the graph into the same request, so the same checks apply; what one request cannot say fails with `not_expressible`, and the error's `node` names the node:
 
 ```python
 clip = {"from": "load", "output": "clip"}

@@ -75,6 +75,7 @@
   --color-socket-text: var(--socket-text);
   --color-socket-number: var(--socket-number);
   --color-socket-image: var(--socket-image);
+  --color-socket-mask: var(--socket-mask);
   --color-socket-model: var(--socket-model);
   --color-socket-clip: var(--socket-clip);
   --color-socket-vae: var(--socket-vae);

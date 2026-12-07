@@ -78,6 +78,8 @@ models:
       init_image: true
       strength: 0.75
       mask: true
+      # SD 1.5's CLIP ViT-L.
+      clip_skip: 12
     description: One-step pictures at 512 pixels; rough on hands and text.
     details: >-
       One-step pictures at 512 pixels in a few seconds, even on a CPU. Rough
@@ -124,6 +126,8 @@ models:
       init_image: true
       strength: 0.75
       mask: true
+      # CLIP ViT-L's 12, beside OpenCLIP bigG's 32.
+      clip_skip: 12
     description: SDXL in four steps; the widest choice of LoRAs and styles.
     details: >-
       Stable Diffusion XL distilled to four steps: 1024-pixel pictures
@@ -179,6 +183,7 @@ models:
       init_image: true
       strength: 0.75
       mask: true
+      model_sampling: sd3
     description: Prompt-faithful pictures with guidance and a negative prompt.
     details: >-
       Stability AI's 2.5B model: follows long prompts, takes a negative
@@ -268,6 +273,7 @@ models:
       init_image: true
       strength: 0.75
       mask: true
+      model_sampling: flux
     description: Sharp, well-composed pictures in four steps.
     details: >-
       Black Forest Labs' fast 12B model, distilled to four steps: sharp,
@@ -376,6 +382,7 @@ models:
       init_image: true
       strength: 0.75
       mask: true
+      model_sampling: flux
     description: Detailed, carefully lit pictures; for non-commercial use.
     details: >-
       Black Forest Labs' guidance-distilled 12B model: more detail and
@@ -693,6 +700,7 @@ models:
       init_image: true
       strength: 0.75
       mask: true
+      model_sampling: auraflow
     description: Photographic pictures and bilingual text in eight steps.
     details: >-
       Tongyi Lab's 6B model distilled to eight steps: photographic pictures,
@@ -788,6 +796,7 @@ models:
       init_image: true
       strength: 0.75
       mask: true
+      model_sampling: flux
     description: Open FLUX-based model with real guidance and negative prompts.
     details: >-
       An 8.9B model rebuilt from FLUX.1 schnell and trained in the open:
@@ -881,6 +890,7 @@ models:
       init_image: true
       strength: 0.75
       mask: true
+      model_sampling: auraflow
     description: Posters and long text in pictures, in English and Chinese.
     details: >-
       Qwen's 20B image model: the best here at text in pictures, posters

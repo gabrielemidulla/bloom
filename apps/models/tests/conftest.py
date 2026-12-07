@@ -235,6 +235,7 @@ CATALOG = {
                         "weights_mb": 6500,
                         "min_mb": 2000,
                         "one_piece": True,
+                        "ref_first_mb": 500,
                         "ref_mb": 1500,
                     },
                     "source": {
@@ -278,6 +279,8 @@ CATALOG = {
                 "strength": 0.75,
                 "mask": True,
                 "ref_images": 2,
+                "clip_skip": 12,
+                "model_sampling": "sd3",
             },
         ),
         _model(

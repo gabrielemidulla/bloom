@@ -126,6 +126,53 @@ class Lora:
 
 
 @dataclasses.dataclass(frozen=True)
+class Hires:
+    """A second pass over the first's latent, in `sd-server`'s terms.
+
+    Attributes:
+        width: Width it draws, a multiple of 16.
+        height: Height it draws, a multiple of 16.
+        steps: Steps it runs.
+        strength: `sd-server`'s `denoising_strength`: it runs `steps` of
+            a schedule of `int(steps / strength)`; see `hires_strength`.
+        upscaler: How the latent is enlarged, `sd-server`'s name.
+    """
+
+    width: int
+    height: int
+    steps: int
+    strength: float
+    upscaler: str
+
+
+# The longest schedule of a second pass: `sd-server` makes up to 10000
+# steps, and the strength sent asks for half a step more.
+HIRES_SCHEDULE = 9_999
+
+
+def hires_strength(steps: int, schedule: int) -> float:
+    """Returns the `denoising_strength` that runs the last `steps` of one.
+
+    `sd-server` makes a schedule of `int(steps / strength)` steps, with
+    `strength` read as a 32-bit float, one longer when that is `steps`
+    and `strength` is below 1, and runs its last `steps`. A strength
+    halfway between two schedule lengths survives the rounding; a schedule
+    no longer than `steps` is the whole one, strength 1.
+
+    Args:
+        steps: Steps the pass runs.
+        schedule: Steps of the schedule they are the last of, up to
+            `HIRES_SCHEDULE`.
+
+    Returns:
+        The strength to send.
+    """
+    if schedule <= steps:
+        return 1.0
+    return steps / (schedule + 0.5)
+
+
+@dataclasses.dataclass(frozen=True)
 class Inputs:
     """What a request sets besides its prompt, size, seed, steps and count.
 
@@ -143,6 +190,9 @@ class Inputs:
     mask_image: str | None = None
     ref_images: tuple[str, ...] = ()
     loras: tuple[Lora, ...] = ()
+    clip_skip: int | None = None
+    flow_shift: float | None = None
+    hires: Hires | None = None
 
 
 def job_body(
@@ -157,6 +207,8 @@ def job_body(
 ) -> dict[str, Any]:
     """Returns the `img_gen` job for a request, in `sd-server`'s fields."""
     sample: dict[str, Any] = {"sample_steps": steps}
+    if inputs.flow_shift is not None:
+        sample["flow_shift"] = inputs.flow_shift
     if inputs.sampler is not None:
         sample["sample_method"] = inputs.sampler
     if inputs.scheduler is not None:
@@ -181,7 +233,13 @@ def job_body(
         "sample_params": sample,
         "vae_tiling_params": {"enabled": tiled},
     }
-    for name in ("negative_prompt", "init_image", "strength", "mask_image"):
+    for name in (
+        "negative_prompt",
+        "init_image",
+        "strength",
+        "mask_image",
+        "clip_skip",
+    ):
         value = getattr(inputs, name)
         if value is not None:
             body[name] = value
@@ -194,6 +252,15 @@ def job_body(
             {"path": lora.name, "multiplier": lora.multiplier}
             for lora in inputs.loras
         ]
+    if inputs.hires is not None:
+        body["hires"] = {
+            "enabled": True,
+            "upscaler": inputs.hires.upscaler,
+            "target_width": inputs.hires.width,
+            "target_height": inputs.hires.height,
+            "steps": inputs.hires.steps,
+            "denoising_strength": inputs.hires.strength,
+        }
     return body
 
 
@@ -214,7 +281,39 @@ def fit_size(size: str, native: int) -> tuple[int, int]:
     if size == "auto":
         return native, native
     width, height = (int(side) for side in size.split("x"))
+    return _scaled(width, height, native, 1.0)
+
+
+def fit_hires(
+    size: str, hires: str, native: int
+) -> tuple[tuple[int, int], tuple[int, int]]:
+    """Returns the sizes of a hires fix's two passes.
+
+    The second is fitted as `fit_size` fits a request; the first is
+    scaled down by as much, so the passes keep the proportion asked.
+
+    Args:
+        size: `WxH` or `auto` of the first pass.
+        hires: `WxH` of the second.
+        native: Side of the model's native square, in pixels.
+
+    Returns:
+        Width and height of the first pass, then of the second.
+    """
+    width, height = (int(side) for side in hires.split("x"))
     scale = min(1.0, math.sqrt(native * native / (width * height)))
+    first = (native, native) if size == "auto" else size.split("x")
+    return (
+        _scaled(int(first[0]), int(first[1]), native, scale),
+        _scaled(width, height, native, scale),
+    )
+
+
+def _scaled(
+    width: int, height: int, native: int, scale: float
+) -> tuple[int, int]:
+    """A size scaled by `scale`, then into the native area, in 16s."""
+    scale = min(scale, math.sqrt(native * native / (width * height)))
     return (
         max(16, int(width * scale) // 16 * 16),
         max(16, int(height * scale) // 16 * 16),
@@ -249,7 +348,9 @@ def for_references(
                 need, min_mb=min(need.want_mb, need.min_mb + extra)
             )
         placements.append(dataclasses.replace(placement, need=need))
-    return dataclasses.replace(spec, placements=tuple(placements))
+    return dataclasses.replace(
+        spec, placements=tuple(placements), plain=spec.plain or spec
+    )
 
 
 def for_loras(

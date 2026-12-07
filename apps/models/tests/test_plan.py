@@ -5,13 +5,17 @@ clock or event loop is involved.
 """
 
 import copy
+import dataclasses
 import pathlib
 import random
+import types
 
+import psutil
 import pytest
 
 from app import catalog
 from app import config
+from app import hardware
 from app import ledger
 from app import plan
 from app.engines import sdcpp
@@ -229,11 +233,12 @@ def test_a_warm_model_it_evicts_is_left_room_to_come_back() -> None:
 
     decided = _plan(_spec("chat", 8000, 4000), [picture])
 
-    # Its want would evict the picture back at its next turn; at 5 GB the
-    # picture comes back beside it at its least.
+    # Its want would evict the picture back at its next turn; at 5 GB,
+    # less what the driver will hold for it unlisted, the picture comes
+    # back beside it at its least.
     assert decided.step is plan.Step.EVICT_WARM
     assert decided.victims == (picture,)
-    assert decided.grant_mb == 5000
+    assert decided.grant_mb == 5000 - plan._UNLISTED_MB
 
 
 def test_no_room_is_left_where_the_two_would_not_fit_together() -> None:
@@ -258,16 +263,17 @@ def test_room_is_left_only_for_what_comes_back_on_the_same_gpu() -> None:
     )
     picture = _picture()
 
-    # At 5 GB the chat keeps 4 GB in RAM and the picture 3: all 7 there are.
+    # At 5 GB (less what the driver holds unlisted) the chat keeps 4 GB in
+    # RAM and the picture 3: all there are.
     decided = _plan(
         _spec("chat", 8000, 4000, ram=1000),
         [other, picture],
-        _readings(cpu=7000),
+        _readings(cpu=7000 + plan._UNLISTED_MB),
     )
 
     assert decided.step is plan.Step.EVICT_WARM
     assert set(decided.victims) == {other, picture}
-    assert decided.grant_mb == 5000
+    assert decided.grant_mb == 5000 - plan._UNLISTED_MB
 
 
 def _experts() -> ledger.LoadSpec:
@@ -719,7 +725,8 @@ def test_a_request_needing_more_is_planned_as_a_first_load(
         assert loaded.fallback is klein
 
 
-def test_klein_q8_shares_a_12_gb_card_with_qwen4_until_a_reference() -> None:
+def _klein_q8() -> tuple[ledger.LoadSpec, catalog.Memory]:
+    """FLUX.2 klein 4B q8 as shipped, on one GPU, and its memory."""
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
     )
@@ -728,22 +735,30 @@ def test_klein_q8_shares_a_12_gb_card_with_qwen4_until_a_reference() -> None:
         "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
     )
     need = engine.need(variant, "cuda", 0)
-    text = ledger.LoadSpec(
+    spec = ledger.LoadSpec(
         "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 300
     )
-    one = sdcpp.for_references(text, variant.memory, 1)
-    # Qwen4 35B-A3B at 32k: its least on the GPU, with its experts in RAM.
-    qwen = _instance(
+    return spec, variant.memory
+
+
+def _qwen4(grant: int, **state: object) -> ledger.Instance:
+    """Qwen4 35B-A3B at 32k as shipped: its experts may run from RAM.
+
+    At its least, 8,807 on the GPU, it holds 15,618 of RAM.
+    """
+    spec = ledger.LoadSpec(
         "qwen",
-        8807,
-        spec=ledger.LoadSpec(
-            "qwen",
-            "llamacpp",
-            (ledger.Placement("cuda:0", ledger.Need(19_763, 8807, 2000)),),
-            300,
-        ),
-        last_used=_WARM,
+        "llamacpp",
+        (ledger.Placement("cuda:0", ledger.Need(19_727, 8807, 4698)),),
+        300,
     )
+    return _instance("qwen", grant, spec=spec, **state)
+
+
+def test_klein_q8_shares_a_12_gb_card_with_qwen4_until_a_reference() -> None:
+    text, memory = _klein_q8()
+    one = sdcpp.for_references(text, memory, 1)
+    qwen = _qwen4(8807, last_used=_WARM)
     readings = {"cuda:0": _reading(11_397), "cpu": _reading(28_000)}
 
     # Pictures without references fit beside it: no load either way.
@@ -758,7 +773,172 @@ def test_klein_q8_shares_a_12_gb_card_with_qwen4_until_a_reference() -> None:
     decided = _plan(one, [qwen, klein], readings)
     assert decided.step is plan.Step.RESTART
     assert decided.victims == (klein, qwen)
-    assert decided.grant_mb == need.want_mb
+    assert decided.grant_mb == text.placements[0].need.want_mb
+
+
+@pytest.mark.parametrize(("ram", "settles"), [(23_422, False), (23_423, True)])
+def test_the_default_pair_shares_only_where_ram_holds_both_at_their_least(
+    ram: int, settles: bool
+) -> None:
+    """Qwen4 32k and klein 4B q8 on a 12 GB card, by what RAM holds.
+
+    klein takes what Qwen4's least leaves, less the 16 MiB the driver
+    holds for it unlisted: 2,566. Together (8,807 + 2,566 on the GPU) they
+    hold 15,618 + 7,805 = 23,423 MiB of RAM.
+    """
+    text, _ = _klein_q8()
+    readings = {"cuda:0": _reading(11_389), "cpu": _reading(ram)}
+    qwen = _qwen4(11_389, last_used=_WARM)
+
+    # Qwen4 holds the GPU and cannot shrink in place: klein unloads it.
+    klein = _plan(text, [qwen], readings)
+
+    assert klein.step is plan.Step.EVICT_WARM
+    assert klein.victims == (qwen,)
+    if not settles:
+        # RAM cannot hold both: no room is kept for Qwen4 to come back.
+        assert klein.grant_mb == 9610
+        assert klein.room_for == ()
+        return
+    # Room is kept for Qwen4 to come back at its least, and it does,
+    # though the driver then holds 12 MiB for klein that the reading counts
+    # as other programs'.
+    assert klein.grant_mb == 2566
+    assert klein.room_for == (qwen,)
+    loaded = _instance("klein", 2566, spec=text, last_used=_WARM)
+    resident = {**readings, "cuda:0": _reading(11_389 - 12)}
+    back = _plan(qwen.spec, [loaded], resident)
+    assert (back.step, back.grant_mb, back.victims) == (
+        plan.Step.SHRINK,
+        8811,
+        (),
+    )
+
+
+def test_the_room_left_for_a_model_is_not_taken_back_while_it_is_warm() -> None:
+    text, _ = _klein_q8()
+    readings = {"cuda:0": _reading(11_389), "cpu": _reading(28_000)}
+    qwen = _qwen4(11_389, last_used=_WARM)
+    first = _plan(text, [qwen], readings)
+    assert first.room_for == (qwen,)
+    klein = _instance("klein", first.grant_mb, spec=text, last_used=_WARM)
+    klein.room_for = first.room_for
+
+    # A second picture before the chat: the GPU is free, but not klein's.
+    again = _plan(text, [klein], readings)
+    back = _plan(qwen.spec, [klein], readings)
+
+    assert again.step is plan.Step.REUSE
+    assert (back.step, back.grant_mb, back.victims) == (
+        plan.Step.SHRINK,
+        8823,
+        (),
+    )
+    # Once Qwen4 is cold, or loaded again, it is no longer awaited.
+    assert plan.awaited(klein, [klein], _NOW, _WARM_FOR) == (qwen,)
+    reloaded = _instance("qwen", 8807, spec=qwen.spec)
+    assert plan.awaited(klein, [klein, reloaded], _NOW, _WARM_FOR) == ()
+    cold = copy.copy(qwen)
+    cold.last_used = _COLD
+    klein.room_for = (cold,)
+    assert _plan(text, [klein], readings).step is plan.Step.RESTART
+
+
+class _Engine:
+    """An engine's process, without children."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def children(self, recursive: bool) -> list:
+        del recursive  # Unused.
+        return []
+
+
+def _ram(
+    proc: pathlib.Path,
+    others: int,
+    engines: dict[ledger.Instance, tuple[int, int, int]],
+) -> ledger.Reading:
+    """RAM of the GPU run's machine, read as the scheduler reads it.
+
+    Args:
+        proc: Where to write each engine's `/proc/<pid>/status`.
+        others: What other programs use.
+        engines: Each instance's RSS: anonymous, file-backed, shared.
+    """
+    held = {}
+    for pid, (instance, (anon, files, shmem)) in enumerate(engines.items()):
+        instance.handle = types.SimpleNamespace(pid=pid, exited=False)
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "status").write_text(
+            f"RssAnon:\t{anon * 1024} kB\nRssFile:\t{files * 1024} kB\n"
+            f"RssShmem:\t{shmem * 1024} kB\n"
+        )
+        held[pid] = hardware._own_ram_mb(pid, proc)
+    # File-backed pages are available: only the rest is used.
+    used = others + sum(a + s for a, _, s in engines.values())
+    usage = hardware.Usage(total_mb=31_988, used_mb=used, held_mb=held)
+    return ledger.reading("cpu", usage, list(engines), reserve_mb=1024)
+
+
+# RSS as measured on the GPU run: Qwen4's weights are its model file, in
+# the page cache; klein q8 at its least keeps 6 GB in shared memory.
+_QWEN4_RSS = (2000, 19_000, 68)
+_KLEIN_RSS = (850, 200, 6010)
+
+
+def test_the_default_pair_reads_the_same_ram_from_either_side(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(psutil, "Process", _Engine)
+    text, _ = _klein_q8()
+    qwen = _qwen4(11_389, last_used=_WARM)
+    beside = _ram(tmp_path / "1", 6000, {qwen: _QWEN4_RSS})
+    loaded = _instance("klein", 2566, spec=text, last_used=_WARM)
+    behind = _ram(tmp_path / "2", 6000, {loaded: _KLEIN_RSS})
+
+    # klein's shared memory is its own, not other programs'.
+    assert (beside.others_mb, behind.others_mb) == (6000, 6000)
+    klein = _plan(text, [qwen], {"cuda:0": _reading(11_389), "cpu": beside})
+    # The GPU, as measured: 12 MiB of klein's the driver does not list.
+    back = _plan(
+        qwen.spec, [loaded], {"cuda:0": _reading(11_377), "cpu": behind}
+    )
+
+    # Each leaves the other room: the pair shares after one reload.
+    assert (klein.step, klein.grant_mb, klein.room_for) == (
+        plan.Step.EVICT_WARM,
+        2566,
+        (qwen,),
+    )
+    assert (back.step, back.grant_mb, back.victims) == (
+        plan.Step.SHRINK,
+        8811,
+        (),
+    )
+
+
+def test_unloading_an_engine_frees_its_shared_memory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(psutil, "Process", _Engine)
+    text, _ = _klein_q8()
+    klein = _instance("klein", 2582, spec=text, last_used=_WARM)
+    # Other programs leave too little RAM for both at their least.
+    ram = _ram(tmp_path, 14_000, {klein: _KLEIN_RSS})
+
+    decided = _plan(
+        _qwen4(0).spec, [klein], {"cuda:0": _reading(11_389), "cpu": ram}
+    )
+
+    # What klein frees, shared memory and all, holds Qwen4's 13,028 of
+    # RAM at 11,389 on the GPU.
+    assert (decided.step, decided.grant_mb, decided.victims) == (
+        plan.Step.EVICT_WARM,
+        11_389,
+        (klein,),
+    )
 
 
 def _applied(decided: plan.Plan, spec: ledger.LoadSpec) -> ledger.Instance:
@@ -789,14 +969,58 @@ def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_references() -> None:
     assert decided.causes == {"pinned"}
 
 
-def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
+def test_a_first_load_for_references_stays_where_it_would_run_without() -> None:
     text, two = _klein(cpu=True)
     qwen = _instance(
         "qwen", 8821, spec=_qwen(_WARM).spec, last_used=_WARM, pinned=True
     )
     readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
 
-    # A first load goes to the CPU where only it can hold the request.
+    # Without references it would share the GPU with the pinned model, so
+    # with two it is refused, as it is when loaded: never the CPU.
+    assert _plan(text, [qwen], readings).placement.device == "cuda:0"
+    decided = _plan(two, [qwen], readings)
+
+    assert decided.step is plan.Step.REFUSE
+    assert decided.causes == {"pinned"}
+
+
+def test_a_model_loaded_on_the_cpu_answers_references_as_unloaded() -> None:
+    text, two = _klein(cpu=True)
+    qwen = _instance(
+        "qwen", 8821, spec=_qwen(_WARM).spec, last_used=_WARM, pinned=True
+    )
+    # Loaded on the CPU while the pinned model held more of the GPU.
+    want = text.placements[1].need.want_mb
+    on_cpu = _instance("klein", want, spec=text, last_used=_WARM, device="cpu")
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
+
+    loaded = _plan(two, [qwen, on_cpu], readings)
+    fresh = _plan(two, [qwen], readings)
+
+    # The GPU holds klein without references: refused either way, never
+    # minutes on the CPU.
+    assert (loaded.step, loaded.causes) == (plan.Step.REFUSE, {"pinned"})
+    assert loaded.reason == fresh.reason
+    # Pinned there, it stays, with references or without.
+    on_cpu.pinned = True
+    pinned = _plan(two, [qwen, on_cpu], readings)
+    assert (pinned.step, pinned.placement.device) == (plan.Step.REUSE, "cpu")
+
+
+def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
+    text, two = _klein(cpu=True)
+    qwen = _instance(
+        "qwen",
+        11_000,
+        spec=_spec("qwen", 11_000, devices=("cuda:0",)),
+        last_used=_WARM,
+        pinned=True,
+    )
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
+
+    # Where not even a picture without references fits the GPU, slow beats
+    # refused, with references or without.
     loaded = _plan(two, [qwen], readings)
     assert loaded.step is plan.Step.SLOWER
     assert loaded.placement.device == "cpu"
@@ -811,13 +1035,38 @@ def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
     # Nothing changed: more of the same stays there.
     assert _plan(two, [qwen, on_cpu], readings).step is plan.Step.REUSE
 
-    # A picture without references fits the GPU: it goes back.
-    back = _plan(text, [qwen, on_cpu], readings)
+    # Once the GPU has room, the next picture that fits there goes back.
+    back = _plan(text, [on_cpu], readings)
 
     assert back.placement.device == "cuda:0"
     assert back.spec is text
     on_gpu = _applied(back, text)
-    assert _plan(text, [qwen, on_gpu], readings).step is plan.Step.REUSE
+    assert _plan(text, [on_gpu], readings).step is plan.Step.REUSE
+
+
+def test_an_instance_that_failed_on_the_gpu_grows_on_the_cpu() -> None:
+    def spec(least: int, devices: tuple[str, ...]) -> ledger.LoadSpec:
+        return ledger.LoadSpec(
+            "a",
+            "fake",
+            tuple(
+                ledger.Placement(d, ledger.Need(6000, least)) for d in devices
+            ),
+            300,
+        )
+
+    plain = spec(3000, ("cuda:0", "cpu"))
+    more = dataclasses.replace(spec(4000, ("cuda:0", "cpu")), plain=plain)
+    # Its own spec leaves out the GPU it failed on.
+    failed = spec(3000, ("cpu",))
+    on_cpu = _instance("a", 3000, spec=failed, last_used=_WARM, device="cpu")
+    readings = {"cuda:0": _reading(10_000), "cpu": _reading(4500)}
+
+    decided = _plan(more, [on_cpu], readings)
+
+    # Not judged by the GPU, where it would fit but failed.
+    assert decided.step is plan.Step.RESTART
+    assert (decided.placement.device, decided.grant_mb) == ("cpu", 4500)
 
 
 def test_kept_on_the_cpu_it_says_what_this_request_needs() -> None:

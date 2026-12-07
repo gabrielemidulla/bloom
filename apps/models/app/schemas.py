@@ -156,7 +156,8 @@ class Note(pydantic.BaseModel):
     Attributes:
         code: Stable identifier: `shared` (less memory than it wants, next
             to other models or programs), `cpu` (on the CPU, slowly) or,
-            on a picture, `tiled` (decoded in tiles); only while it loads,
+            on a picture, `tiled` (decoded in tiles) or `scaled` (a hires
+            fix's passes drawn smaller than asked); only while it loads,
             `reloaded` (it was unloaded for another model or for other
             programs, which the message names) or `restarted` (to run
             faster).
@@ -341,6 +342,44 @@ NEGATIVE_PROMPT_LENGTH = 2000
 # A prompt, and a graph's every text: past any a person writes or a
 # template fills, short of a body that ties the manager up.
 PROMPT_LENGTH = 100_000
+# The most LoRAs a picture is drawn with, and the strongest either way.
+MOST_LORAS = 8
+LORA_STRENGTH = 100
+
+
+# No side starts with 0, so none is 0 pixels.
+_SIDES = r"[1-9]\d{1,3}x[1-9]\d{1,3}"
+_Size = Annotated[
+    str, pydantic.StringConstraints(pattern=rf"^(auto|{_SIDES})$")
+]
+
+
+class Hires(pydantic.BaseModel):
+    """A second pass over the first's latent, enlarged: a hires fix.
+
+    It runs with the first pass's prompts, seed, CFG scale, sampler and
+    scheduler, as ComfyUI's second KSampler does when given the same.
+
+    Attributes:
+        size: `WxH` of the picture drawn, kept up to the model's native
+            area and scaled down, aspect kept, beyond it; the first pass
+            (`size`) is scaled down with it.
+        steps: The steps it runs; the first pass's when unset.
+        denoise: The part of its schedule it runs, as ComfyUI's KSampler
+            means it: `steps` steps of a schedule of `int(steps /
+            denoise)`.
+        upscaler: How the latent is enlarged: `latent` (bilinear),
+            `latent_nearest_exact` or `latent_bicubic`.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    size: Annotated[str, pydantic.StringConstraints(pattern=rf"^{_SIDES}$")]
+    steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
+    denoise: Annotated[float, pydantic.Field(gt=0, le=1)] = 1.0
+    upscaler: Literal["latent", "latent_nearest_exact", "latent_bicubic"] = (
+        "latent"
+    )
 
 
 class LoraIn(pydantic.BaseModel):
@@ -355,7 +394,9 @@ class LoraIn(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     id: library.EntryId
-    strength: Annotated[float, pydantic.Field(ge=-100, le=100)] = 1.0
+    strength: Annotated[
+        float, pydantic.Field(ge=-LORA_STRENGTH, le=LORA_STRENGTH)
+    ] = 1.0
 
 
 class ImagesIn(pydantic.BaseModel):
@@ -389,6 +430,15 @@ class ImagesIn(pydantic.BaseModel):
         loras: LoRAs from the library, each once, made for the model's
             family. `<lora:…>` in a prompt is not one: it is left out of
             the prompt, and a note says so.
+        clip_skip: Which layer of its CLIP text encoder the prompt is
+            taken from, counted from the last (1); only where the model
+            declares `clip_skip`.
+        flow_shift: How far a flow model's schedule is shifted toward
+            noise, ComfyUI's `shift` (sigma = shift·t / (1 + (shift −
+            1)·t)); only where the model declares `model_sampling` `sd3`
+            or `auraflow`.
+        hires: A second pass at a larger size; the answer's `size` is
+            then its size.
         response_format: Only `b64_json`: Bloom keeps no pictures.
         stream: Answer with server-sent events: `image_generation.progress`
             while it works, one `image_generation.completed` per picture,
@@ -407,9 +457,7 @@ class ImagesIn(pydantic.BaseModel):
         pydantic.StringConstraints(min_length=1, max_length=PROMPT_LENGTH),
     ]
     n: Annotated[int, pydantic.Field(ge=1, le=4)] = 1
-    size: Annotated[
-        str, pydantic.StringConstraints(pattern=r"^(auto|\d{2,4}x\d{2,4})$")
-    ] = "auto"
+    size: _Size = "auto"
     seed: Annotated[int, pydantic.Field(ge=0, lt=2**31)] | None = None
     steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
     negative_prompt: (
@@ -426,7 +474,10 @@ class ImagesIn(pydantic.BaseModel):
     strength: Annotated[float, pydantic.Field(gt=0, le=1)] | None = None
     mask_image: Picture | None = None
     ref_images: Annotated[list[Picture], pydantic.Field(max_length=4)] = []
-    loras: Annotated[list[LoraIn], pydantic.Field(max_length=8)] = []
+    loras: Annotated[list[LoraIn], pydantic.Field(max_length=MOST_LORAS)] = []
+    clip_skip: Annotated[int, pydantic.Field(ge=1, le=24)] | None = None
+    flow_shift: Annotated[float, pydantic.Field(gt=0, le=100)] | None = None
+    hires: Hires | None = None
     response_format: Literal["b64_json"] = "b64_json"
     stream: bool = False
 

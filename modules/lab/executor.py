@@ -34,8 +34,9 @@ WAIT_LONGEST = 30.0
 WAIT_MOST = 600.0
 # How the model manager folds a segment into one picture request. Raised
 # when that changes what a segment draws, so no picture drawn the old way
-# is reused: 2 keeps the steps of a partial denoise as ComfyUI does.
-_FOLD = 2
+# is reused: 2 keeps the steps of a partial denoise as ComfyUI does, 3
+# folds a second KSampler, masks, CLIP layers and shifts.
+_FOLD = 3
 
 _logger = logging.getLogger(__name__)
 
@@ -115,7 +116,9 @@ def _segment(
         members: The segment's nodes, the VAE Decode last.
         made: What the nodes run so far made.
         seeds: The seeds drawn this run, by KSampler: one KSampler is one
-            latent, however many VAE Decodes take it.
+            latent, however many VAE Decodes take it. A KSampler that
+            samples what another made has that one's seed, as the model
+            manager draws both passes with one.
 
     Returns:
         The graph the model manager takes; what of it a cache key holds,
@@ -126,17 +129,33 @@ def _segment(
     signature: list[Any] = []
     place = {member: index for index, member in enumerate(members)}
     drawn: dict[str, int | None] = {}
+    first = _first_passes(document, members)
+    prepared = {
+        member: _prepare(document.nodes[member], made) for member in members
+    }
+    # As set on the nodes, before any is drawn.
+    set_seeds = {
+        member: values.get("seed") for member, (values, _) in prepared.items()
+    }
     for member in members:
         node = document.nodes[member]
-        values, signed = _prepare(node, made)
+        values, signed = prepared[member]
         # Drawn here rather than by the model manager, so the node can say
         # which seed it was and the person can keep it.
         if workflow.TYPES[node.type].seeded and values["seed"] is None:
-            if member not in seeds:
-                seeds[member] = nodes.draw_seed()
-            values["seed"] = drawn[member] = seeds[member]
+            root = first.get(member, member)
+            given = [
+                set_seeds[each]
+                for each in (root, *[m for m, r in first.items() if r == root])
+            ]
+            seed = next((each for each in given if each is not None), None)
+            if seed is None:
+                if root not in seeds:
+                    seeds[root] = nodes.draw_seed()
+                seed = drawn[member] = seeds[root]
+            values["seed"] = seed
             # Keyed by the seed drawn: Keep then finds the picture it drew.
-            signed["seed"] = seeds[member]
+            signed["seed"] = seed
         inputs: dict[str, Any] = {}
         for name, value in values.items():
             if isinstance(value, workflow.Link):
@@ -148,6 +167,37 @@ def _segment(
         version = workflow.TYPES[node.type].version
         signature.append([node.type, version, signed])
     return graph, [_FOLD, *signature], drawn
+
+
+def _first_passes(
+    document: workflow.WorkflowIn, members: list[str]
+) -> dict[str, str]:
+    """Each KSampler that samples another's latent, and that other one."""
+    found: dict[str, str] = {}
+    for member in members:
+        if document.nodes[member].type != "sd.sampler":
+            continue
+        latent = document.nodes[member].inputs.get("latent_image")
+        while isinstance(latent, workflow.Link):
+            source = document.nodes[latent.from_]
+            if source.type == "sd.sampler":
+                found[member] = found.get(latent.from_, latent.from_)
+                break
+            latent = (
+                source.inputs.get("samples") if _passes_on(source) else None
+            )
+    return found
+
+
+def _passes_on(node: workflow.Node) -> bool:
+    """Whether a node changes a latent between two KSamplers.
+
+    An upscale or a mask: it takes a latent `samples` and gives a latent.
+    """
+    spec = workflow.TYPES[node.type]
+    return any(
+        each.name == "samples" and each.type == "latent" for each in spec.inputs
+    ) and any(each.type == "latent" for each in spec.outputs)
 
 
 def _key(
@@ -225,23 +275,27 @@ class _Events:
         state: runlog.NodeState,
         outputs: dict[str, runlog.Output] | None = None,
         drawn: dict[str, int | None] | None = None,
+        notes: list[str] | None = None,
     ) -> None:
         """Says a segment's state on each of its members.
 
-        What the segment made is its last node's, the one that called; a
-        KSampler's is the seed the Lab drew for it.
+        What the segment made, and its model's notes, are its last node's,
+        the one that called; a KSampler's is the seed the Lab drew for it.
         """
         for member in self.open(members):
             if state in {"done", "cached"}:
                 self._settled.add(member)
-            given = outputs
+            given, said = outputs, notes or None
             if member != members[-1]:
+                said = None
                 seed = (drawn or {}).get(member)
                 given = None
                 if seed is not None:
                     given = {"seed": runlog.NumberOutput(value=seed)}
             await self._log.append(
-                runlog.NodeEvent(node=member, state=state, outputs=given)
+                runlog.NodeEvent(
+                    node=member, state=state, outputs=given, notes=said
+                )
             )
 
 
@@ -315,7 +369,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             key = _drawn_key(user_id, node, signature, variant, outputs)
         if key is not None:
             await _remember(app, user_id, key, outputs)
-        await each(members, "done", outputs, drawn)
+        await each(members, "done", outputs, drawn, context.notes)
     return all(
         node_id in made
         for node_id in workflow.order(document, job.target)
