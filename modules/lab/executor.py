@@ -137,6 +137,10 @@ def _segment(
     prepared = {
         member: _prepare(document.nodes[member], made) for member in members
     }
+    # As set on the nodes, before any is drawn.
+    set_seeds = {
+        member: values.get("seed") for member, (values, _) in prepared.items()
+    }
     for member in members:
         node = document.nodes[member]
         values, signed = prepared[member]
@@ -145,7 +149,7 @@ def _segment(
         if workflow.TYPES[node.type].seeded and values["seed"] is None:
             root = first.get(member, member)
             given = [
-                prepared[each][0]["seed"]
+                set_seeds[each]
                 for each in (root, *[m for m, r in first.items() if r == root])
             ]
             seed = next((each for each in given if each is not None), None)

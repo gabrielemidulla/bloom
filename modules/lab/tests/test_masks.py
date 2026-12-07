@@ -245,13 +245,20 @@ def test_two_passes_are_drawn_with_one_seed(
     monkeypatch.setattr(nodes, "draw_seed", lambda: 11)
     core.on("POST", _GRAPH, test_classic._painter)
     with core.client() as client:
-        test_runs._run(client, test_runs._save(client, _hires(first, second)))
+        _, entries = test_runs._run(
+            client, test_runs._save(client, _hires(first, second))
+        )
 
     [asked] = test_runs._calls(core, _GRAPH)
     seeds = [
         asked["nodes"][each]["inputs"]["seed"] for each in ("sampler", "finish")
     ]
     assert seeds == [sent, sent]
+    # Each KSampler the Lab drew for says so, for Keep.
+    done = test_runs._done(entries)
+    shown = [(done[each] or {}).get("seed") for each in ("sampler", "finish")]
+    drew = {"type": "number", "value": 11}
+    assert shown == [drew if first is None and second is None else None] * 2
     assert asked["nodes"]["upscale"] == {
         "type": "sd.latent_upscale_by",
         "inputs": {

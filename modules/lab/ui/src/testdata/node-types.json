@@ -595,7 +595,7 @@
       },
       {
         "name": "blend_factor",
-        "label": "Blend factor",
+        "label": "Factor",
         "type": "number",
         "field": {
           "kind": "number",
@@ -755,7 +755,7 @@
       },
       {
         "name": "feathering",
-        "label": "Feathering",
+        "label": "Feather",
         "type": "number",
         "field": {
           "kind": "number",
@@ -936,7 +936,7 @@
       },
       {
         "name": "tapered_corners",
-        "label": "Tapered corners",
+        "label": "Tapered",
         "type": null,
         "field": {
           "kind": "choice",
@@ -2043,7 +2043,7 @@
       },
       {
         "name": "grow_mask_by",
-        "label": "Grow mask by",
+        "label": "Grow by",
         "type": "number",
         "field": {
           "kind": "number",
@@ -2353,7 +2353,7 @@
       },
       {
         "name": "stop_at_clip_layer",
-        "label": "Stop at layer",
+        "label": "Layer",
         "type": "number",
         "field": {
           "kind": "number",
@@ -2503,7 +2503,7 @@
       },
       {
         "name": "max_shift",
-        "label": "Max shift",
+        "label": "Max",
         "type": "number",
         "field": {
           "kind": "number",
@@ -2520,7 +2520,7 @@
       },
       {
         "name": "base_shift",
-        "label": "Base shift",
+        "label": "Base",
         "type": "number",
         "field": {
           "kind": "number",

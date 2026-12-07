@@ -562,7 +562,7 @@ NODE_TYPES: list[NodeType] = [
             ),
             InputSpec(
                 name="blend_factor",
-                label="Blend factor",
+                label="Factor",
                 type="number",
                 field=_number(0, 1, default=0.5),
                 required=True,
@@ -598,7 +598,7 @@ NODE_TYPES: list[NodeType] = [
             _whole("top", "Top", 0, 0),
             _whole("right", "Right", 0, 0),
             _whole("bottom", "Bottom", 0, 0),
-            _whole("feathering", "Feathering", 40, 0),
+            _whole("feathering", "Feather", 40, 0),
         ],
         outputs=[_PICTURE_OUT, _MASK_OUT],
         aliases=["ImagePadForOutpaint", "Outpaint"],
@@ -655,7 +655,7 @@ NODE_TYPES: list[NodeType] = [
             ),
             InputSpec(
                 name="tapered_corners",
-                label="Tapered corners",
+                label="Tapered",
                 field=Field(
                     kind="choice",
                     default="true",
@@ -1040,7 +1040,7 @@ NODE_TYPES: list[NodeType] = [
             _mask_in("mask"),
             InputSpec(
                 name="grow_mask_by",
-                label="Grow mask by",
+                label="Grow by",
                 type="number",
                 field=_number(0, 64, integer=True, default=6),
             ),
@@ -1125,7 +1125,7 @@ NODE_TYPES: list[NodeType] = [
             InputSpec(name="clip", label="CLIP", type="clip", required=True),
             InputSpec(
                 name="stop_at_clip_layer",
-                label="Stop at layer",
+                label="Layer",
                 type="number",
                 field=_number(-24, -1, integer=True, default=-1),
             ),
@@ -1169,13 +1169,13 @@ NODE_TYPES: list[NodeType] = [
             _MODEL_IN,
             InputSpec(
                 name="max_shift",
-                label="Max shift",
+                label="Max",
                 type="number",
                 field=_number(0, 100, default=1.15),
             ),
             InputSpec(
                 name="base_shift",
-                label="Base shift",
+                label="Base",
                 type="number",
                 field=_number(0, 100, default=0.5),
             ),
