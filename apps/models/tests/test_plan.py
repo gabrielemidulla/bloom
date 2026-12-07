@@ -979,7 +979,8 @@ def test_a_model_loaded_on_the_cpu_answers_references_as_unloaded() -> None:
         "qwen", 8821, spec=_qwen(_WARM).spec, last_used=_WARM, pinned=True
     )
     # Loaded on the CPU while the pinned model held more of the GPU.
-    on_cpu = _instance("klein", 4000, spec=text, last_used=_WARM, device="cpu")
+    want = text.placements[1].need.want_mb
+    on_cpu = _instance("klein", want, spec=text, last_used=_WARM, device="cpu")
     readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
 
     loaded = _plan(two, [qwen, on_cpu], readings)
@@ -989,6 +990,10 @@ def test_a_model_loaded_on_the_cpu_answers_references_as_unloaded() -> None:
     # minutes on the CPU.
     assert (loaded.step, loaded.causes) == (plan.Step.REFUSE, {"pinned"})
     assert loaded.reason == fresh.reason
+    # Pinned there, it stays, with references or without.
+    on_cpu.pinned = True
+    pinned = _plan(two, [qwen, on_cpu], readings)
+    assert (pinned.step, pinned.placement.device) == (plan.Step.REUSE, "cpu")
 
 
 def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:

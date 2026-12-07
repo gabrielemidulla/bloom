@@ -149,7 +149,8 @@ def plan(
     existing = next((i for i in instances if i.key == spec.key), None)
     if existing is None:
         return _load(spec, instances, readings, now, warm_for, called)
-    if spec.plain is not None:
+    if spec.plain is not None and not existing.pinned:
+        # A pinned model is never moved: it answers as it stands.
         moved = _to_plain(
             spec, existing, instances, readings, now, warm_for, called
         )
