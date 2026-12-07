@@ -940,8 +940,8 @@ function Canvas({
                 edges={edges}
                 nodeTypes={NODE_TYPES}
                 // Wires stay behind every node, selected or not: a raised
-                // wire would run across another node's labels.
-                elevateNodesOnSelect={false}
+                // wire would run across another node's labels. A selected
+                // node still comes to the front, so none is out of reach.
                 elevateEdgesOnSelect={false}
                 onNodesChange={onNodesChange}
                 onEdgesChange={changes => {
