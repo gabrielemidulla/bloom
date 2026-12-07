@@ -4,8 +4,9 @@ import {ADMIN, expect, test} from './fixtures.ts';
 
 // The model manager is core's test fake: a Civitai search finds Paper Cut
 // (already added), Film Grain, Ink Wash (blurred), Clay Figures (refused)
-// and, on a second page, two more. Hugging Face is always busy. An import
-// moves a step each time the imports are listed.
+// and, on a second page, three more, Screen Legend a real person. Hugging
+// Face is always busy. An import moves a step each time the imports are
+// listed.
 
 const MEMBER_ROLE_ID = '00000000-0000-0000-0000-00000000000b';
 
@@ -92,6 +93,76 @@ test('a picture over PG shows blurred, and an added LoRA says so', async ({
   await expect(card(page, 'Line Art')).toBeVisible();
 });
 
+test('a blurred picture shows when clicked, on its card and in its sheet', async ({
+  page,
+}) => {
+  await openFind(page);
+  const ink = page.getByRole('listitem').filter({hasText: 'Ink Wash'});
+  await expect(ink.locator('img')).not.toHaveAttribute('src', /reveal/);
+  await ink.getByRole('button', {name: 'Show the picture of Ink Wash'}).click();
+  await expect(ink.locator('img')).toHaveAttribute('src', /\?reveal=true$/);
+  await expect(ink.getByText('Blurred')).toHaveCount(0);
+
+  // Shown until the page loads again; then the sheet asks too.
+  await page.reload();
+  await card(page, 'Ink Wash').click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByText('Blurred')).toBeVisible();
+  await sheet
+    .getByRole('button', {name: 'Show the picture of Ink Wash'})
+    .click();
+  await expect(sheet.locator('img')).toHaveAttribute('src', /\?reveal=true$/);
+  await expect(sheet.getByText('Blurred')).toHaveCount(0);
+});
+
+/** Sets the library's settings as an admin, through core. */
+async function settle(page: Page, change: Record<string, unknown>) {
+  const set = await page.request.patch('/api/v1/models/library/settings', {
+    data: change,
+  });
+  expect(set.ok()).toBe(true);
+}
+
+test('a model of a real person is refused until an admin allows them', async ({
+  page,
+}) => {
+  await settle(page, {allow_real_people: false});
+  try {
+    await openFind(page);
+    await page.getByRole('button', {name: 'More'}).click();
+    await card(page, 'Screen Legend').click();
+    const sheet = page.getByRole('dialog');
+    await expect(sheet.getByText('Bloom can’t add this')).toBeVisible();
+    await expect(
+      sheet.getByText(
+        'An admin can allow models of real people in Models › Find › Settings.',
+        {exact: false},
+      ),
+    ).toBeVisible();
+    await expect(
+      sheet.getByRole('button', {name: 'Add', exact: true}),
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', {name: 'Library settings'}).click();
+    const dialog = page.getByRole('dialog');
+    const people = dialog.getByRole('switch', {
+      name: 'Allow models of real people',
+    });
+    await expect(people).toHaveAttribute('aria-checked', 'false');
+    await people.click();
+    await dialog.getByRole('button', {name: 'Save'}).click();
+    await expect(dialog).toHaveCount(0);
+
+    await card(page, 'Screen Legend').click();
+    await expect(
+      page.getByRole('dialog').getByRole('button', {name: 'Add', exact: true}),
+    ).toBeVisible();
+  } finally {
+    await settle(page, {allow_real_people: false});
+  }
+});
+
 test('families that take no LoRAs say so, and are not offered', async ({
   page,
 }) => {
@@ -159,19 +230,26 @@ test('the library’s keys are set and removed, never shown', async ({page}) => 
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Not set.', {exact: false})).toHaveCount(2);
   await dialog.getByLabel('Civitai API key').fill('secret-civitai-key');
-  await dialog.getByRole('radio', {name: 'R', exact: true}).click();
+  await dialog.getByRole('radio', {name: 'XXX', exact: true}).click();
+  const people = dialog.getByRole('switch', {
+    name: 'Allow models of real people',
+  });
+  await expect(people).toHaveAttribute('aria-checked', 'false');
+  await people.click();
   await dialog.getByRole('button', {name: 'Save'}).click();
   await expect(page.getByText('Library settings saved')).toBeVisible();
 
   await page.getByRole('button', {name: 'Library settings'}).click();
   await expect(
-    dialog.getByRole('radio', {name: 'R', exact: true}),
+    dialog.getByRole('radio', {name: 'XXX', exact: true}),
   ).toHaveAttribute('aria-checked', 'true');
+  await expect(people).toHaveAttribute('aria-checked', 'true');
   await expect(dialog.getByLabel('Civitai API key')).toHaveValue('');
   await dialog.getByRole('button', {name: 'Remove'}).click();
   await expect(page.getByText('Civitai API key removed')).toBeVisible();
   await expect(dialog.getByText('Not set.', {exact: false})).toHaveCount(2);
   await dialog.getByRole('radio', {name: 'PG-13'}).click();
+  await people.click();
   await dialog.getByRole('button', {name: 'Save'}).click();
   // Saved and closed: the toast from the first save may still show.
   await expect(dialog).toHaveCount(0);

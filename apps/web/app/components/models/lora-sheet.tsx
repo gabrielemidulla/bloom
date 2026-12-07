@@ -36,23 +36,42 @@ import {formatBytes} from '~/lib/format';
 
 export const SOURCES = {civitai: 'Civitai', hf: 'Hugging Face'} as const;
 
+// Pictures someone chose to see, by thumbnail id: until the page reloads,
+// a picture shown on its card is shown in its sheet too.
+const revealed = new Set<string>();
+
 /**
  * A LoRA's picture as the source shows it, blurred when the model manager
- * blurred it; its own cover when there is none, or it does not load.
+ * blurred it until someone clicks it; its own cover when there is none, or
+ * it does not load.
  */
 export function LoraPicture({
   card,
   className,
 }: {
-  card: Pick<LibraryCard, 'id' | 'thumbnail' | 'blurred'>;
+  card: Pick<LibraryCard, 'id' | 'name' | 'thumbnail' | 'blurred'>;
   className?: string;
 }) {
   const [broken, setBroken] = useState(false);
+  const [shown, setShown] = useState(
+    () => !!card.thumbnail && revealed.has(card.thumbnail),
+  );
+  const picture = card.thumbnail && !broken ? card.thumbnail : null;
+  const blurred = !!card.blurred && !shown;
+  const reveal = blurred && picture !== null;
   return (
-    <div className={cn('relative overflow-hidden bg-muted', className)}>
-      {card.thumbnail && !broken ? (
+    <div
+      className={cn(
+        'relative overflow-hidden bg-muted',
+        // Above a card's own button, which covers the whole card: blurred,
+        // a click on the picture shows it rather than opening the card.
+        reveal && 'z-10',
+        className,
+      )}
+    >
+      {picture ? (
         <img
-          src={libraryThumbnail(card.thumbnail)}
+          src={libraryThumbnail(picture, !!card.blurred && shown)}
           alt=""
           loading="lazy"
           onError={() => setBroken(true)}
@@ -61,14 +80,34 @@ export function LoraPicture({
       ) : (
         <Art seed={card.id} className="size-full" />
       )}
-      {card.blurred && (
-        <Badge
-          variant="secondary"
-          className="absolute bottom-2.5 left-2.5 bg-background/80 text-muted-foreground backdrop-blur-sm"
+      {blurred && picture ? (
+        <button
+          type="button"
+          aria-label={`Show the picture of ${card.name}`}
+          onClick={() => {
+            revealed.add(picture);
+            setShown(true);
+          }}
+          className="group/reveal absolute inset-0 z-10 flex items-end p-2.5 focus-visible:outline-none"
         >
-          <EyeOffIcon />
-          Blurred
-        </Badge>
+          <Badge
+            variant="secondary"
+            className="bg-background/80 text-muted-foreground backdrop-blur-sm transition-colors duration-(--duration-fast) ease-out group-hover/reveal:text-foreground group-focus-visible/reveal:outline-2 group-focus-visible/reveal:outline-ring"
+          >
+            <EyeOffIcon />
+            Blurred · Show
+          </Badge>
+        </button>
+      ) : (
+        blurred && (
+          <Badge
+            variant="secondary"
+            className="absolute bottom-2.5 left-2.5 bg-background/80 text-muted-foreground backdrop-blur-sm"
+          >
+            <EyeOffIcon />
+            Blurred
+          </Badge>
+        )
       )}
     </div>
   );
