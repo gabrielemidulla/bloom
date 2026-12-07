@@ -212,7 +212,7 @@ A model draws best near its native size, so `size` is a wish: `auto` is the nati
 
 With `"stream": true`, the answer is Server-Sent Events: `image_generation.progress` with `progress` (0 to 1, over all `n` pictures) and `stage` (`preparing`, `sampling` or `vae_decode`), then one `image_generation.completed` per picture, carrying what an item of `data` carries and the `notes`. A failure after the stream began arrives as an `error` event with `code` and `detail`.
 
-A picture is one request on the same ledger as chat: it loads the model when needed, may unload idle models to make room, and waits in the same queue (`queue_full` when it is long). Next to a chat model in use, an image model runs in less memory rather than unload it. A prompt the engine refuses fails with `generation_failed`.
+A picture is one request on the same ledger as chat: it loads the model when needed, may unload idle models to make room, and waits in the same queue (`queue_full` when it is long). Next to a chat model in use, an image model runs in less memory rather than unload it. A prompt the engine refuses fails with `generation_failed`; a picture that needs more memory than its model was given while drawing, with `insufficient_memory`.
 
 ### Image graphs [#image-graphs]
 

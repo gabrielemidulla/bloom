@@ -515,6 +515,58 @@ def test_more_references_never_move_a_loaded_picture_model_to_the_cpu(
     assert painter["device"] == "cuda:0"
 
 
+@pytest.mark.parametrize(
+    ("references", "advice"),
+    [
+        (
+            2,
+            "needs more memory than it was given for 2 reference pictures. "
+            "Send at most 1 reference picture, or try again when other "
+            "models are idle.",
+        ),
+        (
+            1,
+            "needs more memory than it was given for a reference picture. "
+            "Send it without one, or try again when other models are idle.",
+        ),
+    ],
+)
+def test_a_segment_over_its_budget_is_memory_not_the_prompt(
+    client: testclient.TestClient,
+    engine: conftest.FakeEngine,
+    references: int,
+    advice: str,
+) -> None:
+    _bind(client)
+    # As sd-server said it for FLUX.2 klein 4B q8 at a 2.0 GiB budget.
+    engine.failure = (
+        "line 63, column 14: flux segment 3/27 (flux.double_blocks.1) "
+        "failed during weight preparation: device memory precheck on "
+        "CUDA0: need 2017.35 MB device / 1709.36 MB budget, available "
+        "10996.19 MB device / 1583.37 MB budget"
+    )
+    body = {
+        "model": "image.default",
+        "prompt": "a fox",
+        "ref_images": [_PNG] * references,
+    }
+
+    response = client.post("/v1/images/generations", json=body)
+    with client.stream(
+        "POST", "/v1/images/generations", json={**body, "stream": True}
+    ) as streamed:
+        last = [line for line in streamed.iter_lines() if line][-1]
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "insufficient_memory"
+    assert response.json()["detail"] == f"Painter {advice}"
+    assert json.loads(last.removeprefix("data: ")) == {
+        "type": "error",
+        "code": "insufficient_memory",
+        "detail": response.json()["detail"],
+    }
+
+
 def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:
