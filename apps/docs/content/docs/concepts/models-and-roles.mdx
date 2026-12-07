@@ -74,6 +74,20 @@ Files live in a content-addressed store at `blobs/sha256/<hash>`. Downloads resu
 
 Hardware comes from NVML for GPUs and psutil plus cgroup limits for RAM. An admin can cap what Bloom uses. See [GPU setup](/run/gpu).
 
+## The LoRA library
+
+**Models › Find** searches Civitai and Hugging Face for LoRAs that a model Bloom has can draw with. Pick a source, type, and narrow by family; only families Bloom takes LoRAs for are offered, and the page says in one line which it cannot use yet, and why. A result shows its picture, name, creator, family, size and trigger words; a picture rated above PG comes already blurred by the model manager, and says so. **Added** lists the library: each LoRA's family, size and trigger words, and the ones on their way.
+
+Opening a result shows what it is before anything downloads: its licence in words (what its creator allows, and the licence of the base model it runs on), what it takes on disk and what stays free, and its trigger words, each copied with a click. Then one action:
+
+- **Add**, for people with `models:manage`. The file downloads with a size cap, then is checked before any engine sees it: its SHA-256 against the source's, and its format (safetensors or GGUF, bounds-checked; never a pickle). The sheet shows **Downloading**, then **Checking**, then **In your library**, or what went wrong.
+- **Bloom can't add this**, and why, in place of Add: a format that can run code, a family Bloom takes no LoRAs for, a file more mature than this Bloom allows, a model of a real person, or too little disk.
+- **Ask an admin to add this**, with a link to its page at the source, for everyone else. Anyone who may see models (`models:read`) may search and look.
+
+Deleting a LoRA from **Added** frees its file; it is refused while a picture is being drawn with it.
+
+**Library settings** (the gear, for `models:manage`) hold the ceiling, **Most mature content** (PG-13 by default, R or X), above which nothing is listed or added, and two keys: a Civitai API key, for files Civitai gives only to people signed in, and a Hugging Face read token, for gated files whose licence you accepted. Keys are stored encrypted and never shown again: the page says only whether one is set, and lets you replace or remove it. Errors that name **Models › Find › Settings** lead here, so the settings show in both [modes](/concepts/modes); the file name, version and licence id of a result are Advanced.
+
 ## Next
 
 - [Using models](/build/using-models)
