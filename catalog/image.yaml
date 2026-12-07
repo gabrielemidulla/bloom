@@ -50,8 +50,11 @@
 # - min_mb = 2,560 (a 2.0 GiB budget) where a picture completed there,
 #   3,072 for FLUX.1 (12B) and for FLUX.2 klein 9B with a reference.
 # Each variant's comment gives its numbers. A variant "DERIVED, NOT
-# LOADED" takes its loaded sibling's overhead and adds the difference in
-# file size to its weights and to the RAM it holds at its least.
+# LOADED" takes its loaded sibling's overhead, `min_mb` (3,072 where the
+# sibling's least was never run for it) and `ref_mb`, and adds the
+# difference in file size to its weights and to the RAM it holds at its
+# least; where its want is more than the card's 11,397, to `ram_mb` too,
+# since on that card the difference waits in RAM.
 
 models:
   - id: sdxs-512
@@ -85,7 +88,7 @@ models:
               sha256: 6cca5bfd11b588cdfb4602018c7e623d24c95fdfdc5ab2d4b9e6978b3186980f
               component: model
         # Measured: one piece 1,004 at 512 (tiles 814), 0.3 s; RSS 1,750 at
-        # most. Over 2 steps, guidance above 1 (so a negative prompt), karras and
+        # most. The want, 1,742, is 26 more than that peak + 712. Over 2 steps, guidance above 1 (so a negative prompt), karras and
         # lcm draw noise.
         memory: {weights_mb: 842, overhead_mb: 900, ram_mb: 2048, one_piece: true}
         devices: [cuda, metal, cpu]
@@ -133,7 +136,8 @@ models:
               revision: 207b116dae70ace3637169f1ddd2434b91b3a8cd
         # Measured at a grant of 8,472: one piece 8,516, 8,582 with a starting
         # picture, 3.6 s (5.1); RSS 2,679. At min_mb 2,236, 9.6 s (13.4), RSS
-        # 8,055. The want, 9,336, is that peak + 712, not run unbounded.
+        # 8,055. The want, 9,336, is 42 more than that peak + 712 (9,294);
+        # not run unbounded.
         memory:
           weights_mb: 6936
           overhead_mb: 2400
@@ -333,7 +337,7 @@ models:
           weights_mb: 15417
           overhead_mb: 2046
           min_mb: 3072
-          ram_mb: 3904
+          ram_mb: 9600
           min_ram_mb: 16832
           one_piece: true
         devices: [cuda, metal]
@@ -435,7 +439,7 @@ models:
           weights_mb: 15437
           overhead_mb: 2046
           min_mb: 3072
-          ram_mb: 3904
+          ram_mb: 9600
           min_ram_mb: 16576
           one_piece: true
         devices: [cuda, metal]
@@ -529,14 +533,15 @@ models:
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
         # Measured with the encoder on the GPU: one piece 9,516, 7.0 s; RSS 2,386;
         # at a 2.0 GiB budget 2,250, RSS 6,861. The encoder in RAM is DERIVED
-        # from q4_0: its overhead, and 1,754 MiB more file.
+        # from q4_0: its overhead, and 1,755 MiB more file (min_ram_mb
+        # 6,208 + 1,755).
         memory:
           weights_mb: 4261
           overhead_mb: 5349
           min_mb: 2560
           ref_mb: 1000
           ram_mb: 4608
-          min_ram_mb: 7168
+          min_ram_mb: 8000
           one_piece: true
           encoder_in_ram: true
         devices: [cuda, metal, cpu]
@@ -595,12 +600,15 @@ models:
         # encoder would put one piece past the card. At a 2.0 GiB budget
         # 2,276, 21.0 s, RSS 10,034, but a reference picture needs a
         # 2,321 MB segment there, hence min_mb 3,072; each further one
-        # about 900 more.
+        # about 900 more (858 MiB), NOT RUN at the least: ref_mb is that
+        # with klein 4B's margin (1,000 for its 690). The want is the
+        # card's whole grant, not the one-piece peak + 712 (10,280): four
+        # references peaked at 11,372 there, in tiles.
         memory:
           weights_mb: 5517
           overhead_mb: 5880
           min_mb: 3072
-          ref_mb: 1000
+          ref_mb: 1250
           ram_mb: 6336
           min_ram_mb: 10304
           one_piece: true
@@ -635,8 +643,8 @@ models:
           weights_mb: 9677
           overhead_mb: 5880
           min_mb: 3072
-          ref_mb: 1000
-          ram_mb: 6336
+          ref_mb: 1250
+          ram_mb: 10496
           min_ram_mb: 14464
           one_piece: true
           encoder_in_ram: true
@@ -722,12 +730,12 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        # DERIVED, NOT LOADED: q4_0's overhead and RAM, plus 2,761 MiB of
+        # DERIVED, NOT LOADED: q4_0's overhead and RAM, plus 2,760 MiB of
         # file.
         memory:
           weights_mb: 6593
           overhead_mb: 4027
-          min_mb: 2560
+          min_mb: 3072
           ram_mb: 3840
           min_ram_mb: 10240
           one_piece: true
@@ -816,11 +824,11 @@ models:
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
         # Measured at the card's 11,397, in tiles with weights waiting in RAM:
         # 10,542, 222 s, RSS 6,095. Its want and least RAM are DERIVED from
-        # q4_0: its overhead, plus 4,103 MiB of file.
+        # q4_0: its overhead, plus 4,104 MiB of file.
         memory:
           weights_mb: 12367
           overhead_mb: 3965
-          min_mb: 2560
+          min_mb: 3072
           ram_mb: 6400
           min_ram_mb: 13504
           one_piece: true
