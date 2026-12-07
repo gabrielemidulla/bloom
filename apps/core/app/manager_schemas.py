@@ -794,13 +794,14 @@ class LibraryFamily(pydantic.BaseModel):
     models: list[str] = []
 
 
-LibraryLevel = Literal["pg13", "r", "x"]
+LibraryLevel = Literal["pg13", "r", "x", "xxx"]
 
 
 class LibrarySettingsOut(pydantic.BaseModel):
     """The library's settings, which keys are set, and the families."""
 
     max_level: LibraryLevel = "pg13"
+    allow_real_people: bool = False
     civitai_key: bool
     hf_token: bool
     families: list[LibraryFamily]
@@ -815,6 +816,7 @@ class LibrarySettingsIn(_Request):
     """
 
     max_level: LibraryLevel | None = None
+    allow_real_people: bool | None = None
     civitai_key: str | None = None
     hf_token: str | None = None
 

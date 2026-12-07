@@ -1457,7 +1457,11 @@ export type LibrarySettingsIn = {
     /**
      * Max Level
      */
-    max_level?: 'pg13' | 'r' | 'x' | null;
+    max_level?: 'pg13' | 'r' | 'x' | 'xxx' | null;
+    /**
+     * Allow Real People
+     */
+    allow_real_people?: boolean | null;
     /**
      * Civitai Key
      */
@@ -1477,7 +1481,11 @@ export type LibrarySettingsOut = {
     /**
      * Max Level
      */
-    max_level?: 'pg13' | 'r' | 'x';
+    max_level?: 'pg13' | 'r' | 'x' | 'xxx';
+    /**
+     * Allow Real People
+     */
+    allow_real_people?: boolean;
     /**
      * Civitai Key
      */
@@ -6379,7 +6387,12 @@ export type ModelsGetLibraryThumbnailData = {
          */
         thumbnail_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Reveal
+         */
+        reveal?: boolean;
+    };
     url: '/api/v1/models/library/thumbnails/{thumbnail_id}';
 };
 

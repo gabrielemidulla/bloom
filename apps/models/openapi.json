@@ -2496,7 +2496,7 @@
           "library"
         ],
         "summary": "Get Library Thumbnail",
-        "description": "A search result's picture, fetched and re-encoded here as WebP.\n\nBlurred unless it is rated PG. Only pictures a search or offer named\nsince the manager started are known.",
+        "description": "A search result's picture, fetched and re-encoded here as WebP.\n\nPast PG it is blurred unless `reveal` is set, as when a person clicks\nto see it; past the admin's ceiling it is not served at all. Only\npictures a search or offer named since the manager started are known.",
         "operationId": "get_library_thumbnail",
         "security": [
           {
@@ -2512,6 +2512,16 @@
               "type": "string",
               "pattern": "^[0-9a-f]{32}$",
               "title": "Thumbnail Id"
+            }
+          },
+          {
+            "name": "reveal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Reveal"
             }
           }
         ],
@@ -5673,7 +5683,8 @@
                 "enum": [
                   "pg13",
                   "r",
-                  "x"
+                  "x",
+                  "xxx"
                 ]
               },
               {
@@ -5681,6 +5692,17 @@
               }
             ],
             "title": "Max Level"
+          },
+          "allow_real_people": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Real People"
           },
           "civitai_key": {
             "anyOf": [
@@ -5712,7 +5734,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "LibrarySettingsIn",
-        "description": "A change to the library's settings; what is left out stays.\n\nAttributes:\n    max_level: The most mature content shown or added.\n    civitai_key: A Civitai API key; empty removes it.\n    hf_token: A Hugging Face read token; empty removes it."
+        "description": "A change to the library's settings; what is left out stays.\n\nAttributes:\n    max_level: The most mature content shown or added.\n    allow_real_people: Whether models of real people may be added.\n    civitai_key: A Civitai API key; empty removes it.\n    hf_token: A Hugging Face read token; empty removes it."
       },
       "LibrarySettingsOut": {
         "properties": {
@@ -5721,10 +5743,16 @@
             "enum": [
               "pg13",
               "r",
-              "x"
+              "x",
+              "xxx"
             ],
             "title": "Max Level",
             "default": "pg13"
+          },
+          "allow_real_people": {
+            "type": "boolean",
+            "title": "Allow Real People",
+            "default": false
           },
           "civitai_key": {
             "type": "boolean",

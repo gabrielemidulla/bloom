@@ -466,7 +466,13 @@ def test_module_learns_its_slots_context_window(admin: httpx.Client) -> None:
 
 @pytest.mark.parametrize(
     ("family", "supported", "loras"),
-    [("sdxl", True, ["paper-cut"]), ("sd3", False, []), (None, False, [])],
+    [
+        ("sdxl", True, ["paper-cut"]),
+        # Takes LoRAs, but the library has only SDXL ones: none fit.
+        ("flux2-klein-4b", True, []),
+        ("sd3", False, []),
+        (None, False, []),
+    ],
 )
 def test_module_learns_the_loras_its_slot_model_takes(
     admin: httpx.Client,
@@ -476,6 +482,9 @@ def test_module_learns_the_loras_its_slot_model_takes(
     loras: list[str],
 ) -> None:
     monkeypatch.setattr(fake_models, "tiny_family", family)
+    klein = {"id": "flux2-klein-4b", "name": "FLUX.2 klein 4B", "loras": True}
+    families = [*fake_models._settings["families"], klein]  # noqa: SLF001
+    monkeypatch.setitem(fake_models._settings, "families", families)  # noqa: SLF001
 
     seen = admin.get("/api/modules/probe/loras").json()
 

@@ -533,10 +533,16 @@ async def models_get_library_thumbnail(
     thumbnail_id: Annotated[str, fastapi.Path(pattern=r"^[0-9a-f]{32}$")],
     _: Reader,
     client: deps.ModelsClient,
+    reveal: bool = False,
 ) -> fastapi.Response:
-    """A search result's picture, re-encoded by the model manager."""
+    """A search result's picture, re-encoded by the model manager.
+
+    Past PG it comes blurred unless `reveal` is set, as when a person
+    clicks to see it.
+    """
+    query = "?reveal=true" if reveal else ""
     data = await model_manager.picture(
-        client, f"/library/thumbnails/{thumbnail_id}"
+        client, f"/library/thumbnails/{thumbnail_id}{query}"
     )
     return fastapi.Response(
         data,

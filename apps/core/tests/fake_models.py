@@ -609,6 +609,7 @@ def _card(version: str) -> dict[str, Any]:
 
 _settings: dict[str, Any] = {
     "max_level": "pg13",
+    "allow_real_people": False,
     "civitai_key": False,
     "hf_token": False,
     "families": [
@@ -731,8 +732,9 @@ def get_library_settings() -> dict[str, Any]:
 @app.patch("/library/settings")
 def update_library_settings(body: dict[str, Any]) -> dict[str, Any]:
     """Takes a ceiling and keys; says a key is set without echoing it."""
-    if "max_level" in body:
-        _settings["max_level"] = body["max_level"]
+    for name in ("max_level", "allow_real_people"):
+        if name in body:
+            _settings[name] = body[name]
     for key in ("civitai_key", "hf_token"):
         if key in body:
             _settings[key] = bool(body[key])
@@ -783,9 +785,12 @@ def _picture(seed: str) -> bytes:
 
 
 @app.get("/library/thumbnails/{thumbnail_id}")
-def get_library_thumbnail(thumbnail_id: str) -> fastapi.Response:
+def get_library_thumbnail(
+    thumbnail_id: str, reveal: bool = False
+) -> fastapi.Response:
     """Serves a card's picture; the stand-in id gets a few bytes only."""
     if thumbnail_id == _STAND_IN:
-        return fastapi.Response(b"RIFF-webp", media_type="image/webp")
+        data = b"RIFF-webp-revealed" if reveal else b"RIFF-webp"
+        return fastapi.Response(data, media_type="image/webp")
     # Browsers read a picture by its bytes, so PNG passes for WebP here.
     return fastapi.Response(_picture(thumbnail_id), media_type="image/webp")
