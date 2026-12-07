@@ -853,6 +853,28 @@ def test_a_gated_repository_needs_a_token(
     assert offer["refusal"]["code"] == "key_required"
 
 
+@pytest.mark.parametrize(
+    ("size", "read"),
+    [
+        ((4096, 4096), True),
+        ((4097, 4096), False),
+        ((4096 * 4096 + 1, 1), False),
+    ],
+)
+def test_a_thumbnail_past_the_pixel_cap_is_not_decoded(
+    size: tuple[int, int], read: bool
+) -> None:
+    picture = io.BytesIO()
+    Image.new("1", size).save(picture, "PNG")
+
+    if read:
+        assert library._encode(picture.getvalue(), blur=False)
+    else:
+        with pytest.raises(problems.ProblemError) as refused:
+            library._encode(picture.getvalue(), blur=False)
+        assert refused.value.problem.code == "thumbnail_unreadable"
+
+
 def test_thumbnails_are_reencoded_and_blurred_unless_pg(
     client: testclient.TestClient, sources: Sources
 ) -> None:
