@@ -662,7 +662,9 @@ def _klein(cpu: bool = False) -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant("flux.2-klein-4b-q4_0")
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     placements = [ledger.Placement("cuda:0", engine.need(variant, "cuda", 0))]
     if cpu:
         placements.append(
@@ -722,7 +724,9 @@ def test_klein_q8_shares_a_12_gb_card_with_qwen4_until_a_reference() -> None:
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant("flux.2-klein-4b-q8_0")
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     need = engine.need(variant, "cuda", 0)
     text = ledger.LoadSpec(
         "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 300

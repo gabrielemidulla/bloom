@@ -853,3 +853,141 @@ def test_a_graph_of_unknown_nodes_fails_validation(
     assert response.status_code == 422
     assert response.json()["code"] == "validation_failed"
     assert response.json()["node"] == "sampler"
+
+
+# LoRAs a graph may name, and the parts of a model each changes.
+_COVERS = {
+    "detail": ("model", "text_encoder"),
+    "style": ("model",),
+}
+
+
+def _with_loras(*loras: dict[str, Any]) -> dict[str, Any]:
+    """The classic chain with Load LoRA nodes after its checkpoint.
+
+    Each LoRA is its node's `type` and inputs; they chain in order.
+    """
+    body = _chain({"prompt": "a fox", "negative_prompt": "blur"})
+    nodes = body["nodes"]
+    model, clip = _link("checkpoint", "model"), _link("checkpoint", "clip")
+    for index, given in enumerate(loras):
+        node = f"lora{index}"
+        inputs = {key: value for key, value in given.items() if key != "type"}
+        inputs["model"] = model
+        if given["type"] == "sd.load_lora":
+            inputs["clip"] = clip
+            clip = _link(node, "clip")
+        nodes[node] = {"type": given["type"], "inputs": inputs}
+        model = _link(node, "model")
+    nodes["sampler"]["inputs"]["model"] = model
+    nodes["positive"]["inputs"]["clip"] = clip
+    nodes["negative"]["inputs"]["clip"] = clip
+    return body
+
+
+def _fold_loras(body: dict[str, Any]) -> schemas.ImagesIn:
+    return graph.fold(
+        graph.lower(graph.ImageGraphIn.model_validate(body)),
+        _IMAGE,
+        role=_ROLE,
+        covers=_COVERS,
+    )
+
+
+def _lora_refusal(body: dict[str, Any]) -> problems.Problem:
+    with pytest.raises(problems.ProblemError) as caught:
+        _fold_loras(body)
+    return caught.value.problem
+
+
+def _strengths(body: dict[str, Any]) -> list[tuple[str, float]]:
+    return [(lora.id, lora.strength) for lora in _fold_loras(body).loras]
+
+
+def test_a_chain_of_loras_folds_into_the_request_in_order() -> None:
+    body = _with_loras(
+        {
+            "type": "sd.load_lora",
+            "lora_name": "detail",
+            "strength_model": 0.6,
+            "strength_clip": 0.6,
+        },
+        {
+            "type": "sd.load_lora_model_only",
+            "lora_name": "style",
+            "strength_model": 1.2,
+        },
+    )
+
+    assert _strengths(body) == [("detail", 0.6), ("style", 1.2)]
+
+
+def test_a_lora_met_twice_adds_its_strengths() -> None:
+    once = {"type": "sd.load_lora_model_only", "lora_name": "style"}
+
+    body = _with_loras(
+        {**once, "strength_model": 0.5}, {**once, "strength_model": 0.25}
+    )
+
+    assert _strengths(body) == [("style", 0.75)]
+
+
+def test_the_clip_strength_of_a_lora_for_the_model_alone_does_nothing() -> None:
+    body = _with_loras(
+        {
+            "type": "sd.load_lora",
+            "lora_name": "style",
+            "strength_model": 1,
+            "strength_clip": 0.2,
+        }
+    )
+
+    assert _strengths(body) == [("style", 1)]
+
+
+@pytest.mark.parametrize(
+    "lora",
+    [
+        {
+            "type": "sd.load_lora",
+            "lora_name": "detail",
+            "strength_model": 1,
+            "strength_clip": 0.5,
+        },
+        # It changes the text encoder too, which this node leaves alone.
+        {"type": "sd.load_lora_model_only", "lora_name": "detail"},
+    ],
+)
+def test_a_lora_at_two_strengths_is_not_expressible(
+    lora: dict[str, Any],
+) -> None:
+    found = _lora_refusal(_with_loras(lora))
+
+    assert (found.code, found.node) == ("not_expressible", "lora0")
+    assert "two strengths equal" in found.detail
+
+
+def test_a_lora_not_in_the_library_is_refused_on_its_node() -> None:
+    found = _lora_refusal(
+        _with_loras({"type": "sd.load_lora_model_only", "lora_name": "gone"})
+    )
+
+    assert (found.code, found.node) == ("lora_not_found", "lora0")
+
+
+def test_a_lora_name_is_never_a_path() -> None:
+    body = _with_loras(
+        {"type": "sd.load_lora_model_only", "lora_name": "../../x.pt"}
+    )
+
+    with pytest.raises(pydantic.ValidationError):
+        graph.ImageGraphIn.model_validate(body)
+
+
+def test_prompts_through_different_loras_are_not_expressible() -> None:
+    body = _with_loras({"type": "sd.load_lora", "lora_name": "detail"})
+    body["nodes"]["negative"]["inputs"]["clip"] = _link("checkpoint", "clip")
+
+    found = _lora_refusal(body)
+
+    assert (found.code, found.node) == ("not_expressible", "lora0")

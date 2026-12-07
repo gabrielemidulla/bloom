@@ -12,7 +12,8 @@ Each instance gets a private empty directory, its working directory and
 home of its DGL scripts and outputs, and a random API key: its DGL routes
 cannot be turned off, and they read and write files there, so only the
 manager may call it. Automatic downloads (`--autodl`) stay off, its
-default.
+default. Its LoRA directory holds only the LoRAs of the job it runs,
+linked there by library id for the job.
 """
 
 import asyncio
@@ -109,6 +110,22 @@ class GenerationError(Exception):
 
 
 @dataclasses.dataclass(frozen=True)
+class Lora:
+    """A LoRA a request applies.
+
+    Attributes:
+        name: Its file's name in the instance's LoRA directory: its
+            library id and format's suffix, never anything a person typed.
+        blob: Its file in the store.
+        multiplier: Its strength.
+    """
+
+    name: str
+    blob: pathlib.Path
+    multiplier: float
+
+
+@dataclasses.dataclass(frozen=True)
 class Inputs:
     """What a request sets besides its prompt, size, seed, steps and count.
 
@@ -125,6 +142,7 @@ class Inputs:
     strength: float | None = None
     mask_image: str | None = None
     ref_images: tuple[str, ...] = ()
+    loras: tuple[Lora, ...] = ()
 
 
 def job_body(
@@ -169,6 +187,13 @@ def job_body(
             body[name] = value
     if inputs.ref_images:
         body["ref_images"] = list(inputs.ref_images)
+    if inputs.loras:
+        # A path inside the instance's `--lora-model-dir`; `sd-server`
+        # refuses one outside it.
+        body["lora"] = [
+            {"path": lora.name, "multiplier": lora.multiplier}
+            for lora in inputs.loras
+        ]
     return body
 
 
@@ -222,6 +247,48 @@ def for_references(
         if placement.device != "cpu":
             need = dataclasses.replace(
                 need, min_mb=min(need.want_mb, need.min_mb + extra)
+            )
+        placements.append(dataclasses.replace(placement, need=need))
+    return dataclasses.replace(spec, placements=tuple(placements))
+
+
+def for_loras(
+    spec: ledger.LoadSpec, file_mb: int, covered_mb: int
+) -> ledger.LoadSpec:
+    """Returns `spec` with what a request's LoRAs add to its need.
+
+    Not measured: a conservative prior. `sd-server` reads each LoRA into
+    RAM, and keeps on the GPU what its `--max-vram` budget allows, which
+    covers LoRAs and merged weights as it covers the rest. Merging into
+    weights kept in RAM copies them there. So on a GPU the least grows by
+    the files, that they fit beside the least it samples in, and its RAM
+    by the files and the weights they change; on the CPU its need by both.
+    A GPU's want stays: the plan grows an instance whose want is the
+    request's, never one whose want differs (`plan._short`).
+
+    Args:
+        spec: What to load.
+        file_mb: The LoRAs' files, in MiB.
+        covered_mb: The model's weights they change, in MiB.
+    """
+    if not file_mb:
+        return spec
+    ram = file_mb + covered_mb
+    placements = []
+    for placement in spec.placements:
+        need = placement.need
+        if placement.device == "cpu":
+            need = dataclasses.replace(
+                need, want_mb=need.want_mb + ram, min_mb=need.min_mb + ram
+            )
+        else:
+            need = dataclasses.replace(
+                need,
+                min_mb=min(need.want_mb, need.min_mb + file_mb),
+                ram_mb=need.ram_mb + ram,
+                min_ram_mb=None
+                if need.min_ram_mb is None
+                else need.min_ram_mb + ram,
             )
         placements.append(dataclasses.replace(placement, need=need))
     return dataclasses.replace(spec, placements=tuple(placements))
@@ -283,7 +350,10 @@ class SdCpp:
         ports: Port allocator.
         log_dir: Where each instance's log goes.
         client: HTTP client for warm-ups and jobs.
-
+        lora_root: Where each instance's LoRA directory goes: on the blob
+            store's file system, since a job's LoRAs are hard links to
+            their blobs (`sd-server` skips a symbolic link that leads out
+            of its directory).
     """
 
     def __init__(
@@ -292,14 +362,17 @@ class SdCpp:
         ports: process.Ports,
         log_dir: pathlib.Path,
         client: httpx.AsyncClient,
+        lora_root: pathlib.Path,
     ) -> None:
         # Absolute, since each instance runs in a directory of its own.
         self._binary = os.path.abspath(binary) if os.sep in binary else binary
         self._ports = ports
         self._log_dir = log_dir
         self._client = client
+        self._lora_root = lora_root
         self._warm_ups: dict[int, str] = {}
         self._directories: dict[int, pathlib.Path] = {}
+        self._lora_dirs: dict[int, pathlib.Path] = {}
 
     def need(
         self,
@@ -349,6 +422,10 @@ class SdCpp:
         """Starts `sd-server` for `spec` on `device` within `grant_mb`."""
         config: Config = spec.config
         directory = pathlib.Path(tempfile.mkdtemp(prefix="sd-server-"))
+        self._lora_root.mkdir(parents=True, exist_ok=True)
+        loras = pathlib.Path(
+            tempfile.mkdtemp(prefix=f"{spec.key}-", dir=self._lora_root)
+        )
         port = self._ports.take()
         key = secrets.token_urlsafe(32)
         key_file = directory / "api-key"
@@ -369,6 +446,9 @@ class SdCpp:
             # Its catalog of models to switch to: only this variant's.
             "--model-dir",
             str(config.model_dir.absolute()),
+            # Only the LoRAs of the job it runs, linked there for it.
+            "--lora-model-dir",
+            str(loras.absolute()),
             "--no-media-view",
             "--steps",
             str(config.steps),
@@ -411,11 +491,13 @@ class SdCpp:
         except OSError as error:
             self._ports.give_back(port)
             shutil.rmtree(directory, ignore_errors=True)
+            shutil.rmtree(loras, ignore_errors=True)
             raise RuntimeError(
                 f"cannot run {self._binary!r} ({error.strerror}); install "
                 "stable-diffusion.cpp or set BLOOM_MODELS_SD_SERVER"
             ) from error
         self._directories[handle.process.pid] = directory
+        self._lora_dirs[handle.process.pid] = loras
         return handle
 
     async def health(self, handle: process.ProcessHandle) -> bool:
@@ -450,9 +532,10 @@ class SdCpp:
         self._warm_ups.pop(handle.process.pid, None)
         await process.stop(handle)
         self._ports.give_back(process.port_of(handle))
-        directory = self._directories.pop(handle.process.pid, None)
-        if directory is not None:
-            shutil.rmtree(directory, ignore_errors=True)
+        for directories in (self._directories, self._lora_dirs):
+            directory = directories.pop(handle.process.pid, None)
+            if directory is not None:
+                shutil.rmtree(directory, ignore_errors=True)
 
     async def generate(
         self,
@@ -483,10 +566,15 @@ class SdCpp:
             GenerationError: The job failed.
             httpx.HTTPError: The server did not answer.
         """
-        job = await self._submit(
-            handle,
-            job_body(prompt, width, height, seed, steps, n, tiled, inputs),
-        )
+        links = self._link(handle, inputs.loras)
+        try:
+            job = await self._submit(
+                handle,
+                job_body(prompt, width, height, seed, steps, n, tiled, inputs),
+            )
+        except BaseException:
+            _unlink(links)
+            raise
         finished = False
         try:
             last = None
@@ -504,10 +592,32 @@ class SdCpp:
             if not finished:
                 with contextlib.suppress(httpx.HTTPError):
                     await asyncio.shield(self._cancel(handle, job["id"]))
+            # A LoRA linked here is in use (`library.Library.in_use`).
+            _unlink(links)
         if job["status"] != "completed":
             raise GenerationError(_error(job))
         images = sorted(job["result"]["images"], key=lambda i: i["index"])
         yield {"images": [image["b64_json"] for image in images]}
+
+    def _link(
+        self, handle: process.ProcessHandle, loras: tuple[Lora, ...]
+    ) -> list[pathlib.Path]:
+        """Links a job's LoRAs into its instance's LoRA directory."""
+        links: list[pathlib.Path] = []
+        if not loras:
+            return links
+        directory = self._lora_dirs[handle.process.pid]
+        for lora in loras:
+            link = directory / lora.name
+            try:
+                os.link(lora.blob, link)
+            except FileExistsError:
+                pass
+            except OSError:
+                _unlink(links)
+                raise
+            links.append(link)
+        return links
 
     async def _submit(
         self, handle: process.ProcessHandle, body: dict[str, Any]
@@ -539,6 +649,11 @@ class SdCpp:
             headers=handle.headers,
             timeout=5,
         )
+
+
+def _unlink(links: list[pathlib.Path]) -> None:
+    for link in links:
+        link.unlink(missing_ok=True)
 
 
 def _root(handle: process.ProcessHandle) -> str:

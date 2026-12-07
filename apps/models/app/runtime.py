@@ -104,7 +104,13 @@ class Runtime:
                 settings.llama_server, ports, logs, self.store.models
             ),
             "speech": speech.Speech(ports, logs),
-            "sdcpp": sdcpp.SdCpp(settings.sd_server, ports, logs, self.client),
+            "sdcpp": sdcpp.SdCpp(
+                settings.sd_server,
+                ports,
+                logs,
+                self.client,
+                self.library.links,
+            ),
             **(engines or {}),
         }
         gpus = [device.id for device in hw.devices if device.kind == "cuda"]

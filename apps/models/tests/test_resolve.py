@@ -605,7 +605,7 @@ def _shipped_need(
     tmp_path: pathlib.Path,
 ) -> Callable[[catalog.Variant, str, int], ledger.Need]:
     """Each shipped variant's need from its own engine."""
-    images = sdcpp.SdCpp("sd-server", None, tmp_path, None)
+    images = sdcpp.SdCpp("sd-server", None, tmp_path, None, tmp_path)
     chats = llamacpp.LlamaCpp("llama-server", process.Ports(1), tmp_path)
     return lambda v, kind, context: (
         images if v.engine == "sdcpp" else chats

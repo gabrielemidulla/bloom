@@ -18,6 +18,7 @@ from PIL import Image
 import pytest
 
 from app import library
+from app.engines import sdcpp
 from tests import conftest
 from tests import loras
 
@@ -166,14 +167,15 @@ def sources(network: conftest.FakeNetwork) -> Sources:
 def catalog_dir(
     catalog_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> pathlib.Path:
-    """The test catalog, its painter an SDXL model, with two more.
+    """The test catalog with two SDXL models, its painter one of SD 3.5.
 
     `painter-xl` is SDXL's own layers; `painter-small` claims SDXL but has
-    a pruned SD 1.5's, so SDXL LoRAs miss half of it.
+    a pruned SD 1.5's, so SDXL LoRAs miss half of it. Bloom takes no LoRAs
+    for SD 3.5.
     """
     found = json.loads((catalog_dir / "test.yaml").read_text())
     painter = next(m for m in found["models"] if m["id"] == "painter")
-    painter["family"] = "sdxl"
+    painter["family"] = "sd3"
     for model_id, base in (
         ("painter-xl", "base-sdxl"),
         ("painter-small", "base-sdxs"),
@@ -185,6 +187,7 @@ def catalog_dir(
         extra = copy.deepcopy(painter)
         extra["id"] = model_id
         extra["name"] = model_id.replace("-", " ").title()
+        extra["family"] = "sdxl"
         variant = extra["variants"][0]
         variant["id"] = f"{model_id}-f16"
         variant["source"]["hf_repo"] = repo
@@ -322,7 +325,6 @@ def test_offer_says_what_a_file_is_before_it_downloads(
         "You may share changed versions of it, under these same terms.",
     ]
     assert offer["license"]["base"] == [
-        "Painter: Apache-2.0, commercial use allowed",
         "Painter Xl: Apache-2.0, commercial use allowed",
         "Painter Small: Apache-2.0, commercial use allowed",
     ]
@@ -586,7 +588,6 @@ def test_settings_keep_keys_secret(client: testclient.TestClient) -> None:
     families = {f["id"]: f for f in body["families"]}
     assert families["sdxl"]["loras"] is True
     assert families["sdxl"]["models"] == [
-        "Painter",
         "Painter Xl",
         "Painter Small",
     ]
@@ -700,3 +701,200 @@ def test_reclaiming_storage_keeps_the_librarys_files(
 
     sha256 = hashlib.sha256(content).hexdigest()
     assert (data_dir / "blobs" / "sha256" / sha256).exists()
+
+
+def _draw(client: testclient.TestClient, **change: object) -> httpx.Response:
+    return client.post(
+        "/v1/images/generations",
+        json={"model": "image.default", "prompt": "a fox", **change},
+    )
+
+
+def _ready(client: testclient.TestClient, variant: str) -> None:
+    assert conftest.download(client, variant)["status"] == "completed"
+    client.put("/roles/image.default", json={"variant": variant})
+
+
+def test_a_picture_is_drawn_with_library_loras(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+    data_dir: pathlib.Path,
+) -> None:
+    content = loras.lora("lora-sdxl")
+    entry = _add(client, "civitai", sources.add_civitai(content))["entry"]
+    _ready(client, "painter-xl-f16")
+
+    reply = _draw(client, loras=[{"id": entry, "strength": 0.7}])
+
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["loras"] == [{"id": entry, "strength": 0.7}]
+    sha256 = hashlib.sha256(content).hexdigest()
+    assert engine.generations[0]["inputs"].loras == (
+        sdcpp.Lora(
+            f"{entry}.safetensors",
+            data_dir / "blobs" / "sha256" / sha256,
+            0.7,
+        ),
+    )
+
+
+def test_a_lora_is_priced_into_the_load(
+    client: testclient.TestClient,
+    sources: Sources,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    content = loras.lora("lora-sdxl")
+    entry = _add(client, "civitai", sources.add_civitai(content))["entry"]
+    _ready(client, "painter-xl-f16")
+    priced = []
+    for_loras = sdcpp.for_loras
+
+    def spy(spec: object, file_mb: int, covered_mb: int) -> object:
+        priced.append((file_mb, covered_mb))
+        return for_loras(spec, file_mb, covered_mb)
+
+    monkeypatch.setattr(sdcpp, "for_loras", spy)
+
+    _draw(client, loras=[{"id": entry}])
+
+    # Its file, and the base's layers it changes: one element each here.
+    assert priced == [(-(-len(content) // 2**20), 1)]
+
+
+def test_a_lora_for_another_model_is_refused_before_anything_loads(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+) -> None:
+    sdxl = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    # Claims SDXL, but has a pruned SD 1.5's layers.
+    _ready(client, "painter-small-f16")
+
+    misses = _draw(client, loras=[{"id": sdxl}])
+    unknown = _draw(client, loras=[{"id": "civitai-404"}])
+
+    assert misses.status_code == 400
+    assert misses.json()["code"] == "lora_incompatible"
+    assert "Painter Small does not have" in misses.json()["detail"]
+    assert unknown.json()["code"] == "lora_not_found"
+    assert not engine.spawned
+
+
+def test_a_model_without_a_lora_family_takes_none(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-q4")
+
+    reply = _draw(client, loras=[{"id": entry}])
+
+    assert reply.json()["code"] == "lora_unsupported"
+    assert "cannot yet check" in reply.json()["detail"]
+
+
+def test_lora_tags_in_a_prompt_are_left_out_and_noted(
+    client: testclient.TestClient, engine: conftest.FakeEngine
+) -> None:
+    _ready(client, "painter-q4")
+
+    reply = _draw(
+        client,
+        prompt="a fox <lora:detail:0.8>, <LORA:x:1>",
+        negative_prompt="blur <lora:y:1>",
+        cfg_scale=2,
+    )
+
+    assert reply.status_code == 200, reply.text
+    assert engine.generations[0]["prompt"] == "a fox ,"
+    assert engine.generations[0]["inputs"].negative_prompt == "blur "
+    assert "lora_tag_ignored" in [n["code"] for n in reply.json()["notes"]]
+
+
+def test_a_lora_is_named_once(client: testclient.TestClient) -> None:
+    reply = _draw(client, loras=[{"id": "a"}, {"id": "a", "strength": 2}])
+
+    assert reply.status_code == 422
+
+
+def _graph(lora: str) -> dict:
+    def link(node: str, output: str) -> dict:
+        return {"from": node, "output": output}
+
+    return {
+        "model": "image.default",
+        "nodes": {
+            "ckpt": {"type": "sd.load_checkpoint"},
+            "lora": {
+                "type": "sd.load_lora",
+                "inputs": {
+                    "model": link("ckpt", "model"),
+                    "clip": link("ckpt", "clip"),
+                    "lora_name": lora,
+                },
+            },
+            "pos": {
+                "type": "sd.encode_prompt",
+                "inputs": {"clip": link("lora", "clip"), "text": "a fox"},
+            },
+            "neg": {
+                "type": "sd.encode_prompt",
+                "inputs": {"clip": link("lora", "clip")},
+            },
+            "empty": {"type": "sd.empty_latent"},
+            "k": {
+                "type": "sd.sampler",
+                "inputs": {
+                    "model": link("lora", "model"),
+                    "positive": link("pos", "conditioning"),
+                    "negative": link("neg", "conditioning"),
+                    "latent_image": link("empty", "latent"),
+                },
+            },
+            "decode": {
+                "type": "sd.vae_decode",
+                "inputs": {
+                    "samples": link("k", "latent"),
+                    "vae": link("ckpt", "vae"),
+                },
+            },
+        },
+    }
+
+
+def test_a_graph_draws_with_its_load_lora(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-xl-f16")
+
+    reply = client.post("/v1/images/graph", json=_graph(entry))
+
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["loras"] == [{"id": entry, "strength": 1.0}]
+    assert engine.generations[0]["inputs"].loras[0].multiplier == 1.0
+
+
+def test_a_graphs_lora_for_another_model_is_refused_on_its_node(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-small-f16")
+
+    reply = client.post("/v1/images/graph", json=_graph(entry))
+
+    assert reply.status_code == 400
+    assert (reply.json()["code"], reply.json()["node"]) == (
+        "lora_incompatible",
+        "lora",
+    )
