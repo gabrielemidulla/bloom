@@ -217,6 +217,54 @@ def test_a_sampler_without_a_seed_is_one_picture_however_decoded(
     assert [len(calls), len(seeds)] == [2, 1]
 
 
+def test_a_node_two_decodes_share_settles_once(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GRAPH, _painter)
+    both = _chain()
+    both["nodes"]["again"] = both["nodes"]["decode"]
+    with core.client() as client:
+        _, entries = test_runs._run(client, test_runs._save(client, both))
+
+    shared = [s for n, s in test_runs._nodes(entries) if n == "checkpoint"]
+    assert shared == ["running", "done"]
+
+
+def test_a_busy_model_keeps_the_whole_segment_waiting(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(executor, "WAIT_FIRST", 0.01)
+    answers = iter([http.HTTPStatus.TOO_MANY_REQUESTS])
+
+    def busy_then_free(request: httpx.Request) -> httpx.Response:
+        if next(answers, None) is not None:
+            return testing.problem(
+                http.HTTPStatus.TOO_MANY_REQUESTS, "queue_full", "Busy."
+            )
+        return _painter(request)
+
+    core.on("POST", _GRAPH, busy_then_free)
+    with core.client() as client:
+        _, entries = test_runs._run(client, test_runs._save(client, _chain()))
+
+    waiting = {n for n, s in test_runs._nodes(entries) if s == "waiting"}
+    assert waiting == set(_SEGMENT)
+
+
+def test_a_linked_number_into_a_whole_setting_is_whole(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GRAPH, _painter)
+    chain = _chain()
+    chain["nodes"]["four"] = {"type": "lab.number", "inputs": {"value": 4.7}}
+    chain["nodes"]["sampler"]["inputs"]["steps"] = _link("four", "number")
+    with core.client() as client:
+        test_runs._run(client, test_runs._save(client, chain))
+
+    [asked] = test_runs._calls(core, _GRAPH)
+    assert [asked["nodes"]["sampler"]["inputs"]["steps"]] == [4]
+
+
 def test_a_refusal_is_shown_on_the_node_it_names(
     core: testing.FakeCore,
 ) -> None:

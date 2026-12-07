@@ -58,6 +58,12 @@ def _value(output: runlog.Output, into: workflow.InputSpec) -> Any:
     if into.type == "text" and isinstance(output, runlog.NumberOutput):
         number = output.value
         return str(int(number)) if number.is_integer() else str(number)
+    if (
+        isinstance(output, runlog.NumberOutput)
+        and into.field is not None
+        and into.field.integer
+    ):
+        return int(output.value)
     return output.value
 
 
@@ -179,6 +185,45 @@ class Job:
     log: runlog.Log
 
 
+class _Events:
+    """A run's node events, a segment's members at a time."""
+
+    def __init__(self, log: runlog.Log) -> None:
+        self._log = log
+        # A node an earlier segment settled, such as a Load Checkpoint two
+        # decodes share, is left as it was.
+        self._settled: set[str] = set()
+
+    def open(self, members: list[str]) -> list[str]:
+        """The members no earlier segment settled."""
+        return [m for m in members if m not in self._settled]
+
+    async def __call__(
+        self,
+        members: list[str],
+        state: runlog.NodeState,
+        outputs: dict[str, runlog.Output] | None = None,
+        drawn: dict[str, int | None] | None = None,
+    ) -> None:
+        """Says a segment's state on each of its members.
+
+        What the segment made is its last node's, the one that called; a
+        KSampler's is the seed the Lab drew for it.
+        """
+        for member in self.open(members):
+            if state in {"done", "cached"}:
+                self._settled.add(member)
+            given = outputs
+            if member != members[-1]:
+                seed = (drawn or {}).get(member)
+                given = None
+                if seed is not None:
+                    given = {"seed": runlog.NumberOutput(value=seed)}
+            await self._log.append(
+                runlog.NodeEvent(node=member, state=state, outputs=given)
+            )
+
+
 async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     """Runs a workflow's nodes, up to the job's target, into its log.
 
@@ -191,22 +236,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     variants = await _variants(app)
     made: dict[str, dict[str, runlog.Output]] = {}
     drawn_seeds: dict[str, int] = {}
-
-    async def each(
-        members: list[str],
-        state: runlog.NodeState,
-        outputs: dict[str, runlog.Output] | None = None,
-        seeds: dict[str, dict[str, runlog.Output]] | None = None,
-    ) -> None:
-        # What the segment made is its last node's, the one that called; a
-        # KSampler's is the seed the Lab drew for it.
-        for member in members:
-            given = (
-                outputs if member == members[-1] else (seeds or {}).get(member)
-            )
-            await log.append(
-                runlog.NodeEvent(node=member, state=state, outputs=given)
-            )
+    each = _Events(log)
 
     for node_id in workflow.order(document, job.target):
         node = document.nodes[node_id]
@@ -218,11 +248,6 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             await each(members, "skipped")
             continue
         values, signature, drawn = _call(document, members, made, drawn_seeds)
-        seeds = {
-            member: {"seed": runlog.NumberOutput(value=seed)}
-            for member, seed in drawn.items()
-            if seed is not None
-        }
         key = None
         if spec.cached and not drawn:
             key = _key(user_id, node, signature, variants.get(spec.slot or ""))
@@ -242,7 +267,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
 
         context = nodes.Context(app, user_id, job.workflow_id, tell)
         try:
-            outputs = await _run(context, log, node_id, node, values)
+            outputs = await _run(context, log, each.open(members), node, values)
         except asyncio.CancelledError:
             await each(members, "cancelled")
             raise
@@ -264,7 +289,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
         made[node_id] = outputs
         if key is not None:
             await _remember(app, user_id, key, outputs)
-        await each(members, "done", outputs, seeds)
+        await each(members, "done", outputs, drawn)
     return all(
         node_id in made
         for node_id in workflow.order(document, job.target)
@@ -319,14 +344,15 @@ def _ready(
 async def _run(
     context: nodes.Context,
     log: runlog.Log,
-    node_id: str,
+    members: list[str],
     node: workflow.Node,
     values: dict[str, Any],
 ) -> dict[str, runlog.Output]:
     """Runs a node, waiting while its model is busy, within the limits.
 
     Bloom slows down rather than fails: a model with too much work is
-    asked again, its node `waiting` meanwhile, for up to `WAIT_MOST`.
+    asked again, its node (each member of its segment) `waiting`
+    meanwhile, for up to `WAIT_MOST`.
     """
     waited, wait = 0.0, WAIT_FIRST
     while True:
@@ -336,11 +362,13 @@ async def _run(
         except bloom_sdk.BloomError as e:
             if not nodes.busy(e) or waited >= WAIT_MOST:
                 raise
-        await log.append(runlog.NodeEvent(node=node_id, state="waiting"))
+        for member in members:
+            await log.append(runlog.NodeEvent(node=member, state="waiting"))
         await asyncio.sleep(wait)
         waited += wait
         wait = min(wait * 2, WAIT_LONGEST)
-        await log.append(runlog.NodeEvent(node=node_id, state="running"))
+        for member in members:
+            await log.append(runlog.NodeEvent(node=member, state="running"))
     if any(
         isinstance(output, runlog.TextOutput)
         and len(output.value) > workflow.MAX_MADE_TEXT
