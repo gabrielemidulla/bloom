@@ -28,7 +28,13 @@ from app import scheduler
 from app.engines import sdcpp
 
 TOKEN = "test-token"
-PICTURE = base64.b64encode(b"\x89PNG").decode()
+# A whole PNG, one grey pixel: what a worker answers is read as one.
+PNG = (
+    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x00\x00\x00\x00:~\x9bU\x00\x00\x00\nIDATx\x9cc`\x00\x00\x00\x02"
+    b"\x00\x01H\xaf\xa4q\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+PICTURE = base64.b64encode(PNG).decode()
 HF = "https://huggingface.test"
 REVISION = "0123456789abcdef0123456789abcdef01234567"
 

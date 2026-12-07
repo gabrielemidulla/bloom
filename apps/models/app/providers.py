@@ -45,6 +45,12 @@ API_VERSION = 1
 _NONCE_BYTES = 12
 # Generous reads: a model may think for minutes before its first token.
 TIMEOUT = httpx.Timeout(10, read=600)
+# What a model list, a worker's catalog or its library may weigh, and how
+# long it may take whole: OpenRouter's list, the largest, is a few MB. A
+# larger or slower one would hold this process's memory, and every local
+# model's with it.
+_LIST_BYTES = 16 * 2**20
+_LIST_SECONDS = 60
 
 BASE_URLS = {
     state.Kind.OPENAI: "https://api.openai.com/v1",
@@ -375,14 +381,15 @@ async def list_models(
 
 
 class _WorkerVariant(pydantic.BaseModel):
-    id: str
+    # A catalog id, as this Bloom's: it goes back in a header.
+    id: catalog.Id
     downloaded: bool
 
 
 class _WorkerModel(pydantic.BaseModel):
     """A model of a worker's catalog, as far as this Bloom reads it."""
 
-    id: str
+    id: catalog.Id
     name: str
     capability: str
     features: list[str] = []
@@ -459,24 +466,31 @@ async def worker_models(
             f"{provider.name}'s catalog could not be read, though it "
             "speaks this Bloom's version. Update both to the same release.",
         ) from None
-    return sorted(
-        (
+    offered = []
+    for model in models:
+        if model.capability != catalog.Capability.IMAGE or not model.image:
+            continue
+        downloaded = [v for v in model.variants if v.downloaded]
+        offered += [
             state.RemoteModel(
                 model=variant.id,
-                name=model.name,
+                # Two builds of a model are told apart, as local ones are.
+                name=f"{model.name} · {_build(model.id, variant.id)}"
+                if len(downloaded) > 1
+                else model.name,
                 capability=catalog.Capability.IMAGE,
                 features=model.features,
                 family=model.family,
                 image=model.image,
             )
-            for model in models
-            if model.capability == catalog.Capability.IMAGE
-            and model.image is not None
-            for variant in model.variants
-            if variant.downloaded
-        ),
-        key=lambda found: found.model,
-    )
+            for variant in downloaded
+        ]
+    return sorted(offered, key=lambda found: found.model)
+
+
+def _build(model_id: str, variant_id: str) -> str:
+    """A variant's own part of its id, such as `q8_0`."""
+    return variant_id.removeprefix(model_id).strip("-._") or variant_id
 
 
 async def worker_library(
@@ -513,8 +527,16 @@ async def worker_library(
         ) from None
 
 
+# What a worker answers when the model it was asked for is not there:
+# nothing this Bloom's Models page can download.
+_MISSING = frozenset(
+    {"model_not_downloaded", "variant_not_in_catalog", "variant_not_found"}
+)
+
+
 def worker_problem(
     provider: state.Provider,
+    model: state.RemoteModel,
     reply: httpx.Response,
     content: bytes,
     api_key: str | None,
@@ -522,9 +544,11 @@ def worker_problem(
     """A worker's refusal: its own problem document, as it said it.
 
     What it says of a picture (a setting its model lacks, a graph it cannot
-    draw, its memory) is for the person as it is, with its code and node.
-    A refused key, a redirect or an answer that is no problem document is
-    told as any provider's (`refusal`).
+    draw, its memory) is for the person as it is, with its code and node,
+    its token cut out. A model it no longer has is said as such
+    (`worker_model_missing`): it is the worker's to download. A refused
+    token, a redirect or an answer that is no problem document is told as
+    any provider's (`refusal`).
     """
     try:
         found = problems.Problem.model_validate_json(content)
@@ -536,16 +560,34 @@ def worker_problem(
         or reply.status_code < http.HTTPStatus.BAD_REQUEST
     ):
         return refusal(provider, reply, content, api_key)
+    if found.code in _MISSING:
+        return problems.ProblemError(
+            409,
+            "worker_model_missing",
+            "Not on the worker",
+            f"{provider.name} no longer has {model.name} downloaded. "
+            "Download it there again (BLOOM_MODELS_PULL) and test "
+            f"{provider.name} in Models › Providers, or bind the role to "
+            "another model.",
+        )
+
+    def cut(text: str) -> str:
+        return text.replace(api_key, "[token]") if api_key else text
+
     retry = reply.headers.get("retry-after")
     error = problems.ProblemError(
         reply.status_code,
         found.code,
-        found.title,
-        found.detail.replace(api_key, "[key]") if api_key else found.detail,
+        cut(found.title),
+        cut(found.detail),
         {"Retry-After": retry} if retry else None,
         node=found.node,
     )
-    error.problem.errors = found.errors
+    error.problem.errors = (
+        [e.model_copy(update={"message": cut(e.message)}) for e in found.errors]
+        if found.errors
+        else None
+    )
     return error
 
 
@@ -608,22 +650,59 @@ async def _get(
     params: dict[str, str] | None = None,
 ) -> object:
     await check_base_url(provider.base_url)
+    request = client.build_request(
+        "GET", url, headers=sent, params=params, timeout=TIMEOUT
+    )
     try:
-        reply = await client.get(
-            url,
-            headers=sent,
-            params=params,
-            timeout=TIMEOUT,
-            follow_redirects=False,
-        )
-    except httpx.HTTPError as error:
+        async with asyncio.timeout(_LIST_SECONDS):
+            reply = await client.send(
+                request, stream=True, follow_redirects=False
+            )
+            try:
+                content = await read(provider, reply, _LIST_BYTES)
+            finally:
+                await reply.aclose()
+    except (httpx.HTTPError, TimeoutError) as error:
         raise unreachable(provider, error) from None
     if not reply.is_success:
-        raise refusal(provider, reply, reply.content, api_key)
+        raise refusal(provider, reply, content, api_key)
     try:
-        return reply.json()
+        return json.loads(content)
     except ValueError:
         return None
+
+
+async def read(
+    provider: state.Provider, reply: httpx.Response, limit: int
+) -> bytes:
+    """Reads a provider's answer whole, refusing one larger than `limit`.
+
+    Raises:
+        problems.ProblemError: The answer is larger (`provider_error`).
+        httpx.HTTPError: It broke off.
+    """
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in reply.aiter_bytes():
+        size += len(chunk)
+        if size > limit:
+            raise unexpected(
+                provider, f"sent an answer larger than {limit // 2**20} MB."
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def unexpected(provider: state.Provider, said: str) -> problems.ProblemError:
+    """The problem for an answer Bloom cannot use; `said` says what came."""
+    return problems.ProblemError(
+        502,
+        "provider_error",
+        "Unexpected answer",
+        f"{provider.name} {said} Bloom did not use it. Check that it runs "
+        "as it should (a Bloom worker, this Bloom's release), then try "
+        "again.",
+    )
 
 
 def prepare(
@@ -718,7 +797,7 @@ def unreachable(
     """The problem for a provider that did not answer."""
     what = (
         "took too long to answer"
-        if isinstance(error, httpx.TimeoutException)
+        if isinstance(error, httpx.TimeoutException | TimeoutError)
         else "could not be reached"
     )
     return problems.ProblemError(
@@ -758,12 +837,17 @@ def refusal(
             "not follow. Use the final address as the base URL.",
         )
     if status == http.HTTPStatus.UNAUTHORIZED:
+        # A worker's key is the token it was started with.
+        worker = provider.kind == state.Kind.BLOOM
         return problems.ProblemError(
             502,
             "provider_key_rejected",
-            "Key refused",
-            f"{name} refused the API key.{quoted} Enter a valid key on the "
-            "provider's page in Models › Providers.",
+            "Token refused" if worker else "Key refused",
+            f"{name} refused the token.{quoted} Enter its BLOOM_MODELS_TOKEN "
+            "on its page in Models › Providers."
+            if worker
+            else f"{name} refused the API key.{quoted} Enter a valid key on "
+            "the provider's page in Models › Providers.",
         )
     if status == http.HTTPStatus.TOO_MANY_REQUESTS:
         return problems.ProblemError(
@@ -822,6 +906,7 @@ def record(
         status = {
             "provider_key_rejected": "key_rejected",
             "provider_unreachable": "unreachable",
+            "worker_incompatible": "incompatible",
         }.get(error.problem.code)
         detail = error.problem.detail
         if status is None:

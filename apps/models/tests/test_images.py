@@ -229,7 +229,7 @@ def test_generation_returns_pictures_with_their_seeds(
     body = response.json()
     assert response.status_code == 200
     assert [d["seed"] for d in body["data"]] == [7, 8]
-    assert base64.b64decode(body["data"][0]["b64_json"]) == b"\x89PNG"
+    assert base64.b64decode(body["data"][0]["b64_json"]) == conftest.PNG
     assert (body["size"], body["steps"], body["model"]) == (
         "720x352",
         2,

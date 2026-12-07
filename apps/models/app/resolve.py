@@ -480,6 +480,13 @@ def _from_binding(
     source: Literal["admin", "binding", "default"],
 ) -> SlotPlan:
     why = "Chosen by an admin." if source == "admin" else "Already bound."
+    # A module's slot is known only here, not when its role was bound.
+    if binding.capability != slot.capability:
+        return _unsatisfied(
+            slot,
+            f"Bound to {binding.variant!r}, a {binding.capability} model; "
+            f"this role needs a {slot.capability} model. Bind it again.",
+        )
     if binding.remote:
         remote = facts.remote.get(binding.variant)
         if remote is None:
