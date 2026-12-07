@@ -917,8 +917,9 @@ engines** — never another model manager, or two things would own the VRAM.
   fit (a pinned one counts as it does for what is free now). In RAM, an
   engine holds what the kernel does not count as available: its
   anonymous and shared
-  memory, RSS less file-backed pages (sd-server keeps its weights in
-  shared memory, which would otherwise read as other programs'); a
+  memory, RSS less file-backed pages, which are available without a
+  memory limit (sd-server keeps its weights in shared memory, which
+  would otherwise read as other programs'); a
   cgroup's inactive page cache is not use.
   Engines see their GPU with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, NVML's order.
   Resolution sizes models by each GPU's size less the reserve (what other
@@ -1134,3 +1135,8 @@ connectors, OAuth and elicitation for Bloom's own MCP server, runs
 without a person (schedules, triggers, run grants), sub-agents, memory, embedding-based tool retrieval, per-tool "always
 allow". A typed query layer (ORM) for module databases: isolation comes from
 each module's own database, and SQL with Pydantic models is enough for now.
+A memory limit on the models container: under one, the cgroup counts
+the page cache an engine reads (mapped weights, Qwen4's 19 GB) as used,
+but the engine's own RAM leaves file pages out, so they would read as
+other programs' while it is loaded and not be freed when it unloads;
+the engine's file pages would have to count as its own there first.
