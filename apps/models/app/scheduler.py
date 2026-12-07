@@ -767,6 +767,8 @@ class Scheduler:
 
         Raises:
             LoadFailedError: The engine failed wherever it was tried.
+            InsufficientMemoryError: A restart for a request, back as it
+                was, since its memory did not come back.
         """
         await asyncio.gather(*(self._stop(victim) for victim in victims))
         try:
@@ -779,11 +781,19 @@ class Scheduler:
             and instance.spec is not fallback.spec
         ):
             # A restart for a request (pinned perhaps) whose larger grant
-            # other programs kept: as it was beats unloaded and unpinned. A
-            # restart to grow, never pinned, is planned again with what is
-            # there.
+            # other programs kept: as it was beats unloaded and unpinned,
+            # and the request is refused for what happened, not as if the
+            # engine failed. A restart to grow is planned again with what
+            # is there.
             error = TimeoutError("its memory did not come back")
-            return await self._load_instead(instance, error, fallback)
+            restored = await self._load_instead(instance, error, fallback)
+            if restored is not None:
+                self.release(restored)
+            raise InsufficientMemoryError(
+                "other programs took back the memory it was to restart in, "
+                "so it runs as it was",
+                frozenset({"others"}),
+            )
         if not spawned:
             self._drop(instance)
             instance.settled.set()

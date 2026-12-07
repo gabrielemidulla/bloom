@@ -615,11 +615,18 @@ async def test_a_restart_whose_memory_does_not_come_back_starts_as_it_was(
     await _turns()
     clock.now += 31
 
-    with pytest.raises(sched.LoadFailedError, match="runs again as it was"):
+    # Nothing failed: other programs took the memory.
+    with pytest.raises(sched.InsufficientMemoryError) as refused:
         await larger
+    assert str(refused.value) == (
+        "other programs took back the memory it was to restart in, so it "
+        "runs as it was"
+    )
+    assert refused.value.causes == {"others"}
     again = scheduler.get("b")
     assert again.reserved_mb == 4000
     assert again.pinned
+    assert again.busy == 0
 
 
 async def test_a_restart_for_a_request_that_fails_starts_again_as_it_was() -> (
