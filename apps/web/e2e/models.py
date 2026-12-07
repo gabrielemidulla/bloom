@@ -157,6 +157,16 @@ _PAINTERS = {
         _SDXS,
     ),
 }
+# An SDXL model, of the family the library's one LoRA is for
+# (tests/fake_models.py): the Lab's LoRA tests bind its painter to it.
+_PAINTERS["sdxl-e2e"] = (
+    "SDXL Base",
+    {"id": "stability", "name": "Stability AI"},
+    "huggingface",
+    "sdxl-e2e-q8",
+    {"size": 1024, "steps": 20, "max_steps": 50, "negative_prompt": True},
+)
+_FAMILIES = {"sdxl-e2e": "sdxl"}
 _VARIANTS = {spec[3]: model for model, spec in _PAINTERS.items()}
 # Image roles bound here, to a variant; unbound ones get klein.
 _bound: dict[str, str] = {}
@@ -170,6 +180,7 @@ def _painter_model(model: str) -> dict[str, Any]:
         "maker": maker,
         "logo": logo,
         "capability": "image",
+        "family": _FAMILIES.get(model),
         "license": {"spdx": "Apache-2.0", "commercial": True},
         "image": image,
         "description": "Draws pictures for the e2e suite.",

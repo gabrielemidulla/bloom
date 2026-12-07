@@ -382,6 +382,158 @@ test('a wire is moved and removed by dragging its end', async ({
   await expect(wires).toHaveCount(0);
 });
 
+test.describe('LoRAs', () => {
+  // The stand-in's SDXL model takes the library's LoRAs (Paper Cut, from
+  // core's fake model manager); its default painter takes none. Bound for
+  // the Lab alone, and chosen again after each test, failed or not.
+  test.afterEach(async ({page}) => {
+    await page.request.delete('/api/v1/models/roles/lab.painter');
+  });
+
+  async function drawWithSdxl(page: Page) {
+    const bound = await page.request.put('/api/v1/models/roles/lab.painter', {
+      data: {variant: 'sdxl-e2e-q8'},
+    });
+    expect(bound.ok()).toBe(true);
+  }
+
+  async function addNodes(lab: FrameLocator, page: Page, names: string[]) {
+    const add = lab.getByRole('button', {name: 'Add a node'});
+    for (const name of names) {
+      await add.click();
+      await lab.getByRole('textbox', {name: 'Find a node'}).fill(name);
+      await page.keyboard.press('Enter');
+    }
+  }
+
+  test('Load LoRAs pick from the library and chain', async ({page, mode}) => {
+    if (mode === 'simple') {
+      await drawWithSdxl(page);
+      await openLab(page);
+      // Part of the Lab, which Simple does not show.
+      await expect(page.locator('iframe[title="Module"]')).toHaveCount(0);
+      await expect(page.getByText('Load LoRA')).toHaveCount(0);
+      return;
+    }
+    await drawWithSdxl(page);
+    const lab = await openLab(page);
+    await lab.getByRole('button', {name: 'New workflow'}).click();
+    // ComfyUI's class names find them.
+    await addNodes(lab, page, ['Load Checkpoint', 'LoraLoader']);
+    const first = lab.getByRole('group', {name: 'Load LoRA “load_lora”'});
+    const second = lab.getByRole('group', {name: 'Load LoRA “load_lora_2”'});
+
+    await first.getByRole('combobox', {name: 'LoRA'}).click();
+    await lab.getByRole('option', {name: 'Paper Cut'}).click();
+    await expect(first.getByRole('combobox', {name: 'LoRA'})).toHaveText(
+      'Paper Cut',
+    );
+    // Its trigger words, a click from the clipboard.
+    await expect(
+      first
+        .getByRole('group', {name: 'Trigger words'})
+        .getByRole('button', {name: 'Copy “papercut”'}),
+    ).toBeVisible();
+    await expect(
+      first.getByRole('button', {name: 'Find more LoRAs'}),
+    ).toBeVisible();
+    await first.getByRole('spinbutton', {name: 'Model strength'}).fill('0.8');
+    await first.getByRole('spinbutton', {name: 'CLIP strength'}).fill('0.8');
+
+    // From the keyboard: a node just added may lie over another.
+    const press = async (control: ReturnType<typeof lab.getByRole>) => {
+      await control.focus();
+      await page.keyboard.press('Enter');
+    };
+    const connect = async (node: typeof first, input: string, from: RegExp) => {
+      await press(
+        node.getByRole('button', {name: `Connect ${input}`, exact: true}),
+      );
+      await press(lab.getByRole('menuitem', {name: from}));
+    };
+    await connect(first, 'Model', /^Load Checkpoint · Model/);
+    await connect(first, 'CLIP', /^Load Checkpoint · CLIP/);
+    await addNodes(lab, page, ['LoraLoader']);
+    await expect(second).toBeVisible();
+    await connect(second, 'Model', /^Load LoRA · Model/);
+    await connect(second, 'CLIP', /^Load LoRA · CLIP/);
+    await press(second.getByRole('combobox', {name: 'LoRA'}));
+    await press(lab.getByRole('option', {name: 'Paper Cut'}));
+
+    // Saved as ComfyUI chains them: each takes the one before.
+    const link = (from: string, output: string) => ({from, output});
+    await expect
+      .poll(async () => {
+        const [{id}] = (await (
+          await page.request.get('/api/modules/lab/workflows')
+        ).json()) as {id: string}[];
+        const found = await page.request.get(
+          `/api/modules/lab/workflows/${id}`,
+        );
+        const {nodes} = (await found.json()) as {
+          nodes: Record<string, {inputs?: Record<string, unknown>}>;
+        };
+        return [nodes.load_lora?.inputs, nodes.load_lora_2?.inputs];
+      })
+      .toEqual([
+        {
+          model: link('load_checkpoint', 'model'),
+          clip: link('load_checkpoint', 'clip'),
+          lora_name: 'paper-cut',
+          strength_model: 0.8,
+          strength_clip: 0.8,
+        },
+        {
+          model: link('load_lora', 'model'),
+          clip: link('load_lora', 'clip'),
+          lora_name: 'paper-cut',
+        },
+      ]);
+  });
+
+  test('a LoRA no longer in the library shows as missing', async ({
+    page,
+    mode,
+  }) => {
+    test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+    await drawWithSdxl(page);
+    await openLab(page);
+    const made = await page.request.post('/api/modules/lab/workflows', {
+      data: {
+        name: 'Gone',
+        nodes: {
+          only: {type: 'sd.load_lora_model_only', inputs: {lora_name: 'gone'}},
+        },
+      },
+    });
+    expect(made.ok()).toBe(true);
+    await page.reload();
+    const lab = page.frameLocator('iframe[title="Module"]');
+    await lab.getByRole('button', {name: /^Gone/}).click();
+
+    const only = lab.getByRole('group', {
+      name: 'Load LoRA (model only) “only”',
+    });
+    await expect(only.getByRole('alert')).toContainText(
+      '“gone” is no longer in the library.',
+    );
+    await expect(only.getByRole('combobox', {name: 'LoRA'})).toHaveText(
+      'gone (missing)',
+    );
+  });
+
+  test('a model that takes no LoRAs says so', async ({page, mode}) => {
+    test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+    const lab = await openLab(page);
+    await lab.getByRole('button', {name: 'New workflow'}).click();
+    await addNodes(lab, page, ['Load LoRA']);
+
+    const node = lab.getByRole('group', {name: 'Load LoRA “load_lora”'});
+    await expect(node).toContainText('The Lab’s image model takes no LoRAs.');
+    await expect(node.getByRole('combobox', {name: 'LoRA'})).toHaveCount(0);
+  });
+});
+
 /**
  * Signs in a person whose role may open only `modules`, in `mode`, making
  * the role and the person the first time.
@@ -449,6 +601,8 @@ test('a role that may open the Lab uses it in either mode', async ({
   expect(
     ((await types.json()) as {type: string}[]).map(each => each.type),
   ).toContain('sd.sampler');
+  // And the LoRAs a Load LoRA offers.
+  expect((await person.get('/api/modules/lab/loras')).status()).toBe(200);
   await person.dispose();
   await admin.dispose();
 });
@@ -466,6 +620,7 @@ test('a role that may not open the Lab is refused in either mode', async ({
     ['POST', '/api/modules/lab/workflows'],
     ['GET', '/api/modules/lab/gallery'],
     ['GET', '/api/modules/lab/node-types'],
+    ['GET', '/api/modules/lab/loras'],
     // Running classic nodes, which Simple never shows, is refused alike.
     ['POST', '/api/modules/lab/workflows/any/runs'],
   ]) {
