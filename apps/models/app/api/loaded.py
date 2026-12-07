@@ -22,7 +22,11 @@ def list_loaded(rt: deps.Runtime) -> list[schemas.Loaded]:
     responses=problems.responses(404, 409),
 )
 async def unload_instance(instance_id: str, rt: deps.Runtime) -> None:
-    """Unloads an idle instance now; it loads again on the next request."""
+    """Unloads an idle instance now; it loads again on the next request.
+
+    A chat model that saves its conversation when it stops does not, and
+    deletes its last save: the next load starts afresh.
+    """
     try:
         await rt.scheduler.unload(instance_id)
     except scheduler.NotLoadedError as error:

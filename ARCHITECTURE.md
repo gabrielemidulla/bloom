@@ -692,7 +692,8 @@ engines** — never another model manager, or two things would own the VRAM.
 
 - **Engines** implement `need` (for a variant on a kind of device: the
   memory it wants for full speed, the least it runs in, and the RAM it keeps
-  next to a GPU), `spawn` (given its grant), `health` and `stop`:
+  next to a GPU), `spawn` (given its grant), `health` and `stop` (told
+  whether to keep what it saves: not on an unload by hand):
   `llamacpp` (one `llama-server` per loaded model: chat, embeddings;
   a variant with a fixed window saves its one conversation's KV cache on
   stop to `<variant>/kv/` and restores it at its next load, so that a
@@ -700,7 +701,7 @@ engines** — never another model manager, or two things would own the VRAM.
   KV type and `llama-server` build, mode 0600, within 4 GiB of disk with
   saves under way, least recently used out, deleted with the variant;
   half a save never stays; a save or restore that fails only starts it
-  afresh),
+  afresh; an unload by hand saves nothing and deletes the last save),
   `speech` (Bloom worker: faster-whisper STT, Kokoro TTS),
   `sdcpp` (one stable-diffusion.cpp `sd-server` per loaded model: images).
 - **Providers** (cloud models): `{id, kind, name, base_url}` and a key,
@@ -760,17 +761,25 @@ engines** — never another model manager, or two things would own the VRAM.
   job, so a load ends with a 64-pixel warm-up job: a load is then measured
   like any other, and a model that cannot run on a device fails there and
   falls back. Its `--max-vram` is its grant less 512 MiB, since the
-  budget leaves out the CUDA context (measured at most 234 MiB over a
-  budget that binds, decoding in tiles); below its weights and buffers it
+  budget leaves out the CUDA context (measured at most 487 MiB over a
+  budget that binds, decoding in tiles with four reference pictures, and
+  646 for FLUX.2 klein 4B with its encoder in RAM, whose want is set so
+  that its budget does not bind); below its weights and buffers it
   keeps weights in RAM and works more slowly. The engine decides how a
   request decodes: in one piece only when the grant is the whole want and
-  the catalog says the want was measured in one piece (`one_piece`), in
-  tiles otherwise: decoding in one piece is not bound by `--max-vram`
+  the catalog says the want was measured in one piece (`one_piece`), and
+  the request sends no reference pictures, in tiles otherwise (a picture
+  to start from adds little to the peak, each reference its own tokens to
+  sampling): decoding in one piece is not bound by `--max-vram`
   (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
-  cannot allocate crashes the process. Its RAM need is 2,560 MiB at a full
-  grant (1.4–2.4 GB resident measured), and below it the larger of that
-  and 600 MiB plus what the grant leaves out.
-  Each
+  cannot allocate crashes the process. Its RAM need is what the catalog
+  measured: `memory.ram_mb` at a full grant and `memory.min_ram_mb` at its
+  least, where nearly all its weights wait in RAM, less what a larger grant
+  holds on the GPU; without them, 2,560 MiB, and below the want the larger
+  of that and 600 MiB plus what the grant leaves out. A variant measured
+  with `memory.encoder_in_ram` keeps its text encoders' weights in RAM on
+  a GPU (`--params-backend te=cpu`): they run once per prompt, copied in
+  for it, so the GPU holds the diffusion model whole. Each
   instance listens on loopback with a random API key the manager sends,
   and runs in a private empty directory, removed when it stops, that holds
   its DGL scripts and outputs: its DGL routes cannot be turned off.
@@ -794,7 +803,10 @@ engines** — never another model manager, or two things would own the VRAM.
   MiB) sums to what it wants for full speed; `memory.min_mb`, only where
   the engine can run in less (`sdcpp`), is the least it is granted on a
   GPU; `memory.one_piece` says an image variant's want was measured
-  decoding in one piece (without it, it always decodes in tiles). A
+  decoding in one piece (without it, it always decodes in tiles);
+  `memory.ref_mb` is what each reference picture past the first adds to
+  that least, for the request that sends them: an instance granted less
+  restarts for it once idle, as a new load would be planned. A
   `llamacpp` variant may be split in shards, carry a vision projector
   (`component: mmproj`, run on the CPU), and declare what Bloom computes
   its placement from: a fixed `context` (never shrunk; refused with a
@@ -912,8 +924,8 @@ of `steps`, `cfg_scale`, `guidance` (distilled), `negative_prompt`,
 `sampler`, `scheduler`, `init_image` with `strength`, `mask_image` and
 `ref_images` (pictures as base64 PNG, JPEG or WebP, at most 16 MP; the
 manager decodes them itself and sends the engine PNGs it made, cropped to
-the size drawn or, for references, shrunk to share 1 MP, and such a
-request decodes in tiles). Anything else is
+the size drawn or, for references, shrunk to share 1 MP; a request with
+references decodes in tiles). Anything else is
 refused before the model loads, with a sentence: `feature_unsupported`,
 `parameter_out_of_range`, `negative_prompt_unused` (CFG scale 1),
 `init_image_required`, `invalid_image`. It is answered with `b64_json`

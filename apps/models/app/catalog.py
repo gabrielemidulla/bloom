@@ -160,12 +160,21 @@ class Memory(_Strict):
         one_piece: `sdcpp` only: whether `overhead_mb` was measured for a
             picture decoded in one piece. Only then is one granted its want
             decoded in one piece; otherwise always in tiles.
+        ref_mb: `sdcpp` only: what each reference picture past the first
+            adds to `min_mb`, for a request that sends them: each adds its
+            own tokens to what the model attends to.
         experts: `llamacpp` only: expert layers that may run from RAM, so
             that on a GPU it runs, more slowly, in its total less theirs.
-        ram_mb: `llamacpp` only: the RAM it holds next to a GPU besides
-            its prompt cache, its projector and its experts: the process
-            and the tensors it keeps in RAM, where the engine's default
-            (the process alone) is too small.
+        ram_mb: The RAM it holds next to a GPU, where the engine's default
+            is too small: for `llamacpp`, besides its prompt cache, its
+            projector and its experts (the process and the tensors it
+            keeps in RAM); for `sdcpp`, granted all it wants.
+        min_ram_mb: `sdcpp` only: the RAM it holds granted `min_mb`, when
+            its budget leaves most of its weights in RAM; below its want it
+            is reserved this, less what the grant holds above `min_mb`.
+        encoder_in_ram: `sdcpp` only: its text encoders' weights stay in
+            RAM, copied to the GPU only to encode a prompt. `weights_mb`
+            then leaves them out and `ram_mb` holds them.
     """
 
     weights_mb: pydantic.NonNegativeInt
@@ -173,13 +182,18 @@ class Memory(_Strict):
     overhead_mb: pydantic.NonNegativeInt = 0
     min_mb: pydantic.PositiveInt | None = None
     one_piece: bool = False
+    ref_mb: pydantic.NonNegativeInt = 0
     experts: Experts | None = None
     ram_mb: pydantic.PositiveInt | None = None
+    min_ram_mb: pydantic.PositiveInt | None = None
+    encoder_in_ram: bool = False
 
     @pydantic.model_validator(mode="after")
     def _least_below_total(self) -> Self:
         if self.min_mb is not None and self.min_mb > self.estimate_mb(0):
             raise ValueError("`min_mb` is more than the whole estimate")
+        if self.min_ram_mb is not None and self.min_mb is None:
+            raise ValueError("`min_ram_mb` is the RAM at `min_mb`: give both")
         experts = self.experts
         if experts and experts.layers * experts.layer_mb >= self.estimate_mb(0):
             raise ValueError("`experts` take more than the whole estimate")
@@ -220,12 +234,17 @@ class Variant(_Strict):
     @pydantic.model_validator(mode="after")
     def _for_its_engine(self) -> Self:
         if self.engine != "sdcpp" and (
-            self.memory.min_mb is not None or self.memory.one_piece
+            self.memory.min_mb is not None
+            or self.memory.one_piece
+            or self.memory.ref_mb
+            or self.memory.min_ram_mb
+            or self.memory.encoder_in_ram
         ):
             raise ValueError(
-                "only `sdcpp` takes `memory.min_mb` and `memory.one_piece`: "
-                f"`{self.engine}` runs in nothing less than its whole "
-                "estimate"
+                "only `sdcpp` takes `memory.min_mb`, `memory.one_piece`, "
+                "`memory.ref_mb`, `memory.min_ram_mb` and "
+                f"`memory.encoder_in_ram`: `{self.engine}` runs in nothing "
+                "less than its whole estimate"
             )
         given = [
             name
@@ -233,10 +252,11 @@ class Variant(_Strict):
                 ("context", self.context),
                 ("kv_cache", self.kv_cache),
                 ("memory.experts", self.memory.experts),
-                ("memory.ram_mb", self.memory.ram_mb),
             )
             if value
         ]
+        if self.engine != "sdcpp" and self.memory.ram_mb:
+            given.append("memory.ram_mb")
         if self.engine != "llamacpp" and given:
             raise ValueError(
                 f"only `llamacpp` takes `{given[0]}`: `{self.engine}` "

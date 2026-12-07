@@ -6393,6 +6393,11 @@
             "title": "One Piece",
             "default": false
           },
+          "ref_mb": {
+            "type": "integer",
+            "title": "Ref Mb",
+            "default": 0
+          },
           "experts": {
             "anyOf": [
               {
@@ -6413,6 +6418,22 @@
               }
             ],
             "title": "Ram Mb"
+          },
+          "min_ram_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Ram Mb"
+          },
+          "encoder_in_ram": {
+            "type": "boolean",
+            "title": "Encoder In Ram",
+            "default": false
           }
         },
         "type": "object",

@@ -297,14 +297,16 @@ async def create_image(
 
     Pictures sent with it are decoded here, at most 16 MP each, or refused
     (`invalid_image`); `sd-server` gets PNGs made here, a picture to start
-    from and its mask cropped to the size drawn. Such a request decodes in
-    tiles.
+    from and its mask cropped to the size drawn. A request with reference
+    pictures decodes in tiles, and needs more memory for each past the
+    first (`memory.ref_mb`): an instance loaded in less restarts for it.
     """
     binding = rt.binding(body.model, catalog.Capability.IMAGE)
     spec = rt.spec(binding)
-    model, _ = rt.catalog.variant(spec.key) or (None, None)
-    assert model is not None and model.image is not None
+    model, variant = rt.catalog.variant(spec.key) or (None, None)
+    assert model is not None and variant is not None and model.image is not None
     inputs = image_inputs(body, model.name, model.image)
+    spec = sdcpp.for_references(spec, variant.memory, len(inputs.ref_images))
     width, height = sdcpp.fit_size(body.size, model.image.size)
     inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
@@ -494,7 +496,8 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
 # decoded. Pictures are decoded here, never by `sd-server`'s C decoder.
 PICTURE_PIXELS = 16_000_000
 # What reference pictures share: each adds its own tokens to what the model
-# attends to, and none larger has been measured.
+# attends to. Their memory grows with how many there are (the catalog's
+# `ref_mb` each), not with this size; none larger has been tried.
 REFERENCE_PIXELS = 1024 * 1024
 _FORMATS = ("PNG", "JPEG", "WEBP")
 

@@ -15,69 +15,42 @@
 #
 # Pictures sent with a request are decoded by the model manager, never by
 # `sd-server`: a picture to start from and a mask are cropped to the size
-# drawn, and reference pictures shrunk to 1 MP between them. A request
-# that carries pictures always decodes in tiles: its memory was NOT
-# MEASURED for any model, so the overhead below is for prompts alone.
+# drawn, and reference pictures shrunk to 1 MP between them. A picture to
+# start from and its mask add about 66 MiB to a one-piece peak; reference
+# pictures always decode in tiles, each past the first adding `ref_mb` to
+# the least.
 #
-# Memory is in MiB. weights = file sizes; overhead = compute buffers for a
-# picture at the native size decoded in one piece, and the CUDA context.
-# Their sum is the want. A model granted all of it decodes in one piece, at
-# full speed, only if `one_piece` says its overhead was measured doing so:
-# a one-piece decode is not bound by the budget, and one that cannot
-# allocate crashes `sd-server`; any other decodes in tiles. `sd-server` is
-# given its grant less 512 MiB as `--max-vram`, which covers weights and
-# registered buffers, not the CUDA context: decoding in tiles it went at
-# most 234 MiB over a budget that binds, in one piece up to 662. A model
-# with `min_mb` can be granted down to that next to models in use; it then
-# decodes in tiles, keeps in RAM the weights its budget leaves out, and is
-# slower. The ledger reserves in RAM 2,560 MiB, or 600 plus what its grant
-# falls short of its want if more (the engine's need; RSS measured below).
+# Memory is in MiB. weights = file sizes (less the text encoders where
+# `encoder_in_ram`); overhead = compute buffers for a picture at the native
+# size decoded in one piece, and the CUDA context. Their sum is the want.
+# A model granted all of it decodes in one piece, at full speed, only if
+# `one_piece` says its overhead was measured doing so: a one-piece decode
+# is not bound by the budget, and one that cannot allocate crashes
+# `sd-server`; any other decodes in tiles. `sd-server` is given its grant
+# less 512 MiB as `--max-vram`, which covers weights and registered
+# buffers, not the CUDA context: decoding in tiles it went at most 487 MiB
+# over a budget that binds (646 for klein 4B with its encoder in RAM and
+# four references, which its want leaves unbound), in one piece up to 662. A model with `min_mb`
+# can be granted down to that next to models in use; it then decodes in
+# tiles, keeps in RAM the weights its budget leaves out, and is slower.
 #
-# FLUX.2 klein 4B, 1024², 4 steps, on an RTX 3060 12 GB (sd.cpp f036d77;
-# the process's own memory, peak of a fresh process's two jobs; warm job
-# time):
-#
-#                           q4_0             q8_0
-#   one piece, no budget    7,756   6.3 s    9,516   7.0 s
-#   tiles, no budget        5,414   9.6 s    7,174   9.6 s
-#   tiles, --max-vram 2.0   2,248  13.3 s    2,250  13.7 s
-#   tiles, --max-vram 1.5   1,732  13.4 s    1,736  14.8 s
-#   --max-vram 1.0          fails: one segment needs 1,542 MB
-#
-# - want = weights + 3,600: the one-piece peak is 2,868 (q4) and 2,873
-#   (q8) above the weights. The budget (grant - 512) is then 220 (q4) and
-#   215 (q8) above the whole peak, so it never binds a one-piece decode,
-#   which goes up to 662 over a budget that binds; 200 of that margin is
-#   for what one sweep at one prompt length cannot show. q4 8,488, q8
-#   10,243; alone on a 12 GB card (12,288 less 379 the driver keeps and the
-#   512 reserve leave 11,397) both get all of it.
-# - RSS (MiB) with no budget: q4 1,406 to 1,508; q8 1,572 in tiles, 2,386
-#   in one piece. In tiles at --max-vram 8.0, near its want, q8 1,584. At
-#   --max-vram 2.0, q8 6,861 and q4 4,701.
-# - min_mb = 2,560: a 2.0 GiB budget plus 512. 1.5 GiB is the least that
-#   completes, but its largest segment leaves only 4 % spare; 2.0 GiB is
-#   as fast and leaves 39 %.
-# - Between the two, tiles: sampling is at full speed from a grant of
-#   about 6.5 GB (budget 6.0 GiB) for both; below, weights wait in RAM
-#   (peak RSS 5.3 GB for q4, 7.1 GB for q8 at 1.5 GiB).
-# - Features, tried on it: reference pictures work well; a mask needs a
-#   picture to start from; image to image is coarse; LoRAs are weak; a
-#   negative prompt matters only with guidance above 1.
-#
-# SDXS has not been measured decoding in one piece: its 500 is a prior, so
-# it has no `one_piece` and always decodes in tiles. Its features were tried
-# on the pinned `sd-server` (CPU): steps, guidance, a negative prompt with
-# guidance above 1, samplers, schedulers, a picture to start from, a mask
-# and a LoRA each change the picture; reference pictures do not.
-#
-# Every other model's memory is DERIVED, NOT MEASURED: weights are its file
-# sizes; overhead is a prior from FLUX.2 klein's tiled decode (530 over its
-# weights, plus the 512 of the CUDA context and 200 of margin), raised for
-# larger transformers: 1,536 for models up to 12B, 2,560 for Qwen Image
-# (20B). min_mb is 2,560 (as klein) up to 7B, 3,072 for 8 to 12B and
-# 4,096 for Qwen Image, so their largest segment has room. None decodes in
-# one piece until measured. Their features follow the model makers' and
-# stable-diffusion.cpp's documentation, not a run here.
+# MEASURED on an RTX 3060 12 GB with sd.cpp f036d77, through the model
+# manager, December 2026 (`.claude/notes/gpu/IMAGES-MEASURED.md`): the
+# process's own peak VRAM and RSS over a fresh process's first picture and
+# warm ones, at the native size with the defaults, with a starting picture
+# and a mask, and references where declared. Margins:
+# - want = the one-piece peak + 512 (the context outside the budget) + 200,
+#   so the budget never binds a one-piece decode. Alone on the card the
+#   manager grants at most 11,397 (12,288 less 379 the driver keeps and the
+#   512 reserve); a model that wants more (Chroma, FLUX.1, Qwen Image, the
+#   larger q8s) runs there in tiles at that grant, measured too.
+# - ram_mb = peak RSS at a full grant + 256; min_ram_mb = peak RSS at
+#   min_mb + 256, where most weights wait in RAM; both rounded up to 64.
+# - min_mb = 2,560 (a 2.0 GiB budget) where a picture completed there,
+#   3,072 for FLUX.1 (12B) and for FLUX.2 klein 9B with a reference.
+# Each variant's comment gives its numbers. A variant "DERIVED, NOT
+# LOADED" takes its loaded sibling's overhead and adds the difference in
+# file size to its weights and to the RAM it holds at its least.
 
 models:
   - id: sdxs-512
@@ -89,12 +62,9 @@ models:
     image:
       size: 512
       steps: 1
-      max_steps: 4
+      max_steps: 2
       cfg_scale: 1
-      max_cfg_scale: 3
-      negative_prompt: true
-      samplers: [euler_a, euler, lcm, dpm++2m]
-      schedulers: [discrete, karras]
+      samplers: [euler_a, euler, dpm++2m]
       init_image: true
       strength: 0.75
       mask: true
@@ -113,7 +83,10 @@ models:
               bytes: 882587118
               sha256: 6cca5bfd11b588cdfb4602018c7e623d24c95fdfdc5ab2d4b9e6978b3186980f
               component: model
-        memory: {weights_mb: 842, overhead_mb: 500}
+        # Measured: one piece 1,004 at 512 (tiles 814), 0.3 s; RSS 1,750 at
+        # most. Over 2 steps, guidance above 1 (so a negative prompt), karras and
+        # lcm draw noise.
+        memory: {weights_mb: 842, overhead_mb: 900, ram_mb: 2048, one_piece: true}
         devices: [cuda, metal, cpu]
         quality: 1
 
@@ -157,7 +130,16 @@ models:
               component: vae
               hf_repo: madebyollin/sdxl-vae-fp16-fix
               revision: 207b116dae70ace3637169f1ddd2434b91b3a8cd
-        memory: {weights_mb: 6936, overhead_mb: 1536, min_mb: 2560}
+        # Measured at a grant of 8,472: one piece 8,516, 8,582 with a starting
+        # picture, 3.6 s (5.1); RSS 2,679. At min_mb 2,236, 9.6 s (13.4), RSS
+        # 8,055. The want, 9,336, is that peak + 712, not run unbounded.
+        memory:
+          weights_mb: 6936
+          overhead_mb: 2400
+          min_mb: 2560
+          ram_mb: 2944
+          min_ram_mb: 8320
+          one_piece: true
         devices: [cuda, metal, cpu]
         quality: 1
 
@@ -207,7 +189,15 @@ models:
               bytes: 2752841312
               sha256: 987ba47c158b890c274f78fd35324419f50941e846a49789f0977e9fe9d97ab7
               component: t5xxl
-        memory: {weights_mb: 5438, overhead_mb: 1536, min_mb: 2560}
+        # Measured unbounded: one piece 9,094, 9,160 with a starting picture,
+        # 34.3 s (28.9); RSS 2,158. At min_mb 2,240, 76.3 s (66.4), RSS 6,862.
+        memory:
+          weights_mb: 5438
+          overhead_mb: 4450
+          min_mb: 2560
+          ram_mb: 2432
+          min_ram_mb: 7168
+          one_piece: true
         devices: [cuda, metal, cpu]
         quality: 1
       - id: sd3.5-medium-q8_0
@@ -232,7 +222,15 @@ models:
               bytes: 2752841312
               sha256: 987ba47c158b890c274f78fd35324419f50941e846a49789f0977e9fe9d97ab7
               component: t5xxl
-        memory: {weights_mb: 6498, overhead_mb: 1536, min_mb: 2560}
+        # Measured unbounded: one piece 10,154, 10,220 with a starting picture,
+        # 34.8 s (29.2); RSS 2,238. At min_mb 2,206, 81.3 s (69.9), RSS 7,905.
+        memory:
+          weights_mb: 6498
+          overhead_mb: 4450
+          min_mb: 2560
+          ram_mb: 2496
+          min_ram_mb: 8192
+          one_piece: true
         devices: [cuda, metal, cpu]
         quality: 2
 
@@ -287,7 +285,17 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        memory: {weights_mb: 9774, overhead_mb: 1536, min_mb: 3072}
+        # Measured at the card's 11,397: one piece 10,768, 11,108 with a starting
+        # picture, 12.2 s (13.8), RSS 3,594; that leaves less than the margin, so
+        # it wants 11,820 and on a 12 GB card decodes in tiles: 10,598, 15.5 s,
+        # RSS 1,154. At min_mb 2,786, 24.0 s (28.7), RSS 10,822.
+        memory:
+          weights_mb: 9774
+          overhead_mb: 2046
+          min_mb: 3072
+          ram_mb: 3904
+          min_ram_mb: 11136
+          one_piece: true
         devices: [cuda, metal]
         quality: 1
       - id: flux.1-schnell-q8_0
@@ -318,7 +326,15 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        memory: {weights_mb: 15417, overhead_mb: 1536, min_mb: 3072}
+        # DERIVED, NOT LOADED (15.1 GB of files did not fit beside the rest on
+        # the measuring disk): q4_0's overhead and RAM, plus 5,643 MiB of file.
+        memory:
+          weights_mb: 15417
+          overhead_mb: 2046
+          min_mb: 3072
+          ram_mb: 3904
+          min_ram_mb: 16832
+          one_piece: true
         devices: [cuda, metal]
         quality: 2
 
@@ -372,7 +388,17 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        memory: {weights_mb: 9794, overhead_mb: 1536, min_mb: 3072}
+        # Measured at the card's 11,397: one piece 10,786, 11,126 with a
+        # starting picture, 55.1 s (46.3), RSS 3,593; it wants that + 712,
+        # so on a 12 GB card it decodes in tiles. At min_mb 2,786, 100.9 s,
+        # RSS 10,601.
+        memory:
+          weights_mb: 9794
+          overhead_mb: 2046
+          min_mb: 3072
+          ram_mb: 3904
+          min_ram_mb: 10880
+          one_piece: true
         devices: [cuda, metal]
         quality: 1
       - id: flux.1-dev-q8_0
@@ -403,7 +429,14 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        memory: {weights_mb: 15437, overhead_mb: 1536, min_mb: 3072}
+        # DERIVED, NOT LOADED: q4_0's numbers, plus 5,643 MiB of file.
+        memory:
+          weights_mb: 15437
+          overhead_mb: 2046
+          min_mb: 3072
+          ram_mb: 3904
+          min_ram_mb: 16576
+          one_piece: true
         devices: [cuda, metal]
         quality: 2
 
@@ -453,11 +486,22 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
+        # Measured with the text encoder in RAM: one piece 5,916, 5,982 with a
+        # starting picture, 6.4 s (7.8), 6.6 s with a new prompt; on the GPU it
+        # was 7,758, as fast. Four references, in tiles, 7,144 unbounded (59 s),
+        # which the want covers; at a grant of 6,628 they went 646 over the
+        # budget. RSS 3,416 (5,006 with four references at a bound budget). At
+        # min_mb 2,256, 13.2 s, RSS 5,419; each reference past the first needs
+        # 1,000 more there (four at 5,560: 5,470, 58.7 s, RSS 5,887).
         memory:
-          weights_mb: 4888
-          overhead_mb: 3600
+          weights_mb: 2507
+          overhead_mb: 5349
           min_mb: 2560
+          ref_mb: 1000
+          ram_mb: 3712
+          min_ram_mb: 6208
           one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal, cpu]
         quality: 1
       - id: flux.2-klein-4b-q8_0
@@ -482,11 +526,18 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
+        # Measured with the encoder on the GPU: one piece 9,516, 7.0 s; RSS 2,386;
+        # at a 2.0 GiB budget 2,250, RSS 6,861. The encoder in RAM is DERIVED
+        # from q4_0: its overhead, and 1,754 MiB more file.
         memory:
-          weights_mb: 6643
-          overhead_mb: 3600
+          weights_mb: 4261
+          overhead_mb: 5349
           min_mb: 2560
+          ref_mb: 1000
+          ram_mb: 4608
+          min_ram_mb: 7168
           one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal, cpu]
         quality: 2
 
@@ -537,7 +588,22 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        memory: {weights_mb: 10312, overhead_mb: 1536, min_mb: 3072}
+        # Measured with the text encoder in RAM at the card's 11,397: one
+        # piece 9,502, 9,568 with a starting picture, 11.1 s (12.8); four
+        # references, in tiles, 11,372, 92.5 s; RSS 6,066. On the GPU the
+        # encoder would put one piece past the card. At a 2.0 GiB budget
+        # 2,276, 21.0 s, RSS 10,034, but a reference picture needs a
+        # 2,321 MB segment there, hence min_mb 3,072; each further one
+        # about 900 more.
+        memory:
+          weights_mb: 5517
+          overhead_mb: 5880
+          min_mb: 3072
+          ref_mb: 1000
+          ram_mb: 6336
+          min_ram_mb: 10304
+          one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal]
         quality: 1
       - id: flux.2-klein-9b-q8_0
@@ -562,7 +628,17 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        memory: {weights_mb: 14472, overhead_mb: 1536, min_mb: 3072}
+        # DERIVED, NOT LOADED: q4_0's overhead and RAM, plus 4,160 MiB of
+        # file.
+        memory:
+          weights_mb: 9677
+          overhead_mb: 5880
+          min_mb: 3072
+          ref_mb: 1000
+          ram_mb: 6336
+          min_ram_mb: 14464
+          one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal]
         quality: 2
 
@@ -577,7 +653,7 @@ models:
       steps: 8
       max_steps: 16
       cfg_scale: 1
-      samplers: [euler, res_multistep, dpm++2m]
+      samplers: [euler]
       init_image: true
       strength: 0.75
       mask: true
@@ -608,7 +684,19 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        memory: {weights_mb: 6215, overhead_mb: 1536, min_mb: 2560}
+        # Measured unbounded with the text encoder in RAM: one piece 7,082,
+        # 7,148 with a starting picture, 16.2 s (15.9), 16.4 s with a new
+        # prompt; RSS 3,460. With it on the GPU 9,466, as fast, RSS 1,272.
+        # At min_mb 2,262, 29.5 s (31.8), RSS 7,117. dpm++2m and
+        # res_multistep speckle the picture at 512 and 1024.
+        memory:
+          weights_mb: 3833
+          overhead_mb: 4027
+          min_mb: 2560
+          ram_mb: 3776
+          min_ram_mb: 7424
+          one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal]
         quality: 1
       - id: z-image-turbo-q8_0
@@ -633,7 +721,16 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        memory: {weights_mb: 8975, overhead_mb: 1536, min_mb: 3072}
+        # DERIVED, NOT LOADED: q4_0's overhead and RAM, plus 2,761 MiB of
+        # file.
+        memory:
+          weights_mb: 6593
+          overhead_mb: 4027
+          min_mb: 2560
+          ram_mb: 3840
+          min_ram_mb: 10240
+          one_piece: true
+          encoder_in_ram: true
         devices: [cuda, metal]
         quality: 2
 
@@ -681,7 +778,17 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        memory: {weights_mb: 8263, overhead_mb: 1536, min_mb: 3072}
+        # Measured at the card's 11,397: a fresh process's first picture in one
+        # piece 11,516 (later ones 10,500), 216 s; RSS 2,333. It wants that +
+        # 712, so on a 12 GB card it decodes in tiles: 9,198, 219 s, RSS 1,149.
+        # At min_mb 2,252, 329 s, RSS 9,030.
+        memory:
+          weights_mb: 8263
+          overhead_mb: 3965
+          min_mb: 2560
+          ram_mb: 2624
+          min_ram_mb: 9344
+          one_piece: true
         devices: [cuda, metal]
         quality: 1
       - id: chroma1-hd-q8_0
@@ -706,7 +813,16 @@ models:
               component: vae
               hf_repo: Comfy-Org/Z-Image-Turbo
               revision: 6fc90a3b1b653e935a0d175e260736de25b84df5
-        memory: {weights_mb: 12367, overhead_mb: 1536, min_mb: 3072}
+        # Measured at the card's 11,397, in tiles with weights waiting in RAM:
+        # 10,542, 222 s, RSS 6,095. Its want and least RAM are DERIVED from
+        # q4_0: its overhead, plus 4,103 MiB of file.
+        memory:
+          weights_mb: 12367
+          overhead_mb: 3965
+          min_mb: 2560
+          ram_mb: 6400
+          min_ram_mb: 13504
+          one_piece: true
         devices: [cuda, metal]
         quality: 2
 
@@ -754,6 +870,16 @@ models:
               component: vae
               hf_repo: Comfy-Org/Qwen-Image
               revision: 1f12b17be14c89b026c51a91d67c32f84bb047bc
-        memory: {weights_mb: 16012, overhead_mb: 2560, min_mb: 4096}
+        # Measured at the card's 11,397, in tiles with the weights the
+        # budget leaves out waiting in RAM: 11,130, 279 s; RSS 9,914. At
+        # min_mb 2,244, 327 s, RSS 16,673. Its want, more than any
+        # card here holds, is its files and a prior, NOT MEASURED; so is
+        # one piece. sd.cpp f036d77 applies flow shift 3 to it by itself.
+        memory:
+          weights_mb: 16012
+          overhead_mb: 2560
+          min_mb: 2560
+          ram_mb: 10176
+          min_ram_mb: 16960
         devices: [cuda, metal]
         quality: 1

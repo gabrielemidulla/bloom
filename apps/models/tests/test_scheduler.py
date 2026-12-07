@@ -28,6 +28,8 @@ class FakeEngine:
         self.spawned: list[tuple[str, str]] = []
         self.grants: list[int] = []
         self.stopped: list[str] = []
+        # Stopped without keeping what they save: unloaded by hand.
+        self.forgotten: list[str] = []
         self.gate: asyncio.Event | None = None
         self.stop_gate: asyncio.Event | None = None
         self._pids = itertools.count(1)
@@ -46,10 +48,12 @@ class FakeEngine:
             await self.gate.wait()
         return True
 
-    async def stop(self, handle: FakeHandle) -> None:
+    async def stop(self, handle: FakeHandle, keep: bool) -> None:
         if self.stop_gate is not None:
             await self.stop_gate.wait()
         self.stopped.append(handle.base_url.removeprefix("http://"))
+        if not keep:
+            self.forgotten.append(self.stopped[-1])
 
 
 class FakeClock:
@@ -210,6 +214,18 @@ async def test_unloads_after_keep_alive() -> None:
     await scheduler.reap()
     assert scheduler.get("a") is None
     assert engine.stopped == ["a"]
+    assert engine.forgotten == []
+
+
+async def test_only_an_unload_by_hand_stops_without_keeping() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    async with scheduler.use(_spec("a", 1000)):
+        pass
+
+    await scheduler.unload("a")
+
+    assert engine.forgotten == ["a"]
 
 
 async def test_keep_alive_is_the_longest_of_the_sharing_roles() -> None:
@@ -424,6 +440,29 @@ async def test_too_large_for_every_device_is_refused() -> None:
 
     with pytest.raises(sched.InsufficientMemoryError, match="needs 19.5 GB"):
         await scheduler.acquire(_spec("a", 20_000))
+
+
+async def test_a_request_needing_more_restarts_its_instance_once_idle() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    first = await scheduler.acquire(_spec("a", 6000))
+    small = await scheduler.acquire(_spec("b", 8000, min_mb=2000))
+    assert small.reserved_mb == 4000
+    scheduler.release(first)
+
+    # Its next request (more reference pictures) needs at least 5 GB.
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=5000))
+    )
+    await asyncio.sleep(0)
+    assert not larger.done()
+    scheduler.release(small)
+    grown = await larger
+
+    assert grown.reserved_mb >= 5000
+    assert engine.spawned[-1] == ("b", "cuda:0")
+    assert "b" in engine.stopped
+    scheduler.release(grown)
 
 
 async def test_unload_refuses_busy_instance() -> None:
@@ -1351,7 +1390,8 @@ class _SlowStop(FakeEngine):
         super().__init__()
         self.slow: dict[str, asyncio.Event] = {}
 
-    async def stop(self, handle: FakeHandle) -> None:
+    async def stop(self, handle: FakeHandle, keep: bool) -> None:
+        del keep  # Unused.
         key = handle.base_url.removeprefix("http://")
         if key in self.slow:
             await self.slow[key].wait()
@@ -1504,10 +1544,10 @@ class _SlowSimStop(sim.Engine):
         super().__init__(machine, resident)
         self.slow: dict[str, asyncio.Event] = {}
 
-    async def stop(self, handle: sim.Process) -> None:
+    async def stop(self, handle: sim.Process, keep: bool) -> None:
         if handle.key in self.slow:
             await self.slow[handle.key].wait()
-        await super().stop(handle)
+        await super().stop(handle, keep)
 
 
 async def test_a_restarts_old_engine_counts_as_ours_while_it_stops(
