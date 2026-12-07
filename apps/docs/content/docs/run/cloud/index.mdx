@@ -40,7 +40,7 @@ curl -b cookies.txt -H 'content-type: application/json' \
   http://localhost:4100/api/v1/models/providers
 ```
 
-It answers `201` with the `provider` and `available`, every model it offers. `kind` is `openai`, `gemini`, `openrouter`, `anthropic` or `openai_compatible`; `base_url` is required for the last, and `name` is optional. Then expose models, replacing the list:
+It answers `201` with the `provider` and `available`, every model it offers. `kind` is `openai`, `gemini`, `openrouter`, `anthropic`, `openai_compatible` or `bloom` (a [GPU worker](/run/cloud/bloom-worker), for pictures); `base_url` is required for the last two, and `name` is optional. Then expose models, replacing the list:
 
 ```sh
 curl -b cookies.txt -X PUT -H 'content-type: application/json' \
@@ -79,3 +79,4 @@ Every code is in [Errors](/reference/errors#cloud-providers).
 - [Your own server](/run/cloud/own-server): Ollama, llama.cpp or vLLM on another computer
 - [Runpod](/run/cloud/runpod)
 - [Modal](/run/cloud/modal)
+- [Run a GPU worker](/run/cloud/bloom-worker): pictures on another machine's GPU, with a second Bloom model manager
