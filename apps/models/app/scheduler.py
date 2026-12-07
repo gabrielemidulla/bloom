@@ -165,7 +165,7 @@ class Scheduler:
         reserve_mb: dict[str, int],
         cap_mb: dict[str, int] | None = None,
         names: dict[str, str] | None = None,
-        warm_for: float = 60,
+        warm_for: float = 300,
         clock: Callable[[], float] = time.monotonic,
         on_event: OnEvent = _no_event,
         queue_max: int = 8,

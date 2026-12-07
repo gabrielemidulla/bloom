@@ -62,7 +62,7 @@ class Settings(pydantic_settings.BaseSettings):
     context: int = 8192
     embed_context: int = 2048
     keep_alive: int = 300
-    warm_for: float = 60.0
+    warm_for: float = 300.0
     queue_max: int = 8
     queue_timeout: float = 300.0
     load_timeout: float = 300.0
