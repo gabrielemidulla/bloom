@@ -355,7 +355,7 @@ def for_references(
 
 
 # RAM a LoRA applied as the model samples holds beside its file: measured
-# +90 to +180 MiB for a 353 MiB file on klein 4B q4_0, so its file and this
+# at most +196 MiB for a 353 MiB file on klein 4B q4_0, so its file and this
 # margin cover it.
 RUNTIME_LORA_MB = 64
 
@@ -368,7 +368,7 @@ def for_loras(
     `sd-server` reads each LoRA's file onto the device that samples. A
     LoRA it applies as it samples (a quantized model, `lora.Fit`) holds
     no more: applied at runtime, measured on FLUX.2 klein 4B q4_0 (a
-    353 MiB file: +354 MiB on the GPU, +90 to +180 MiB of RAM), so RAM
+    353 MiB file: +354 MiB on the GPU, at most +196 MiB of RAM), so RAM
     beside its file is `RUNTIME_LORA_MB`. One merged into the weights
     may copy every weight it changes into RAM: a prior, not measured,
     so RAM beside its file is those weights. Either way the files and
