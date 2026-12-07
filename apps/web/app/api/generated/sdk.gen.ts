@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { AcceptInvitationErrors, AcceptInvitationResponses, AccessTokenCreate, AgentGrant, AnnounceItemsChangedErrors, AnnounceItemsChangedResponses, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateTokenErrors, CreateTokenResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteModuleItemErrors, DeleteModuleItemResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnModelPlanErrors, GetOwnModelPlanResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ItemsChanged, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModuleItemsErrors, ListModuleItemsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListTokensErrors, ListTokensResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsCreateProviderErrors, ModelsCreateProviderResponses, ModelsDeleteProviderErrors, ModelsDeleteProviderResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsDeleteStoredVariantErrors, ModelsDeleteStoredVariantResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetProviderErrors, ModelsGetProviderResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListProvidersErrors, ModelsListProvidersResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsSetProviderModelsErrors, ModelsSetProviderModelsResponses, ModelsTestProviderErrors, ModelsTestProviderResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModelsUpdateProviderErrors, ModelsUpdateProviderResponses, ModuleEvent, ModuleInstall, ModuleItemIn, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, ProviderIn, ProviderModelsIn, ProviderUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RenameModuleItemErrors, RenameModuleItemResponses, RevokeDeviceErrors, RevokeDeviceResponses, RevokeTokenErrors, RevokeTokenResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StayBusyErrors, StayBusyResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate, WithdrawToolCallErrors, WithdrawToolCallResponses } from './types.gen';
+import type { AcceptInvitationErrors, AcceptInvitationResponses, AccessTokenCreate, AgentGrant, AnnounceItemsChangedErrors, AnnounceItemsChangedResponses, ApproveToolCallErrors, ApproveToolCallResponses, CallToolErrors, CallToolResponses, ChangePasswordErrors, ChangePasswordResponses, ConnectorCreate, ConnectorUpdate, CreateConnectorErrors, CreateConnectorResponses, CreateInvitationErrors, CreateInvitationResponses, CreatePairingErrors, CreatePairingResponses, CreateRoleErrors, CreateRoleResponses, CreateTokenErrors, CreateTokenResponses, CreateUiTokenErrors, CreateUiTokenResponses, DeleteConnectorErrors, DeleteConnectorResponses, DeleteInvitationErrors, DeleteInvitationResponses, DeleteModuleItemErrors, DeleteModuleItemResponses, DeleteRoleErrors, DeleteRoleResponses, DeleteUserErrors, DeleteUserResponses, DenyToolCallErrors, DenyToolCallResponses, DisableModuleErrors, DisableModuleResponses, DownloadIn, EnableModuleErrors, EnableModuleResponses, GetAgentGrantsErrors, GetAgentGrantsResponses, GetMeErrors, GetMeResponses, GetModuleErrors, GetModuleLogsErrors, GetModuleLogsResponses, GetModulePlanErrors, GetModulePlanResponses, GetModuleResponses, GetModuleSettingsErrors, GetModuleSettingsResponses, GetOwnModelPlanErrors, GetOwnModelPlanResponses, GetOwnSettingsErrors, GetOwnSettingsResponses, GetSetupStatusErrors, GetSetupStatusResponses, GetSystemInfoErrors, GetSystemInfoResponses, GetToolCallErrors, GetToolCallResponses, InstallModuleErrors, InstallModuleResponses, InvitationAccept, InvitationCreate, ItemsChanged, LibraryImportIn, LibrarySettingsIn, ListAuditErrors, ListAuditResponses, ListConnectorsErrors, ListConnectorsResponses, ListDevicesErrors, ListDevicesResponses, ListInvitationsErrors, ListInvitationsResponses, ListModuleItemsErrors, ListModuleItemsResponses, ListModulesErrors, ListModulesResponses, ListPermissionsErrors, ListPermissionsResponses, ListRolesErrors, ListRolesResponses, ListTokensErrors, ListTokensResponses, ListToolsErrors, ListToolsResponses, ListUsersErrors, ListUsersResponses, LogInErrors, LoginRequest, LogInResponses, LogOutErrors, LogOutResponses, LookUpInvitationErrors, LookUpInvitationResponses, ModelsCancelDownloadErrors, ModelsCancelDownloadResponses, ModelsCreateDownloadErrors, ModelsCreateDownloadResponses, ModelsCreateLibraryImportErrors, ModelsCreateLibraryImportResponses, ModelsCreateProviderErrors, ModelsCreateProviderResponses, ModelsDeleteLibraryEntryErrors, ModelsDeleteLibraryEntryResponses, ModelsDeleteProviderErrors, ModelsDeleteProviderResponses, ModelsDeleteRoleErrors, ModelsDeleteRoleResponses, ModelsDeleteStoredVariantErrors, ModelsDeleteStoredVariantResponses, ModelsGetCatalogErrors, ModelsGetCatalogResponses, ModelsGetHardwareErrors, ModelsGetHardwareResponses, ModelsGetLibrarySettingsErrors, ModelsGetLibrarySettingsResponses, ModelsGetLibraryThumbnailErrors, ModelsGetLibraryThumbnailResponses, ModelsGetLibraryVersionErrors, ModelsGetLibraryVersionResponses, ModelsGetProviderErrors, ModelsGetProviderResponses, ModelsGetStorageErrors, ModelsGetStorageResponses, ModelsListDownloadsErrors, ModelsListDownloadsResponses, ModelsListLibraryEntriesErrors, ModelsListLibraryEntriesResponses, ModelsListLibraryImportsErrors, ModelsListLibraryImportsResponses, ModelsListLoadedErrors, ModelsListLoadedResponses, ModelsListProvidersErrors, ModelsListProvidersResponses, ModelsListRolesErrors, ModelsListRolesResponses, ModelsPinInstanceErrors, ModelsPinInstanceResponses, ModelsPlanSlotsErrors, ModelsPlanSlotsResponses, ModelsPutRoleErrors, ModelsPutRoleResponses, ModelsReclaimStorageErrors, ModelsReclaimStorageResponses, ModelsSearchLibraryErrors, ModelsSearchLibraryResponses, ModelsSetProviderModelsErrors, ModelsSetProviderModelsResponses, ModelsTestProviderErrors, ModelsTestProviderResponses, ModelsUnloadInstanceErrors, ModelsUnloadInstanceResponses, ModelsUpdateLibrarySettingsErrors, ModelsUpdateLibrarySettingsResponses, ModelsUpdateProviderErrors, ModelsUpdateProviderResponses, ModuleEvent, ModuleInstall, ModuleItemIn, PairDeviceErrors, PairDeviceResponses, PairRequest, PasswordChange, PinIn, PlanIn, ProfileUpdate, ProviderIn, ProviderModelsIn, ProviderUpdate, PublishEventErrors, PublishEventResponses, RefreshConnectorErrors, RefreshConnectorResponses, RenameModuleItemErrors, RenameModuleItemResponses, RevokeDeviceErrors, RevokeDeviceResponses, RevokeTokenErrors, RevokeTokenResponses, RoleCreate, RoleIn, RoleUpdate, SetUpErrors, SetupRequest, SetUpResponses, StayBusyErrors, StayBusyResponses, StreamEventsErrors, StreamEventsResponses, ToolCallRequest, UninstallModuleErrors, UninstallModuleResponses, UpdateAgentGrantsErrors, UpdateAgentGrantsResponses, UpdateConnectorErrors, UpdateConnectorResponses, UpdateMeErrors, UpdateMeResponses, UpdateModuleSettingsErrors, UpdateModuleSettingsResponses, UpdateOwnSettingsErrors, UpdateOwnSettingsResponses, UpdateRoleErrors, UpdateRoleResponses, UpdateUserErrors, UpdateUserResponses, UserUpdate, WithdrawToolCallErrors, WithdrawToolCallResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -1273,6 +1273,162 @@ export const modelsSetProviderModels = <ThrowOnError extends boolean = true>(par
             ...options?.headers,
             ...params.headers
         }
+    });
+};
+
+/**
+ * Models Search Library
+ *
+ * Searches Civitai or Hugging Face for LoRAs Bloom could add.
+ *
+ * What the admin's settings leave out is never listed.
+ */
+export const modelsSearchLibrary = <ThrowOnError extends boolean = true>(parameters?: {
+    source?: 'civitai' | 'hf';
+    q?: string | null;
+    family?: string | null;
+    cursor?: string | null;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsSearchLibraryResponses, ModelsSearchLibraryErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [
+                { in: 'query', key: 'source' },
+                { in: 'query', key: 'q' },
+                { in: 'query', key: 'family' },
+                { in: 'query', key: 'cursor' }
+            ] }]);
+    return (options?.client ?? client).get<ModelsSearchLibraryResponses, ModelsSearchLibraryErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/library/search',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Models Get Library Version
+ *
+ * Says what a file is before it downloads, and if Bloom can add it.
+ */
+export const modelsGetLibraryVersion = <ThrowOnError extends boolean = true>(parameters: {
+    source: 'civitai' | 'hf';
+    version_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsGetLibraryVersionResponses, ModelsGetLibraryVersionErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'source' }, { in: 'path', key: 'version_id' }] }]);
+    return (options?.client ?? client).get<ModelsGetLibraryVersionResponses, ModelsGetLibraryVersionErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/library/sources/{source}/versions/{version_id}',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Models List Library Imports
+ *
+ * Lists the imports since the model manager started, newest first.
+ */
+export const modelsListLibraryImports = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ModelsListLibraryImportsResponses, ModelsListLibraryImportsErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ModelsListLibraryImportsResponses, ModelsListLibraryImportsErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/models/library/imports',
+    ...options
+});
+
+/**
+ * Models Create Library Import
+ *
+ * Starts adding a file to the library, once it passes every check.
+ */
+export const modelsCreateLibraryImport = <ThrowOnError extends boolean = true>(parameters: {
+    libraryImportIn: LibraryImportIn;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsCreateLibraryImportResponses, ModelsCreateLibraryImportErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ key: 'libraryImportIn', map: 'body' }] }]);
+    return (options?.client ?? client).post<ModelsCreateLibraryImportResponses, ModelsCreateLibraryImportErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/library/imports',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Models List Library Entries
+ *
+ * Lists the LoRAs in the library, newest first.
+ */
+export const modelsListLibraryEntries = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ModelsListLibraryEntriesResponses, ModelsListLibraryEntriesErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ModelsListLibraryEntriesResponses, ModelsListLibraryEntriesErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/models/library/entries',
+    ...options
+});
+
+/**
+ * Models Delete Library Entry
+ *
+ * Deletes a LoRA and its file, unless a picture is using it now.
+ */
+export const modelsDeleteLibraryEntry = <ThrowOnError extends boolean = true>(parameters: {
+    entry_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsDeleteLibraryEntryResponses, ModelsDeleteLibraryEntryErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'entry_id' }] }]);
+    return (options?.client ?? client).delete<ModelsDeleteLibraryEntryResponses, ModelsDeleteLibraryEntryErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/library/entries/{entry_id}',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Models Get Library Settings
+ *
+ * The library's settings and families; keys are never shown.
+ */
+export const modelsGetLibrarySettings = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ModelsGetLibrarySettingsResponses, ModelsGetLibrarySettingsErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ModelsGetLibrarySettingsResponses, ModelsGetLibrarySettingsErrors, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/api/v1/models/library/settings',
+    ...options
+});
+
+/**
+ * Models Update Library Settings
+ *
+ * Changes what the library shows and allows, and its keys.
+ */
+export const modelsUpdateLibrarySettings = <ThrowOnError extends boolean = true>(parameters: {
+    librarySettingsIn: LibrarySettingsIn;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsUpdateLibrarySettingsResponses, ModelsUpdateLibrarySettingsErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ key: 'librarySettingsIn', map: 'body' }] }]);
+    return (options?.client ?? client).patch<ModelsUpdateLibrarySettingsResponses, ModelsUpdateLibrarySettingsErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/library/settings',
+        ...options,
+        ...params,
+        headers: {
+            'Content-Type': 'application/json',
+            ...options?.headers,
+            ...params.headers
+        }
+    });
+};
+
+/**
+ * Models Get Library Thumbnail
+ *
+ * A search result's picture, re-encoded by the model manager.
+ */
+export const modelsGetLibraryThumbnail = <ThrowOnError extends boolean = true>(parameters: {
+    thumbnail_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<ModelsGetLibraryThumbnailResponses, ModelsGetLibraryThumbnailErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'thumbnail_id' }] }]);
+    return (options?.client ?? client).get<ModelsGetLibraryThumbnailResponses, ModelsGetLibraryThumbnailErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/api/v1/models/library/thumbnails/{thumbnail_id}',
+        ...options,
+        ...params
     });
 };
 

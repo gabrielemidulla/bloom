@@ -29,6 +29,8 @@ bound: dict[str, str] = {}
 unsatisfiable: set[str] = set()
 # Variants whose files are in the store; others need downloading.
 downloaded: set[str] = {"tiny-q4"}
+# The query string of each library search, oldest first.
+searches: list[str] = []
 # Events to send, from the test thread.
 _pending: queue.SimpleQueue[sse.ServerSentEvent] = queue.SimpleQueue()
 _AT = "2026-12-05T12:00:00Z"
@@ -424,3 +426,125 @@ def set_provider_models(
 def delete_provider(provider_id: str) -> None:
     """Forgets the provider."""
     del provider_id  # Unused.
+
+
+def _card() -> dict[str, Any]:
+    return {
+        "source": "civitai",
+        "id": "101",
+        "name": "Paper Cut",
+        "creator": "maker",
+        "url": "https://civitai.com/models/1?modelVersionId=101",
+        "family": "sdxl",
+        "family_name": "SDXL",
+        "bytes": 1000,
+        "thumbnail": "0" * 32,
+        "trained_words": ["papercut"],
+    }
+
+
+def _entry() -> dict[str, Any]:
+    return {
+        "id": "paper-cut",
+        "name": "Paper Cut",
+        "origin": {
+            "source": "civitai",
+            "id": "101",
+            "url": "https://civitai.com/models/1?modelVersionId=101",
+            "download": "https://civitai.com/api/download/models/101",
+        },
+        "sha256": "0" * 64,
+        "bytes": 1000,
+        "family": "sdxl",
+        "family_name": "SDXL",
+        "added_at": _AT,
+        "in_use": False,
+    }
+
+
+def _import() -> dict[str, Any]:
+    return {
+        "id": "import-1",
+        "source": "civitai",
+        "version": "101",
+        "entry": "paper-cut",
+        "name": "Paper Cut",
+        "status": "running",
+        "bytes_total": 1000,
+        "started_at": _AT,
+    }
+
+
+def _library_settings() -> dict[str, Any]:
+    return {
+        "max_level": "pg13",
+        "civitai_key": False,
+        "hf_token": False,
+        "families": [{"id": "sdxl", "name": "SDXL", "loras": True}],
+    }
+
+
+@app.get("/library/search", response_model=None)
+def search_library(request: fastapi.Request) -> dict[str, Any] | Any:
+    """Finds one card on Civitai; Hugging Face is rate limited."""
+    searches.append(request.url.query)
+    if request.query_params.get("source") == "hf":
+        return _problem(429, "source_rate_limited", "Hugging Face is busy.")
+    return {"items": [_card()], "next": None}
+
+
+@app.get("/library/sources/{source}/versions/{version_id}")
+def get_library_version(source: str, version_id: str) -> dict[str, Any]:
+    """Offers the card, with nothing refused."""
+    del source, version_id  # Unused.
+    return {**_card(), "disk_free_bytes": 500, "disk_free_after_bytes": 0}
+
+
+@app.post("/library/imports", status_code=202)
+def create_library_import(body: dict[str, Any]) -> dict[str, Any]:
+    """Starts any import."""
+    del body  # Unused.
+    return _import()
+
+
+@app.get("/library/imports")
+def list_library_imports() -> list[dict[str, Any]]:
+    """Has one import running."""
+    return [_import()]
+
+
+@app.get("/library/entries")
+def list_library_entries() -> list[dict[str, Any]]:
+    """Has one entry."""
+    return [_entry()]
+
+
+@app.delete("/library/entries/{entry_id}", response_model=None)
+def delete_library_entry(entry_id: str) -> fastapi.Response:
+    """Refuses `busy`, which is in use; deletes anything else."""
+    if entry_id == "busy":
+        return _problem(409, "in_use", "A picture is being drawn with it.")
+    return fastapi.Response(status_code=204)
+
+
+@app.get("/library/settings")
+def get_library_settings() -> dict[str, Any]:
+    """Has the defaults and no keys."""
+    return _library_settings()
+
+
+@app.patch("/library/settings")
+def update_library_settings(body: dict[str, Any]) -> dict[str, Any]:
+    """Takes a ceiling; says a key is set without echoing it."""
+    return {
+        **_library_settings(),
+        "max_level": body.get("max_level", "pg13"),
+        "civitai_key": bool(body.get("civitai_key")),
+    }
+
+
+@app.get("/library/thumbnails/{thumbnail_id}")
+def get_library_thumbnail(thumbnail_id: str) -> fastapi.Response:
+    """Serves a few bytes standing for a WebP picture."""
+    del thumbnail_id  # Unused.
+    return fastapi.Response(b"RIFF-webp", media_type="image/webp")
