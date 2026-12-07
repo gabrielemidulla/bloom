@@ -149,6 +149,12 @@ def plan(
     existing = next((i for i in instances if i.key == spec.key), None)
     if existing is None:
         return _load(spec, instances, readings, now, warm_for, called)
+    if spec.plain is not None:
+        moved = _to_plain(
+            spec, existing, instances, readings, now, warm_for, called
+        )
+        if moved is not None:
+            return moved
     asked = next(
         (p for p in spec.placements if p.device == existing.placement.device),
         None,
@@ -276,6 +282,53 @@ def awaited(
         for i in instance.room_for
         if now - i.last_used < warm_for and i.key not in loaded
     )
+
+
+def _to_plain(
+    spec: ledger.LoadSpec,
+    existing: ledger.Instance,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    now: float,
+    warm_for: float,
+    called: Callable[[str], str],
+) -> Plan | None:
+    """Plans `spec` as a load where `existing` is slower than `_as_plain`.
+
+    Loaded or not, a request that needs more than its model's own least
+    runs on no slower kind of device than the model would without it: one
+    loaded on the CPU, when the GPU was full, answers as a first load
+    would now, so it is refused or restarted on the GPU.
+
+    Returns:
+        The plan, or None where `existing` runs on a kind the request may
+        use.
+    """
+    tried = {p.device for p in existing.spec.placements}
+    spec = dataclasses.replace(
+        spec, placements=tuple(p for p in spec.placements if p.device in tried)
+    )
+    kinds = {
+        hardware.kind(p.device)
+        for p in _as_plain(spec, instances, readings, existing).placements
+    }
+    if not kinds or hardware.kind(existing.placement.device) in kinds:
+        return None
+    found = _load(spec, instances, readings, now, warm_for, called, existing)
+    if found.step is Step.REFUSE:
+        return found
+    if existing.busy or found.step is Step.WAIT:
+        return Plan(Step.WAIT)
+    device = found.placement.device
+    restart = _restart(
+        found,
+        existing,
+        spec,
+        f"{device} can hold it",
+        f"Restarting on {called(device)}, which has room for it again, so "
+        "that it runs faster.",
+    )
+    return dataclasses.replace(restart, fallback=existing)
 
 
 def failed_on(device: str) -> ledger.Note:

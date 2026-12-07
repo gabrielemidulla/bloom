@@ -914,6 +914,24 @@ def test_a_first_load_for_references_stays_where_it_would_run_without() -> None:
     assert decided.causes == {"pinned"}
 
 
+def test_a_model_loaded_on_the_cpu_answers_references_as_unloaded() -> None:
+    text, two = _klein(cpu=True)
+    qwen = _instance(
+        "qwen", 8821, spec=_qwen(_WARM).spec, last_used=_WARM, pinned=True
+    )
+    # Loaded on the CPU while the pinned model held more of the GPU.
+    on_cpu = _instance("klein", 4000, spec=text, last_used=_WARM, device="cpu")
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
+
+    loaded = _plan(two, [qwen, on_cpu], readings)
+    fresh = _plan(two, [qwen], readings)
+
+    # The GPU holds klein without references: refused either way, never
+    # minutes on the CPU.
+    assert (loaded.step, loaded.causes) == (plan.Step.REFUSE, {"pinned"})
+    assert loaded.reason == fresh.reason
+
+
 def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
     text, two = _klein(cpu=True)
     qwen = _instance(
