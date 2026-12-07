@@ -637,10 +637,11 @@ first-party module with no private doors: its model nodes use its own slots
   a field may not be named as a declared input), Number, Seed (fixed, or
   drawn at each run), Picture (one the person uploaded), Resize (fit, fill
   by cropping, or stretch), Save to gallery and Preview.
-- **Classic nodes** (category Sampling, `advanced` on the node type) are
-  ComfyUI's core image pipeline under its display names, with Bloom type
-  ids: Load Checkpoint (`sd.load_checkpoint`: the painter's model), CLIP
-  Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode.
+- **Classic nodes** (category Sampling; Advanced only, as the whole Lab
+  is) are ComfyUI's core image pipeline under its display names, with
+  Bloom type ids: Load Checkpoint (`sd.load_checkpoint`: the painter's
+  model), CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and
+  VAE Decode.
   Their sockets `model`, `clip`, `vae`, `conditioning` and `latent` are
   **handles**: they name values inside one model manager call and are
   never data, never in `run_events` or the cache. A VAE Decode and the
@@ -648,10 +649,11 @@ first-party module with no private doors: its model nodes use its own slots
   the model manager (`POST /v1/images/graph`, through `bloom-sdk`'s
   `generate_image_graph`) with every other input resolved to a value; the
   other classic nodes run as part of the segments they feed, and nothing
-  else. A segment's result is cached under a key of its structure (types,
-  current versions, values; not node ids). The manager names the node it
-  refuses, and the run says it there. "Convert to nodes" turns a Generate
-  image without a starting picture, references or guidance into the
+  else, nor are they a run's `to`. A segment's result is cached under a
+  key of its structure (types, current versions, values; not node ids).
+  The manager names the node it refuses, and the run says it there.
+  "Convert to nodes" turns a Generate image without a starting picture,
+  references or guidance, whose seed output feeds nothing, into the
   classic chain that draws the same picture; it keeps the node's id on
   the VAE Decode, so what took its picture still does.
 - **Node types are versioned.** A type's `version` moves on when its
