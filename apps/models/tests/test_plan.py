@@ -875,7 +875,7 @@ def _ram(
             f"RssAnon:\t{anon * 1024} kB\nRssFile:\t{files * 1024} kB\n"
             f"RssShmem:\t{shmem * 1024} kB\n"
         )
-        held[pid] = hardware._own_ram_mb(pid, proc)
+        held[pid], _ = hardware._own_ram_mb(pid, proc)
     # File-backed pages are available: only the rest is used.
     used = others + sum(a + s for a, _, s in engines.values())
     usage = hardware.Usage(total_mb=31_988, used_mb=used, held_mb=held)
