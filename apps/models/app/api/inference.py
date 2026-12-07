@@ -300,8 +300,9 @@ async def create_image(
     from and its mask cropped to the size drawn. A request with reference
     pictures decodes in tiles, and needs more memory for each past the
     first (`memory.ref_mb`): an instance loaded in less restarts for it,
-    only into free memory, or the request is refused
-    (`insufficient_memory`) saying how many reference pictures would fit.
+    planned as a first load (idle models may be unloaded for it); where
+    it could never fit, the request is refused (`insufficient_memory`)
+    saying how many reference pictures would fit.
     """
     binding = rt.binding(body.model, catalog.Capability.IMAGE)
     spec = rt.spec(binding)

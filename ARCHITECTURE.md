@@ -810,8 +810,11 @@ engines** — never another model manager, or two things would own the VRAM.
   `memory.ref_mb` is what each reference picture past the first adds to
   that least, for the request that sends them: an instance granted enough
   has the RAM that least needs reserved in place, if free; one granted
-  less restarts for it once idle, grown as any restart to grow, only into
-  free memory; else the request is refused, saying how many would fit. A
+  less restarts for it once idle, planned as a first load with itself
+  counted as gone, so idle neighbours are unloaded by the usual rules
+  (the request cannot run without that memory: it is a need, not growth
+  for speed). It is refused only where it could never fit, before it
+  waits, saying how many reference pictures would. A
   `llamacpp` variant may be split in shards, carry a vision projector
   (`component: mmproj`, run on the CPU), and declare what Bloom computes
   its placement from: a fixed `context` (never shrunk; refused with a
@@ -879,7 +882,9 @@ engines** — never another model manager, or two things would own the VRAM.
   (restarting an idle instance granted less to grow it only where its
   need `regrows`: llama-server only with a fixed window, whose KV cache
   is saved across the restart; and only into free memory: a restart to
-  grow never unloads another instance, so it never undoes a share), else
+  grow never unloads another instance, so it never undoes a share; a
+  request that cannot run in what its instance holds is no growth for
+  speed, and restarts it as a first load would load it), else
   the highest rung of a ladder (free, evict cold, grant less, evict
   warm, leaving the warm room to come back at their least where all
   fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded

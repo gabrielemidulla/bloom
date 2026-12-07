@@ -30,10 +30,11 @@
 - A request that needs more than an instance holds (an image model sent
   more reference pictures) has the RAM it needs beyond it reserved in
   place, where its grant is enough and the RAM free: RAM is no budget its
-  engine is told. Otherwise it waits until the instance is idle and
-  restarts it with the request's spec, grown by the same rule, only into
-  free memory; where that is not enough it refuses, saying what is in the
-  way, rather than undo a share.
+  engine is told. Otherwise the instance restarts with the request's
+  spec, planned as a load with the instance counted as gone: unlike
+  growing for speed, the request cannot run without that memory, so idle
+  neighbours are unloaded by the same rules as for a first load. It is
+  refused only where it could never fit, before it waits for anything.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -164,8 +165,9 @@ def _load(
     now: float,
     warm_for: float,
     called: Callable[[str], str],
+    gone: ledger.Instance | None = None,
 ) -> Plan:
-    """Plans a load of `spec` (`plan()`)."""
+    """Plans a load of `spec` (`plan()`), with `gone` counted as stopped."""
     reasons = []
     causes = set()
     wait = False
@@ -181,11 +183,13 @@ def _load(
                 )
                 causes.add("unreadable")
                 continue
-            rung = _ladder(placement, instances, readings, now, warm_for)
+            rung = _ladder(
+                placement, instances, readings, now, warm_for, gone=gone
+            )
             if rung is not None:
                 found.append(rung)
                 continue
-            shortfalls = _never_fits(placement, instances, readings)
+            shortfalls = _never_fits(placement, instances, readings, gone)
             if shortfalls:
                 reasons.append(_refusal(shortfalls, called))
                 causes.update(c for s in shortfalls for c in s.held_mb)
@@ -434,95 +438,37 @@ def _grow(
 ) -> Plan:
     """Serves a request that needs more than `existing` holds (`plan()`).
 
-    It grows as `_keep_or_restart` grows an instance: only into free
-    memory, never unloading another instance, so never undoing a share
-    that the other's next request would undo in turn. Where that is not
-    enough it refuses, saying what is in the way: in less, the request
-    would fail.
+    Unlike a restart to grow for speed, this request cannot run at all in
+    what the instance holds: its memory is a need, the same as a first
+    load's. So the restart is planned as a load with the instance counted
+    as gone, unloading idle neighbours by the same rules, and refused only
+    where it could never fit, before waiting for anything.
     """
-    devices = ledger.needs(asked, max(asked.need.min_mb, existing.reserved_mb))
-    unknown = [d for d in devices if readings[d] is None]
-    if unknown:
-        return Plan(
-            Step.REFUSE,
-            reason=f"Bloom cannot read {called(unknown[0])} (the driver did "
-            "not answer)",
-            causes=frozenset({"unreadable"}),
-        )
     if existing.reserved_mb >= asked.need.min_mb:
         # Its grant is enough, only its RAM is short: no budget its engine
         # is told, so reserved in place where free.
-        more = ledger.needs(asked, existing.reserved_mb)
-        room = _room(more, instances, readings)
-        if all(
-            mb - ledger.held(existing, d) <= room[d] for d, mb in more.items()
-        ):
-            return Plan(Step.REUSE, asked, existing.reserved_mb, spec=spec)
-    if existing.busy:
+        more = {
+            d: mb - ledger.held(existing, d)
+            for d, mb in ledger.needs(asked, existing.reserved_mb).items()
+            if mb > ledger.held(existing, d)
+        }
+        if all(readings[d] is not None for d in more):
+            room = _room(more, instances, readings)
+            if all(mb <= room[d] for d, mb in more.items()):
+                return Plan(Step.REUSE, asked, existing.reserved_mb, spec=spec)
+    found = _load(spec, instances, readings, now, warm_for, called, existing)
+    if found.step is Step.REFUSE:
+        return found
+    if existing.busy or found.step is Step.WAIT:
         return Plan(Step.WAIT)
-    found = _ladder(
-        asked, instances, readings, now, warm_for, gone=existing, evict=False
+    restart = _restart(
+        found,
+        existing,
+        spec,
+        f"this request needs at least {_gb(found.placement.need.min_mb)}",
+        "Restarting with more memory, which this request needs.",
     )
-    if found is not None:
-        restart = _restart(
-            found,
-            existing,
-            spec,
-            f"this request needs at least {_gb(asked.need.min_mb)}",
-            "Restarting with more memory, which this request needs.",
-        )
-        return dataclasses.replace(restart, fallback=existing)
-    if any(
-        i.state is ledger.State.STOPPING
-        and any(ledger.held(i, d) for d in devices)
-        for i in instances
-    ):
-        # What a stopping instance holds comes back in a moment.
-        return Plan(Step.WAIT)
-    return _no_room_to_grow(asked, existing, instances, readings, called)
-
-
-def _no_room_to_grow(
-    asked: ledger.Placement,
-    existing: ledger.Instance,
-    instances: Sequence[ledger.Instance],
-    readings: Mapping[str, ledger.Reading | None],
-    called: Callable[[str], str],
-) -> Plan:
-    """Refuses a request `existing` cannot grow for, saying what is in the way.
-
-    Pinned instances, other programs or the device's size where it could
-    never hold it; otherwise the models it shares the memory with.
-    """
-    shortfalls = _never_fits(asked, instances, readings, gone=existing)
-    if shortfalls:
-        return Plan(
-            Step.REFUSE,
-            reason=_refusal(shortfalls, called),
-            causes=frozenset(c for s in shortfalls for c in s.held_mb),
-        )
-    devices = ledger.needs(asked, asked.need.min_mb)
-    room = _room(devices, instances, readings, (existing,))
-    grant = max(asked.need.min_mb, min(asked.need.want_mb, room[asked.device]))
-    clauses = []
-    for d, mb in ledger.needs(asked, grant).items():
-        if mb <= room[d]:
-            continue
-        need, has = _amounts(mb, max(0, room[d]))
-        least = "at least " if d == asked.device else ""
-        where = "of RAM" if d == "cpu" else f"on {called(d)}"
-        beside = " and ".join(
-            i.spec.name or i.key
-            for i in instances
-            if i is not existing and ledger.held(i, d)
-        )
-        clauses.append(
-            f"it needs {least}{need} {where} for this request, and can have "
-            f"{has} there next to {beside}"
-        )
-    return Plan(
-        Step.REFUSE, reason="; ".join(clauses), causes=frozenset({"models"})
-    )
+    return dataclasses.replace(restart, fallback=existing)
 
 
 def _restart(
@@ -575,7 +521,6 @@ def _ladder(
     warm_for: float,
     *,
     gone: ledger.Instance | None = None,
-    evict: bool = True,
 ) -> Plan | None:
     """Walks free, evict cold, shrink and evict warm on one placement.
 
@@ -587,8 +532,6 @@ def _ladder(
         warm_for: Seconds an idle instance stays warm.
         gone: An instance counted as stopped: what a restart of `gone`
             could have now.
-        evict: Whether it may unload idle instances; if not, it only
-            takes what is free, its want or less.
 
     Returns:
         The first rung that fits, or None if it must wait or never fits.
@@ -605,7 +548,7 @@ def _ladder(
         (
             i
             for i in instances
-            if evict and ledger.idle(i) and not i.pinned and i is not gone
+            if ledger.idle(i) and not i.pinned and i is not gone
         ),
         key=lambda i: i.last_used,
     )

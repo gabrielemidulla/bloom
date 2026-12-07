@@ -496,7 +496,7 @@ async def test_a_request_waiting_to_restart_its_instance_keeps_its_place() -> (
     scheduler.release(after)
 
 
-async def test_a_request_needing_more_never_unloads_a_neighbour() -> None:
+async def test_a_request_needing_more_unloads_an_idle_neighbour() -> None:
     engine = FakeEngine()
     scheduler = _scheduler(engine, FakeClock())
     async with scheduler.use(_spec("a", 6000)):
@@ -504,13 +504,14 @@ async def test_a_request_needing_more_never_unloads_a_neighbour() -> None:
     async with scheduler.use(_spec("b", 8000, min_mb=2000)) as small:
         assert small.reserved_mb == 4000
 
-    with pytest.raises(sched.InsufficientMemoryError, match="next to a"):
-        await scheduler.acquire(_spec("b", 8000, min_mb=5000))
+    # It cannot run in 4 GB: as for a first load, "a" goes.
+    async with scheduler.use(_spec("b", 8000, min_mb=5000)) as grown:
+        assert grown.reserved_mb >= 5000
 
-    # Neither was unloaded: "a" would take its memory back at its next
-    # request.
-    assert engine.stopped == []
-    assert scheduler.get("b").reserved_mb == 4000
+    assert scheduler.get("a") is None
+    assert "a" in engine.stopped
+    # Its state is kept, as for any eviction.
+    assert "a" not in engine.forgotten
 
 
 async def test_a_pinned_instance_restarted_for_a_request_stays_pinned() -> None:

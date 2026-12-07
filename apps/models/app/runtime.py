@@ -37,7 +37,6 @@ _ACTIONS = {
     "others": "close programs using that memory",
     "stray": "restart the model manager",
     "unreadable": "check the GPU driver with `nvidia-smi`, then try again",
-    "models": "unload a model it shares the memory with",
 }
 
 

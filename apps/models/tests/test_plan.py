@@ -5,13 +5,16 @@ clock or event loop is involved.
 """
 
 import copy
-import dataclasses
+import pathlib
 import random
 
 import pytest
 
+from app import catalog
+from app import config
 from app import ledger
 from app import plan
+from app.engines import sdcpp
 
 _NOW = 1000.0
 _WARM_FOR = 60.0
@@ -631,6 +634,15 @@ def test_a_request_within_the_grant_holds_the_ram_it_needs_in_place() -> None:
     assert ledger.needs(decided.placement, decided.grant_mb)["cpu"] == 5000
 
 
+def test_ram_is_held_in_place_while_other_programs_crowd_the_gpu() -> None:
+    b = _instance("b", 4000, spec=_with_ram(2000), last_used=_WARM)
+
+    # Other programs took a little of what it holds on the GPU since.
+    decided = _plan(_with_ram(4000), [b], _readings(gpu=3900))
+
+    assert decided.step is plan.Step.REUSE
+
+
 def test_without_ram_for_it_in_place_the_instance_restarts_larger() -> None:
     b = _instance("b", 4000, spec=_with_ram(2000))
 
@@ -640,21 +652,73 @@ def test_without_ram_for_it_in_place_the_instance_restarts_larger() -> None:
     assert decided.grant_mb == 6000
 
 
-def test_a_request_needing_more_never_unloads_a_neighbour() -> None:
-    b = _instance("b", 2000, spec=_spec("b", 6000, 2000))
-    a = _instance("a", 5000, spec=_spec("a", 5000))
-    a.spec = dataclasses.replace(a.spec, name="Qwen4")
-
-    decided = _plan(_spec("b", 6000, 5000), [b, a], _readings(gpu=9000))
-
-    # Even one long idle would take its memory back at its next request,
-    # and both would load again for nothing.
-    assert decided.step is plan.Step.REFUSE
-    assert decided.reason == (
-        "it needs at least 4.9 GB on the GPU for this request, and can have "
-        "3.9 GB there next to Qwen4"
+def _klein() -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
+    """FLUX.2 klein 4B q4 as shipped, and as asked with two references."""
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
     )
-    assert decided.causes == {"models"}
+    _, variant = shipped.variant("flux.2-klein-4b-q4_0")
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    need = engine.need(variant, "cuda", 0)
+    spec = ledger.LoadSpec(
+        "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 300
+    )
+    return spec, sdcpp.for_references(spec, variant.memory, 2)
+
+
+def _qwen(last_used: float, busy: int = 0) -> ledger.Instance:
+    spec = ledger.LoadSpec(
+        "qwen",
+        "llamacpp",
+        (ledger.Placement("cuda:0", ledger.Need(12_000, 8821, 2000)),),
+        300,
+    )
+    return _instance("qwen", 8821, spec=spec, last_used=last_used, busy=busy)
+
+
+@pytest.mark.parametrize(
+    ("neighbours", "gpu", "step", "grant"),
+    [
+        ((_qwen(_WARM),), _reading(11_397), plan.Step.EVICT_WARM, 7856),
+        ((_qwen(_COLD),), _reading(11_397), plan.Step.EVICT, 7856),
+        ((_qwen(_NOW, busy=1),), _reading(11_397), plan.Step.WAIT, 0),
+        ((), _reading(3000, reach=11_397, others=8397), plan.Step.WAIT, 0),
+    ],
+    ids=["warm", "cold", "busy", "other-programs"],
+)
+def test_a_request_needing_more_is_planned_as_a_first_load(
+    neighbours: tuple[ledger.Instance, ...],
+    gpu: ledger.Reading,
+    step: plan.Step,
+    grant: int,
+) -> None:
+    spec, two = _klein()
+    klein = _instance("klein", 2568, spec=spec, last_used=_WARM)
+    readings = {"cuda:0": gpu, "cpu": _reading(28_000)}
+
+    fresh = _plan(two, list(neighbours), readings)
+    loaded = _plan(two, [*neighbours, klein], readings)
+
+    # Two reference pictures cannot run in what klein holds: the memory is
+    # a need, as for a first load, whether or not klein is loaded.
+    assert (fresh.step, fresh.grant_mb) == (step, grant)
+    if step is plan.Step.WAIT:
+        assert loaded.step is plan.Step.WAIT
+    else:
+        assert loaded.step is plan.Step.RESTART
+        assert loaded.grant_mb == grant
+        assert loaded.victims == (klein, *fresh.victims)
+        assert loaded.fallback is klein
+
+
+def test_a_request_that_can_never_fit_is_refused_before_it_waits() -> None:
+    b = _instance("b", 2000, spec=_spec("b", 6000, 2000), busy=1)
+    a = _instance("a", 4000, pinned=True)
+
+    decided = _plan(_spec("b", 6000, 5000), [b, a], _readings(gpu=8000))
+
+    assert decided.step is plan.Step.REFUSE
+    assert decided.causes == {"pinned"}
 
 
 def test_a_pinned_instance_needing_more_is_not_in_its_own_way() -> None:
@@ -663,9 +727,8 @@ def test_a_pinned_instance_needing_more_is_not_in_its_own_way() -> None:
 
     decided = _plan(_spec("b", 6000, 4000), [b, a], _readings(gpu=5000))
 
-    assert decided.step is plan.Step.REFUSE
-    assert "pinned" not in decided.reason
-    assert decided.causes == {"models"}
+    # Its own pin does not count against it: it waits for `a`.
+    assert decided.step is plan.Step.WAIT
 
 
 def test_a_regrown_instance_is_not_restarted_again_as_things_stand() -> None:
