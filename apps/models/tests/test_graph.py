@@ -198,7 +198,15 @@ def _float32(number: float) -> float:
 
 
 def _comfyui_schedule(steps: int, denoise: float) -> int:
-    """ComfyUI's KSampler at denoise below 1: `int(steps / denoise)`."""
+    """The schedule ComfyUI's KSampler runs part of, as it behaves.
+
+    Read from ComfyUI's own sampler, then written here from that
+    behaviour: a denoise close enough to 1 (above 0.9999) is the whole
+    schedule; below it, the schedule is `steps / denoise` steps truncated
+    toward zero, of which the KSampler runs the last `steps`.
+    """
+    if denoise > 0.9999:
+        return steps
     return int(steps / denoise)
 
 
