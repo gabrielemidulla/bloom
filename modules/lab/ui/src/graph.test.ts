@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
-import type {NodeType, Painter, WorkflowIn} from './api/index.ts';
+import type {Loras, NodeType, Painter, WorkflowIn} from './api/index.ts';
 import {
   addNode,
   arrange,
@@ -11,6 +11,7 @@ import {
   inputsOf,
   LEGEND,
   limits,
+  loraOffer,
   order,
   promptRole,
   refusal,
@@ -468,4 +469,93 @@ void test('the docs’ socket colours are the legend’s, row for row', () => {
   const table = docs.slice(docs.indexOf('| Socket | Colour | Shape |'));
   const rows = [...table.matchAll(/^\| `([a-z]+)`/gm)].map(match => match[1]);
   assert.deepEqual(rows.slice(0, 8), Object.keys(LEGEND));
+});
+
+void test('Load LoRAs chain between a checkpoint and what takes it', () => {
+  let doc: WorkflowIn = {name: 'Test', nodes: {}};
+  const add = (type: string) => {
+    const [next, id] = addNode(doc, SERVED.get(type)!, {x: 0, y: 0});
+    doc = next;
+    return id;
+  };
+  const ckpt = add('sd.load_checkpoint');
+  const style = add('sd.load_lora');
+  const detail = add('sd.load_lora_model_only');
+  const sampler = add('sd.sampler');
+  const encode = add('sd.encode_prompt');
+  const wire = (from: string, output: string, to: string, input: string) => {
+    const made = {from, output, to, input};
+    assert.equal(refusal(doc, SERVED, made), null, `${to}.${input}`);
+    doc = connect(doc, made);
+  };
+
+  wire(ckpt, 'model', style, 'model');
+  wire(ckpt, 'clip', style, 'clip');
+  wire(style, 'model', detail, 'model');
+  wire(detail, 'model', sampler, 'model');
+  wire(style, 'clip', encode, 'clip');
+
+  assert.equal(
+    refusal(doc, SERVED, {
+      from: style,
+      output: 'clip',
+      to: detail,
+      input: 'model',
+    }),
+    'Model takes a model, not a CLIP.',
+  );
+  assert.deepEqual(
+    order(doc).filter(id => [ckpt, style, detail, sampler].includes(id)),
+    [ckpt, style, detail, sampler],
+  );
+});
+
+const PAPER_CUT = {
+  id: 'paper-cut',
+  name: 'Paper Cut',
+  trained_words: ['papercut'],
+  covers: ['model'],
+};
+const SDXL: Loras = {
+  family: 'sdxl',
+  family_name: 'SDXL',
+  supported: true,
+  why_not: null,
+  loras: [PAPER_CUT],
+};
+
+void test('a LoRA is offered by the library, and one it lost is missing', () => {
+  assert.deepEqual(loraOffer(SDXL, 'paper-cut'), {
+    kind: 'offered',
+    loras: [PAPER_CUT],
+    chosen: PAPER_CUT,
+    missing: null,
+  });
+  assert.deepEqual(loraOffer(SDXL, undefined), {
+    kind: 'offered',
+    loras: [PAPER_CUT],
+    chosen: null,
+    missing: null,
+  });
+  assert.deepEqual(loraOffer({...SDXL, loras: []}, 'paper-cut'), {
+    kind: 'offered',
+    loras: [],
+    chosen: null,
+    missing: 'paper-cut',
+  });
+});
+
+void test('a model that takes no LoRAs says why', () => {
+  const sd3: Loras = {
+    family: 'sd3',
+    family_name: 'Stable Diffusion 3',
+    supported: false,
+    why_not: 'Bloom cannot check SD3 LoRAs yet.',
+    loras: [],
+  };
+
+  assert.deepEqual(loraOffer(sd3, 'paper-cut'), {
+    kind: 'unsupported',
+    why: 'Bloom cannot check SD3 LoRAs yet.',
+  });
 });

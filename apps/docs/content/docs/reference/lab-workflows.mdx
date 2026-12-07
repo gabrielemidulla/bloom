@@ -52,6 +52,8 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 | `model.chat` | Chat | `prompt`, `instructions`, `seed` | `text` |
 | `model.generate_image` | Generate image | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1`, `reference_2`, `reference_3`, `reference_4` | `image`, `seed` |
 | `sd.load_checkpoint` | Load Checkpoint | | `model`, `clip`, `vae` |
+| `sd.load_lora` | Load LoRA | `model`, `clip`, `lora_name`, `strength_model`, `strength_clip` | `model`, `clip` |
+| `sd.load_lora_model_only` | Load LoRA (model only) | `model`, `lora_name`, `strength_model` | `model` |
 | `sd.encode_prompt` | CLIP Text Encode | `clip`, `text` | `conditioning` |
 | `sd.empty_latent` | Empty Latent Image | `width`, `height` | `latent` |
 | `sd.sampler` | KSampler | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
@@ -83,13 +85,21 @@ A CLIP Text Encode's header says which side of a KSampler it feeds: soft green a
 
 ### Classic nodes [#classic-nodes]
 
-The `sd.*` nodes are ComfyUI's classic image pipeline, under its names, inputs and outputs: Load Checkpoint, CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode. The menu finds them by ComfyUI's ids too, such as `KSampler` or `CLIPTextEncode`. Load Checkpoint is the Lab's image model (the `painter` slot); it takes no file. The starter **Text to image (nodes)** is ComfyUI's text to image chain, ready to run.
+The `sd.*` nodes are ComfyUI's classic image pipeline, under its names, inputs and outputs: Load Checkpoint, Load LoRA, Load LoRA (model only), CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode. The menu finds them by ComfyUI's ids too, such as `KSampler` or `CLIPTextEncode`. Load Checkpoint is the Lab's image model (the `painter` slot); it takes no file. The starter **Text to image (nodes)** is ComfyUI's text to image chain, ready to run.
 
 Their `model`, `clip`, `vae`, `conditioning` and `latent` sockets are handles: they name something inside one call to the model manager and carry no data a run keeps. A VAE Decode and every node that feeds it through handles are one *segment*: the run sends it whole to the model manager's [image graphs](/reference/model-manager-api#image-graphs), which draws it as one picture request. The nodes of a segment share its events (`running`, then `done`, `cached` or `skipped`), and only the VAE Decode has outputs and progress. A node with handle outputs only does not run on its own, and cannot be the `to` of a run (`not_runnable`). Text, numbers and pictures from other nodes, such as a Text into CLIP Text Encode or a Picture into VAE Encode, are given to the segment as values.
 
 KSampler's `denoise` has ComfyUI's meaning: below 1, it runs the last `steps` steps of a schedule of `int(steps / denoise)` steps, from the latent it is given; from an Empty Latent Image it must be 1. `seed` left empty is new at each run: the Lab draws one per KSampler per run, the same for every VAE Decode that takes its latent, and shows it on the node after the run, with **Keep** to set it. A new run draws a new seed, so it draws again; the picture is kept under the seed drawn, so **Keep** reuses it. `sampler_name` and `scheduler` are the model's own, as Generate image's are. Its other settings are checked by the model manager against the model, like Generate image's.
 
 What one picture request cannot say is refused before anything is drawn, with `not_expressible` on the node it is about and what to change: a KSampler that starts from another KSampler's latent, a VAE Decode not fed by a KSampler, or a `denoise` below 1 from an Empty Latent Image. A segment is reused from the cache when its nodes, their settings and what feeds them are the same, whatever the nodes are called.
+
+### LoRAs [#loras]
+
+Load LoRA (`LoraLoader` in ComfyUI) changes the model and its text encoder with a LoRA; Load LoRA (model only) (`LoraLoaderModelOnly`) changes the model alone. They go between Load Checkpoint and what takes its `model` and `clip`, and chain: each takes the `model` (and `clip`) the one before gives. A chain is part of its segment, so the LoRAs are drawn with in the same one picture request.
+
+`lora_name` is the id of a LoRA in the library, which an admin fills in **Models › Find**. `GET /api/modules/lab/loras` lists the ones the Lab's image model can take: the model's `family` and `family_name`, whether Bloom applies LoRAs to that family (`supported`, with `why_not` in words when not) and the `loras`, each with its `id`, `name`, `trained_words` (words that call it up in a prompt) and `covers` (`model`, `text_encoder`). On the canvas `lora_name` is a choice among them by name, with each one's trigger words, which a click copies to paste into a prompt; with none, the node says so and links to **Models › Find**. A LoRA saved in a workflow and since removed from the library shows as missing.
+
+`strength_model` and `strength_clip` go from -100 to 100, 1 when left empty: 1 as trained, 0 not at all, below 0 the opposite way. Bloom's engine applies one strength to the model and text encoder alike, so a LoRA that changes the text encoder needs its Load LoRA's two strengths equal; otherwise the run fails on that node with `not_expressible`. A LoRA no longer in the library fails with `lora_not_found`, and one made for another family with `lora_incompatible`, on the node that names it.
 
 On the canvas, **Convert to nodes** in a Generate image's menu replaces it with the classic nodes that draw the same picture for the same seed: its VAE Decode keeps the node's id, so what took its picture still does. It is offered for a Generate image without a starting picture, references or guidance, whose `seed` output feeds nothing.
 
