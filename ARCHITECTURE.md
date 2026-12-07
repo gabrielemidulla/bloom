@@ -813,7 +813,9 @@ engines** — never another model manager, or two things would own the VRAM.
   less restarts for it once idle, planned as a first load with itself
   counted as gone, so idle neighbours are unloaded by the usual rules
   (the request cannot run without that memory: it is a need, not growth
-  for speed). It is refused only where it could never fit, before it
+  for speed), on the CPU if only it can hold the request; the next request
+  the GPU can hold brings it back, as a model put on a slower kind of
+  device for want of memory returns. It is refused only where it could never fit, before it
   waits, saying how many reference pictures would. Grown either way, it
   keeps the larger least and RAM until it unloads (RAM after such a
   request was not measured to fall back), so a model asked for next

@@ -151,7 +151,7 @@ def plan(
     )
     if asked is None or not _short(asked, existing):
         return _keep_or_restart(
-            existing, instances, readings, now, warm_for, called
+            spec, existing, instances, readings, now, warm_for, called
         )
     return _grow(
         spec, asked, existing, instances, readings, now, warm_for, called
@@ -329,6 +329,7 @@ def _rung(found: Plan) -> int:
 
 
 def _keep_or_restart(
+    spec: ledger.LoadSpec,
     existing: ledger.Instance,
     instances: Sequence[ledger.Instance],
     readings: Mapping[str, ledger.Reading | None],
@@ -338,11 +339,13 @@ def _keep_or_restart(
 ) -> Plan:
     """Reuses a ready instance, unless it should restart elsewhere or larger.
 
-    Only an idle, unpinned one is restarted, with its own spec, and only
-    when that needs no wait: on a faster kind of device that can hold it,
-    as a new load would be (another device of its own kind is no faster),
-    or where it is when that grants it at least `_REGROW` times as much
-    without unloading any other instance, if its need `regrows`.
+    Only an idle, unpinned one is restarted, and only when that needs no
+    wait: on a faster kind of device that can hold this request (`spec`),
+    as a new load of it would be (another device of its own kind is no
+    faster), so that one moved to the CPU for a larger request comes back
+    with the next that fits; or where it is, with its own spec, when that
+    grants it at least `_REGROW` times as much without unloading any other
+    instance, if its need `regrows`.
 
     A restart to grow never undoes a share: a neighbour it unloaded, cold
     or warm, would at its next request leave it less again (`_beside`),
@@ -352,9 +355,18 @@ def _keep_or_restart(
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
     if existing.busy or existing.pinned:
         return keep
-    placements = existing.spec.placements
-    earlier = placements[: placements.index(existing.placement)]
-    kind = hardware.kind(existing.placement.device)
+    devices = [p.device for p in spec.placements]
+    here = existing.placement.device
+    # Not a device it failed on: its own spec leaves those out.
+    tried = {p.device for p in existing.spec.placements}
+    earlier = [
+        p
+        for p in spec.placements[
+            : devices.index(here) if here in devices else len(devices)
+        ]
+        if p.device in tried
+    ]
+    kind = hardware.kind(here)
     for group in _by_kind(earlier):
         if hardware.kind(group[0].device) == kind:
             continue
@@ -377,7 +389,7 @@ def _keep_or_restart(
             return _restart(
                 best,
                 existing,
-                existing.spec,
+                spec,
                 f"{best.placement.device} can hold it",
                 f"Restarting on {called(best.placement.device)}, which has "
                 "room for it again, so that it runs faster.",
@@ -461,13 +473,19 @@ def _grow(
         return found
     if existing.busy or found.step is Step.WAIT:
         return Plan(Step.WAIT)
-    restart = _restart(
-        found,
-        existing,
-        spec,
-        f"this request needs at least {_gb(found.placement.need.min_mb)}",
-        "Restarting with more memory, which this request needs.",
+    need = (
+        f"this request needs at least {_gb(asked.need.min_mb)} on "
+        f"{asked.device}"
     )
+    if hardware.kind(found.placement.device) != hardware.kind(asked.device):
+        # Only the CPU is slower. Slow beats refused; why is in its `cpu`
+        # note.
+        said = (
+            "Restarting on the CPU, slowly, with the memory this request needs."
+        )
+    else:
+        said = "Restarting with more memory, which this request needs."
+    restart = _restart(found, existing, spec, need, said)
     return dataclasses.replace(restart, fallback=existing)
 
 
