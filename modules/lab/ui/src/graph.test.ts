@@ -6,13 +6,17 @@ import {
   addNode,
   connect,
   duplicate,
+  folded,
   inputsOf,
   limits,
   order,
   refusal,
   removeNodes,
+  setInput,
   supported,
   templateFields,
+  toClassic,
+  unconvertible,
   wires,
 } from './graph.ts';
 
@@ -208,4 +212,117 @@ void test('model settings take the painter’s ranges', () => {
     field: {kind: 'number' as const, minimum: 16, maximum: 4096},
   };
   assert.deepEqual(limits(width, painter), {minimum: 16, maximum: 4096});
+});
+
+void test('Generate image becomes the classic nodes that draw it', () => {
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      idea: {type: 'lab.text', inputs: {text: 'a fox'}},
+      draw: {
+        type: 'model.generate_image',
+        inputs: {
+          prompt: {from: 'idea', output: 'text'},
+          negative_prompt: 'blur',
+          width: 768,
+          seed: 7,
+          steps: 4,
+          cfg_scale: 5,
+          sampler: 'euler',
+        },
+        ui: {x: 100, y: 50},
+      },
+      keep: {
+        type: 'lab.save_image',
+        inputs: {images: {from: 'draw', output: 'image'}},
+        ui: {x: 440, y: 50},
+      },
+    },
+  };
+
+  const next = toClassic(doc, 'draw', TYPES);
+
+  const nodes = next.nodes!;
+  assert.deepEqual(Object.keys(nodes).sort(), [
+    'draw',
+    'draw_checkpoint',
+    'draw_latent',
+    'draw_negative',
+    'draw_positive',
+    'draw_sampler',
+    'idea',
+    'keep',
+  ]);
+  assert.equal(nodes.draw.type, 'sd.vae_decode');
+  assert.deepEqual(nodes.draw.inputs, {
+    samples: {from: 'draw_sampler', output: 'latent'},
+    vae: {from: 'draw_checkpoint', output: 'vae'},
+  });
+  assert.deepEqual(nodes.draw_positive.inputs, {
+    clip: {from: 'draw_checkpoint', output: 'clip'},
+    text: {from: 'idea', output: 'text'},
+  });
+  assert.equal(nodes.draw_negative.inputs?.text, 'blur');
+  assert.deepEqual(nodes.draw_latent.inputs, {width: 768});
+  assert.deepEqual(nodes.draw_sampler.inputs, {
+    model: {from: 'draw_checkpoint', output: 'model'},
+    positive: {from: 'draw_positive', output: 'conditioning'},
+    negative: {from: 'draw_negative', output: 'conditioning'},
+    latent_image: {from: 'draw_latent', output: 'latent'},
+    seed: 7,
+    steps: 4,
+    cfg: 5,
+    sampler_name: 'euler',
+  });
+  // What took the picture still does, moved right of the new nodes.
+  assert.deepEqual(nodes.keep.inputs, doc.nodes!.keep.inputs);
+  assert.ok(nodes.keep.ui!.x! > nodes.draw.ui!.x!);
+  assert.deepEqual(nodes.draw_checkpoint.ui, {x: 100, y: 50});
+});
+
+void test('what classic nodes cannot say is not converted', () => {
+  const started = setInput(DOC, 'draw', 'init_image', {
+    from: 'idea',
+    output: 'text',
+  });
+  assert.match(unconvertible(started, 'draw') ?? '', /starting picture/);
+  assert.equal(toClassic(started, 'draw', TYPES), started);
+  const seeded = connect(DOC, {
+    from: 'draw',
+    output: 'seed',
+    to: 'again',
+    input: 'prompt',
+  });
+  assert.match(unconvertible(seeded, 'draw') ?? '', /seed/);
+  assert.equal(unconvertible(DOC, 'ask'), 'Only Generate image.');
+  assert.equal(unconvertible(DOC, 'draw'), null);
+});
+
+void test('converted ids never collide and stay short', () => {
+  const long = 'd'.repeat(40);
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      [long]: {type: 'model.generate_image', inputs: {prompt: 'x'}},
+      [`${long.slice(0, 29)}_checkpoint`]: {type: 'lab.text'},
+    },
+  };
+  const ids = Object.keys(toClassic(doc, long, TYPES).nodes!);
+  assert.equal(ids.length, 7);
+  assert.ok(ids.includes(`${long.slice(0, 27)}_checkpoint_2`));
+  assert.ok(ids.every(id => id.length <= 40));
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+void test('handle nodes fold into the call of what they feed', () => {
+  const sampler = {
+    type: 'sd.sampler',
+    title: 'KSampler',
+    category: 'Sampling',
+    description: '',
+    outputs: [{name: 'latent', label: 'Latent', type: 'latent'}],
+  } as NodeType;
+  assert.equal(folded(sampler), true);
+  assert.equal(folded(TYPES.get('model.chat')!), false);
+  assert.equal(folded(TYPES.get('lab.text')!), false);
 });

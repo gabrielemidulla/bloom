@@ -120,12 +120,37 @@ export function refusal(
   return null;
 }
 
+const NOUNS: Record<Socket, string> = {
+  text: 'text',
+  number: 'a number',
+  image: 'a picture',
+  model: 'a model',
+  clip: 'a CLIP',
+  vae: 'a VAE',
+  conditioning: 'a conditioning',
+  latent: 'a latent',
+};
+
 export function noun(socket: Socket): string {
-  return socket === 'image'
-    ? 'a picture'
-    : socket === 'number'
-      ? 'a number'
-      : 'text';
+  return NOUNS[socket];
+}
+
+/** Sockets that name a value inside one model manager call: never data. */
+export const HANDLES: ReadonlySet<Socket> = new Set<Socket>([
+  'model',
+  'clip',
+  'vae',
+  'conditioning',
+  'latent',
+]);
+
+/**
+ * Whether a node gives handles only: it runs in the call of the VAE
+ * Decode it feeds, never on its own.
+ */
+export function folded(type: NodeType): boolean {
+  const outputs = type.outputs ?? [];
+  return outputs.length > 0 && outputs.every(each => HANDLES.has(each.type));
 }
 
 function withNode(doc: WorkflowIn, id: string, node: Node): WorkflowIn {
@@ -249,6 +274,146 @@ export function order(doc: WorkflowIn): string[] {
   };
   for (const id of Object.keys(nodes)) visit(id);
   return done;
+}
+
+/** Generate image's settings, as the classic nodes' inputs name them. */
+const CLASSIC = {
+  positive: {text: 'prompt'},
+  negative: {text: 'negative_prompt'},
+  latent: {width: 'width', height: 'height'},
+  sampler: {
+    seed: 'seed',
+    steps: 'steps',
+    cfg: 'cfg_scale',
+    sampler_name: 'sampler',
+    scheduler: 'scheduler',
+  },
+} as const;
+/** What the classic nodes cannot say of Generate image yet. */
+const BEYOND = [
+  'guidance',
+  'init_image',
+  'strength',
+  'reference_1',
+  'reference_2',
+  'reference_3',
+  'reference_4',
+];
+/** The distance between columns of nodes a conversion lays out. */
+const COLUMN = 340;
+const ROW = 300;
+
+/**
+ * Why a Generate image cannot become classic nodes, for a person; null
+ * when it can.
+ */
+export function unconvertible(doc: WorkflowIn, id: string): string | null {
+  const node = doc.nodes?.[id];
+  if (node?.type !== 'model.generate_image') return 'Only Generate image.';
+  const set = BEYOND.filter(name => {
+    const value = node.inputs?.[name];
+    return value !== null && value !== undefined && value !== '';
+  });
+  if (set.length) {
+    return 'Classic nodes do not take a starting picture, references or guidance yet.';
+  }
+  const seeded = wires(doc).some(
+    wire => wire.from === id && wire.output === 'seed',
+  );
+  if (seeded) return 'Classic nodes do not give the seed they drew.';
+  return null;
+}
+
+/** `<node>_<part>`, numbered when taken, in an id's 40 characters. */
+function partId(doc: WorkflowIn, node: string, part: string): string {
+  for (let count = 1; ; count++) {
+    const suffix = count === 1 ? `_${part}` : `_${part}_${count}`;
+    const id = node.slice(0, 40 - suffix.length) + suffix;
+    if (!doc.nodes?.[id]) return id;
+  }
+}
+
+/**
+ * A Generate image as the classic nodes that draw the same picture for
+ * the same seed: Load Checkpoint, two CLIP Text Encodes, Empty Latent
+ * Image and KSampler, into a VAE Decode that keeps its id, so what took
+ * its picture still does. What it feeds moves right to make room.
+ */
+export function toClassic(
+  doc: WorkflowIn,
+  id: string,
+  types: Map<string, NodeType>,
+): WorkflowIn {
+  const node = doc.nodes?.[id];
+  if (!node || unconvertible(doc, id)) return doc;
+  const given = node.inputs ?? {};
+  const {x = 0, y = 0} = node.ui ?? {};
+  let next = doc;
+  const ids: Record<string, string> = {};
+  const place = (
+    part: string,
+    type: string,
+    column: number,
+    row: number,
+    inputs: Record<string, Value>,
+  ) => {
+    const made = part === 'decode' ? id : partId(next, id, part);
+    ids[part] = made;
+    const kept = Object.fromEntries(
+      Object.entries(inputs).filter(
+        ([, value]) => value !== undefined && value !== null && value !== '',
+      ),
+    );
+    next = withNode(next, made, {
+      type,
+      version: types.get(type)?.version ?? 1,
+      inputs: kept,
+      ui: {x: x + column * COLUMN, y: y + row * ROW},
+    });
+  };
+  const settings = (part: keyof typeof CLASSIC) =>
+    Object.fromEntries(
+      Object.entries(CLASSIC[part]).map(([to, from]) => [to, given[from]]),
+    );
+  const link = (part: string, output: string): Link => ({
+    from: ids[part],
+    output,
+  });
+
+  // Whatever took from the node, through any number of links, moves right.
+  const after = Object.keys(doc.nodes ?? {}).filter(
+    other => other !== id && takesFrom(doc, other, id),
+  );
+  next = move(
+    next,
+    after.map(other => {
+      const ui = doc.nodes![other].ui;
+      return [other, {x: (ui?.x ?? 0) + 3 * COLUMN, y: ui?.y ?? 0}];
+    }),
+  );
+  place('checkpoint', 'sd.load_checkpoint', 0, 0, {});
+  const clip = link('checkpoint', 'clip');
+  place('positive', 'sd.encode_prompt', 1, 0, {
+    clip,
+    ...settings('positive'),
+  });
+  place('negative', 'sd.encode_prompt', 1, 1, {
+    clip,
+    ...settings('negative'),
+  });
+  place('latent', 'sd.empty_latent', 1, 2, settings('latent'));
+  place('sampler', 'sd.sampler', 2, 0, {
+    model: link('checkpoint', 'model'),
+    positive: link('positive', 'conditioning'),
+    negative: link('negative', 'conditioning'),
+    latent_image: link('latent', 'latent'),
+    ...settings('sampler'),
+  });
+  place('decode', 'sd.vae_decode', 3, 0, {
+    samples: link('sampler', 'latent'),
+    vae: link('checkpoint', 'vae'),
+  });
+  return next;
 }
 
 /**

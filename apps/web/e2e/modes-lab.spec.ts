@@ -149,6 +149,133 @@ test('nodes are added, wired and undone from the keyboard', async ({
   ).toBeVisible();
 });
 
+/** The id of the picture a node drew in its workflow's last run. */
+async function drawn(page: Page, node: string): Promise<string> {
+  const [{id}] = (await (
+    await page.request.get('/api/modules/lab/workflows')
+  ).json()) as {id: string}[];
+  const found = await page.request.get(`/api/modules/lab/workflows/${id}`);
+  const {last_run} = (await found.json()) as {last_run: {id: string}};
+  const events = await page.request.get(
+    `/api/modules/lab/runs/${last_run.id}/events`,
+  );
+  for (const line of (await events.text()).split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    const {event} = JSON.parse(line.slice(5));
+    if (event.node === node && event.state === 'done') {
+      return event.outputs.image.id;
+    }
+  }
+  throw new Error(`“${node}” drew nothing.`);
+}
+
+test('Generate image converts to classic nodes that draw the same', async ({
+  page,
+  mode,
+}) => {
+  const lab = await openLab(page);
+  if (mode === 'simple') {
+    // The classic nodes are part of the Lab, which Simple does not show.
+    await expect(page.locator('iframe[title="Module"]')).toHaveCount(0);
+    await expect(page.getByText('KSampler')).toHaveCount(0);
+    return;
+  }
+  await lab.getByRole('button', {name: 'New workflow'}).click();
+  const add = lab.getByRole('button', {name: 'Add a node'});
+  await add.click();
+  // ComfyUI's names find its nodes.
+  await lab.getByRole('textbox', {name: 'Find a node'}).fill('CLIPTextEncode');
+  await expect(
+    lab.getByRole('option', {name: /^CLIP Text Encode/}),
+  ).toBeVisible();
+  await lab.getByRole('textbox', {name: 'Find a node'}).fill('Generate image');
+  await page.keyboard.press('Enter');
+  const draw = lab.getByRole('group', {
+    name: 'Generate image “generate_image”',
+  });
+  await draw.getByRole('textbox', {name: 'Prompt'}).fill('a heron at dawn');
+  await draw.getByRole('button', {name: /^More settings/}).click();
+  await draw.getByRole('textbox', {name: 'Seed'}).fill('7');
+
+  const run = lab.getByRole('button', {name: 'Run', exact: true});
+  const picture = lab.getByRole('button', {
+    name: /^Open the picture of “generate_image”/,
+  });
+  await run.click();
+  await expect(picture).toBeVisible({timeout: 30_000});
+  await expect(run).toBeVisible();
+  const before = await drawn(page, 'generate_image');
+
+  await draw.getByRole('button', {name: 'More for “generate_image”'}).click();
+  await lab.getByRole('menuitem', {name: 'Convert to nodes'}).click();
+  const decode = lab.getByRole('group', {name: 'VAE Decode “generate_image”'});
+  await expect(decode).toBeVisible();
+  const sampler = lab.getByRole('group', {
+    name: 'KSampler “generate_image_sampler”',
+  });
+  await expect(sampler).toBeVisible();
+
+  await run.click();
+  await expect(lab.getByRole('button', {name: 'Stop'})).toBeVisible();
+  await expect(run).toBeVisible({timeout: 30_000});
+  await expect(
+    decode.getByRole('button', {name: /^Open the picture of “generate_image”/}),
+  ).toBeVisible();
+  // The same seed draws the same picture, kept once by its content.
+  expect(await drawn(page, 'generate_image')).toBe(before);
+});
+
+test('a refusal shows on the classic node it is about', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  await openLab(page);
+  const link = (from: string, output: string) => ({from, output});
+  const encode = (text: string) => ({
+    type: 'sd.encode_prompt',
+    inputs: {clip: link('ckpt', 'clip'), text},
+  });
+  const sampler = (latent: string, output: string) => ({
+    type: 'sd.sampler',
+    inputs: {
+      model: link('ckpt', 'model'),
+      positive: link('pos', 'conditioning'),
+      negative: link('neg', 'conditioning'),
+      latent_image: link(latent, output),
+      seed: 3,
+    },
+  });
+  const made = await page.request.post('/api/modules/lab/workflows', {
+    data: {
+      name: 'Two samplers',
+      nodes: {
+        ckpt: {type: 'sd.load_checkpoint'},
+        pos: encode('a heron'),
+        neg: encode(''),
+        empty: {type: 'sd.empty_latent'},
+        first: sampler('empty', 'latent'),
+        second: sampler('first', 'latent'),
+        out: {
+          type: 'sd.vae_decode',
+          inputs: {samples: link('second', 'latent'), vae: link('ckpt', 'vae')},
+        },
+      },
+    },
+  });
+  expect(made.ok()).toBe(true);
+  await page.reload();
+  const lab = page.frameLocator('iframe[title="Module"]');
+  await lab.getByRole('button', {name: /^Two samplers/}).click();
+  await lab.getByRole('button', {name: 'Run', exact: true}).click();
+
+  const second = lab.getByRole('group', {name: 'KSampler “second”'});
+  await expect(second.getByRole('alert')).toContainText(
+    'another KSampler made',
+    {timeout: 30_000},
+  );
+});
+
 /**
  * Signs in a person whose role may open only `modules`, in `mode`, making
  * the role and the person the first time.
@@ -210,6 +337,12 @@ test('a role that may open the Lab uses it in either mode', async ({
   const listed = await person.get('/api/modules/lab/workflows');
   expect(listed.status()).toBe(200);
   expect(await listed.json()).toEqual([]);
+  // The classic nodes too: what Simple hides is still the role's to use.
+  const types = await person.get('/api/modules/lab/node-types');
+  expect(types.status()).toBe(200);
+  expect(
+    ((await types.json()) as {type: string}[]).map(each => each.type),
+  ).toContain('sd.sampler');
   await person.dispose();
   await admin.dispose();
 });
@@ -226,6 +359,9 @@ test('a role that may not open the Lab is refused in either mode', async ({
     ['GET', '/api/modules/lab/workflows'],
     ['POST', '/api/modules/lab/workflows'],
     ['GET', '/api/modules/lab/gallery'],
+    ['GET', '/api/modules/lab/node-types'],
+    // Running classic nodes, which Simple never shows, is refused alike.
+    ['POST', '/api/modules/lab/workflows/any/runs'],
   ]) {
     const response = await person.fetch(path, {
       method,

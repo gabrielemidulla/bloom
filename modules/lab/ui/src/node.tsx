@@ -30,6 +30,7 @@ import {
   PlugIcon,
   Trash2Icon,
   UploadIcon,
+  WorkflowIcon,
   XIcon,
 } from 'lucide-react';
 import {useEffect, useId, useRef, useState} from 'react';
@@ -37,6 +38,7 @@ import {useEffect, useId, useRef, useState} from 'react';
 import type {InputSpec, Node, NodeType, Painter} from './api';
 import {
   connect,
+  folded,
   inputsOf,
   isLink,
   limits,
@@ -44,6 +46,8 @@ import {
   setInput,
   type Socket,
   supported,
+  toClassic,
+  unconvertible,
   type Value,
 } from './graph';
 import {useLab} from './lab';
@@ -58,10 +62,18 @@ function given<T>(value: T | null | undefined): value is T {
 /** Optional settings past this many fold under "More settings". */
 const FOLD = 3;
 
+// Monochrome, so a socket's shape says what it carries. Handles, which
+// never leave one model call, are capsules; their labels tell them apart.
+const HANDLE = 'w-4! rounded-full';
 const SHAPE: Record<Socket, string> = {
   text: 'rounded-full',
   number: 'rotate-45 rounded-xs',
   image: 'rounded-xs',
+  model: HANDLE,
+  clip: HANDLE,
+  vae: HANDLE,
+  conditioning: HANDLE,
+  latent: HANDLE,
 };
 
 function Socket({
@@ -195,7 +207,7 @@ function Field({
       field.choices && field.choices.length > 0
         ? field.choices
         : (
-            (input.name === 'sampler'
+            (input.feature === 'sampler'
               ? painter?.samplers
               : painter?.schedulers) ?? []
           ).map(each => ({value: each, label: each}));
@@ -467,9 +479,15 @@ function Made({
   data: Node;
   run: NodeRun | undefined;
 }) {
-  const {view} = useLab();
+  const lab = useLab();
   if (!run) return null;
-  const outputs = run.outputs ?? {};
+  const outputs = {...run.outputs};
+  // A preview shows the picture it is given, as the node that made it has it.
+  const shown = data.inputs?.images;
+  if (type.type === 'lab.preview_image' && isLink(shown)) {
+    const made = lab.run?.nodes[shown.from]?.outputs?.[shown.output];
+    if (made) outputs.images = made;
+  }
   const text =
     run.state === 'running'
       ? run.text
@@ -510,7 +528,7 @@ function Made({
           type="button"
           className="nodrag overflow-hidden rounded-(--radius-item) bg-muted"
           aria-label={`Open the picture of “${node}”, ${picture.width} × ${picture.height}`}
-          onClick={() => view(picture.id)}
+          onClick={() => lab.view(picture.id)}
         >
           <Picture id={picture.id} alt="" className="max-h-64 w-full" />
         </button>
@@ -527,7 +545,9 @@ function Made({
       )}
       {run.state === 'skipped' && (
         <p className="text-caption text-muted-foreground">
-          Not run: a node it takes from did not finish.
+          {folded(type)
+            ? 'Not run: the picture it is part of was not drawn.'
+            : 'Not run: a node it takes from did not finish.'}
         </p>
       )}
     </div>
@@ -567,12 +587,14 @@ export function NodeCard({
   });
   const folding =
     all.filter(input => !input.required && input.field).length > FOLD;
-  const folded = (input: InputSpec) =>
+  const tucked = (input: InputSpec) =>
     folding &&
     !input.required &&
     given(input.field) &&
     !given(data.inputs?.[input.name]);
-  const shown = all.filter(input => more || !folded(input));
+  const shown = all.filter(input => more || !tucked(input));
+  const convertible = type.type === 'model.generate_image';
+  const why = convertible ? unconvertible(lab.doc, id) : null;
   const hidden = all.length - shown.length;
   const linked = new Set(
     Object.values(lab.doc.nodes ?? {}).flatMap(other =>
@@ -613,10 +635,31 @@ export function NodeCard({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={() => lab.runTo(id)}>
-              <PlayIcon />
-              Run to here
-            </DropdownMenuItem>
+            {/* It runs in the call of the VAE Decode it feeds. */}
+            {!folded(type) && (
+              <DropdownMenuItem onSelect={() => lab.runTo(id)}>
+                <PlayIcon />
+                Run to here
+              </DropdownMenuItem>
+            )}
+            {convertible && (
+              <DropdownMenuItem
+                disabled={why !== null}
+                onSelect={() =>
+                  lab.change(doc => toClassic(doc, id, lab.types))
+                }
+              >
+                <WorkflowIcon />
+                <span className="flex flex-col">
+                  Convert to nodes
+                  {why && (
+                    <span className="max-w-56 text-caption text-muted-foreground">
+                      {why}
+                    </span>
+                  )}
+                </span>
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem onSelect={() => lab.duplicate(id)}>
               <CopyIcon />
               Duplicate
@@ -632,6 +675,13 @@ export function NodeCard({
           </DropdownMenuContent>
         </DropdownMenu>
       </header>
+      {type.type === 'sd.load_checkpoint' && (
+        <p className="border-t px-4 py-3 text-caption text-muted-foreground">
+          {lab.painter
+            ? (lab.painter.model_name ?? lab.painter.model)
+            : 'No image model serves the Lab yet.'}
+        </p>
+      )}
       {shown.length > 0 && (
         <div className="flex flex-col border-t py-1.5">
           {shown.map(input => (

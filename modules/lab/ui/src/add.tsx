@@ -8,6 +8,7 @@ const CATEGORIES: NodeType['category'][] = [
   'Text',
   'Numbers',
   'Pictures',
+  'Sampling',
 ];
 
 /**
@@ -33,7 +34,8 @@ export function AddNode({
   const found = types
     .filter(type =>
       words.every(word =>
-        `${type.title} ${type.description} ${type.category}`
+        // ComfyUI's names find its nodes too: KSampler, CLIPTextEncode.
+        `${type.title} ${type.description} ${type.category} ${(type.aliases ?? []).join(' ')}`
           .toLowerCase()
           .includes(word),
       ),

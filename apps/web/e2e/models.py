@@ -368,6 +368,46 @@ async def images(body: dict[str, Any]) -> Any:
     )
 
 
+@app.post("/v1/images/graph")
+async def image_graph(body: dict[str, Any]) -> Any:
+    """Draws a graph of classic nodes as the request it folds into.
+
+    Only what the e2e suite needs of the fold: the KSampler's seed, the
+    Empty Latent Image's size, and the refusal of a KSampler fed by
+    another, on that node.
+    """
+    nodes = body["nodes"]
+    [decode] = [n for n in nodes.values() if n["type"] == "sd.vae_decode"]
+    sampler = decode["inputs"]["samples"]["from"]
+    given = nodes[sampler]["inputs"]
+    latent = nodes[given["latent_image"]["from"]]
+    if latent["type"] == "sd.sampler":
+        return fastapi.responses.JSONResponse(
+            {
+                "type": "about:blank",
+                "title": "Not expressible",
+                "status": 422,
+                "code": "not_expressible",
+                "node": sampler,
+                "detail": "This KSampler starts from a latent another "
+                "KSampler made, which one picture request cannot say. "
+                "Start it from an Empty Latent Image or a VAE Encode.",
+            },
+            status_code=422,
+            media_type="application/problem+json",
+        )
+    request: dict[str, Any] = {"model": body["model"]}
+    width = latent["inputs"].get("width")
+    height = latent["inputs"].get("height")
+    if latent["type"] == "sd.empty_latent" and (width or height):
+        request["size"] = f"{width or height}x{height or width}"
+    named = {"seed": "seed", "steps": "steps", "cfg": "cfg_scale"}
+    for name, to in named.items():
+        if given.get(name) is not None:
+            request[to] = given[name]
+    return await images(request)
+
+
 @app.api_route(
     "/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"]
 )
