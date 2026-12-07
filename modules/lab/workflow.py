@@ -11,11 +11,13 @@ A workflow is versioned JSON, inputs by name:
                                               "output": "text"}}}}}
 
 An input holds a literal or a link to another node's output. Nodes are
-model slots or Lab ops; `NODE_TYPES` lists them all, with their sockets
-and how a person edits each literal.
+model slots, Lab ops or classic nodes; `NODE_TYPES` lists them all, with
+their sockets and how a person edits each literal. A classic node's
+sockets are handles: a VAE Decode and the nodes feeding it through them
+are one segment, which the executor sends to the model manager whole.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import dataclasses
 import re
 from typing import Annotated, Literal
@@ -46,7 +48,13 @@ NodeId = Annotated[
 PictureId = Annotated[
     str, pydantic.StringConstraints(pattern=r"^[0-9a-f]{64}$")
 ]
-Socket = Literal["text", "number", "image"]
+Socket = Literal[
+    "text", "number", "image", "model", "clip", "vae", "conditioning", "latent"
+]
+# Sockets that name a value inside one model manager call: never data.
+HANDLES: frozenset[Socket] = frozenset(
+    {"model", "clip", "vae", "conditioning", "latent"}
+)
 # A placeholder of a template: `{subject}`.
 FIELD = re.compile(r"\{([a-z][a-z0-9_]{0,31})\}")
 _PICTURE = re.compile(r"^[0-9a-f]{64}$")
@@ -195,17 +203,19 @@ class NodeType(pydantic.BaseModel):
         slot: The model slot a model node uses.
         template_fields: Each `{field}` of its `template` input becomes
             a `text` input of that name.
+        aliases: Other names it is found by: ComfyUI's for its nodes.
     """
 
     type: str
     version: int = 1
     title: str
-    category: Literal["Text", "Numbers", "Pictures", "Models"]
+    category: Literal["Text", "Numbers", "Pictures", "Models", "Sampling"]
     description: str
     inputs: list[InputSpec] = []
     outputs: list[OutputSpec] = []
     slot: str | None = None
     template_fields: bool = False
+    aliases: list[str] = []
 
 
 def _number(
@@ -232,6 +242,7 @@ def _text(placeholder: str | None = None) -> Field:
 
 _MODELS_OWN = "Model’s own"
 _SIDE = _number(integer=True, placeholder=_MODELS_OWN)
+_LATENT_SIDE = _number(16, 4096, integer=True, placeholder=_MODELS_OWN)
 _REFERENCES = [
     InputSpec(
         name=f"reference_{index}",
@@ -325,6 +336,7 @@ NODE_TYPES: list[NodeType] = [
             )
         ],
         outputs=[OutputSpec(name="image", label="Picture", type="image")],
+        aliases=["Load Image", "LoadImage"],
     ),
     NodeType(
         type="lab.resize",
@@ -367,17 +379,32 @@ NODE_TYPES: list[NodeType] = [
             ),
         ],
         outputs=[OutputSpec(name="image", label="Picture", type="image")],
+        aliases=["Upscale Image", "ImageScale"],
     ),
     NodeType(
         type="lab.save_image",
+        version=2,
         title="Save to gallery",
         category="Pictures",
         description="Keeps a picture in the Lab’s gallery.",
         inputs=[
             InputSpec(
-                name="image", label="Picture", type="image", required=True
+                name="images", label="Picture", type="image", required=True
             )
         ],
+        aliases=["Save Image", "SaveImage"],
+    ),
+    NodeType(
+        type="lab.preview_image",
+        title="Preview",
+        category="Pictures",
+        description="Shows a picture here, without keeping it.",
+        inputs=[
+            InputSpec(
+                name="images", label="Picture", type="image", required=True
+            )
+        ],
+        aliases=["Preview Image", "PreviewImage"],
     ),
     NodeType(
         type="model.chat",
@@ -499,8 +526,199 @@ NODE_TYPES: list[NodeType] = [
         ],
         slot="painter",
     ),
+    NodeType(
+        type="sd.load_checkpoint",
+        title="Load Checkpoint",
+        category="Sampling",
+        description=(
+            "The Lab’s image model, as its diffusion model, text encoder "
+            "and VAE."
+        ),
+        outputs=[
+            OutputSpec(name="model", label="Model", type="model"),
+            OutputSpec(name="clip", label="CLIP", type="clip"),
+            OutputSpec(name="vae", label="VAE", type="vae"),
+        ],
+        aliases=["CheckpointLoaderSimple"],
+    ),
+    NodeType(
+        type="sd.encode_prompt",
+        title="CLIP Text Encode",
+        category="Sampling",
+        description=(
+            "A prompt for a KSampler: what to draw, or what to keep out. "
+            "Empty is none."
+        ),
+        inputs=[
+            InputSpec(name="clip", label="CLIP", type="clip", required=True),
+            InputSpec(
+                name="text",
+                label="Text",
+                type="text",
+                field=_text("What to draw, or what to keep out"),
+            ),
+        ],
+        outputs=[
+            OutputSpec(
+                name="conditioning", label="Conditioning", type="conditioning"
+            )
+        ],
+        aliases=["CLIPTextEncode", "Prompt"],
+    ),
+    NodeType(
+        type="sd.empty_latent",
+        title="Empty Latent Image",
+        category="Sampling",
+        description=(
+            "Noise the size of the picture, for a KSampler to start from. "
+            "One side alone makes a square."
+        ),
+        inputs=[
+            InputSpec(
+                name="width", label="Width", type="number", field=_LATENT_SIDE
+            ),
+            InputSpec(
+                name="height", label="Height", type="number", field=_LATENT_SIDE
+            ),
+        ],
+        outputs=[OutputSpec(name="latent", label="Latent", type="latent")],
+        aliases=["EmptyLatentImage", "EmptySD3LatentImage"],
+    ),
+    NodeType(
+        type="sd.sampler",
+        title="KSampler",
+        category="Sampling",
+        description=(
+            "Samples a latent from noise or a picture, guided by a prompt "
+            "and a negative. Below 1, denoise runs that part of a longer "
+            "schedule."
+        ),
+        inputs=[
+            InputSpec(name="model", label="Model", type="model", required=True),
+            InputSpec(
+                name="positive",
+                label="Positive",
+                type="conditioning",
+                required=True,
+            ),
+            InputSpec(
+                name="negative",
+                label="Negative",
+                type="conditioning",
+                required=True,
+            ),
+            InputSpec(
+                name="latent_image",
+                label="Latent",
+                type="latent",
+                required=True,
+            ),
+            InputSpec(
+                name="seed",
+                label="Seed",
+                type="number",
+                field=_number(0, MAX_SEED, integer=True, placeholder="Random"),
+            ),
+            InputSpec(
+                name="steps",
+                label="Steps",
+                type="number",
+                field=_number(integer=True, placeholder=_MODELS_OWN),
+                feature="steps",
+            ),
+            InputSpec(
+                name="cfg",
+                label="CFG",
+                type="number",
+                field=_number(placeholder=_MODELS_OWN),
+                feature="cfg_scale",
+            ),
+            InputSpec(
+                name="sampler_name",
+                label="Sampler",
+                field=Field(kind="choice"),
+                feature="sampler",
+            ),
+            InputSpec(
+                name="scheduler",
+                label="Scheduler",
+                field=Field(kind="choice"),
+                feature="scheduler",
+            ),
+            InputSpec(
+                name="denoise",
+                label="Denoise",
+                type="number",
+                field=_number(0.01, 1, default=1),
+            ),
+        ],
+        outputs=[OutputSpec(name="latent", label="Latent", type="latent")],
+        aliases=["KSampler"],
+    ),
+    NodeType(
+        type="sd.vae_encode",
+        title="VAE Encode",
+        category="Sampling",
+        description="A picture as a latent, for a KSampler to start from.",
+        inputs=[
+            InputSpec(
+                name="pixels", label="Picture", type="image", required=True
+            ),
+            InputSpec(name="vae", label="VAE", type="vae", required=True),
+        ],
+        outputs=[OutputSpec(name="latent", label="Latent", type="latent")],
+        aliases=["VAEEncode"],
+    ),
+    NodeType(
+        type="sd.vae_decode",
+        title="VAE Decode",
+        category="Sampling",
+        description=(
+            "Draws the picture the nodes feeding it describe, with the "
+            "Lab’s image model."
+        ),
+        inputs=[
+            InputSpec(
+                name="samples", label="Latent", type="latent", required=True
+            ),
+            InputSpec(name="vae", label="VAE", type="vae", required=True),
+        ],
+        outputs=[OutputSpec(name="image", label="Picture", type="image")],
+        slot="painter",
+        aliases=["VAEDecode"],
+    ),
 ]
 TYPES: dict[str, NodeType] = {spec.type: spec for spec in NODE_TYPES}
+# The step from each version of a type to the next, by type and version:
+# a workflow saved before is read as if made now.
+MIGRATIONS: dict[tuple[str, int], Callable[[Node], Node]] = {
+    # ComfyUI's name for Save Image's input, so its workflows map by name.
+    ("lab.save_image", 1): lambda node: _renamed(node, image="images"),
+}
+
+
+def _renamed(node: Node, **names: str) -> Node:
+    """A node with inputs renamed, `old="new"`."""
+    inputs = {
+        names.get(name, name): value for name, value in node.inputs.items()
+    }
+    return node.model_copy(update={"inputs": inputs})
+
+
+def migrate(document: WorkflowIn) -> WorkflowIn:
+    """A workflow with each node brought to its type's current version.
+
+    A node of an unknown type, or of a newer version than the Lab knows,
+    is left as it is: `validate` says so.
+    """
+    nodes = {}
+    for node_id, saved in document.nodes.items():
+        node, spec = saved, TYPES.get(saved.type)
+        while spec and node.version < spec.version:
+            step = MIGRATIONS[(node.type, node.version)]
+            node = step(node).model_copy(update={"version": node.version + 1})
+        nodes[node_id] = node
+    return document.model_copy(update={"nodes": nodes})
 
 
 def template_fields(template: object) -> list[str]:
@@ -706,7 +924,16 @@ def _check_link(
         )
 
 
-_A = {"text": "text", "number": "a number", "image": "a picture"}
+_A: dict[Socket, str] = {
+    "text": "text",
+    "number": "a number",
+    "image": "a picture",
+    "model": "a model",
+    "clip": "a CLIP",
+    "vae": "a VAE",
+    "conditioning": "a conditioning",
+    "latent": "a latent",
+}
 
 
 def _check_literal(
@@ -755,6 +982,39 @@ def links(node: Node) -> Iterator[tuple[str, Link]]:
     for name, value in node.inputs.items():
         if isinstance(value, Link):
             yield name, value
+
+
+def folded(spec: NodeType) -> bool:
+    """Whether a node gives handles only: it runs in the calls they reach."""
+    return bool(spec.outputs) and all(o.type in HANDLES for o in spec.outputs)
+
+
+def segment(workflow: WorkflowIn, node_id: str) -> list[str]:
+    """The nodes one model manager call of a node is made of.
+
+    Args:
+        workflow: A workflow without problems.
+        node_id: The node: a VAE Decode, or one that takes no handle.
+
+    Returns:
+        The node and those feeding it through handles, each after those
+        it takes from, in an order its links alone decide; just the node
+        when it takes no handle.
+    """
+    done: list[str] = []
+
+    def visit(at: str) -> None:
+        if at in done:
+            return
+        node = workflow.nodes[at]
+        inputs = inputs_of(node)
+        for name, link in sorted(links(node)):
+            if inputs[name].type in HANDLES:
+                visit(link.from_)
+        done.append(at)
+
+    visit(node_id)
+    return done
 
 
 def _cycle(workflow: WorkflowIn) -> list[str]:

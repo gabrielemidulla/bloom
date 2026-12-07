@@ -216,7 +216,7 @@ export type InputSpec = {
     /**
      * Type
      */
-    type?: 'text' | 'number' | 'image' | null;
+    type?: 'text' | 'number' | 'image' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | null;
     field?: Field | null;
     /**
      * Required
@@ -383,6 +383,7 @@ export type NodeEvent = {
  * slot: The model slot a model node uses.
  * template_fields: Each `{field}` of its `template` input becomes
  * a `text` input of that name.
+ * aliases: Other names it is found by: ComfyUI's for its nodes.
  */
 export type NodeType = {
     /**
@@ -400,7 +401,7 @@ export type NodeType = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Models';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Models' | 'Sampling';
     /**
      * Description
      */
@@ -421,6 +422,10 @@ export type NodeType = {
      * Template Fields
      */
     template_fields?: boolean;
+    /**
+     * Aliases
+     */
+    aliases?: Array<string>;
 };
 
 /**
@@ -456,7 +461,7 @@ export type OutputSpec = {
     /**
      * Type
      */
-    type: 'text' | 'number' | 'image';
+    type: 'text' | 'number' | 'image' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent';
 };
 
 /**

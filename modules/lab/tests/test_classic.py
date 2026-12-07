@@ -1,0 +1,327 @@
+"""Tests of ComfyUI's classic nodes: segments, their one call, the cache."""
+
+import base64
+import http
+import io
+import json
+import pathlib
+from typing import Any
+
+from bloom_sdk import testing
+import httpx
+from PIL import Image
+import pytest
+
+from tests import test_runs
+import workflow
+
+_GRAPH = "/inference/v1/images/graph"
+_SEED = 7
+# The model manager's contract, as `make api` exports it.
+_MANAGER = pathlib.Path(__file__).parents[3] / "apps/models/openapi.json"
+
+
+def _link(node: str, output: str) -> dict[str, str]:
+    return {"from": node, "output": output}
+
+
+def _png(colour: str = "teal") -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (64, 48), colour).save(out, format="PNG")
+    return out.getvalue()
+
+
+def _painter(request: httpx.Request) -> httpx.Response:
+    body = json.loads(request.content)
+    seed = next(
+        (
+            each["inputs"].get("seed", 42)
+            for each in body["nodes"].values()
+            if each["type"] == "sd.sampler"
+        ),
+        42,
+    )
+    return testing.image_reply(_png(f"#{seed % 256:02x}4060"), seed=seed)
+
+
+def _chain(seed: int | None = _SEED, **renamed: str) -> dict[str, Any]:
+    """Text to image as ComfyUI draws it, ids renamed `old="new"`."""
+
+    def at(name: str) -> str:
+        return renamed.get(name, name)
+
+    sampler: dict[str, Any] = {
+        "model": _link(at("checkpoint"), "model"),
+        "positive": _link(at("positive"), "conditioning"),
+        "negative": _link(at("negative"), "conditioning"),
+        "latent_image": _link(at("latent"), "latent"),
+        "steps": 4,
+        "denoise": 1,
+    }
+    if seed is not None:
+        sampler["seed"] = seed
+    nodes = {
+        "idea": {"type": "lab.text", "inputs": {"text": "a fox"}},
+        "checkpoint": {"type": "sd.load_checkpoint"},
+        "positive": {
+            "type": "sd.encode_prompt",
+            "inputs": {
+                "clip": _link(at("checkpoint"), "clip"),
+                "text": _link(at("idea"), "text"),
+            },
+        },
+        "negative": {
+            "type": "sd.encode_prompt",
+            "inputs": {"clip": _link(at("checkpoint"), "clip"), "text": "blur"},
+        },
+        "latent": {"type": "sd.empty_latent", "inputs": {"width": 512}},
+        "sampler": {"type": "sd.sampler", "inputs": sampler},
+        "decode": {
+            "type": "sd.vae_decode",
+            "inputs": {
+                "samples": _link(at("sampler"), "latent"),
+                "vae": _link(at("checkpoint"), "vae"),
+            },
+        },
+        "keep": {
+            "type": "lab.preview_image",
+            "inputs": {"images": _link(at("decode"), "image")},
+        },
+    }
+    return {
+        "name": "Classic",
+        "nodes": {at(node_id): node for node_id, node in nodes.items()},
+    }
+
+
+# In the order of their links' names, ids aside.
+_SEGMENT = ["latent", "checkpoint", "negative", "positive", "sampler", "decode"]
+
+
+def test_a_classic_chain_is_one_call(core: testing.FakeCore) -> None:
+    core.on("POST", _GRAPH, _painter)
+    with core.client() as client:
+        workflow_id = test_runs._save(client, _chain())
+        run, entries = test_runs._run(client, workflow_id)
+
+    assert run["state"] == "done"
+    states = test_runs._nodes(entries)
+    assert states == [
+        ("idea", "running"),
+        ("idea", "done"),
+        *[(node, "running") for node in _SEGMENT],
+        *[(node, "done") for node in _SEGMENT],
+        ("keep", "running"),
+        ("keep", "done"),
+    ]
+    picture = test_runs._done(entries)["decode"]["image"]
+    assert (picture["width"], picture["height"]) == (64, 48)
+    [asked] = test_runs._calls(core, _GRAPH)
+    assert asked["model"] == "painter"
+    assert set(asked["nodes"]) == set(_SEGMENT)
+    # Data from outside the segment is given as values; handles as links.
+    assert asked["nodes"]["positive"] == {
+        "type": "sd.encode_prompt",
+        "inputs": {"clip": _link("checkpoint", "clip"), "text": "a fox"},
+    }
+    assert asked["nodes"]["latent"]["inputs"] == {"width": 512}
+    assert asked["nodes"]["sampler"]["inputs"]["seed"] == _SEED
+    assert asked["nodes"]["checkpoint"] == {
+        "type": "sd.load_checkpoint",
+        "inputs": {},
+    }
+
+
+def test_a_segment_is_cached_whatever_its_nodes_are_called(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GRAPH, _painter)
+    renamed = _chain(
+        checkpoint="model_a", sampler="k", positive="z", negative="a"
+    )
+    with core.client() as client:
+        first = test_runs._save(client, _chain())
+        test_runs._run(client, first)
+        second = test_runs._save(client, renamed)
+        _, again = test_runs._run(client, second)
+
+    assert ("decode", "cached") in test_runs._nodes(again)
+    assert ("k", "cached") in test_runs._nodes(again)
+    assert len(test_runs._calls(core, _GRAPH)) == 1
+
+
+def test_a_changed_setting_draws_again(core: testing.FakeCore) -> None:
+    core.on("POST", _GRAPH, _painter)
+    changed = _chain()
+    changed["nodes"]["latent"]["inputs"]["width"] = 768
+    with core.client() as client:
+        test_runs._run(client, test_runs._save(client, _chain()))
+        _, again = test_runs._run(client, test_runs._save(client, changed))
+
+    assert ("decode", "done") in test_runs._nodes(again)
+    assert [len(test_runs._calls(core, _GRAPH))] == [2]
+
+
+def test_a_sampler_without_a_seed_draws_each_run(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GRAPH, _painter)
+    with core.client() as client:
+        workflow_id = test_runs._save(client, _chain(seed=None))
+        test_runs._run(client, workflow_id)
+        _, again = test_runs._run(client, workflow_id)
+
+    assert ("decode", "done") in test_runs._nodes(again)
+    calls = test_runs._calls(core, _GRAPH)
+    assert ["seed" in c["nodes"]["sampler"]["inputs"] for c in calls] == [
+        False,
+        False,
+    ]
+
+
+def test_a_refusal_is_shown_on_the_node_it_names(
+    core: testing.FakeCore,
+) -> None:
+    core.on(
+        "POST",
+        _GRAPH,
+        lambda _: testing.problem(
+            http.HTTPStatus.UNPROCESSABLE_CONTENT,
+            "not_expressible",
+            "This KSampler starts from a latent another KSampler made. "
+            "Start it from an Empty Latent Image or a VAE Encode.",
+            node="sampler",
+        ),
+    )
+    with core.client() as client:
+        workflow_id = test_runs._save(client, _chain())
+        run, entries = test_runs._run(client, workflow_id)
+
+    assert run["state"] == "failed"
+    [failed] = [
+        e["event"]
+        for e in entries
+        if e["event"]["type"] == "node" and e["event"]["state"] == "failed"
+    ]
+    assert failed["node"] == "sampler"
+    assert failed["error"]["code"] == "not_expressible"
+    states = test_runs._nodes(entries)
+    assert ("decode", "skipped") in states
+    assert ("keep", "skipped") in states
+
+
+def test_a_refusal_naming_no_node_is_the_decodes(
+    core: testing.FakeCore,
+) -> None:
+    core.on(
+        "POST",
+        _GRAPH,
+        lambda _: testing.problem(
+            http.HTTPStatus.SERVICE_UNAVAILABLE, "no_model", "No painter."
+        ),
+    )
+    with core.client() as client:
+        _, entries = test_runs._run(client, test_runs._save(client, _chain()))
+
+    assert ("decode", "failed") in test_runs._nodes(entries)
+
+
+def test_vae_encode_sends_its_picture(core: testing.FakeCore) -> None:
+    core.on("POST", _GRAPH, _painter)
+    document = _chain()
+    document["nodes"]["photo"] = {
+        "type": "lab.picture",
+        "inputs": {"picture": "0" * 64},
+    }
+    document["nodes"]["encode"] = {
+        "type": "sd.vae_encode",
+        "inputs": {
+            "pixels": _link("photo", "image"),
+            "vae": _link("checkpoint", "vae"),
+        },
+    }
+    document["nodes"]["sampler"]["inputs"]["latent_image"] = _link(
+        "encode", "latent"
+    )
+    document["nodes"]["sampler"]["inputs"]["denoise"] = 0.5
+    del document["nodes"]["latent"]
+    with core.client() as client:
+        data = "data:image/png;base64," + base64.b64encode(_png()).decode()
+        uploaded = client.post("/pictures", json={"data": data}).json()
+        document["nodes"]["photo"]["inputs"]["picture"] = uploaded["id"]
+        run, _ = test_runs._run(client, test_runs._save(client, document))
+
+    assert run["state"] == "done"
+    [asked] = test_runs._calls(core, _GRAPH)
+    pixels = asked["nodes"]["encode"]["inputs"]["pixels"]
+    sent = Image.open(io.BytesIO(base64.b64decode(pixels.split(",")[-1])))
+    assert sent.size == (64, 48)
+
+
+def test_a_folded_node_is_not_a_target(core: testing.FakeCore) -> None:
+    with core.client() as client:
+        workflow_id = test_runs._save(client, _chain())
+        refused = test_runs._post_run(client, workflow_id, to="sampler")
+
+    assert refused.status_code == http.HTTPStatus.UNPROCESSABLE_CONTENT
+    assert refused.json()["code"] == "not_runnable"
+
+
+def test_a_workflow_saved_before_is_read_as_made_now(
+    core: testing.FakeCore,
+) -> None:
+    document = {
+        "name": "Old",
+        "nodes": {
+            "photo": {"type": "lab.picture"},
+            "keep": {
+                "type": "lab.save_image",
+                "version": 1,
+                "inputs": {"image": _link("photo", "image")},
+            },
+        },
+    }
+    with core.client() as client:
+        workflow_id = test_runs._save(client, document)
+        found = client.get(f"/workflows/{workflow_id}").json()
+
+    assert (
+        found["nodes"]["keep"]["version"]
+        == workflow.TYPES["lab.save_image"].version
+    )
+    assert found["nodes"]["keep"]["inputs"] == {
+        "images": _link("photo", "image")
+    }
+
+
+def _manager_inputs() -> dict[str, set[str]]:
+    schemas = json.loads(_MANAGER.read_text())["components"]["schemas"]
+    found = {}
+    for schema in schemas.values():
+        node_type = schema.get("properties", {}).get("type", {}).get("const")
+        if node_type and node_type.startswith("sd."):
+            inputs = schema["properties"]["inputs"]
+            name = (inputs.get("$ref") or inputs["anyOf"][0]["$ref"]).split(
+                "/"
+            )[-1]
+            found[node_type] = set(schemas[name].get("properties", {}))
+    return found
+
+
+def test_classic_nodes_match_the_model_managers() -> None:
+    manager = _manager_inputs()
+
+    assert set(manager) == {
+        t.type for t in workflow.NODE_TYPES if t.type.startswith("sd.")
+    }
+    for node_type, names in manager.items():
+        lab = {each.name for each in workflow.TYPES[node_type].inputs}
+        assert lab == names, node_type
+
+
+@pytest.mark.parametrize("node_type", ["sd.sampler", "sd.encode_prompt"])
+def test_classic_node_sockets_are_handles(node_type: str) -> None:
+    spec = workflow.TYPES[node_type]
+
+    assert workflow.folded(spec)
+    assert all(o.type in workflow.HANDLES for o in spec.outputs)

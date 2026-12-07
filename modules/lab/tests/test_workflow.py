@@ -291,3 +291,88 @@ def test_order_puts_each_node_after_what_feeds_it() -> None:
     assert everything.index("s") < everything.index("draw")
     assert set(everything) == set(found.nodes)
     assert to_ask == ["idea", "ask"]
+
+
+def _classic() -> workflow.WorkflowIn:
+    return _workflow(
+        idea={"type": "lab.text", "inputs": {"text": "a fox"}},
+        ckpt={"type": "sd.load_checkpoint"},
+        pos={
+            "type": "sd.encode_prompt",
+            "inputs": {
+                "clip": _link("ckpt", "clip"),
+                "text": _link("idea", "text"),
+            },
+        },
+        neg={
+            "type": "sd.encode_prompt",
+            "inputs": {"clip": _link("ckpt", "clip")},
+        },
+        empty={"type": "sd.empty_latent"},
+        k={
+            "type": "sd.sampler",
+            "inputs": {
+                "model": _link("ckpt", "model"),
+                "positive": _link("pos", "conditioning"),
+                "negative": _link("neg", "conditioning"),
+                "latent_image": _link("empty", "latent"),
+            },
+        },
+        out={
+            "type": "sd.vae_decode",
+            "inputs": {
+                "samples": _link("k", "latent"),
+                "vae": _link("ckpt", "vae"),
+            },
+        },
+    )
+
+
+def test_a_segment_is_a_decode_and_its_handles() -> None:
+    found = _classic()
+
+    members = workflow.segment(found, "out")
+
+    assert workflow.validate(found, complete=True) == []
+    assert members == ["empty", "ckpt", "neg", "pos", "k", "out"]
+    assert workflow.segment(found, "idea") == ["idea"]
+    folded = [
+        node_id
+        for node_id, node in found.nodes.items()
+        if workflow.folded(workflow.TYPES[node.type])
+    ]
+    assert folded == ["ckpt", "pos", "neg", "empty", "k"]
+
+
+def test_a_handle_takes_only_its_own_socket() -> None:
+    found = _classic()
+    found.nodes["k"].inputs["model"] = workflow.Link(from_="ckpt", output="vae")
+
+    assert _codes(found) == [("k", "model", "type_mismatch")]
+
+
+def test_save_image_version_one_is_migrated() -> None:
+    found = _workflow(
+        photo={"type": "lab.picture"},
+        keep={
+            "type": "lab.save_image",
+            "inputs": {"image": _link("photo", "image")},
+        },
+    )
+
+    migrated = workflow.migrate(found)
+
+    current = workflow.TYPES["lab.save_image"].version
+    assert migrated.nodes["keep"].version == current
+    assert migrated.nodes["keep"].inputs == {
+        "images": workflow.Link(from_="photo", output="image")
+    }
+    assert _codes(migrated, complete=False) == []
+
+
+def test_every_older_version_has_a_migration() -> None:
+    for spec in workflow.NODE_TYPES:
+        for version in range(1, spec.version):
+            assert (spec.type, version) in workflow.MIGRATIONS
+    for node_type, version in workflow.MIGRATIONS:
+        assert version < workflow.TYPES[node_type].version

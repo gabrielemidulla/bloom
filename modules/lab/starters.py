@@ -66,7 +66,7 @@ STARTERS = [
                     prompt=_link("writer", "text"),
                 ),
                 "keep": _node(
-                    "lab.save_image", 1060, 40, image=_link("draw", "image")
+                    "lab.save_image", 1060, 40, images=_link("draw", "image")
                 ),
             },
         ),
@@ -104,7 +104,7 @@ STARTERS = [
                     strength=0.6,
                 ),
                 "keep": _node(
-                    "lab.save_image", 1060, 40, image=_link("draw", "image")
+                    "lab.save_image", 1060, 40, images=_link("draw", "image")
                 ),
             },
         ),

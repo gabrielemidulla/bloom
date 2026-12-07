@@ -33,12 +33,17 @@ _TELL_SECONDS = 0.25
 
 
 class NodeError(Exception):
-    """A node could not do its work: `code` and `detail`, for people."""
+    """A node could not do its work: `code` and `detail`, for people.
 
-    def __init__(self, code: str, detail: str) -> None:
+    `node` is the node of its segment it is about, when the model manager
+    named one.
+    """
+
+    def __init__(self, code: str, detail: str, node: str = "") -> None:
         super().__init__(detail)
         self.code = code
         self.detail = detail
+        self.node = node
 
 
 @dataclasses.dataclass
@@ -160,8 +165,13 @@ async def _resize(context: Context, values: Values) -> Outputs:
     return {"image": await _keep(context, made)}
 
 
+async def _preview_image(_: Context, __: Values) -> Outputs:
+    # The canvas shows the picture it is given.
+    return {}
+
+
 async def _save_image(context: Context, values: Values) -> Outputs:
-    picture: runlog.ImageOutput = values["image"]
+    picture: runlog.ImageOutput = values["images"]
     await context.app.db.execute(
         "INSERT INTO gallery (id, user_id, picture_id, workflow_id, "
         "created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
@@ -229,9 +239,6 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
             for each in references
         ]
 
-    def heard(fraction: float) -> None:
-        context.tell(fraction, None)
-
     image = await context.app.models.generate_image(
         "painter",
         values["prompt"],
@@ -244,9 +251,18 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
         sampler=values["sampler"] or None,
         scheduler=values["scheduler"] or None,
         strength=values["strength"],
-        on_progress=heard,
+        on_progress=lambda fraction: context.tell(fraction, None),
         **pictures,
     )
+    return {
+        "image": await _keep_drawn(context, image),
+        "seed": _number(image.seed),
+    }
+
+
+async def _keep_drawn(
+    context: Context, image: bloom_sdk.GeneratedImage
+) -> runlog.ImageOutput:
     try:
         picture = await asyncio.to_thread(media.open_png, image.data)
     except (ValueError, OSError) as e:
@@ -254,10 +270,25 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
             "invalid_image",
             "The model sent a picture the Lab cannot read. Run it again.",
         ) from e
-    return {
-        "image": await _keep(context, picture),
-        "seed": _number(image.seed),
-    }
+    return await _keep(context, picture)
+
+
+async def _vae_decode(context: Context, values: Values) -> Outputs:
+    # Given its segment as the model manager takes it, pictures as the Lab
+    # keeps them.
+    graph: dict[str, dict[str, Any]] = values["graph"]
+    for each in graph.values():
+        for name, value in each["inputs"].items():
+            if isinstance(value, runlog.ImageOutput):
+                each["inputs"][name] = await asyncio.to_thread(
+                    _png, await _read(context, value)
+                )
+    image = await context.app.models.generate_image_graph(
+        "painter",
+        graph,
+        on_progress=lambda fraction: context.tell(fraction, None),
+    )
+    return {"image": await _keep_drawn(context, image)}
 
 
 RUNS: dict[str, Run] = {
@@ -268,12 +299,17 @@ RUNS: dict[str, Run] = {
     "lab.picture": _picture,
     "lab.resize": _resize,
     "lab.save_image": _save_image,
+    "lab.preview_image": _preview_image,
     "model.chat": _chat,
     "model.generate_image": _generate_image,
+    # The other classic nodes run in its call: see `workflow.segment`.
+    "sd.vae_decode": _vae_decode,
 }
 # Whose results are worth keeping: the rest cost less than a lookup, or
 # do something each time.
-CACHED = frozenset({"lab.resize", "model.chat", "model.generate_image"})
+CACHED = frozenset(
+    {"lab.resize", "model.chat", "model.generate_image", "sd.vae_decode"}
+)
 
 
 def draw_seed() -> int:
@@ -302,7 +338,7 @@ def failure(error: Exception) -> NodeError:
             "again later.",
         )
     if isinstance(error, bloom_sdk.BloomError):
-        return NodeError(error.code or "model_error", str(error))
+        return NodeError(error.code or "model_error", str(error), error.node)
     return NodeError(
         "node_failed",
         "This step failed unexpectedly. Run it again; if it fails again, "

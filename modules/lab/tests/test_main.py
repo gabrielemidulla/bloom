@@ -45,9 +45,17 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
         "lab.picture",
         "lab.resize",
         "lab.save_image",
+        "lab.preview_image",
         "model.chat",
         "model.generate_image",
+        "sd.load_checkpoint",
+        "sd.encode_prompt",
+        "sd.empty_latent",
+        "sd.sampler",
+        "sd.vae_encode",
+        "sd.vae_decode",
     }
+    assert "KSampler" in types["sd.sampler"]["aliases"]
     draw = types["model.generate_image"]
     assert draw["slot"] == "painter"
     steps = next(i for i in draw["inputs"] if i["name"] == "steps")

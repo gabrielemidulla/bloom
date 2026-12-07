@@ -951,7 +951,12 @@
                 "enum": [
                   "text",
                   "number",
-                  "image"
+                  "image",
+                  "model",
+                  "clip",
+                  "vae",
+                  "conditioning",
+                  "latent"
                 ]
               },
               {
@@ -1228,7 +1233,8 @@
               "Text",
               "Numbers",
               "Pictures",
-              "Models"
+              "Models",
+              "Sampling"
             ],
             "title": "Category"
           },
@@ -1267,6 +1273,14 @@
             "type": "boolean",
             "title": "Template Fields",
             "default": false
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aliases",
+            "default": []
           }
         },
         "type": "object",
@@ -1277,7 +1291,7 @@
           "description"
         ],
         "title": "NodeType",
-        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes.\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name."
+        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes.\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's for its nodes."
       },
       "NumberOutput": {
         "properties": {
@@ -1314,7 +1328,12 @@
             "enum": [
               "text",
               "number",
-              "image"
+              "image",
+              "model",
+              "clip",
+              "vae",
+              "conditioning",
+              "latent"
             ],
             "title": "Type"
           }
