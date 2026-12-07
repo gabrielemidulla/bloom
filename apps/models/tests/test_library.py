@@ -443,20 +443,39 @@ def test_xxx_is_offered_only_when_the_admin_allows_it(
     assert offer["refusal"] is None
 
 
+@pytest.mark.parametrize(
+    ("total_gib", "free_gib", "refused"),
+    [
+        # A tenth of a small disk.
+        (50, 5.001, True),
+        (50, 6, False),
+        # 10 GiB of a large one.
+        (500, 10.001, True),
+        (500, 11, False),
+    ],
+)
 def test_offer_refuses_what_would_leave_the_disk_too_full(
-    client: testclient.TestClient, sources: Sources
+    client: testclient.TestClient,
+    sources: Sources,
+    total_gib: int,
+    free_gib: float,
+    refused: bool,
 ) -> None:
     usage = collections.namedtuple("usage", "total used free")
     rt = client.app.state.runtime
     rt.library.disk_usage = lambda path: usage(
-        100 * 2**30, 0, 10 * 2**30 + 2**20
+        total_gib * 2**30, 0, int(free_gib * 2**30)
     )
     found = sources.add_civitai(b"x" * (2 * 2**20))
 
     offer = client.get(f"/library/sources/civitai/versions/{found}").json()
 
-    assert offer["refusal"]["code"] == "disk_full"
-    assert "10.7 GB" in offer["refusal"]["detail"]
+    floor = min(10, total_gib // 10) * 2**30
+    if refused:
+        assert offer["refusal"]["code"] == "disk_full"
+        assert f"{floor / 1e9:.1f} GB" in offer["refusal"]["detail"]
+    else:
+        assert offer["refusal"] is None
 
 
 def test_offer_of_an_unknown_version_is_not_found(

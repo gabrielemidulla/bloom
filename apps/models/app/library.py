@@ -79,7 +79,7 @@ LEVELS = {"pg13": 0b11, "r": 0b111, "x": 0b1111, "xxx": 0b11111}
 _PG = 1
 _PG13 = 0b11
 _R = 4
-# The least an import leaves free: 10 GiB, or a tenth of the disk.
+# The least an import leaves free: 10 GiB, or a tenth of a smaller disk.
 FLOOR_BYTES = 10 * 2**30
 FLOOR_SHARE = 0.1
 # Civitai's sizes are KiB, as floats; a file may be this much past them.
@@ -618,7 +618,7 @@ class Library:
             )
             offer.disk_free_bytes = free
             offer.disk_free_after_bytes = free - offer.bytes
-            floor = max(FLOOR_BYTES, int(disk.total * FLOOR_SHARE))
+            floor = min(FLOOR_BYTES, int(disk.total * FLOOR_SHARE))
             if offer.refusal is None and offer.disk_free_after_bytes < floor:
                 offer.refusal = LibraryRefusal(
                     code="disk_full",
