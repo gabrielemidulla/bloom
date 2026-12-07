@@ -37,11 +37,14 @@ class Usage:
             the driver does not list holds nothing yet. None when the
             driver lists none of them, as where it cannot attribute memory
             to processes.
+        shared_mb: Of `held_mb`, what is shared memory, by PID, where it
+            can be told apart.
     """
 
     total_mb: int
     used_mb: int
     held_mb: dict[int, int] | None
+    shared_mb: dict[int, int] = dataclasses.field(default_factory=dict)
 
 
 class Gpu(pydantic.BaseModel):
@@ -364,10 +367,12 @@ def usage(device: str, pids: Collection[int] = ()) -> Usage | None:
         # Unified memory, and no Mac to test a live reading on: Metal keeps
         # its fixed share of RAM.
         return Usage(total_mb=metal_share, used_mb=0, held_mb={})
+    own = {pid: _own_ram_mb(pid) for pid in pids}
     return Usage(
         total_mb=total - metal_share,
         used_mb=total - available,
-        held_mb={pid: _own_ram_mb(pid) for pid in pids},
+        held_mb={pid: held for pid, (held, _) in own.items()},
+        shared_mb={pid: shared for pid, (_, shared) in own.items()},
     )
 
 
@@ -378,7 +383,9 @@ def _has_metal() -> bool:
     )
 
 
-def _own_ram_mb(pid: int, proc: pathlib.Path = pathlib.Path("/proc")) -> int:
+def _own_ram_mb(
+    pid: int, proc: pathlib.Path = pathlib.Path("/proc")
+) -> tuple[int, int]:
     """Returns the RAM a process and its children hold themselves.
 
     What the kernel does not count as available: anonymous and shared
@@ -390,13 +397,16 @@ def _own_ram_mb(pid: int, proc: pathlib.Path = pathlib.Path("/proc")) -> int:
     4B q8), which, left out, read as other programs' memory. It sums each
     process's own: shared memory a parent and a forked child both map
     would count twice, but neither engine forks.
+
+    Returns:
+        Both in MiB: what they hold, and of that their shared memory.
     """
     try:
         parent = psutil.Process(pid)
         processes = [parent, *parent.children(recursive=True)]
     except psutil.Error:
-        return 0
-    total = 0
+        return 0, 0
+    total = shared = 0
     for each in processes:
         try:
             status = (proc / str(each.pid) / "status").read_text()
@@ -410,7 +420,9 @@ def _own_ram_mb(pid: int, proc: pathlib.Path = pathlib.Path("/proc")) -> int:
             name, _, value = line.partition(":")
             if name in ("RssAnon", "RssShmem"):
                 total += int(value.split()[0]) * 1024
-    return total // _MIB
+            if name == "RssShmem":
+                shared += int(value.split()[0]) * 1024
+    return total // _MIB, shared // _MIB
 
 
 def _gpu_usage(index: int, pids: Collection[int]) -> Usage | None:

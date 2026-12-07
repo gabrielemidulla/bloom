@@ -936,7 +936,10 @@ engines** — never another model manager, or two things would own the VRAM.
   anonymous and shared
   memory, RSS less file-backed pages, which are available without a
   memory limit (sd-server keeps its weights in shared memory, which
-  would otherwise read as other programs'); a
+  would otherwise read as other programs'). Its shared memory counts at
+  the most it was seen to hold since it loaded: the kernel takes shared
+  pages out of an engine's RSS under pressure without freeing them, and
+  only the engine's exit or its unmapping them does. A
   cgroup's inactive page cache is not use.
   Engines see their GPU with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, NVML's order.
   Resolution sizes models by each GPU's size less the reserve (what other

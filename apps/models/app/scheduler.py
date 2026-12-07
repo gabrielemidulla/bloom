@@ -303,6 +303,8 @@ class Scheduler:
         )
         if usage is None:
             return None
+        if hardware.kind(device) == "cpu" and usage.held_mb is not None:
+            usage = self._ram_kept(usage, (*holders, *strays, *leaving))
         return ledger.reading(
             device,
             usage,
@@ -312,6 +314,29 @@ class Scheduler:
             reserve_mb=self._reserve_mb[device],
             cap_mb=self._cap_mb.get(device),
         )
+
+    def _ram_kept(
+        self, usage: hardware.Usage, engines: Sequence[ledger.Instance]
+    ) -> hardware.Usage:
+        """Counts engines' shared memory at the most each was seen to hold.
+
+        Measured: while Qwen4 read its weights, the kernel took sd-server's
+        6 GB of shared memory out of its RSS, but not out of RAM (the
+        system's shared memory and available RAM did not move): read as
+        is, it turned into other programs' memory, and the reaper unloaded
+        a pair that fitted. Shared memory leaves RAM only when its engine
+        unmaps it, which sd-server does not, or exits; reclaimed, it waits
+        in the swap cache or in swap. Other memory counts as read: what an
+        engine frees, or the kernel swaps out, is free.
+        """
+        held = dict(usage.held_mb)
+        for i in engines:
+            pid = None if i.handle is None else i.handle.pid
+            if pid in held and pid in usage.shared_mb:
+                shared = usage.shared_mb[pid]
+                i.shared_seen_mb = max(i.shared_seen_mb, shared)
+                held[pid] += i.shared_seen_mb - shared
+        return dataclasses.replace(usage, held_mb=held)
 
     def _usage(
         self, device: str, pids: Collection[int]

@@ -194,12 +194,12 @@ class _Process:
 def test_ram_usage_counts_what_our_engines_hold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(hardware, "_own_ram_mb", lambda pid: pid * 100)
+    monkeypatch.setattr(hardware, "_own_ram_mb", lambda pid: (pid * 100, pid))
 
     usage = hardware.usage("cpu", [10])
 
     assert usage == hardware.Usage(
-        total_mb=32000, used_mb=12000, held_mb={10: 1000}
+        total_mb=32000, used_mb=12000, held_mb={10: 1000}, shared_mb={10: 10}
     )
 
 
@@ -217,7 +217,7 @@ def test_an_engine_holds_its_shared_memory_but_not_its_files(
             f"RssShmem:\t{shmem * 1024} kB\n"
         )
 
-    assert hardware._own_ram_mb(10, tmp_path) == 850 + 6010 + 100
+    assert hardware._own_ram_mb(10, tmp_path) == (850 + 6010 + 100, 6010)
 
 
 def test_a_child_that_exits_mid_read_leaves_the_others_counted(
@@ -237,7 +237,7 @@ def test_a_child_that_exits_mid_read_leaves_the_others_counted(
         (tmp_path / str(pid)).mkdir()
         (tmp_path / str(pid) / "status").write_text("RssAnon:\t102400 kB\n")
 
-    assert hardware._own_ram_mb(10, tmp_path) == 200
+    assert hardware._own_ram_mb(10, tmp_path) == (200, 0)
 
 
 def test_without_procfs_an_engine_holds_its_rss(
@@ -245,7 +245,7 @@ def test_without_procfs_an_engine_holds_its_rss(
 ) -> None:
     monkeypatch.setattr(psutil, "Process", _Process)
 
-    assert hardware._own_ram_mb(10, tmp_path) == 6000
+    assert hardware._own_ram_mb(10, tmp_path) == (6000, 0)
 
 
 def test_cgroup_v2_limit(tmp_path: pathlib.Path) -> None:

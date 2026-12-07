@@ -1,9 +1,12 @@
 """Tests of the scheduler with fake engines and a fake clock."""
 
 import asyncio
+from collections.abc import Collection
 import dataclasses
 import itertools
+import pathlib
 
+import psutil
 import pytest
 
 from app import hardware
@@ -1930,6 +1933,61 @@ async def test_an_unloaded_instance_leaves_room_for_no_one() -> None:
     # swap.
     assert a not in scheduler.instances()
     assert a.room_for == ()
+
+
+class _Engine:
+    """An engine's process, without children."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def children(self, recursive: bool) -> list:
+        del recursive  # Unused.
+        return []
+
+
+async def test_memory_the_kernel_takes_out_of_an_engine_stays_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(psutil, "Process", _Engine)
+
+    def status(pid: int, anon: int, shmem: int, swap: int) -> None:
+        (tmp_path / str(pid)).mkdir(exist_ok=True)
+        (tmp_path / str(pid) / "status").write_text(
+            f"VmSwap:\t{swap * 1024} kB\nRssAnon:\t{anon * 1024} kB\n"
+            f"RssShmem:\t{shmem * 1024} kB\n"
+        )
+
+    # Qwen4 and klein q8 at their least, beside 4,338 MiB of other
+    # programs: what each holds stays used throughout, as measured.
+    holds = {1: 2000, 2: 846 + 6010}
+
+    def reads(device: str, pids: Collection[int]) -> hardware.Usage:
+        own = {pid: hardware._own_ram_mb(pid, tmp_path) for pid in pids}
+        used = 4338 + sum(holds[pid] for pid in pids)
+        return hardware.Usage(
+            total_mb=31_000,
+            used_mb=used,
+            held_mb={pid: held for pid, (held, _) in own.items()},
+            shared_mb={pid: shared for pid, (_, shared) in own.items()},
+        )
+
+    scheduler = sched.Scheduler(
+        {"fake": FakeEngine()}, reads, reserve_mb={"cpu": 1024}
+    )
+    status(1, 2000, 0, 0)
+    status(2, 846, 6010, 0)
+    scheduler.release(await scheduler.acquire(_spec("qwen", 15_614, ("cpu",))))
+    scheduler.release(await scheduler.acquire(_spec("klein", 7805, ("cpu",))))
+    await scheduler.reap()
+
+    # Qwen4 reads its weights: the kernel takes sd-server's pages out of
+    # its resident set, though it still holds them (system Shmem and
+    # MemAvailable did not move).
+    status(2, 13, 0, 819)
+    await scheduler.reap()
+
+    assert sorted(i.key for i in scheduler.instances()) == ["klein", "qwen"]
 
 
 async def test_a_shrunk_instance_names_an_admin_cap() -> None:
