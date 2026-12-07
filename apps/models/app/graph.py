@@ -19,12 +19,17 @@ import base64
 from collections.abc import Callable
 import dataclasses
 import io
+import math
 from typing import Annotated, Any, ClassVar, Literal, override
 
 from PIL import Image
+from PIL import ImageChops
+from PIL import ImageFilter
+from PIL import ImageOps
 import pydantic
 
 from app import catalog
+from app import pictures
 from app import problems
 from app import schemas
 from app.engines import sdcpp
@@ -97,12 +102,57 @@ class Loaded:
 
 
 @dataclasses.dataclass(frozen=True)
+class ModelSampling:
+    """A MODEL whose schedule one of ComfyUI's Model Sampling nodes sets.
+
+    `sd3` and `auraflow` shift a flow's schedule by `shift`; `flux` by
+    a shift that grows with `width` × `height` from `base_shift` to
+    `shift` (Model Sampling Flux's `max_shift`).
+    """
+
+    node: str
+    model: "Model"
+    kind: Literal["sd3", "auraflow", "flux"]
+    shift: float
+    base_shift: float = 0.0
+    width: int = 0
+    height: int = 0
+
+
+Model = Loaded | ModelSampling
+
+
+@dataclasses.dataclass(frozen=True)
+class ClipLayer:
+    """A CLIP that stops at a layer, counted back from the last (-1)."""
+
+    node: str
+    clip: "Clip"
+    layer: int
+
+
+Clip = Loaded | ClipLayer
+
+
+@dataclasses.dataclass(frozen=True)
 class Conditioning:
     """A prompt, encoded; empty is none."""
 
     node: str
-    clip: Loaded
+    clip: Clip
     text: str
+
+
+@dataclasses.dataclass(frozen=True)
+class Guided:
+    """Conditioning with the guidance a distilled model takes as an input."""
+
+    node: str
+    conditioning: "Prompt"
+    guidance: float
+
+
+Prompt = Conditioning | Guided
 
 
 @dataclasses.dataclass(frozen=True)
@@ -116,11 +166,43 @@ class EmptyLatent:
 
 @dataclasses.dataclass(frozen=True)
 class EncodedLatent:
-    """A picture, encoded: base64 PNG, JPEG or WebP."""
+    """A picture, encoded: base64 PNG, JPEG or WebP.
+
+    VAE Encode (for Inpainting) greys the picture under `mask` and
+    repaints there, the mask grown by `grow` pixels.
+    """
 
     node: str
     vae: Loaded
     pixels: str
+    mask: str | None = None
+    grow: int = 0
+
+
+@dataclasses.dataclass(frozen=True)
+class MaskedLatent:
+    """A latent repainted only under a mask: base64 PNG, JPEG or WebP."""
+
+    node: str
+    samples: "Latent"
+    mask: str
+
+
+@dataclasses.dataclass(frozen=True)
+class UpscaledLatent:
+    """A latent enlarged: to `width` × `height` pixels, or by `scale_by`.
+
+    Upscale Latent's sides follow ComfyUI's: 0 keeps the other's
+    proportion, and each is at least 64.
+    """
+
+    node: str
+    samples: "Latent"
+    method: str
+    width: int = 0
+    height: int = 0
+    crop: str = "disabled"
+    scale_by: float | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -132,9 +214,9 @@ class SampledLatent:
     """
 
     node: str
-    model: Loaded
-    positive: Conditioning
-    negative: Conditioning
+    model: Model
+    positive: Prompt
+    negative: Prompt
     latent: "Latent"
     seed: int | None
     steps: int | None
@@ -144,7 +226,9 @@ class SampledLatent:
     denoise: float
 
 
-Latent = EmptyLatent | EncodedLatent | SampledLatent
+Latent = (
+    EmptyLatent | EncodedLatent | MaskedLatent | UpscaledLatent | SampledLatent
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -156,7 +240,7 @@ class Decoded:
     samples: Latent
 
 
-Value = Loaded | Conditioning | Latent | Decoded
+Value = Model | Clip | Prompt | Latent | Decoded
 # Gives the value an input's link names, its socket checked.
 Follow = Callable[[str], Any]
 
@@ -360,6 +444,317 @@ class VaeEncodeNode(_Node):
         return {"latent": EncodedLatent(node, follow("vae"), pixels)}
 
 
+class VaeEncodeInpaintInputs(_Inputs):
+    """VAE Encode (for Inpainting)'s inputs.
+
+    Attributes:
+        pixels: The picture, as VAE Encode takes it.
+        vae: The VAE.
+        mask: Where to repaint: white is repainted, black kept. A base64
+            PNG, JPEG or WebP, stretched to the picture.
+        grow_mask_by: Pixels the mask grows by, to blend what is
+            repainted into the rest.
+    """
+
+    pixels: schemas.Picture
+    vae: Link = _handle("vae")
+    mask: schemas.Picture
+    grow_mask_by: Annotated[int, pydantic.Field(ge=0, le=64)] = 6
+
+
+class VaeEncodeInpaintNode(_Node):
+    """VAE Encode (for Inpainting): a picture, greyed where it repaints."""
+
+    title: ClassVar[str] = "VAE Encode (for Inpainting)"
+    outputs: ClassVar[dict[str, Socket]] = {"latent": "latent"}
+
+    type: Literal["sd.vae_encode_inpaint"]
+    inputs: VaeEncodeInpaintInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        given = self.inputs
+        return {
+            "latent": EncodedLatent(
+                node,
+                follow("vae"),
+                given.pixels,
+                mask=given.mask,
+                grow=given.grow_mask_by,
+            )
+        }
+
+
+class SetLatentNoiseMaskInputs(_Inputs):
+    """Set Latent Noise Mask's inputs.
+
+    Attributes:
+        samples: The latent.
+        mask: Where to repaint, as VAE Encode (for Inpainting) takes it.
+    """
+
+    samples: Link = _handle("latent")
+    mask: schemas.Picture
+
+
+class SetLatentNoiseMaskNode(_Node):
+    """Set Latent Noise Mask: a latent sampled only under a mask."""
+
+    title: ClassVar[str] = "Set Latent Noise Mask"
+    outputs: ClassVar[dict[str, Socket]] = {"latent": "latent"}
+
+    type: Literal["sd.set_latent_noise_mask"]
+    inputs: SetLatentNoiseMaskInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        mask = self.inputs.mask
+        return {"latent": MaskedLatent(node, follow("samples"), mask)}
+
+
+# ComfyUI's ways to enlarge a latent, and its largest side.
+_UPSCALE_METHODS = Literal[
+    "nearest-exact", "bilinear", "area", "bicubic", "bislerp"
+]
+_MAX_SIDE = 16384
+
+
+class LatentUpscaleInputs(_Inputs):
+    """Upscale Latent's inputs.
+
+    Attributes:
+        samples: The latent.
+        upscale_method: How it is enlarged.
+        width: Width in pixels; 0 keeps the latent's proportion.
+        height: Height in pixels; 0 keeps the latent's proportion.
+        crop: `center` crops the latent to the new proportion first.
+    """
+
+    samples: Link = _handle("latent")
+    upscale_method: _UPSCALE_METHODS = "nearest-exact"
+    width: Annotated[int, pydantic.Field(ge=0, le=_MAX_SIDE)] = 512
+    height: Annotated[int, pydantic.Field(ge=0, le=_MAX_SIDE)] = 512
+    crop: Literal["disabled", "center"] = "disabled"
+
+
+class LatentUpscaleNode(_Node):
+    """Upscale Latent: a latent enlarged to a size."""
+
+    title: ClassVar[str] = "Upscale Latent"
+    outputs: ClassVar[dict[str, Socket]] = {"latent": "latent"}
+
+    type: Literal["sd.latent_upscale"]
+    inputs: LatentUpscaleInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        given = self.inputs
+        return {
+            "latent": UpscaledLatent(
+                node,
+                follow("samples"),
+                given.upscale_method,
+                width=given.width,
+                height=given.height,
+                crop=given.crop,
+            )
+        }
+
+
+class LatentUpscaleByInputs(_Inputs):
+    """Upscale Latent By's inputs.
+
+    Attributes:
+        samples: The latent.
+        upscale_method: How it is enlarged.
+        scale_by: By how much, each side rounded to whole latent pixels.
+    """
+
+    samples: Link = _handle("latent")
+    upscale_method: _UPSCALE_METHODS = "nearest-exact"
+    scale_by: Annotated[float, pydantic.Field(ge=0.01, le=8)] = 1.5
+
+
+class LatentUpscaleByNode(_Node):
+    """Upscale Latent By: a latent enlarged by a factor."""
+
+    title: ClassVar[str] = "Upscale Latent By"
+    outputs: ClassVar[dict[str, Socket]] = {"latent": "latent"}
+
+    type: Literal["sd.latent_upscale_by"]
+    inputs: LatentUpscaleByInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        given = self.inputs
+        return {
+            "latent": UpscaledLatent(
+                node,
+                follow("samples"),
+                given.upscale_method,
+                scale_by=given.scale_by,
+            )
+        }
+
+
+class ClipSetLastLayerInputs(_Inputs):
+    """CLIP Set Last Layer's inputs.
+
+    Attributes:
+        clip: The text encoder.
+        stop_at_clip_layer: The layer the prompt is taken from, counted
+            back from the last (-1).
+    """
+
+    clip: Link = _handle("clip")
+    stop_at_clip_layer: Annotated[int, pydantic.Field(ge=-24, le=-1)] = -1
+
+
+class ClipSetLastLayerNode(_Node):
+    """CLIP Set Last Layer: a CLIP that stops at an earlier layer."""
+
+    title: ClassVar[str] = "CLIP Set Last Layer"
+    outputs: ClassVar[dict[str, Socket]] = {"clip": "clip"}
+
+    type: Literal["sd.clip_set_last_layer"]
+    inputs: ClipSetLastLayerInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        layer = self.inputs.stop_at_clip_layer
+        return {"clip": ClipLayer(node, follow("clip"), layer)}
+
+
+# A shift of 0 squeezes the whole schedule to no noise.
+_Shift = Annotated[float, pydantic.Field(gt=0, le=100)]
+
+
+class ModelSamplingSd3Inputs(_Inputs):
+    """Model Sampling SD3's inputs.
+
+    Attributes:
+        model: The diffusion model.
+        shift: How far its schedule is shifted toward noise.
+    """
+
+    model: Link = _handle("model")
+    shift: _Shift = 3.0
+
+
+class ModelSamplingSd3Node(_Node):
+    """Model Sampling SD3: a flow schedule shifted, as SD3's is."""
+
+    title: ClassVar[str] = "Model Sampling SD3"
+    outputs: ClassVar[dict[str, Socket]] = {"model": "model"}
+
+    type: Literal["sd.model_sampling_sd3"]
+    inputs: ModelSamplingSd3Inputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        shift = self.inputs.shift
+        return {"model": ModelSampling(node, follow("model"), "sd3", shift)}
+
+
+class ModelSamplingAuraFlowInputs(_Inputs):
+    """Model Sampling AuraFlow's inputs.
+
+    Attributes:
+        model: The diffusion model.
+        shift: How far its schedule is shifted toward noise.
+    """
+
+    model: Link = _handle("model")
+    shift: _Shift = 1.73
+
+
+class ModelSamplingAuraFlowNode(_Node):
+    """Model Sampling AuraFlow: a flow schedule shifted, as AuraFlow's is."""
+
+    title: ClassVar[str] = "Model Sampling AuraFlow"
+    outputs: ClassVar[dict[str, Socket]] = {"model": "model"}
+
+    type: Literal["sd.model_sampling_auraflow"]
+    inputs: ModelSamplingAuraFlowInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        shift = self.inputs.shift
+        return {
+            "model": ModelSampling(node, follow("model"), "auraflow", shift)
+        }
+
+
+class ModelSamplingFluxInputs(_Inputs):
+    """Model Sampling Flux's inputs.
+
+    Attributes:
+        model: The diffusion model.
+        max_shift: The shift at 4096 latent patches (1024 × 1024).
+        base_shift: The shift at 256 (256 × 256).
+        width: Width of the picture the shift is for, in pixels.
+        height: Its height.
+    """
+
+    model: Link = _handle("model")
+    max_shift: Annotated[float, pydantic.Field(ge=0, le=100)] = 1.15
+    base_shift: Annotated[float, pydantic.Field(ge=0, le=100)] = 0.5
+    width: Annotated[int, pydantic.Field(ge=16, le=_MAX_SIDE)] = 1024
+    height: Annotated[int, pydantic.Field(ge=16, le=_MAX_SIDE)] = 1024
+
+
+class ModelSamplingFluxNode(_Node):
+    """Model Sampling Flux: a flow schedule shifted by a picture's size."""
+
+    title: ClassVar[str] = "Model Sampling Flux"
+    outputs: ClassVar[dict[str, Socket]] = {"model": "model"}
+
+    type: Literal["sd.model_sampling_flux"]
+    inputs: ModelSamplingFluxInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        given = self.inputs
+        return {
+            "model": ModelSampling(
+                node,
+                follow("model"),
+                "flux",
+                given.max_shift,
+                base_shift=given.base_shift,
+                width=given.width,
+                height=given.height,
+            )
+        }
+
+
+class FluxGuidanceInputs(_Inputs):
+    """Flux Guidance's inputs.
+
+    Attributes:
+        conditioning: The encoded prompt.
+        guidance: The guidance a distilled model takes as an input.
+    """
+
+    conditioning: Link = _handle("conditioning")
+    guidance: Annotated[float, pydantic.Field(ge=0, le=100)] = 3.5
+
+
+class FluxGuidanceNode(_Node):
+    """Flux Guidance: conditioning with a distilled model's guidance."""
+
+    title: ClassVar[str] = "Flux Guidance"
+    outputs: ClassVar[dict[str, Socket]] = {"conditioning": "conditioning"}
+
+    type: Literal["sd.flux_guidance"]
+    inputs: FluxGuidanceInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        guidance = self.inputs.guidance
+        return {"conditioning": Guided(node, follow("conditioning"), guidance)}
+
+
 class VaeDecodeInputs(_Inputs):
     """VAE Decode's inputs.
 
@@ -391,6 +786,15 @@ Node = Annotated[
     | EmptyLatentNode
     | SamplerNode
     | VaeEncodeNode
+    | VaeEncodeInpaintNode
+    | SetLatentNoiseMaskNode
+    | LatentUpscaleNode
+    | LatentUpscaleByNode
+    | ClipSetLastLayerNode
+    | ModelSamplingSd3Node
+    | ModelSamplingAuraFlowNode
+    | ModelSamplingFluxNode
+    | FluxGuidanceNode
     | VaeDecodeNode,
     pydantic.Field(discriminator="type"),
 ]
@@ -528,10 +932,105 @@ def _where_a_decode_goes(graph: ImageGraphIn) -> str:
     return (samplers or ends or list(graph.nodes))[0]
 
 
+@dataclasses.dataclass(frozen=True)
+class _Passes:
+    """What a graph samples, in the shapes one request can say.
+
+    Attributes:
+        first: The KSampler that samples `start`.
+        start: Where it starts.
+        mask: What masks `start`: the outermost Set Latent Noise Mask,
+            else a VAE Encode (for Inpainting); None for none.
+        second: A KSampler that samples again what `first` made: a hires
+            fix's second pass.
+        upscale: What enlarges `first`'s latent for `second`.
+    """
+
+    first: SampledLatent
+    start: EmptyLatent | EncodedLatent
+    mask: MaskedLatent | EncodedLatent | None
+    second: SampledLatent | None = None
+    upscale: UpscaledLatent | None = None
+
+
+def _passes(picture: Decoded) -> _Passes:
+    """The passes a graph's VAE Decode draws, or the node no request says."""
+    last = picture.samples
+    if not isinstance(last, SampledLatent):
+        raise _inexpressible(
+            picture.node,
+            f"VAE Decode “{picture.node}” decodes a latent no KSampler "
+            f"made (“{last.node}”). Put a KSampler between them.",
+        )
+    first, second, upscale = last, None, None
+    source = last.latent
+    if isinstance(source, UpscaledLatent) and isinstance(
+        source.samples, SampledLatent
+    ):
+        upscale, source = source, source.samples
+    if isinstance(source, SampledLatent):
+        first, second = source, last
+    start, mask = first.latent, None
+    while isinstance(start, MaskedLatent):
+        mask = mask or start
+        start = start.samples
+    if isinstance(start, SampledLatent) or (
+        isinstance(start, UpscaledLatent)
+        and isinstance(start.samples, SampledLatent)
+    ):
+        if second is not None:
+            raise _inexpressible(
+                last.node,
+                f"KSampler “{last.node}” samples a third time what other "
+                "KSamplers made, and Bloom’s engine samples a picture at most "
+                "twice. Remove a KSampler, or put a VAE Decode and a VAE "
+                "Encode between two of them.",
+            )
+        assert mask is not None  # Else `start` is a second pass's.
+        raise _inexpressible(
+            mask.node,
+            f"Set Latent Noise Mask “{mask.node}” masks what a KSampler "
+            f"made for KSampler “{last.node}” to sample again, and Bloom’s "
+            "engine keeps the first pass’s mask in the second. Set the mask "
+            "before the first KSampler.",
+        )
+    if isinstance(start, UpscaledLatent):
+        what, instead = {
+            EmptyLatent: (
+                "an Empty Latent Image",
+                "Set the Empty Latent Image’s size instead.",
+            ),
+            EncodedLatent: (
+                "a picture’s latent",
+                "Scale the picture before it is encoded instead.",
+            ),
+        }.get(
+            type(start.samples),
+            ("a latent no KSampler made", "Enlarge between two KSamplers."),
+        )
+        raise _inexpressible(
+            start.node,
+            f"{_upscale_title(start)} “{start.node}” enlarges {what}, and "
+            "Bloom’s engine enlarges only between two KSamplers. "
+            f"{instead}",
+        )
+    if isinstance(start, EncodedLatent) and start.mask is not None:
+        mask = mask or start
+    if isinstance(start, EmptyLatent) and mask is not None:
+        raise _inexpressible(
+            mask.node,
+            f"Set Latent Noise Mask “{mask.node}” masks an Empty Latent "
+            "Image, and Bloom’s engine repaints only over a picture. Start "
+            "from a VAE Encode.",
+        )
+    return _Passes(first, start, mask, second, upscale)
+
+
 def fold(
     picture: Decoded,
     image: catalog.ImageDefaults,
     *,
+    name: str,
     role: str,
     stream: bool = False,
 ) -> schemas.ImagesIn:
@@ -544,11 +1043,15 @@ def fold(
     A KSampler at `denoise` below 1 runs the last `steps` steps of a
     schedule of `int(steps / denoise)` (ComfyUI's meaning): the request
     asks for that schedule, with a strength that keeps exactly `steps`
-    of it.
+    of it. A second KSampler that samples again what the first made,
+    enlarged or not, is `hires`; a mask is `mask_image`; CLIP Set Last
+    Layer is `clip_skip`, Flux Guidance `guidance`, and a Model Sampling
+    node `flow_shift` where the model's schedule is shifted as it says.
 
     Args:
         picture: What the graph's VAE Decode draws.
         image: What the role's model declares.
+        name: The model's name, for the sentence of a refusal.
         role: The role, the request's `model`.
         stream: The request streams.
 
@@ -558,31 +1061,19 @@ def fold(
     Raises:
         problems.ProblemError: Naming the node: `not_expressible` (one
             request cannot say this), `invalid_graph` (no prompt, or one
-            too long), `invalid_image` (VAE Encode's picture cannot be
-            read), or `parameter_out_of_range` (the schedule is too long
-            for the model).
+            too long), `invalid_image` (a picture or mask cannot be read),
+            or `parameter_out_of_range` (the schedule is too long for the
+            model).
     """
-    sampled = picture.samples
-    if not isinstance(sampled, SampledLatent):
-        raise _inexpressible(
-            picture.node,
-            f"VAE Decode “{picture.node}” decodes a latent no KSampler "
-            f"made (“{sampled.node}”). Put a KSampler between them.",
-        )
-    start = sampled.latent
-    if isinstance(start, SampledLatent):
-        raise _inexpressible(
-            sampled.node,
-            f"KSampler “{sampled.node}” samples again what KSampler "
-            f"“{start.node}” made, which Bloom’s engine cannot do yet. Put a "
-            "VAE Decode and a VAE Encode between them.",
-        )
-    positive, negative = sampled.positive, sampled.negative
+    passes = _passes(picture)
+    first, start = passes.first, passes.start
+    positive, guided = _prompt(first.positive)
+    negative, negative_guided = _prompt(first.negative)
     if not positive.text.strip():
         raise _invalid(
             positive.node,
             f"CLIP Text Encode “{positive.node}” is the prompt of KSampler "
-            f"“{sampled.node}” and has no text. Write what to draw.",
+            f"“{first.node}” and has no text. Write what to draw.",
         )
     if len(negative.text) > _NEGATIVE_LENGTH:
         raise _invalid(
@@ -591,22 +1082,44 @@ def fold(
             f"which may be at most {_NEGATIVE_LENGTH:,} characters. Shorten "
             "it.",
         )
+    layer = _clip_layer(positive.clip)
+    # Below a CFG scale of 1 the negative is never sampled, as in ComfyUI.
+    if _cfg(first, image) > 1:
+        negative_layer = _clip_layer(negative.clip)
+        if _layer_of(negative_layer) != _layer_of(layer):
+            raise _inexpressible(
+                (negative_layer or layer or positive).node,
+                f"KSampler “{first.node}” takes its prompt from "
+                f"{_layer_name(layer)} of the text encoder and its negative "
+                f"from {_layer_name(negative_layer)}, and Bloom’s engine "
+                "takes both from one. Give both CLIP Text Encodes the same "
+                "CLIP.",
+            )
+        if _guidance_of(negative_guided, image) != _guidance_of(guided, image):
+            raise _inexpressible(
+                (negative_guided or guided or positive).node,
+                f"KSampler “{first.node}” guides its prompt and its negative "
+                "with different Flux Guidance, and Bloom’s engine guides "
+                "both alike. Give both the same guidance.",
+            )
     request: dict[str, Any] = {
         "model": role,
         "prompt": positive.text,
         "negative_prompt": negative.text or None,
-        "seed": sampled.seed,
-        "steps": sampled.steps,
-        "cfg_scale": sampled.cfg,
-        "sampler": sampled.sampler,
-        "scheduler": sampled.scheduler,
+        "seed": first.seed,
+        "steps": first.steps,
+        "cfg_scale": first.cfg,
+        "sampler": first.sampler,
+        "scheduler": first.scheduler,
+        "clip_skip": -layer.layer if layer else None,
+        "guidance": guided.guidance if guided else None,
         "stream": stream,
     }
     if isinstance(start, EmptyLatent):
-        if sampled.denoise != 1:
+        if first.denoise != 1:
             raise _inexpressible(
-                sampled.node,
-                f"KSampler “{sampled.node}” runs {sampled.denoise:g} of its "
+                first.node,
+                f"KSampler “{first.node}” runs {first.denoise:g} of its "
                 "schedule from an Empty Latent Image, which Bloom’s engine "
                 "does only from a picture. Set denoise to 1, or start from "
                 "a VAE Encode.",
@@ -614,10 +1127,13 @@ def fold(
         side = start.width or start.height
         if side:
             request["size"] = f"{start.width or side}x{start.height or side}"
+        native = side or image.size
+        latent = ((start.width or native) // 8, (start.height or native) // 8)
+        width, height = sdcpp.fit_size(request.get("size", "auto"), image.size)
     else:
-        width, height = sdcpp.fit_size(
-            "x".join(map(str, _size_of(start))), image.size
-        )
+        given = _size_of(start)
+        latent = (given[0] // 8, given[1] // 8)
+        width, height = sdcpp.fit_size("x".join(map(str, given)), image.size)
         if not (
             _SIDES[0] <= min(width, height) <= max(width, height) <= _SIDES[1]
         ):
@@ -625,31 +1141,448 @@ def fold(
                 400,
                 "invalid_image",
                 "Picture cannot be drawn",
-                f"VAE Encode “{start.node}” was given a picture too long and "
-                f"thin to draw: fitted to the model it would be {width} × "
-                f"{height}, and each side must be {_SIDES[0]} to {_SIDES[1]} "
-                "pixels. Give it a picture closer to a square.",
+                f"{_encode_title(start)} “{start.node}” was given a picture "
+                f"too long and thin to draw: fitted to the model it would be "
+                f"{width} × {height}, and each side must be {_SIDES[0]} to "
+                f"{_SIDES[1]} pixels. Give it a picture closer to a square.",
                 node=start.node,
             )
         request["size"] = f"{width}x{height}"
         request["init_image"] = start.pixels
-        request["steps"], request["strength"] = _schedule(sampled, image)
-    return schemas.ImagesIn(**request)
+        request["steps"], request["strength"] = _schedule(first, image)
+        if passes.mask is not None:
+            request["init_image"], request["mask_image"] = _masked(
+                start, passes.mask, (width, height)
+            )
+    if passes.second is not None:
+        request["seed"], request["hires"] = _hires(passes, latent, image)
+    request["flow_shift"] = _flow_shift(
+        _sampling(first.model),
+        image,
+        name=name,
+        drawn=(width, height),
+        hires=passes.second is not None,
+    )
+    return schemas.ImagesIn(
+        **{key: value for key, value in request.items() if value is not None}
+    )
 
 
 def places(picture: Decoded) -> dict[str, str]:
     """The node each field of the request `fold` makes comes from."""
-    sampled = picture.samples
-    if not isinstance(sampled, SampledLatent):
+    try:
+        passes = _passes(picture)
+    except problems.ProblemError:
         return {}
+    first = passes.first
+    positive, guided = _prompt(first.positive)
     # Only the fields a check of the request refuses with a `field`.
     at = {
-        "negative_prompt": sampled.negative.node,
-        "init_image": sampled.latent.node,
+        "negative_prompt": _prompt(first.negative)[0].node,
+        "init_image": passes.start.node,
     }
     for field in ("steps", "cfg_scale", "sampler", "scheduler"):
-        at[field] = sampled.node
+        at[field] = first.node
+    for field, value in (
+        ("mask_image", passes.mask),
+        ("guidance", guided),
+        ("clip_skip", _clip_layer(positive.clip)),
+        ("flow_shift", _sampling(first.model)),
+        ("hires", passes.second),
+    ):
+        if value is not None:
+            at[field] = value.node
     return at
+
+
+def _prompt(prompt: Prompt) -> tuple[Conditioning, Guided | None]:
+    """The encoded prompt, and the Flux Guidance that guides it last."""
+    guided = None
+    while isinstance(prompt, Guided):
+        guided = guided or prompt
+        prompt = prompt.conditioning
+    return prompt, guided
+
+
+def _clip_layer(clip: Clip) -> ClipLayer | None:
+    """The CLIP Set Last Layer applied last, which ComfyUI keeps."""
+    return clip if isinstance(clip, ClipLayer) else None
+
+
+def _sampling(model: Model) -> ModelSampling | None:
+    """The Model Sampling node applied last, which ComfyUI keeps."""
+    return model if isinstance(model, ModelSampling) else None
+
+
+def _layer_of(layer: ClipLayer | None) -> int | None:
+    return layer.layer if layer else None
+
+
+def _layer_name(layer: ClipLayer | None) -> str:
+    return f"layer {layer.layer}" if layer else "the model’s own layer"
+
+
+def _guidance_of(
+    guided: Guided | None, image: catalog.ImageDefaults
+) -> float | None:
+    return guided.guidance if guided else image.guidance
+
+
+def _cfg(sampled: SampledLatent, image: catalog.ImageDefaults) -> float:
+    return sampled.cfg if sampled.cfg is not None else image.cfg_scale
+
+
+def _meaning(
+    sampled: SampledLatent, image: catalog.ImageDefaults
+) -> tuple[Any, ...]:
+    """What a KSampler samples with, as far as a second pass can differ."""
+    prompts = [sampled.positive]
+    if _cfg(sampled, image) > 1:
+        prompts.append(sampled.negative)
+    encoded = []
+    for prompt in prompts:
+        conditioning, guided = _prompt(prompt)
+        layer = _clip_layer(conditioning.clip)
+        encoded.append(
+            (
+                conditioning.text,
+                _layer_of(layer),
+                _guidance_of(guided, image),
+            )
+        )
+    return tuple(encoded)
+
+
+def _schedule_of(model: Model) -> tuple[Any, ...] | None:
+    sampling = _sampling(model)
+    if sampling is None:
+        return None
+    return (
+        sampling.kind,
+        sampling.shift,
+        sampling.base_shift,
+        sampling.width,
+        sampling.height,
+    )
+
+
+# How ComfyUI's ways to enlarge a latent are named by `sd-server`.
+_UPSCALERS = {
+    "nearest-exact": "latent_nearest_exact",
+    "bilinear": "latent",
+    "bicubic": "latent_bicubic",
+}
+
+
+def _hires(
+    passes: _Passes, latent: tuple[int, int], image: catalog.ImageDefaults
+) -> tuple[int | None, dict[str, Any]]:
+    """The seed and the `hires` of a graph that samples twice.
+
+    Args:
+        passes: The graph's passes, with a second.
+        latent: The first pass's latent size, in ComfyUI's eighths of a
+            pixel.
+        image: What the role's model declares.
+
+    Returns:
+        The seed of both passes, and the second.
+    """
+    first, second, upscale = passes.first, passes.second, passes.upscale
+    assert second is not None
+    for what, mine, theirs, instead in (
+        (
+            "another model",
+            _schedule_of(second.model),
+            _schedule_of(first.model),
+            "Give both the same model.",
+        ),
+        (
+            "another CFG scale",
+            _cfg(second, image),
+            _cfg(first, image),
+            "Give both the same cfg.",
+        ),
+        (
+            "another sampler",
+            second.sampler or image.sampler,
+            first.sampler or image.sampler,
+            "Give both the same sampler_name.",
+        ),
+        (
+            "another scheduler",
+            second.scheduler or image.scheduler,
+            first.scheduler or image.scheduler,
+            "Give both the same scheduler.",
+        ),
+        (
+            "other prompts",
+            _meaning(second, image),
+            _meaning(first, image),
+            "Give both the same CLIP Text Encodes.",
+        ),
+    ):
+        if mine != theirs:
+            raise _inexpressible(
+                second.node,
+                f"KSampler “{second.node}” samples again what KSampler "
+                f"“{first.node}” made, with {what}, and Bloom’s engine "
+                f"samples the second pass as the first. {instead}",
+            )
+    if None not in (first.seed, second.seed) and first.seed != second.seed:
+        raise _inexpressible(
+            second.node,
+            f"KSampler “{second.node}” has seed {second.seed} and KSampler "
+            f"“{first.node}” seed {first.seed}, and Bloom’s engine seeds "
+            "both passes alike. Give both the same seed.",
+        )
+    width, height = latent
+    method = "nearest-exact"
+    if upscale is not None:
+        method = upscale.method
+        width, height = _upscaled(upscale, latent)
+    if method not in _UPSCALERS:
+        assert upscale is not None
+        raise _inexpressible(
+            upscale.node,
+            f"{_upscale_title(upscale)} “{upscale.node}” enlarges by "
+            f"{method}, which Bloom’s engine does not do. Choose "
+            "nearest-exact, bilinear or bicubic.",
+        )
+    width, height = width * 8, height * 8
+    if not _SIDES[0] <= min(width, height) <= max(width, height) <= _SIDES[1]:
+        where = upscale or second
+        raise _inexpressible(
+            where.node,
+            f"“{where.node}” makes a latent of {width} × {height} pixels, and "
+            f"Bloom’s engine draws sides of {_SIDES[0]} to {_SIDES[1]}. "
+            "Enlarge it less.",
+        )
+    seed = first.seed if first.seed is not None else second.seed
+    return seed, {
+        "size": f"{width}x{height}",
+        "steps": second.steps or image.steps,
+        "denoise": second.denoise,
+        "upscaler": _UPSCALERS[method],
+    }
+
+
+def _upscaled(
+    upscale: UpscaledLatent, latent: tuple[int, int]
+) -> tuple[int, int]:
+    """The size a latent is enlarged to, in eighths, as ComfyUI does."""
+    old_width, old_height = latent
+    if upscale.scale_by is not None:
+        return (
+            round(old_width * upscale.scale_by),
+            round(old_height * upscale.scale_by),
+        )
+    width, height = upscale.width, upscale.height
+    if width == height == 0:
+        return latent
+    if width == 0:
+        height = max(64, height)
+        width = max(64, round(old_width * height / old_height))
+    elif height == 0:
+        width = max(64, width)
+        height = max(64, round(old_height * width / old_width))
+    else:
+        width, height = max(64, width), max(64, height)
+    width, height = width // 8, height // 8
+    if upscale.crop == "center" and _cropped(latent, (width, height)):
+        raise _inexpressible(
+            upscale.node,
+            f"Upscale Latent “{upscale.node}” crops the latent to the "
+            "proportion it enlarges to, which Bloom’s engine does not do. "
+            "Set crop to disabled, or keep the latent’s proportion.",
+        )
+    return width, height
+
+
+def _cropped(old: tuple[int, int], new: tuple[int, int]) -> bool:
+    """Whether ComfyUI's center crop cuts anything off `old` for `new`."""
+    old_aspect, new_aspect = old[0] / old[1], new[0] / new[1]
+    if old_aspect > new_aspect:
+        return round((old[0] - old[0] * (new_aspect / old_aspect)) / 2) > 0
+    if old_aspect < new_aspect:
+        return round((old[1] - old[1] * (old_aspect / new_aspect)) / 2) > 0
+    return False
+
+
+_SAMPLING_TITLES = {
+    "sd3": "Model Sampling SD3",
+    "auraflow": "Model Sampling AuraFlow",
+    "flux": "Model Sampling Flux",
+}
+# The shifts sd-server's FLUX schedule grows between, for 256 to 4096
+# latent patches: Model Sampling Flux's defaults.
+_FLUX_SHIFTS = (0.5, 1.15)
+
+
+def _flow_shift(
+    sampling: ModelSampling | None,
+    image: catalog.ImageDefaults,
+    *,
+    name: str,
+    drawn: tuple[int, int],
+    hires: bool,
+) -> float | None:
+    """The `flow_shift` that shifts a schedule as a Model Sampling node does.
+
+    Args:
+        sampling: The node, if any.
+        image: What the role's model declares.
+        name: The model's name, for the sentence of a refusal.
+        drawn: The size the first pass draws.
+        hires: Whether a second pass follows.
+
+    Returns:
+        The shift; None for the engine's own.
+
+    Raises:
+        problems.ProblemError: `not_expressible`, naming the node.
+    """
+    if sampling is None:
+        return None
+    title = _SAMPLING_TITLES[sampling.kind]
+    kind = image.model_sampling
+    if sampling.kind == kind and kind in {"sd3", "auraflow"}:
+        return sampling.shift
+    if sampling.kind == "flux" and kind == "auraflow":
+        # ComfyUI's flux shift is the logarithm of a flow's shift.
+        slope = (sampling.shift - sampling.base_shift) / (4096 - 256)
+        patches = sampling.width * sampling.height / (16 * 16)
+        return math.exp(patches * slope + sampling.base_shift - slope * 256)
+    if sampling.kind == "flux" and kind == "flux":
+        if hires:
+            instead = (
+                "and Bloom’s engine shifts each pass by the size it draws. "
+                "Remove it: the engine shifts by the size already."
+            )
+        elif (sampling.base_shift, sampling.shift) != _FLUX_SHIFTS or (
+            sampling.width * sampling.height != drawn[0] * drawn[1]
+        ):
+            instead = (
+                "and Bloom’s engine shifts it from 0.5 to 1.15 for the size "
+                f"drawn, {drawn[0]} × {drawn[1]}. Set those, or remove it."
+            )
+        else:
+            return None
+        raise _inexpressible(
+            sampling.node,
+            f"{title} “{sampling.node}” shifts {name}’s schedule from "
+            f"{sampling.base_shift:g} to {sampling.shift:g} for "
+            f"{sampling.width} × {sampling.height}, {instead}",
+        )
+    if kind is None:
+        instead = (
+            f"and {name} is not a flow model whose schedule Bloom’s engine "
+            "shifts. Remove it."
+        )
+    elif kind == "flux":
+        instead = (
+            f"and Bloom’s engine shifts {name}’s schedule only by the size "
+            "drawn, as Model Sampling Flux does. Remove it."
+        )
+    else:
+        instead = (
+            f"and {name}’s schedule is shifted as {_SAMPLING_TITLES[kind]} "
+            "shifts it. Use that node instead."
+        )
+    raise _inexpressible(
+        sampling.node,
+        f"{title} “{sampling.node}” shifts the schedule its way, {instead}",
+    )
+
+
+# Where ComfyUI rounds a mask up to white, half to even (0.5 is black); and
+# its grey, 0.5.
+_WHITE = 128
+
+
+def _masked(
+    start: EncodedLatent,
+    mask: MaskedLatent | EncodedLatent,
+    size: tuple[int, int],
+) -> tuple[str, str]:
+    """The picture to start from and the mask, for a masked start.
+
+    Each mask is stretched to its picture, as ComfyUI stretches it to the
+    latent, then cropped to the size drawn as the picture is. VAE Encode
+    (for Inpainting) greys the picture where its mask, rounded, is white,
+    and repaints there with the mask grown by `grow`.
+
+    Args:
+        start: The picture's VAE Encode.
+        mask: The outermost mask.
+        size: The size drawn.
+
+    Returns:
+        The picture, and the mask, as base64 PNGs.
+    """
+    pixels = start.pixels
+    if start.mask is not None:
+        picture = _read(pixels, "RGB", start.node, "init_image")
+        drawn = ImageOps.fit(picture, size)
+        rounded = _stretched(start.mask, picture.size, start.node, size)
+        rounded = rounded.point(lambda value: 255 * (value >= _WHITE))
+        grey = Image.new("RGB", size, (_WHITE,) * 3)
+        pixels = pictures.png(Image.composite(grey, drawn, rounded))
+        if mask is start:
+            return pixels, pictures.png(_grown(rounded, start.grow))
+        size_of = picture.size
+    else:
+        size_of = _size_of(start)
+    assert isinstance(mask, MaskedLatent)
+    noise = _stretched(mask.mask, size_of, mask.node, size)
+    return pixels, pictures.png(noise)
+
+
+def _stretched(
+    sent: str, picture: tuple[int, int], node: str, size: tuple[int, int]
+) -> Image.Image:
+    """A mask stretched to its picture, then cropped to the size drawn."""
+    mask = _read(sent, "L", node, "mask_image")
+    return ImageOps.fit(mask.resize(picture, Image.Resampling.BILINEAR), size)
+
+
+def _grown(mask: Image.Image, by: int) -> Image.Image:
+    """A mask of 0 and 255 grown as VAE Encode (for Inpainting) grows it.
+
+    ComfyUI convolves it with a `by` × `by` square of ones padded by
+    `ceil((by - 1) / 2)`: each pixel becomes the most of the square that
+    many pixels before it, an odd square centred, an even one reaching a
+    pixel further back. Repeated 3 × 3 squares grow it in linear time.
+    """
+    for _ in range((by - 1) // 2):
+        mask = mask.filter(ImageFilter.MaxFilter(3))
+    if by and by % 2 == 0:
+        for offset in ((1, 0), (0, 1)):
+            behind = Image.new("L", mask.size)
+            behind.paste(mask, offset)
+            mask = ImageChops.lighter(mask, behind)
+    return mask
+
+
+def _read(sent: str, mode: str, node: str, field: str) -> Image.Image:
+    """A picture a node was given; a refusal names the node."""
+    try:
+        return pictures.decode(sent, mode, field)
+    except problems.ProblemError as error:
+        error.problem.node = node
+        raise
+
+
+def _upscale_title(upscale: UpscaledLatent) -> str:
+    if upscale.scale_by is not None:
+        return LatentUpscaleByNode.title
+    return LatentUpscaleNode.title
+
+
+def _encode_title(start: EncodedLatent) -> str:
+    if start.mask is not None:
+        return VaeEncodeInpaintNode.title
+    return VaeEncodeNode.title
 
 
 def _schedule(

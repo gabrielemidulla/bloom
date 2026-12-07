@@ -342,6 +342,41 @@ NEGATIVE_PROMPT_LENGTH = 2000
 PROMPT_LENGTH = 100_000
 
 
+_Size = Annotated[
+    str, pydantic.StringConstraints(pattern=r"^(auto|\d{2,4}x\d{2,4})$")
+]
+
+
+class Hires(pydantic.BaseModel):
+    """A second pass over the first's latent, enlarged: a hires fix.
+
+    It runs with the first pass's prompts, seed, CFG scale, sampler and
+    scheduler, as ComfyUI's second KSampler does when given the same.
+
+    Attributes:
+        size: `WxH` of the picture drawn, kept up to the model's native
+            area and scaled down, aspect kept, beyond it; the first pass
+            (`size`) is scaled down with it.
+        steps: The steps it runs; the first pass's when unset.
+        denoise: The part of its schedule it runs, as ComfyUI's KSampler
+            means it: `steps` steps of a schedule of `int(steps /
+            denoise)`.
+        upscaler: How the latent is enlarged: `latent` (bilinear),
+            `latent_nearest_exact` or `latent_bicubic`.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    size: Annotated[
+        str, pydantic.StringConstraints(pattern=r"^\d{2,4}x\d{2,4}$")
+    ]
+    steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
+    denoise: Annotated[float, pydantic.Field(gt=0, le=1)] = 1.0
+    upscaler: Literal["latent", "latent_nearest_exact", "latent_bicubic"] = (
+        "latent"
+    )
+
+
 class ImagesIn(pydantic.BaseModel):
     """OpenAI image generation request; `model` is a role name.
 
@@ -370,6 +405,15 @@ class ImagesIn(pydantic.BaseModel):
             black kept; with `init_image` only, cropped as it is.
         ref_images: Pictures to condition on, as many as the model
             declares (at most 4), shrunk to 1 MP between them.
+        clip_skip: Which layer of its CLIP text encoder the prompt is
+            taken from, counted from the last (1); only where the model
+            declares `clip_skip`.
+        flow_shift: How far a flow model's schedule is shifted toward
+            noise, ComfyUI's `shift` (sigma = shift·t / (1 + (shift −
+            1)·t)); only where the model declares `model_sampling` `sd3`
+            or `auraflow`.
+        hires: A second pass at a larger size; the answer's `size` is
+            then its size.
         response_format: Only `b64_json`: Bloom keeps no pictures.
         stream: Answer with server-sent events: `image_generation.progress`
             while it works, one `image_generation.completed` per picture,
@@ -388,9 +432,7 @@ class ImagesIn(pydantic.BaseModel):
         pydantic.StringConstraints(min_length=1, max_length=PROMPT_LENGTH),
     ]
     n: Annotated[int, pydantic.Field(ge=1, le=4)] = 1
-    size: Annotated[
-        str, pydantic.StringConstraints(pattern=r"^(auto|\d{2,4}x\d{2,4})$")
-    ] = "auto"
+    size: _Size = "auto"
     seed: Annotated[int, pydantic.Field(ge=0, lt=2**31)] | None = None
     steps: Annotated[int, pydantic.Field(ge=1, le=100)] | None = None
     negative_prompt: (
@@ -407,6 +449,9 @@ class ImagesIn(pydantic.BaseModel):
     strength: Annotated[float, pydantic.Field(gt=0, le=1)] | None = None
     mask_image: Picture | None = None
     ref_images: Annotated[list[Picture], pydantic.Field(max_length=4)] = []
+    clip_skip: Annotated[int, pydantic.Field(ge=1, le=24)] | None = None
+    flow_shift: Annotated[float, pydantic.Field(gt=0, le=100)] | None = None
+    hires: Hires | None = None
     response_format: Literal["b64_json"] = "b64_json"
     stream: bool = False
 

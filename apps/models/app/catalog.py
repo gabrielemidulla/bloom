@@ -382,6 +382,13 @@ class ImageDefaults(_Strict):
             starting picture: inpainting, which needs `init_image`.
         ref_images: How many reference pictures it takes as conditioning
             (FLUX.2, Kontext-style editing), up to 4; 0 for none.
+        clip_skip: Whether a request may choose the layer of its CLIP
+            text encoder the prompt is taken from: only where that is its
+            only text encoder.
+        model_sampling: Which of ComfyUI's Model Sampling nodes describes
+            its schedule: `sd3` or `auraflow`, a flow a request may shift
+            (`flow_shift`); `flux`, a flow shifted by the size drawn,
+            which a request cannot change; unset for the rest.
     """
 
     size: Annotated[int, pydantic.Field(ge=256, le=2048, multiple_of=16)]
@@ -400,6 +407,8 @@ class ImageDefaults(_Strict):
     strength: Annotated[float, pydantic.Field(gt=0, le=1)] | None = None
     mask: bool = False
     ref_images: Annotated[int, pydantic.Field(ge=0, le=4)] = 0
+    clip_skip: bool = False
+    model_sampling: Literal["sd3", "auraflow", "flux"] | None = None
 
     @pydantic.model_validator(mode="after")
     def _coherent(self) -> Self:

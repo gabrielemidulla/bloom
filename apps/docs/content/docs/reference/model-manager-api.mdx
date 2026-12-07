@@ -186,7 +186,7 @@ The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `cha
 | `POST /v1/embeddings` | embed | `model`, `input` (a string or a list). |
 | `POST /v1/audio/transcriptions` | stt | A multipart form: `file`, `model`, optional `language`, `prompt`, `response_format` (default `json`), `temperature`. A `file` that cannot be decoded as audio, or holds none, fails with `400` and `unreadable_audio`. |
 | `POST /v1/audio/speech` | tts | `model`, `input`, optional `voice` (default `af_heart`), `response_format` (`wav` or `pcm`), `speed`. |
-| `POST /v1/images/generations` | image | `model`, `prompt` (up to 100,000 characters, as a graph's text), optional `size` (`WIDTHxHEIGHT` or `auto`), `n` (1 to 4), `seed`, `steps`, `cfg_scale`, `guidance`, `negative_prompt`, `sampler`, `scheduler`, `init_image`, `strength`, `mask_image`, `ref_images` and `stream`. See [Images](#images). |
+| `POST /v1/images/generations` | image | `model`, `prompt` (up to 100,000 characters, as a graph's text), optional `size` (`WIDTHxHEIGHT` or `auto`), `n` (1 to 4), `seed`, `steps`, `cfg_scale`, `guidance`, `negative_prompt`, `sampler`, `scheduler`, `init_image`, `strength`, `mask_image`, `ref_images`, `clip_skip`, `flow_shift`, `hires` and `stream`. See [Images](#images). |
 | `POST /v1/images/graph` | image | `model`, `nodes` and optional `stream`: a graph of ComfyUI's classic nodes. See [Image graphs](#image-graphs). |
 | `GET /v1/models` | any | The bound roles, in the OpenAI list shape. |
 
@@ -207,6 +207,8 @@ Every setting but `prompt`, `size`, `n` and `seed` works only where the bound mo
 Pictures are base64, bare or as a `data:` URL, at most 4 `ref_images`. The manager decodes each one itself and sends the engine a PNG it made: `init_image` and `mask_image` are cropped to fill the size actually drawn (after any scaling down, so any size and shape will do), and `ref_images` are shrunk to share 1 MP. Without `strength`, the model's own is used and returned. A request with `ref_images` always decodes in tiles, and reference pictures may need more memory (the model's `memory.ref_first_mb` for the first, `memory.ref_mb` for each past it): a model loaded in less restarts with more, once its requests are done, planned as a first load (idle models may be unloaded for it, and it waits for busy ones); where it could never fit, the request is refused at once (`insufficient_memory`), saying how many reference pictures would fit and what holds the memory.
 
 `notes` say what the pictures gave up, as on [`GET /loaded`](#routes) (with `X-Bloom-Unnamed`, which core sets for callers without `models:read`, a `shared` note says "other models" rather than naming them), `restarted` when the request waited for its model to restart (with more memory for its reference pictures, say), and `tiled`: decoded in tiles to fit in less memory than the model wants, which takes a few seconds longer. A model with all it wants decodes in one piece if its catalog entry says `memory.one_piece` and the request sends no reference pictures; otherwise it decodes in tiles, and with all it wants that is not a note.
+
+`clip_skip` takes the prompt from an earlier layer of a CLIP text encoder (1 is the last), on a model that declares `clip_skip`. `flow_shift` shifts a flow model's schedule toward noise, as ComfyUI's `shift` does (sigma = shift·t / (1 + (shift − 1)·t)), on a model whose `model_sampling` is `sd3` or `auraflow`. `hires` adds a second pass, a hires fix: `{"size": "WxH", "steps", "denoise", "upscaler"}`, where the first pass's latent is enlarged to `size` (`upscaler` `latent`, bilinear, the default; `latent_nearest_exact`; or `latent_bicubic`) and sampled again for `steps` (the first pass's without it) at `denoise` (ComfyUI's meaning, as in an [image graph](#image-graphs); default 1), with the first pass's prompts, seed and settings. Both passes are scaled down alike to keep `hires.size` within the native area, and the answer's `size` is the second's. A second pass's steps are held to the model's `max_steps`, and one whose schedule, `int(steps / denoise)`, is over 9,999 steps is refused (`parameter_out_of_range`).
 
 A model draws best near its native size, so `size` is a wish: `auto` is the native square, and a larger size keeps its shape but is scaled down to the native area, with sides rounded to multiples of 16. Without `seed` the manager picks one; picture *i* of `n` uses `seed + i`, so a seed makes the same pictures again. Without `steps`, the model's own default is used.
 
@@ -249,22 +251,39 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 | `sd.empty_latent` | Empty Latent Image | `width`, `height` | `latent` |
 | `sd.sampler` | KSampler | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
 | `sd.vae_encode` | VAE Encode | `pixels`, `vae` | `latent` |
+| `sd.vae_encode_inpaint` | VAE Encode (for Inpainting) | `pixels`, `vae`, `mask`, `grow_mask_by` | `latent` |
+| `sd.set_latent_noise_mask` | Set Latent Noise Mask | `samples`, `mask` | `latent` |
+| `sd.latent_upscale` | Upscale Latent | `samples`, `upscale_method`, `width`, `height`, `crop` | `latent` |
+| `sd.latent_upscale_by` | Upscale Latent By | `samples`, `upscale_method`, `scale_by` | `latent` |
+| `sd.clip_set_last_layer` | CLIP Set Last Layer | `clip`, `stop_at_clip_layer` | `clip` |
+| `sd.model_sampling_sd3` | Model Sampling SD3 | `model`, `shift` | `model` |
+| `sd.model_sampling_auraflow` | Model Sampling AuraFlow | `model`, `shift` | `model` |
+| `sd.model_sampling_flux` | Model Sampling Flux | `model`, `max_shift`, `base_shift`, `width`, `height` | `model` |
+| `sd.flux_guidance` | Flux Guidance | `conditioning`, `guidance` | `conditioning` |
 | `sd.vae_decode` | VAE Decode | `samples`, `vae` | |
 
-Load Checkpoint takes nothing: its checkpoint is the role's model. CLIP Text Encode's `text` is sent as typed, up to 100,000 characters; empty is none. Empty Latent Image's sides are 16 to 4,096: one alone makes a square, neither is the model's native size. VAE Encode's `pixels` is a picture as `init_image` takes it. KSampler's `steps` are 1 to 100, `cfg` 1 to 30 and `denoise` 0.01 to 1 (default 1). VAE Decode's picture is the answer.
+Load Checkpoint takes nothing: its checkpoint is the role's model. CLIP Text Encode's `text` is sent as typed, up to 100,000 characters; empty is none. Empty Latent Image's sides are 16 to 4,096: one alone makes a square, neither is the model's native size. VAE Encode's `pixels` is a picture as `init_image` takes it. KSampler's `steps` are 1 to 100, `cfg` 1 to 30 and `denoise` 0.01 to 1 (default 1). VAE Decode's picture is the answer. The other nodes take ComfyUI's inputs, with its defaults and ranges: a `mask` is a picture as `mask_image` takes it.
 
 The manager folds the graph into the one [picture request](#images) it amounts to, and draws and answers it exactly as `POST /v1/images/generations` would, stream and checks included: the positive text is the `prompt`, the negative the `negative_prompt`, Empty Latent Image the `size`, VAE Encode the `init_image` at that picture's own proportions (either size scaled down to the model's native area and rounded to 16, as a `size` is), and KSampler's settings the request's `seed`, `steps`, `cfg_scale`, `sampler` and `scheduler`. Nodes the VAE Decode does not take from are ignored. A graph and the request it folds into draw the same picture.
 
 `denoise` is ComfyUI's: below 1, a KSampler runs the last `steps` steps of a schedule of `int(steps / denoise)` steps, from the picture VAE Encode made. The manager asks the engine for that schedule and the `strength` that keeps exactly those steps (the engine keeps `min(floor(total × strength) + 1, total)` of them), so `steps` must fit within the model's `max_steps` once divided (`parameter_out_of_range`, on the KSampler). A `denoise` below 1 from an Empty Latent Image has no picture to keep.
 
-Each refusal of the graph names the node it is about in `node`, before anything loads:
+The other nodes fold into the request's other settings:
+
+- **A second KSampler** that samples what the first made, through Upscale Latent, Upscale Latent By or directly, is `hires`: its `steps` and `denoise` are the second pass's, and the upscale its `size` (each side in whole eighths, as ComfyUI rounds them) and `upscaler` (`nearest-exact`, `bilinear` or `bicubic`). The engine runs the second pass with the first's prompts, CFG scale, sampler, scheduler, model and seed, so the two KSamplers must agree on them; a seed on either is both passes' seed.
+- **Set Latent Noise Mask** over a VAE Encode is the `mask_image`, stretched to the picture as ComfyUI stretches it; the last one set wins, and it carries into a second pass. **VAE Encode (for Inpainting)** greys the picture where its mask is white (rounded, as ComfyUI rounds it) and sends the mask grown by `grow_mask_by` pixels, as ComfyUI's convolution grows it. Both are worked out at the size drawn: a picture larger than the model's native area is scaled down first.
+- **CLIP Set Last Layer** is `clip_skip` (`-stop_at_clip_layer`); the prompt and, above a CFG scale of 1, the negative must be taken from the same layer.
+- **Flux Guidance** on the prompt is `guidance`; above a CFG scale of 1 the negative must have the same.
+- **Model Sampling SD3** and **Model Sampling AuraFlow** are `flow_shift` on a model whose catalog entry says its `model_sampling` is that node's. **Model Sampling Flux** on an `auraflow` model is the `flow_shift` of e to its shift; on a `flux` model the engine already shifts each pass by its size, so the node is taken only as it does that (0.5 to 1.15, for the size drawn, one pass).
+
+The last of each modifier on a link is the one taken, as in ComfyUI. Each refusal of the graph names the node it is about in `node`, before anything loads:
 
 | Code | When |
 | --- | --- |
 | `invalid_graph` | Not exactly one VAE Decode; a link to a node or output that is not there, or of the wrong kind; links in a loop; no positive text; a negative over 2,000 characters. |
-| `not_expressible` | What one picture request cannot say: a VAE Decode not fed by a KSampler, a KSampler that starts from another KSampler's latent, or a `denoise` below 1 from an Empty Latent Image. `detail` says what to change. |
+| `not_expressible` | What one picture request cannot say: a VAE Decode not fed by a KSampler; a third KSampler; a second that differs from the first in what the engine shares between passes; an upscale that is not between two KSamplers, by `area` or `bislerp`, or cropping; a mask over an Empty Latent Image or between two KSamplers; prompts taken from different CLIP layers or guided differently; a Model Sampling node the model's schedule does not shift as; or a `denoise` below 1 from an Empty Latent Image. `detail` says what to change. |
 
-A problem of the request it folds into, such as `feature_unsupported` or `invalid_image`, is answered as `images/generations` answers it.
+A problem of the request it folds into, such as `feature_unsupported` or `invalid_image`, is answered as `images/generations` answers it, on the node that set it.
 
 ### Thinking [#thinking]
 
