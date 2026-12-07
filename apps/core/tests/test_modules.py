@@ -464,6 +464,36 @@ def test_module_learns_its_slots_context_window(admin: httpx.Client) -> None:
     assert plan["slots"][0]["context"] == seen["tokens"]
 
 
+@pytest.mark.parametrize(
+    ("family", "supported", "loras"),
+    [
+        ("sdxl", True, ["paper-cut"]),
+        # Takes LoRAs, but the library has only SDXL ones: none fit.
+        ("flux2-klein-4b", True, []),
+        ("sd3", False, []),
+        (None, False, []),
+    ],
+)
+def test_module_learns_the_loras_its_slot_model_takes(
+    admin: httpx.Client,
+    monkeypatch: pytest.MonkeyPatch,
+    family: str | None,
+    supported: bool,
+    loras: list[str],
+) -> None:
+    monkeypatch.setattr(fake_models, "tiny_family", family)
+    klein = {"id": "flux2-klein-4b", "name": "FLUX.2 klein 4B", "loras": True}
+    families = [*fake_models._settings["families"], klein]  # noqa: SLF001
+    monkeypatch.setitem(fake_models._settings, "families", families)  # noqa: SLF001
+
+    seen = admin.get("/api/modules/probe/loras").json()
+
+    assert seen["family"] == family
+    assert seen["supported"] is supported
+    assert (seen["why_not"] is None) is supported
+    assert [lora["id"] for lora in seen["loras"]] == loras
+
+
 def test_module_without_models_permission_is_not_told_its_models(
     admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -481,8 +511,10 @@ def test_module_without_models_permission_is_not_told_its_models(
     )
 
     seen = admin.get("/api/modules/probe/context").json()
+    loras = admin.get("/api/modules/probe/loras").json()
 
     assert seen == {"code": "permission_missing", "status": 403}
+    assert loras == seen
 
 
 def test_module_token_reaches_nothing_else(admin: httpx.Client) -> None:

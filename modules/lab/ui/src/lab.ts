@@ -1,6 +1,6 @@
 import {createContext, useContext} from 'react';
 
-import type {NodeType, Painter, Problem, WorkflowIn} from './api';
+import type {Loras, NodeType, Painter, Problem, WorkflowIn} from './api';
 import type {RunView} from './run';
 
 /** A change to the workflow; `key` merges quick changes into one undo. */
@@ -18,6 +18,11 @@ export interface Lab {
   doc: WorkflowIn;
   types: Map<string, NodeType>;
   painter: Painter | null;
+  /**
+   * The library's LoRAs the painter takes: undefined until listed, null
+   * when they could not be.
+   */
+  loras: Loras | null | undefined;
   run: RunView | null;
   /** What stops the workflow from running, by node. */
   problems: Record<string, Problem[]>;

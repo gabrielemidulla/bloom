@@ -16,7 +16,7 @@ its node.
 """
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Mapping
 import dataclasses
 import io
 import math
@@ -29,6 +29,7 @@ from PIL import ImageOps
 import pydantic
 
 from app import catalog
+from app import library
 from app import pictures
 from app import problems
 from app import schemas
@@ -94,11 +95,25 @@ def socket_of(inputs: type[pydantic.BaseModel], name: str) -> Socket | None:
 
 
 @dataclasses.dataclass(frozen=True)
+class Applied:
+    """A LoRA a Load LoRA node applies to a MODEL or a CLIP."""
+
+    node: str
+    title: str
+    lora: str
+    strength: float
+
+
+@dataclasses.dataclass(frozen=True)
 class Loaded:
-    """A MODEL, CLIP or VAE: a part of the role's model, as a node loads it."""
+    """A MODEL, CLIP or VAE: a part of the role's model, as a node loads it.
+
+    `loras` are the LoRAs applied to it on the way, in order.
+    """
 
     node: str
     part: Literal["model", "clip", "vae"]
+    loras: tuple[Applied, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -295,6 +310,101 @@ class LoadCheckpointNode(_Node):
             "clip": Loaded(node, "clip"),
             "vae": Loaded(node, "vae"),
         }
+
+
+# A LoRA's strength, as ComfyUI's Load LoRA takes it.
+_STRENGTH = schemas.LORA_STRENGTH
+_MOST_LORAS = schemas.MOST_LORAS
+_Strength = Annotated[float, pydantic.Field(ge=-_STRENGTH, le=_STRENGTH)]
+
+
+class LoadLoraInputs(_Inputs):
+    """Load LoRA's inputs, as ComfyUI names them.
+
+    Attributes:
+        model: The diffusion model to apply it to.
+        clip: The text encoder to apply it to.
+        lora_name: The LoRA: its library id (`GET /library/entries`).
+        strength_model: How strongly it changes the diffusion model.
+        strength_clip: How strongly it changes the text encoder. Bloom's
+            engine applies one strength to both: for a LoRA that changes
+            the text encoder, the two must be equal.
+    """
+
+    model: Link = _handle("model")
+    clip: Link = _handle("clip")
+    lora_name: library.EntryId
+    strength_model: _Strength = 1.0
+    strength_clip: _Strength = 1.0
+
+
+class LoadLoraNode(_Node):
+    """Load LoRA: a LoRA from the library, applied to a MODEL and a CLIP."""
+
+    title: ClassVar[str] = "Load LoRA"
+    outputs: ClassVar[dict[str, Socket]] = {"model": "model", "clip": "clip"}
+
+    type: Literal["sd.load_lora"]
+    inputs: LoadLoraInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        given = self.inputs
+        on_model = Applied(
+            node, self.title, given.lora_name, given.strength_model
+        )
+        on_clip = Applied(
+            node, self.title, given.lora_name, given.strength_clip
+        )
+        return {
+            "model": _with_lora(follow("model"), on_model),
+            "clip": _with_lora(follow("clip"), on_clip),
+        }
+
+
+def _with_lora(part: Model | Clip, applied: Applied) -> Model | Clip:
+    """A MODEL or CLIP with one more LoRA on the part its wrappers wrap.
+
+    ComfyUI patches the weights under Model Sampling and CLIP Set Last
+    Layer, so a LoRA after one is the same as a LoRA before it.
+    """
+    if isinstance(part, ModelSampling):
+        return dataclasses.replace(part, model=_with_lora(part.model, applied))
+    if isinstance(part, ClipLayer):
+        return dataclasses.replace(part, clip=_with_lora(part.clip, applied))
+    return dataclasses.replace(part, loras=(*part.loras, applied))
+
+
+class LoadLoraModelOnlyInputs(_Inputs):
+    """Load LoRA (model only)'s inputs, as ComfyUI names them.
+
+    Attributes:
+        model: The diffusion model to apply it to.
+        lora_name: The LoRA: its library id.
+        strength_model: How strongly it changes the diffusion model.
+    """
+
+    model: Link = _handle("model")
+    lora_name: library.EntryId
+    strength_model: _Strength = 1.0
+
+
+class LoadLoraModelOnlyNode(_Node):
+    """Load LoRA (model only): a LoRA applied to a MODEL alone."""
+
+    title: ClassVar[str] = "Load LoRA (model only)"
+    outputs: ClassVar[dict[str, Socket]] = {"model": "model"}
+
+    type: Literal["sd.load_lora_model_only"]
+    inputs: LoadLoraModelOnlyInputs
+
+    @override
+    def lower(self, node: str, follow: Follow) -> dict[str, Value]:
+        given = self.inputs
+        applied = Applied(
+            node, self.title, given.lora_name, given.strength_model
+        )
+        return {"model": _with_lora(follow("model"), applied)}
 
 
 class EncodePromptInputs(_Inputs):
@@ -782,6 +892,8 @@ class VaeDecodeNode(_Node):
 
 Node = Annotated[
     LoadCheckpointNode
+    | LoadLoraNode
+    | LoadLoraModelOnlyNode
     | EncodePromptNode
     | EmptyLatentNode
     | SamplerNode
@@ -1078,6 +1190,7 @@ def fold(
     name: str,
     role: str,
     stream: bool = False,
+    covers: Mapping[str, Collection[str]] | None = None,
 ) -> schemas.ImagesIn:
     """Back-end B: the one picture request a lowered graph amounts to.
 
@@ -1092,6 +1205,7 @@ def fold(
     enlarged or not, is `hires`; a mask is `mask_image`; CLIP Set Last
     Layer is `clip_skip`, Flux Guidance `guidance`, and a Model Sampling
     node `flow_shift` where the model's schedule is shifted as it says.
+    Load LoRA chains fold into `loras` (`_chain`).
 
     Args:
         picture: What the graph's VAE Decode draws.
@@ -1099,6 +1213,7 @@ def fold(
         name: The model's name, for the sentence of a refusal.
         role: The role, the request's `model`.
         stream: The request streams.
+        covers: The parts of a model each library LoRA changes, by id.
 
     Returns:
         The request; `images/generations` checks it against the model.
@@ -1108,7 +1223,7 @@ def fold(
             request cannot say this), `invalid_graph` (no prompt, or one
             too long), `invalid_image` (a picture or mask cannot be read),
             or `parameter_out_of_range` (the schedule is too long for the
-            model).
+            model); `lora_not_found` naming the Load LoRA.
     """
     passes = _passes(picture)
     first, start = passes.first, passes.start
@@ -1161,6 +1276,10 @@ def fold(
         "clip_skip": -layer.layer if layer else None,
         "guidance": guided.guidance if guided else None,
         "stream": stream,
+        "loras": [
+            {"id": lora, "strength": strength}
+            for lora, strength in _chain(first, covers or {})
+        ],
     }
     if isinstance(start, EmptyLatent):
         if first.denoise != 1:
@@ -1240,7 +1359,115 @@ def places(picture: Decoded) -> dict[str, str]:
     ):
         if value is not None:
             at[field] = value.node
+    for index, applied in enumerate(_applied(first)):
+        at[f"loras.{index}"] = applied.node
     return at
+
+
+def _root(part: Model | Clip) -> Loaded:
+    """The part a chain of Model Sampling or CLIP Set Last Layer wraps."""
+    while not isinstance(part, Loaded):
+        part = part.model if isinstance(part, ModelSampling) else part.clip
+    return part
+
+
+def _applied(sampled: SampledLatent) -> list[Applied]:
+    """The first Load LoRA of each LoRA a KSampler's chains apply."""
+    first: dict[str, Applied] = {}
+    clip = _prompt(sampled.positive)[0].clip
+    for applied in (*_root(sampled.model).loras, *_root(clip).loras):
+        first.setdefault(applied.lora, applied)
+    return list(first.values())
+
+
+def _sums(applied: Collection[Applied]) -> dict[str, float]:
+    """The strength a chain applies each LoRA at: ComfyUI adds them."""
+    sums: dict[str, float] = {}
+    for one in applied:
+        sums[one.lora] = sums.get(one.lora, 0.0) + one.strength
+    return sums
+
+
+def _loras_of(sampled: SampledLatent) -> tuple[dict[str, float], ...]:
+    """The LoRAs a KSampler samples with, as far as two passes can differ."""
+    clip = _prompt(sampled.positive)[0].clip
+    return _sums(_root(sampled.model).loras), _sums(_root(clip).loras)
+
+
+def _chain(
+    sampled: SampledLatent, covers: Mapping[str, Collection[str]]
+) -> list[tuple[str, float]]:
+    """The LoRAs a KSampler's chains apply: id and strength.
+
+    ComfyUI adds what each Load LoRA applies to the model and to the text
+    encoder; so does Bloom's engine, at one strength for both parts of a
+    file. So a LoRA whose two sums differ cannot be said, unless it
+    changes the model alone: then its CLIP strength does nothing.
+    The prompt and the negative prompt are encoded by one text encoder.
+
+    Raises:
+        problems.ProblemError: `lora_not_found` or `not_expressible`,
+            naming the Load LoRA.
+    """
+    positive = _root(_prompt(sampled.positive)[0].clip).loras
+    negative_prompt = _prompt(sampled.negative)[0]
+    negative = _root(negative_prompt.clip).loras
+    if negative != positive and negative_prompt.text:
+        node = (negative or positive)[-1].node
+        raise _inexpressible(
+            node,
+            f"The prompt and the negative prompt of KSampler "
+            f"“{sampled.node}” go through different LoRAs, and Bloom’s "
+            "engine encodes both with the same ones. Link both CLIP Text "
+            "Encodes to the same CLIP.",
+        )
+    model, clip = _loras_of(sampled)
+    found = []
+    for applied in _applied(sampled):
+        parts = covers.get(applied.lora)
+        what = f"{applied.title} “{applied.node}”"
+        if parts is None:
+            raise problems.ProblemError(
+                400,
+                "lora_not_found",
+                "LoRA not found",
+                f"{what} names {applied.lora!r}, which is not in the "
+                "library. Choose a LoRA it has.",
+                node=applied.node,
+            )
+        on_model = model.get(applied.lora, 0.0)
+        on_clip = clip.get(applied.lora, 0.0)
+        if "text_encoder" in parts and not math.isclose(
+            on_model, on_clip, abs_tol=1e-9
+        ):
+            raise _inexpressible(
+                applied.node,
+                f"{what} applies {applied.lora!r} at {on_model:g} to the "
+                f"model and {on_clip:g} to the text encoder. It changes "
+                "both, and Bloom’s engine applies it to both at one "
+                "strength. Use Load LoRA with its two strengths equal.",
+            )
+        strength = on_model if "model" in parts else on_clip
+        if not strength or not parts:
+            continue
+        if not -_STRENGTH <= strength <= _STRENGTH:
+            raise _inexpressible(
+                applied.node,
+                f"The Load LoRAs from {what} on apply {applied.lora!r} at "
+                f"{strength:g} in all, and Bloom’s engine applies a LoRA at "
+                f"−{_STRENGTH:g} to {_STRENGTH:g}. Lower their strengths.",
+            )
+        found.append((applied, strength))
+    if len(found) > _MOST_LORAS:
+        applied = found[_MOST_LORAS][0]
+        raise _inexpressible(
+            applied.node,
+            f"{applied.title} “{applied.node}” is the "
+            f"{_MOST_LORAS + 1}th LoRA KSampler “{sampled.node}” draws "
+            f"with, and Bloom’s engine draws with at most {_MOST_LORAS}. "
+            "Remove a Load LoRA.",
+        )
+    return [(applied.lora, strength) for applied, strength in found]
 
 
 def _prompt(prompt: Prompt) -> tuple[Conditioning, Guided | None]:
@@ -1360,6 +1587,12 @@ def _hires(
             _schedule_of(second.model),
             _schedule_of(first.model),
             "Give both the same model.",
+        ),
+        (
+            "other LoRAs",
+            _loras_of(second),
+            _loras_of(first),
+            "Give both the same Load LoRAs.",
         ),
         (
             "another CFG scale",

@@ -1,0 +1,73 @@
+{
+ "id": 135867,
+ "modelId": 122359,
+ "name": "v1.0",
+ "nsfwLevel": 1,
+ "createdAt": "2023-08-07T14:51:04.506Z",
+ "updatedAt": "2025-02-14T21:43:00.929Z",
+ "status": "Published",
+ "publishedAt": "2023-08-07T14:55:02.627Z",
+ "trainedWords": [],
+ "trainingStatus": null,
+ "trainingDetails": null,
+ "baseModel": "SDXL 1.0",
+ "baseModelType": "Standard",
+ "uploadType": "Created",
+ "usageControl": "Download",
+ "licensingFee": null,
+ "paidAccess": null,
+ "air": "urn:air:sdxl:lora:civitai:122359@135867",
+ "model": {
+  "name": "Detail Tweaker XL",
+  "type": "LORA",
+  "nsfw": false,
+  "poi": false
+ },
+ "downloadUrl": "https://civitai.com/api/download/models/135867",
+ "files": [
+  {
+   "id": 99264,
+   "sizeKB": 223097.9921875,
+   "name": "add-detail-xl.safetensors",
+   "type": "Model",
+   "pickleScanResult": "Success",
+   "virusScanResult": "Success",
+   "metadata": {
+    "format": "SafeTensor",
+    "size": null,
+    "fp": null
+   },
+   "hashes": {
+    "AutoV1": "29A40D2E",
+    "AutoV2": "0D9BD1B873",
+    "SHA256": "0D9BD1B873A7863E128B4672E3E245838858F71469A3CEC58123C16C06F83BD7",
+    "CRC32": "A94E124F",
+    "BLAKE3": "595854A2079ABB9AF0FD84830DDF1142ABFFAA70DEBF51C25C2E73A248CB11CA",
+    "AutoV3": "9C783C8CE46C",
+    "SHA256_12": "0D9BD1B873A7"
+   },
+   "primary": true,
+   "downloadUrl": "https://civitai.com/api/download/models/135867?fileId=99264"
+  }
+ ],
+ "images": [
+  {
+   "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/217179cb-87a0-4e96-8d77-e410f757aba0/original=true/1917130.jpeg",
+   "nsfwLevel": 1,
+   "width": 2698,
+   "height": 1158,
+   "type": "image",
+   "minor": false,
+   "poi": false
+  },
+  {
+   "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/1132c8aa-053e-468b-9f80-32a071f73f57/original=true/1917133.jpeg",
+   "nsfwLevel": 1,
+   "width": 2698,
+   "height": 1158,
+   "type": "image",
+   "minor": false,
+   "poi": false
+  }
+ ]
+}

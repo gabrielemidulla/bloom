@@ -161,6 +161,124 @@ def test_inference_requires_sign_in_or_module_token(
     assert fake_models.calls == []
 
 
+_LIBRARY = "/api/v1/models/library"
+# What changes the library, which needs `models:manage` in either mode.
+_LIBRARY_CHANGES = [
+    ("POST", f"{_LIBRARY}/imports", {"source": "civitai", "id": "101"}),
+    ("DELETE", f"{_LIBRARY}/entries/paper-cut", None),
+    ("PATCH", f"{_LIBRARY}/settings", {"max_level": "r"}),
+]
+
+
+def _set_mode(client: httpx.Client, mode: str) -> None:
+    response = client.patch("/api/v1/auth/me", json={"mode": mode})
+    assert response.status_code == httpx.codes.OK, response.text
+
+
+@pytest.mark.parametrize("mode", ["simple", "advanced"])
+@pytest.mark.parametrize("call", _LIBRARY_CHANGES)
+def test_changing_the_library_needs_models_manage_in_both_modes(
+    admin: httpx.Client,
+    member: httpx.Client,
+    mode: str,
+    call: tuple[str, str, dict | None],
+) -> None:
+    method, path, body = call
+    _set_mode(member, mode)
+    _set_mode(admin, mode)
+
+    refused = member.request(method, path, json=body)
+    calls = list(fake_models.calls)
+    allowed = admin.request(method, path, json=body)
+
+    assert refused.status_code == httpx.codes.FORBIDDEN
+    assert refused.json()["code"] == "permission_denied"
+    assert not [c for c in calls if c[1].startswith("/library")]
+    assert allowed.is_success, allowed.text
+
+
+@pytest.mark.parametrize("mode", ["simple", "advanced"])
+def test_anyone_who_reads_models_may_browse_the_library(
+    member: httpx.Client, mode: str
+) -> None:
+    _set_mode(member, mode)
+
+    found = member.get(f"{_LIBRARY}/search", params={"q": "paper cut"})
+    offer = member.get(f"{_LIBRARY}/sources/civitai/versions/101")
+    imports = member.get(f"{_LIBRARY}/imports")
+    entries = member.get(f"{_LIBRARY}/entries")
+    settings = member.get(f"{_LIBRARY}/settings")
+
+    assert found.json()["items"][0]["trained_words"] == ["papercut"]
+    assert offer.json()["disk_free_after_bytes"] == 0
+    assert imports.json()[0]["status"] == "running"
+    assert entries.json()[0]["origin"]["source"] == "civitai"
+    assert settings.json()["families"][0]["loras"] is True
+    assert ("GET", "/library/search", b"") in fake_models.calls
+
+
+def test_library_search_sends_only_the_filters_given(
+    member: httpx.Client,
+) -> None:
+    fake_models.searches.clear()
+
+    member.get(f"{_LIBRARY}/search", params={"q": "paper & cut"})
+    too_long = member.get(f"{_LIBRARY}/search", params={"q": "a" * 101})
+
+    assert fake_models.searches == ["source=civitai&q=paper+%26+cut"]
+    assert too_long.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+
+
+def test_library_rate_limits_pass_through_with_retry_after(
+    member: httpx.Client,
+) -> None:
+    response = member.get(f"{_LIBRARY}/search", params={"source": "hf"})
+
+    assert response.status_code == httpx.codes.TOO_MANY_REQUESTS
+    assert response.json()["code"] == "source_rate_limited"
+    assert response.headers["retry-after"] == "3"
+
+
+def test_deleting_a_library_entry_in_use_is_refused(
+    admin: httpx.Client,
+) -> None:
+    response = admin.delete(f"{_LIBRARY}/entries/busy")
+
+    assert response.status_code == httpx.codes.CONFLICT
+    assert response.json()["code"] == "in_use"
+
+
+def test_library_keys_are_passed_on_and_never_shown(
+    admin: httpx.Client,
+) -> None:
+    response = admin.patch(
+        f"{_LIBRARY}/settings", json={"civitai_key": "secret-key"}
+    )
+
+    assert response.json()["civitai_key"] is True
+    assert "secret-key" not in response.text
+    assert (
+        "PATCH",
+        "/library/settings",
+        {"civitai_key": "secret-key"},
+    ) in fake_models.calls
+
+
+def test_library_thumbnails_pass_through_as_webp(member: httpx.Client) -> None:
+    response = member.get(f"{_LIBRARY}/thumbnails/{'0' * 32}")
+    bad = member.get(f"{_LIBRARY}/thumbnails/..%2Fsecrets")
+
+    assert response.content == b"RIFF-webp"
+    assert member.get(
+        f"{_LIBRARY}/thumbnails/{'0' * 32}", params={"reveal": True}
+    ).content == (b"RIFF-webp-revealed")
+    assert response.headers["content-type"] == "image/webp"
+    assert bad.status_code in (
+        httpx.codes.NOT_FOUND,
+        httpx.codes.UNPROCESSABLE_ENTITY,
+    )
+
+
 def test_model_manager_events_are_forwarded(member: httpx.Client) -> None:
     with member.stream("GET", "/api/v1/events", timeout=10) as stream:
         lines = []

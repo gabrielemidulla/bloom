@@ -1,0 +1,67 @@
+{
+ "_id": "64cbfc5371a7bbb60c367aba",
+ "id": "nerijs/pixel-art-xl",
+ "private": false,
+ "pipeline_tag": "text-to-image",
+ "library_name": "diffusers",
+ "tags": [
+  "diffusers",
+  "text-to-image",
+  "stable-diffusion",
+  "lora",
+  "base_model:stabilityai/stable-diffusion-xl-base-1.0",
+  "base_model:adapter:stabilityai/stable-diffusion-xl-base-1.0",
+  "license:creativeml-openrail-m",
+  "region:us"
+ ],
+ "downloads": 43970,
+ "likes": 671,
+ "modelId": "nerijs/pixel-art-xl",
+ "author": "nerijs",
+ "sha": "8bf4a4d9ea283e00a51fafda8e0539f8248ea037",
+ "lastModified": "2023-11-09T18:45:23.000Z",
+ "gated": false,
+ "disabled": false,
+ "model-index": null,
+ "config": {},
+ "cardData": {
+  "license": "creativeml-openrail-m",
+  "tags": [
+   "text-to-image",
+   "stable-diffusion",
+   "lora",
+   "diffusers"
+  ],
+  "base_model": "stabilityai/stable-diffusion-xl-base-1.0",
+  "instance_prompt": "pixel art",
+  "widget": [
+   {
+    "text": "pixel art, a cute corgi, simple, flat colors"
+   }
+  ]
+ },
+ "siblings": [
+  {
+   "rfilename": ".gitattributes",
+   "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+   "size": 1519
+  },
+  {
+   "rfilename": "README.md",
+   "blobId": "cd4543f2b030625a1183c2cd4cc7fbcb05936e07",
+   "size": 2030
+  },
+  {
+   "rfilename": "pixel-art-xl.safetensors",
+   "blobId": "fe5524890cd0a7390ec1ff835788be4e6a3304db",
+   "size": 170543052,
+   "lfs": {
+    "sha256": "4234637cb80c998f41e348e6a6cb6bc20d8d038b2b0f256b6129b3b5e353eef7",
+    "size": 170543052,
+    "pointerSize": 134
+   }
+  }
+ ],
+ "createdAt": "2023-08-03T19:13:23.000Z",
+ "usedStorage": 170543052
+}

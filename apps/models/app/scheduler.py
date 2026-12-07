@@ -698,7 +698,8 @@ class Scheduler:
                 raise LoadFailedError(
                     f"{spec.name or spec.key} failed to start "
                     "with the memory this request needs, and runs again as "
-                    "it was. Send fewer reference pictures, or try again"
+                    "it was. Send fewer reference pictures or LoRAs, or try "
+                    "again"
                 )
             return restarted
         if decided.spec is not None:

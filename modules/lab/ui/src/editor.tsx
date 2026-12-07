@@ -64,6 +64,8 @@ import {
   getPainter,
   getWorkflow,
   type InvalidWorkflow,
+  listLoras,
+  type Loras,
   type NodeType,
   type Painter,
   type Problem,
@@ -542,6 +544,7 @@ function Canvas({
   );
   const [selectedEdges, setSelectedEdges] = useState<Set<string>>(new Set());
   const [painter, setPainter] = useState<Painter | null>(null);
+  const [loras, setLoras] = useState<Loras | null>();
   // The graph is drawn once the painter says which rows its nodes have,
   // so it is placed at its full height.
   const [painterKnown, setPainterKnown] = useState(false);
@@ -568,6 +571,16 @@ function Canvas({
     getPainter()
       .then(setPainter, () => setPainter(null))
       .finally(() => setPainterKnown(true));
+  }, []);
+
+  // Listed again on coming back, as from adding one in Models › Find. A
+  // failed relisting keeps a list that worked.
+  useEffect(() => {
+    const list = () =>
+      void listLoras().then(setLoras, () => setLoras(before => before ?? null));
+    list();
+    window.addEventListener('focus', list);
+    return () => window.removeEventListener('focus', list);
   }, []);
 
   useEffect(() => {
@@ -738,6 +751,7 @@ function Canvas({
     doc,
     types: byType,
     painter,
+    loras,
     run: view,
     problems,
     change,

@@ -95,9 +95,9 @@ def test_shipped_image_needs_cover_what_was_measured(
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant(variant_id)
-    need = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None).need(
-        variant, "cuda", 0
-    )
+    need = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    ).need(variant, "cuda", 0)
     gpu = ledger.Placement("cuda:0", need)
 
     assert variant.memory.one_piece
@@ -125,7 +125,9 @@ def test_klein_4b_with_references_stays_within_its_grant(
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant("flux.2-klein-4b-q4_0")
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     spec = ledger.LoadSpec(
         "klein",
         "sdcpp",
@@ -179,7 +181,9 @@ def test_klein_4b_measured_at_its_budgets_stays_within_its_reserve(
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant(variant_id)
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     spec = ledger.LoadSpec(
         "klein",
         "sdcpp",
@@ -200,7 +204,9 @@ def test_klein_4b_q8_never_takes_a_reference_where_one_failed() -> None:
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant("flux.2-klein-4b-q8_0")
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
     spec = ledger.LoadSpec(
         "klein",
         "sdcpp",
@@ -258,7 +264,9 @@ def test_on_the_cpu_an_image_model_holds_its_encoders_too() -> None:
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant("flux.2-klein-4b-q4_0")
-    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
 
     need = engine.need(variant, "cpu", 0)
 

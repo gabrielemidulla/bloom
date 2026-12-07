@@ -7,6 +7,18 @@ const OTHER: Record<Mode, Mode> = {simple: 'advanced', advanced: 'simple'};
 /** The mode the page shows, as `<html data-mode>` says. */
 const shown = (page: Page) => page.locator('html');
 
+/**
+ * A switch's save, to await before the test ends: the page shows the new
+ * mode at once, and a save landing after `afterEach` would undo it.
+ */
+const savedMode = (page: Page) =>
+  page.waitForResponse(
+    response =>
+      response.url().endsWith('/api/v1/auth/me') &&
+      response.request().method() === 'PATCH' &&
+      response.ok(),
+  );
+
 test.afterEach(async ({page, mode}) => {
   // Each switch below is put back, so the next test sees the project's mode
   // even when this one failed half way.
@@ -58,8 +70,10 @@ test('the user menu switches the mode', async ({page, mode}) => {
     'aria-checked',
     String(mode === 'advanced'),
   );
+  const saved = savedMode(page);
   await item.click();
   await expect(shown(page)).toHaveAttribute('data-mode', OTHER[mode]);
+  await saved;
 });
 
 test('the palette switches the mode', async ({page, mode}) => {
@@ -67,6 +81,7 @@ test('the palette switches the mode', async ({page, mode}) => {
   await page.getByRole('button', {name: 'Search'}).click();
   const palette = page.getByRole('dialog');
   await palette.getByRole('combobox').fill('mode');
+  const saved = savedMode(page);
   await palette
     .getByRole('option', {
       name:
@@ -74,6 +89,7 @@ test('the palette switches the mode', async ({page, mode}) => {
     })
     .click();
   await expect(shown(page)).toHaveAttribute('data-mode', OTHER[mode]);
+  await saved;
 });
 
 test('the palette offers Install from Git in Advanced only', async ({

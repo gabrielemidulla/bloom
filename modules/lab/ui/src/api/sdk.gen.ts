@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { CancelRunErrors, CancelRunResponses, CreateWorkflowErrors, CreateWorkflowResponses, DeleteGalleryPictureErrors, DeleteGalleryPictureResponses, DeleteWorkflowErrors, DeleteWorkflowResponses, DuplicateWorkflowErrors, DuplicateWorkflowResponses, GetPainterResponses, GetPictureErrors, GetPictureResponses, GetPictureThumbnailErrors, GetPictureThumbnailResponses, GetRunErrors, GetRunResponses, GetWorkflowErrors, GetWorkflowResponses, ListGalleryResponses, ListNodeTypesResponses, ListStartersResponses, ListWorkflowsResponses, PictureIn, RunIn, StartRunErrors, StartRunResponses, StreamRunEventsErrors, StreamRunEventsResponses, UpdateWorkflowErrors, UpdateWorkflowResponses, UploadPictureErrors, UploadPictureResponses, WorkflowIn, WorkflowUpdate } from './types.gen';
+import type { CancelRunErrors, CancelRunResponses, CreateWorkflowErrors, CreateWorkflowResponses, DeleteGalleryPictureErrors, DeleteGalleryPictureResponses, DeleteWorkflowErrors, DeleteWorkflowResponses, DuplicateWorkflowErrors, DuplicateWorkflowResponses, GetPainterResponses, GetPictureErrors, GetPictureResponses, GetPictureThumbnailErrors, GetPictureThumbnailResponses, GetRunErrors, GetRunResponses, GetWorkflowErrors, GetWorkflowResponses, ListGalleryResponses, ListLorasResponses, ListNodeTypesResponses, ListStartersResponses, ListWorkflowsResponses, PictureIn, RunIn, StartRunErrors, StartRunResponses, StreamRunEventsErrors, StreamRunEventsResponses, UpdateWorkflowErrors, UpdateWorkflowResponses, UploadPictureErrors, UploadPictureResponses, WorkflowIn, WorkflowUpdate } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -37,6 +37,19 @@ export const listNodeTypes = <ThrowOnError extends boolean = true>(options?: Opt
 export const getPainter = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<GetPainterResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<GetPainterResponses, unknown, ThrowOnError, 'data'>({
     responseStyle: 'data',
     url: '/painter',
+    ...options
+});
+
+/**
+ * List Loras
+ *
+ * Lists the library's LoRAs the Lab's image model can draw with.
+ *
+ * An admin adds them in Models › Find; a Load LoRA offers these by name.
+ */
+export const listLoras = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ListLorasResponses, unknown, ThrowOnError, 'data'> => (options?.client ?? client).get<ListLorasResponses, unknown, ThrowOnError, 'data'>({
+    responseStyle: 'data',
+    url: '/loras',
     ...options
 });
 

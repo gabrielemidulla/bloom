@@ -319,6 +319,7 @@ async def test_generate_image_sends_every_setting_and_says_what_was_used(
         strength=0.5,
         mask_image=b"mask",
         ref_images=[b"one", b"two"],
+        loras={"paper-cut": 0.8},
     )
 
     assert (image.variant, image.cfg_scale, image.sampler) == (
@@ -345,6 +346,7 @@ async def test_generate_image_sends_every_setting_and_says_what_was_used(
         "strength": 0.5,
         "mask_image": "bWFzaw==",
         "ref_images": ["b25l", "dHdv"],
+        "loras": [{"id": "paper-cut", "strength": 0.8}],
     }
 
 
@@ -372,6 +374,25 @@ async def test_image_says_what_the_slot_model_can_do(
         "variant": "sdxs-512-q8",
     }
     assert await module.models.image("writer") is None
+
+
+async def test_loras_lists_what_the_slot_model_can_take(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    found = {
+        "family": "sdxl",
+        "family_name": "SDXL",
+        "supported": True,
+        "why_not": None,
+        "loras": [{"id": "paper-cut", "name": "Paper Cut"}],
+    }
+    core.on(
+        "GET",
+        "/module/models/painter/loras",
+        lambda _: httpx.Response(200, json=found),
+    )
+
+    assert await module.models.loras("painter") == found
 
 
 async def test_generate_image_raises_problems_and_stream_errors(

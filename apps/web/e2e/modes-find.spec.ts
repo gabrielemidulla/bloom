@@ -1,0 +1,327 @@
+import {request, type Browser, type Page} from '@playwright/test';
+
+import {ADMIN, expect, test} from './fixtures.ts';
+
+// The model manager is core's test fake: a Civitai search finds Paper Cut
+// (already added), Film Grain, Ink Wash (blurred), Clay Figures (refused)
+// and, on a second page, three more, Screen Legend a real person. Hugging
+// Face is always busy. An import moves a step each time the imports are
+// listed.
+
+const MEMBER_ROLE_ID = '00000000-0000-0000-0000-00000000000b';
+
+async function openFind(page: Page) {
+  await page.goto('/models?tab=find');
+  await expect(
+    page.getByRole('searchbox', {name: 'Search LoRAs'}),
+  ).toBeVisible();
+}
+
+const card = (page: Page, name: string) =>
+  page.getByRole('button', {name, exact: true});
+
+test.beforeEach(async ({page}) => {
+  // Film Grain is added by a test: each starts without it.
+  const gone = await page.request.delete(
+    '/api/v1/models/library/entries/film-grain',
+  );
+  expect(gone.status()).toBe(204);
+});
+
+test('Find adds a LoRA, says how far it is, and deletes it', async ({page}) => {
+  await openFind(page);
+  await card(page, 'Film Grain').click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByRole('heading', {name: 'Film Grain'})).toBeVisible();
+  await expect(sheet.getByText('Uses 151 MB')).toBeVisible();
+  await expect(sheet.getByText('· 18 GB stays free')).toBeVisible();
+  await expect(
+    sheet.getByText('You may sell pictures you make with it.'),
+  ).toBeVisible();
+  await expect(
+    sheet.getByRole('button', {name: 'Copy 35mm photo'}),
+  ).toBeVisible();
+
+  await sheet.getByRole('button', {name: 'Add', exact: true}).click();
+  await expect(
+    sheet.getByRole('progressbar', {name: 'Adding Film Grain'}),
+  ).toBeVisible();
+  await expect(sheet.getByText('Checking the file is safe to use')).toBeVisible(
+    {timeout: 10_000},
+  );
+  await expect(sheet.getByText('In your library')).toBeVisible({
+    timeout: 10_000,
+  });
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', {name: /^Added/}).click();
+  const row = page.getByRole('listitem').filter({hasText: 'Film Grain'});
+  await expect(row).toContainText('SDXL · 151 MB');
+  await row.getByRole('button', {name: 'Delete Film Grain'}).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', {name: 'Delete', exact: true})
+    .click();
+  await expect(page.getByText('Film Grain deleted')).toBeVisible();
+  await expect(row).toHaveCount(0);
+});
+
+test('a LoRA Bloom can’t add says why in place of Add', async ({page}) => {
+  await openFind(page);
+  await card(page, 'Clay Figures').click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByText('Bloom can’t add this')).toBeVisible();
+  await expect(
+    sheet.getByText('Bloom only adds safetensors and GGUF files.', {
+      exact: false,
+    }),
+  ).toBeVisible();
+  await expect(
+    sheet.getByRole('button', {name: 'Add', exact: true}),
+  ).toHaveCount(0);
+});
+
+test('a picture over PG shows blurred, and an added LoRA says so', async ({
+  page,
+}) => {
+  await openFind(page);
+  const ink = page.getByRole('listitem').filter({hasText: 'Ink Wash'});
+  await expect(ink.getByText('Blurred')).toBeVisible();
+  const paper = page.getByRole('listitem').filter({hasText: 'Paper Cut'});
+  await expect(paper.getByText('Added', {exact: true})).toBeVisible();
+  await page.getByRole('button', {name: 'More'}).click();
+  await expect(card(page, 'Line Art')).toBeVisible();
+});
+
+test('a blurred picture shows when clicked, on its card and in its sheet', async ({
+  page,
+}) => {
+  await openFind(page);
+  const ink = page.getByRole('listitem').filter({hasText: 'Ink Wash'});
+  await expect(ink.locator('img')).not.toHaveAttribute('src', /reveal/);
+  await ink.getByRole('button', {name: 'Show the picture of Ink Wash'}).click();
+  await expect(ink.locator('img')).toHaveAttribute('src', /\?reveal=true$/);
+  await expect(ink.getByText('Blurred')).toHaveCount(0);
+
+  // Shown until the page loads again; then the sheet asks too.
+  await page.reload();
+  await card(page, 'Ink Wash').click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByText('Blurred')).toBeVisible();
+  await sheet
+    .getByRole('button', {name: 'Show the picture of Ink Wash'})
+    .click();
+  await expect(sheet.locator('img')).toHaveAttribute('src', /\?reveal=true$/);
+  await expect(sheet.getByText('Blurred')).toHaveCount(0);
+});
+
+/** Sets the library's settings as an admin, through core. */
+async function settle(page: Page, change: Record<string, unknown>) {
+  const set = await page.request.patch('/api/v1/models/library/settings', {
+    data: change,
+  });
+  expect(set.ok()).toBe(true);
+}
+
+test('a model of a real person is refused until an admin allows them', async ({
+  page,
+}) => {
+  await settle(page, {allow_real_people: false});
+  try {
+    await openFind(page);
+    await page.getByRole('button', {name: 'More'}).click();
+    await card(page, 'Screen Legend').click();
+    const sheet = page.getByRole('dialog');
+    await expect(sheet.getByText('Bloom can’t add this')).toBeVisible();
+    await expect(
+      sheet.getByText(
+        'An admin can allow models of real people in Models › Find › Settings.',
+        {exact: false},
+      ),
+    ).toBeVisible();
+    await expect(
+      sheet.getByRole('button', {name: 'Add', exact: true}),
+    ).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await page.getByRole('button', {name: 'Library settings'}).click();
+    const dialog = page.getByRole('dialog');
+    const people = dialog.getByRole('switch', {
+      name: 'Allow models of real people',
+    });
+    await expect(people).toHaveAttribute('aria-checked', 'false');
+    await people.click();
+    await dialog.getByRole('button', {name: 'Save'}).click();
+    await expect(dialog).toHaveCount(0);
+
+    await card(page, 'Screen Legend').click();
+    await expect(
+      page.getByRole('dialog').getByRole('button', {name: 'Add', exact: true}),
+    ).toBeVisible();
+  } finally {
+    await settle(page, {allow_real_people: false});
+  }
+});
+
+test('families that take no LoRAs say so, and are not offered', async ({
+  page,
+}) => {
+  await openFind(page);
+  const filters = page.getByRole('toolbar', {name: 'Filter LoRAs'});
+  await expect(filters.getByRole('button', {name: 'SDXL'})).toBeVisible();
+  await expect(
+    filters.getByRole('button', {name: 'Stable Diffusion 3'}),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText('No LoRAs for Stable Diffusion 3 yet.', {exact: false}),
+  ).toBeVisible();
+});
+
+test('a busy source says so and to try again', async ({page}) => {
+  await openFind(page);
+  await page.getByRole('radio', {name: 'Hugging Face'}).click();
+  const alert = page.getByRole('alert').filter({hasText: 'The source is busy'});
+  await expect(alert).toContainText('Try again in a minute');
+  await expect(alert.getByRole('button', {name: 'Try again'})).toBeVisible();
+});
+
+test('a LoRA in use is kept, and the dashboard says why', async ({page}) => {
+  await openFind(page);
+  await page.getByRole('button', {name: /^Added/}).click();
+  const row = page.getByRole('listitem').filter({hasText: 'Soft Focus'});
+  await expect(row.getByText('In use')).toBeVisible();
+  await row.getByRole('button', {name: 'Delete Soft Focus'}).click();
+  await page
+    .getByRole('dialog')
+    .getByRole('button', {name: 'Delete', exact: true})
+    .click();
+  await expect(
+    page.getByText('A picture is being drawn with it.', {exact: false}),
+  ).toBeVisible();
+  await expect(row).toHaveCount(1);
+});
+
+test('what a LoRA changes is in Advanced only', async ({page, mode}) => {
+  await openFind(page);
+  await page.getByRole('button', {name: /^Added/}).click();
+  const row = page.getByRole('listitem').filter({hasText: 'Paper Cut'});
+  await expect(row).toContainText('SDXL');
+  await expect(row.getByText('changes the model', {exact: false})).toHaveCount(
+    {simple: 0, advanced: 1}[mode],
+  );
+});
+
+test('a LoRA’s file and version are in Advanced only', async ({page, mode}) => {
+  const count = {simple: 0, advanced: 1}[mode];
+  await openFind(page);
+  await card(page, 'Film Grain').click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByText('Family', {exact: true})).toBeVisible();
+  // What it was trained on is for everyone: it may act weakly on another
+  // model of its family.
+  await expect(sheet.getByText('Trained on', {exact: true})).toBeVisible();
+  await expect(sheet.getByText('SDXL 1.0', {exact: true})).toBeVisible();
+  await expect(sheet.getByText('File', {exact: true})).toHaveCount(count);
+  await expect(sheet.getByText('film-grain.safetensors')).toHaveCount(count);
+});
+
+test('the library’s keys are set and removed, never shown', async ({page}) => {
+  await openFind(page);
+  await page.getByRole('button', {name: 'Library settings'}).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Not set.', {exact: false})).toHaveCount(2);
+  await dialog.getByLabel('Civitai API key').fill('secret-civitai-key');
+  await dialog.getByRole('radio', {name: 'XXX', exact: true}).click();
+  const people = dialog.getByRole('switch', {
+    name: 'Allow models of real people',
+  });
+  await expect(people).toHaveAttribute('aria-checked', 'false');
+  await people.click();
+  await dialog.getByRole('button', {name: 'Save'}).click();
+  await expect(page.getByText('Library settings saved')).toBeVisible();
+
+  await page.getByRole('button', {name: 'Library settings'}).click();
+  await expect(
+    dialog.getByRole('radio', {name: 'XXX', exact: true}),
+  ).toHaveAttribute('aria-checked', 'true');
+  await expect(people).toHaveAttribute('aria-checked', 'true');
+  await expect(dialog.getByLabel('Civitai API key')).toHaveValue('');
+  await dialog.getByRole('button', {name: 'Remove'}).click();
+  await expect(page.getByText('Civitai API key removed')).toBeVisible();
+  await expect(dialog.getByText('Not set.', {exact: false})).toHaveCount(2);
+  await dialog.getByRole('radio', {name: 'PG-13'}).click();
+  await people.click();
+  await dialog.getByRole('button', {name: 'Save'}).click();
+  // Saved and closed: the toast from the first save may still show.
+  await expect(dialog).toHaveCount(0);
+});
+
+/**
+ * A page signed in as a member in `mode`: they may see models, not manage
+ * them. Made the first time.
+ */
+async function memberPage(
+  browser: Browser,
+  baseURL: string | undefined,
+  mode: string,
+): Promise<Page> {
+  const email = `member-${mode}@bloom.test`;
+  const password = 'mode-test-password';
+  const context = await browser.newContext({baseURL});
+  const page = await context.newPage();
+  if (
+    !(
+      await page.request.post('/api/v1/auth/login', {data: {email, password}})
+    ).ok()
+  ) {
+    const admin = await request.newContext({baseURL});
+    expect((await admin.post('/api/v1/auth/login', {data: ADMIN})).ok()).toBe(
+      true,
+    );
+    const invitation = await admin.post('/api/v1/invitations', {
+      data: {role_id: MEMBER_ROLE_ID},
+    });
+    const {token} = await invitation.json();
+    const joined = await page.request.post('/api/v1/invitations/accept', {
+      data: {token, name: 'Mel Member', email, password},
+    });
+    expect(joined.ok()).toBe(true);
+    await admin.dispose();
+  }
+  const set = await page.request.patch('/api/v1/auth/me', {data: {mode}});
+  expect(set.ok()).toBe(true);
+  return page;
+}
+
+test('someone who may not manage models is asked to find an admin', async ({
+  browser,
+  baseURL,
+  mode,
+}) => {
+  const page = await memberPage(browser, baseURL, mode);
+  await openFind(page);
+  await expect(
+    page.getByRole('button', {name: 'Library settings'}),
+  ).toHaveCount(0);
+  await card(page, 'Film Grain').click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByText('Ask an admin to add this.')).toBeVisible();
+  await expect(
+    sheet.getByRole('link', {name: 'Open on Civitai'}),
+  ).toHaveAttribute('href', /civitai\.com/);
+  await expect(
+    sheet.getByRole('button', {name: 'Add', exact: true}),
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', {name: /^Added/}).click();
+  await expect(page.getByText('Paper Cut')).toBeVisible();
+  await expect(page.getByRole('button', {name: /^Delete /})).toHaveCount(0);
+
+  // The mode only hides: the endpoint refuses them the same in both.
+  const added = await page.request.post('/api/v1/models/library/imports', {
+    data: {source: 'civitai', id: '104'},
+  });
+  expect(added.status()).toBe(403);
+  expect((await added.json()).code).toBe('permission_denied');
+  await page.context().close();
+});

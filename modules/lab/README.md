@@ -45,6 +45,7 @@ only.
 | ------ | ---- | --------- | ------------ |
 | `GET` | `/node-types` | `list_node_types` | Every node type. |
 | `GET` | `/painter` | `get_painter` | What the painter's model can do; `null` when none serves it. |
+| `GET` | `/loras` | `list_loras` | The library's LoRAs the painter's model takes, and whether its family takes any. |
 | `GET` | `/starters` | `list_starters` | Workflows to start from. |
 | `GET` | `/workflows` | `list_workflows` | Their workflows, the most recently saved first, with their latest run's `state`. |
 | `POST` | `/workflows` | `create_workflow` | Saves a new workflow. `201`; `422 invalid_workflow` when its shape is wrong. |

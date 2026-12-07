@@ -9,6 +9,7 @@ import pathlib
 
 import bloom_sdk
 from bloom_sdk import testing
+import httpx
 from PIL import Image
 
 import nodes
@@ -96,6 +97,8 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
         "model.chat",
         "model.generate_image",
         "sd.load_checkpoint",
+        "sd.load_lora",
+        "sd.load_lora_model_only",
         "sd.encode_prompt",
         "sd.empty_latent",
         "sd.sampler",
@@ -118,6 +121,46 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
     assert steps["feature"] == "steps"
     assert steps["field"]["integer"] is True
     assert types["lab.template"]["template_fields"] is True
+    assert types["sd.load_lora"]["aliases"] == ["LoraLoader"]
+    assert types["sd.load_lora_model_only"]["aliases"] == [
+        "LoraLoaderModelOnly"
+    ]
+    lora = types["sd.load_lora"]
+    assert [i["name"] for i in lora["inputs"]] == [
+        "model",
+        "clip",
+        "lora_name",
+        "strength_model",
+        "strength_clip",
+    ]
+    assert lora["inputs"][2]["field"]["kind"] == "lora"
+    assert lora["folded"] is True
+
+
+def test_loras_are_the_painters(core: testing.FakeCore) -> None:
+    sdxl = {
+        "family": "sdxl",
+        "family_name": "SDXL",
+        "supported": True,
+        "why_not": None,
+        "loras": [
+            {
+                "id": "paper-cut",
+                "name": "Paper Cut",
+                "trained_words": ["papercut"],
+                "covers": ["model"],
+            }
+        ],
+    }
+    core.on(
+        "GET",
+        "/module/models/painter/loras",
+        lambda _: httpx.Response(http.HTTPStatus.OK, json=sdxl),
+    )
+    with core.client() as client:
+        found = client.get("/loras").json()
+
+    assert found == sdxl
 
 
 def test_the_painter_says_what_its_model_takes(core: testing.FakeCore) -> None:

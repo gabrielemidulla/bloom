@@ -12,7 +12,7 @@ import {
   type QueryClient,
   type QueryKey,
 } from '@tanstack/react-query';
-import {useEffect} from 'react';
+import {useEffect, useRef} from 'react';
 
 import * as api from './api';
 import {patchDownload, patchModule} from './patches';
@@ -25,8 +25,12 @@ import type {
   Download,
   InvitationAccept,
   InvitationCreate,
+  LibraryCard,
+  LibraryImportIn,
+  LibrarySettingsIn,
   LoginRequest,
   Me,
+  ModelsGetLibraryThumbnailData,
   ModuleInstall,
   PasswordChange,
   ProfileUpdate,
@@ -383,6 +387,112 @@ export const useDeleteProvider = () =>
     (id: string) => api.modelsDeleteProvider({provider_id: id}),
     [...MODELS, ['modules']],
   );
+
+// The LoRA library: found on Civitai or Hugging Face, added by an admin.
+
+const LIBRARY: QueryKey = ['models', 'library'];
+
+export interface LibraryFilters {
+  source: LibraryCard['source'];
+  q: string;
+  family?: string;
+}
+
+export const useLibrarySearch = ({source, q, family}: LibraryFilters) =>
+  useInfiniteQuery({
+    queryKey: [...LIBRARY, 'search', {source, q, family}],
+    queryFn: ({pageParam}) =>
+      api.modelsSearchLibrary({
+        source,
+        q: q || undefined,
+        family,
+        cursor: pageParam,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: page => page.next ?? undefined,
+    // The last results stay while a search types on.
+    placeholderData: previous => previous,
+    // A busy source says so at once; asking again only adds to its load.
+    retry: false,
+  });
+export const useLibraryOffer = (card?: Pick<LibraryCard, 'source' | 'id'>) =>
+  useQuery({
+    queryKey: [...LIBRARY, 'offer', card?.source, card?.id],
+    queryFn: () =>
+      api.modelsGetLibraryVersion({source: card!.source, version_id: card!.id}),
+    enabled: card !== undefined,
+    retry: false,
+  });
+/**
+ * The library's imports, asked again every second while one runs (the
+ * model manager sends no events for them). One that ends changes the
+ * entries, and what the search and offers say is added.
+ */
+export function useLibraryImports() {
+  const client = useQueryClient();
+  const imports = useQuery({
+    queryKey: [...LIBRARY, 'imports'],
+    queryFn: () => api.modelsListLibraryImports(),
+    refetchInterval: query =>
+      query.state.data?.some(found => found.status === 'running')
+        ? 1000
+        : false,
+  });
+  const running =
+    imports.data?.filter(found => found.status === 'running').length ?? 0;
+  const before = useRef(running);
+  useEffect(() => {
+    if (running < before.current) {
+      void client.invalidateQueries({
+        queryKey: LIBRARY,
+        predicate: query => query.queryKey[2] !== 'imports',
+      });
+    }
+    before.current = running;
+  }, [client, running]);
+  return imports;
+}
+export const useAddLora = () =>
+  useAction(
+    (libraryImportIn: LibraryImportIn) =>
+      api.modelsCreateLibraryImport({libraryImportIn}),
+    [[...LIBRARY, 'imports']],
+    {inlineError: true},
+  );
+export const useLibraryEntries = () =>
+  useQuery({
+    queryKey: [...LIBRARY, 'entries'],
+    queryFn: () => api.modelsListLibraryEntries(),
+  });
+export const useDeleteLora = () =>
+  useAction(
+    (id: string) => api.modelsDeleteLibraryEntry({entry_id: id}),
+    [LIBRARY],
+  );
+export const useLibrarySettings = () =>
+  useQuery({
+    queryKey: [...LIBRARY, 'settings'],
+    queryFn: () => api.modelsGetLibrarySettings(),
+  });
+export const useUpdateLibrarySettings = () =>
+  useAction(
+    (librarySettingsIn: LibrarySettingsIn) =>
+      api.modelsUpdateLibrarySettings({librarySettingsIn}),
+    // The ceiling changes what a search lists.
+    [LIBRARY],
+    {inlineError: true},
+  );
+/**
+ * Where a search result's picture is served, for an `<img>`; past PG it
+ * comes blurred unless `reveal`.
+ */
+export const libraryThumbnail = (id: string, reveal = false) =>
+  api.client.buildUrl<ModelsGetLibraryThumbnailData>({
+    url: '/api/v1/models/library/thumbnails/{thumbnail_id}',
+    path: {thumbnail_id: id},
+    query: reveal ? {reveal} : undefined,
+  });
+
 /**
  * The catalog, roles and modules for code outside a render (the bridge),
  * from the cache while fresh.

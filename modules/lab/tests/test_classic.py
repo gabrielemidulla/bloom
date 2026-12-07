@@ -330,6 +330,114 @@ def test_a_refusal_naming_no_node_is_the_decodes(
     assert ("decode", "failed") in test_runs._nodes(entries)
 
 
+def _with_loras() -> dict[str, Any]:
+    """The classic chain through a Load LoRA and a Load LoRA (model only)."""
+    document = _chain()
+    found = document["nodes"]
+    found["style"] = {
+        "type": "sd.load_lora",
+        "inputs": {
+            "model": _link("checkpoint", "model"),
+            "clip": _link("checkpoint", "clip"),
+            "lora_name": "paper-cut",
+            "strength_model": 0.8,
+            "strength_clip": 0.8,
+        },
+    }
+    found["detail"] = {
+        "type": "sd.load_lora_model_only",
+        "inputs": {
+            "model": _link("style", "model"),
+            "lora_name": "fine-lines",
+        },
+    }
+    found["sampler"]["inputs"]["model"] = _link("detail", "model")
+    for prompt in ("positive", "negative"):
+        found[prompt]["inputs"]["clip"] = _link("style", "clip")
+    return document
+
+
+def test_a_chain_of_loras_is_in_the_one_call(core: testing.FakeCore) -> None:
+    core.on("POST", _GRAPH, _painter)
+    with core.client() as client:
+        run, _ = test_runs._run(client, test_runs._save(client, _with_loras()))
+
+    assert run["state"] == "done"
+    [asked] = test_runs._calls(core, _GRAPH)
+    assert set(asked["nodes"]) == {*_SEGMENT, "style", "detail"}
+    assert asked["nodes"]["style"]["inputs"] == {
+        "model": _link("checkpoint", "model"),
+        "clip": _link("checkpoint", "clip"),
+        "lora_name": "paper-cut",
+        "strength_model": 0.8,
+        "strength_clip": 0.8,
+    }
+    # A strength left empty is ComfyUI's default, as trained.
+    assert asked["nodes"]["detail"]["inputs"] == {
+        "model": _link("style", "model"),
+        "lora_name": "fine-lines",
+        "strength_model": 1,
+    }
+    assert asked["nodes"]["sampler"]["inputs"]["model"] == _link(
+        "detail", "model"
+    )
+
+
+def test_another_lora_draws_again(core: testing.FakeCore) -> None:
+    core.on("POST", _GRAPH, _painter)
+    changed = _with_loras()
+    changed["nodes"]["detail"]["inputs"]["lora_name"] = "ink"
+    with core.client() as client:
+        test_runs._run(client, test_runs._save(client, _with_loras()))
+        _, again = test_runs._run(client, test_runs._save(client, changed))
+
+    assert ("decode", "done") in test_runs._nodes(again)
+    assert [len(test_runs._calls(core, _GRAPH))] == [2]
+
+
+@pytest.mark.parametrize(
+    ("code", "detail"),
+    [
+        (
+            "not_expressible",
+            "This LoRA changes the text encoder too, and Bloom applies one "
+            "strength to both. Use Load LoRA with its two strengths equal.",
+        ),
+        (
+            "lora_not_found",
+            "The library has no LoRA “paper-cut”. Pick another, or add it "
+            "in Models › Find.",
+        ),
+    ],
+)
+def test_a_lora_refused_is_said_on_its_node(
+    core: testing.FakeCore, code: str, detail: str
+) -> None:
+    core.on(
+        "POST",
+        _GRAPH,
+        lambda _: testing.problem(
+            http.HTTPStatus.UNPROCESSABLE_CONTENT, code, detail, node="style"
+        ),
+    )
+    with core.client() as client:
+        run, entries = test_runs._run(
+            client, test_runs._save(client, _with_loras())
+        )
+
+    assert run["state"] == "failed"
+    [failed] = [
+        e["event"]
+        for e in entries
+        if e["event"]["type"] == "node" and e["event"]["state"] == "failed"
+    ]
+    assert failed["node"] == "style"
+    assert failed["error"] == {"code": code, "detail": detail}
+    states = test_runs._nodes(entries)
+    assert ("detail", "skipped") in states
+    assert ("decode", "skipped") in states
+
+
 def test_vae_encode_sends_its_picture(core: testing.FakeCore) -> None:
     core.on("POST", _GRAPH, _painter)
     document = _chain()

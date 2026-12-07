@@ -23,3 +23,5 @@ client.interceptors.error.use((error, response) => {
 });
 
 export * from '~/api/generated/sdk.gen';
+// For URLs a browser fetches itself, as an `<img>`'s.
+export {client};

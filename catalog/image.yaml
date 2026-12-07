@@ -64,6 +64,7 @@
 models:
   - id: sdxs-512
     name: SDXS 512
+    family: sdxs
     maker: {id: idkiro, name: IDKiro}
     logo: huggingface
     capability: image
@@ -108,6 +109,7 @@ models:
 
   - id: sdxl-lightning-4step
     name: SDXL Lightning
+    family: sdxl
     maker: {id: bytedance, name: ByteDance}
     logo: bytedance
     capability: image
@@ -164,6 +166,7 @@ models:
 
   - id: sd3.5-medium
     name: Stable Diffusion 3.5 Medium
+    family: sd3
     maker: {id: stability, name: Stability AI}
     logo: stability
     capability: image
@@ -256,6 +259,7 @@ models:
 
   - id: flux.1-schnell
     name: FLUX.1 schnell
+    family: flux1
     maker: {id: bfl, name: Black Forest Labs}
     logo: bfl
     capability: image
@@ -362,6 +366,7 @@ models:
 
   - id: flux.1-dev
     name: FLUX.1 dev
+    family: flux1
     maker: {id: bfl, name: Black Forest Labs}
     logo: bfl
     capability: image
@@ -465,6 +470,7 @@ models:
 
   - id: flux.2-klein-4b
     name: FLUX.2 klein 4B
+    family: flux2-klein-4b
     maker: {id: bfl, name: Black Forest Labs}
     logo: bfl
     capability: image
@@ -572,6 +578,7 @@ models:
 
   - id: flux.2-klein-9b
     name: FLUX.2 klein 9B
+    family: flux2-klein-9b
     maker: {id: bfl, name: Black Forest Labs}
     logo: bfl
     capability: image
@@ -679,6 +686,7 @@ models:
 
   - id: z-image-turbo
     name: Z-Image Turbo
+    family: z-image
     maker: {id: alibaba, name: Alibaba}
     logo: alibaba
     capability: image
@@ -772,6 +780,7 @@ models:
 
   - id: chroma1-hd
     name: Chroma1 HD
+    family: chroma
     maker: {id: lodestones, name: lodestones}
     logo: huggingface
     capability: image
@@ -865,6 +874,7 @@ models:
 
   - id: qwen-image
     name: Qwen Image
+    family: qwen-image
     maker: {id: alibaba, name: Alibaba}
     logo: qwen
     capability: image

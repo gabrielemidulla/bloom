@@ -61,6 +61,15 @@ async def context() -> dict[str, object]:
         return {"code": e.code, "status": e.status}
 
 
+@app.get("/loras")
+async def loras() -> dict[str, object]:
+    """Says which LoRAs the writer slot's model takes, or why not."""
+    try:
+        return await app.models.loras("writer")
+    except bloom_sdk.BloomError as e:
+        return {"code": e.code, "status": e.status}
+
+
 @app.post("/transcribe")
 async def transcribe() -> dict[str, str]:
     """Asks the ears slot."""

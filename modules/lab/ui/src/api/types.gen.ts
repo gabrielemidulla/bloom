@@ -82,8 +82,10 @@ export type Failure = {
  * How a person sets an input's literal.
  *
  * Attributes:
- * kind: `text` (one line), `long_text`, `number`, `choice` or
- * `picture` (one the person uploaded).
+ * kind: `text` (one line), `long_text`, `number`, `choice`,
+ * `picture` (one the person uploaded) or `lora` (the id of a
+ * LoRA in the library, one the painter's model takes; see
+ * `GET /loras`).
  * default: What it is when left empty, if anything.
  * minimum: The least a number may be.
  * maximum: The most a number may be.
@@ -97,7 +99,7 @@ export type Field = {
     /**
      * Kind
      */
-    kind: 'text' | 'long_text' | 'number' | 'choice' | 'picture';
+    kind: 'text' | 'long_text' | 'number' | 'choice' | 'picture' | 'lora';
     /**
      * Default
      */
@@ -289,6 +291,73 @@ export type Link = {
      * Output
      */
     output: string;
+};
+
+/**
+ * Lora
+ *
+ * A LoRA in the library that the Lab's image model can draw with.
+ *
+ * Attributes:
+ * id: Its id, which a Load LoRA's `lora_name` holds.
+ * name: Its name for people.
+ * trained_words: Words that call it up in a prompt.
+ * covers: The parts of the model it changes: `model`,
+ * `text_encoder`.
+ */
+export type Lora = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Trained Words
+     */
+    trained_words: Array<string>;
+    /**
+     * Covers
+     */
+    covers: Array<string>;
+};
+
+/**
+ * Loras
+ *
+ * The LoRAs the Lab's image model can take.
+ *
+ * Attributes:
+ * family: The model's family, or null when nothing serves the
+ * painter or its model belongs to none.
+ * family_name: The family's name for people.
+ * supported: Whether Bloom applies LoRAs to that family.
+ * why_not: Why not, in words, when it does not.
+ * loras: The library's LoRAs for that family, newest first.
+ */
+export type Loras = {
+    /**
+     * Family
+     */
+    family: string | null;
+    /**
+     * Family Name
+     */
+    family_name: string | null;
+    /**
+     * Supported
+     */
+    supported: boolean;
+    /**
+     * Why Not
+     */
+    why_not: string | null;
+    /**
+     * Loras
+     */
+    loras: Array<Lora>;
 };
 
 /**
@@ -1075,6 +1144,22 @@ export type GetPainterResponses = {
 };
 
 export type GetPainterResponse = GetPainterResponses[keyof GetPainterResponses];
+
+export type ListLorasData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/loras';
+};
+
+export type ListLorasResponses = {
+    /**
+     * Successful Response
+     */
+    200: Loras;
+};
+
+export type ListLorasResponse = ListLorasResponses[keyof ListLorasResponses];
 
 export type ListStartersData = {
     body?: never;

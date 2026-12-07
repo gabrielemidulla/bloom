@@ -646,6 +646,43 @@ class ModulePlan(pydantic.BaseModel):
     slots: list[ModuleSlotPlan]
 
 
+class ModuleLora(pydantic.BaseModel):
+    """A LoRA in the library that a slot's model can draw with.
+
+    Attributes:
+        id: Its id, which `loras` in an image request and Load LoRA name.
+        name: Its name for people.
+        trained_words: Words that call it up in a prompt.
+        covers: The parts of the model it changes: `model`,
+            `text_encoder`.
+    """
+
+    id: str
+    name: str
+    trained_words: list[str]
+    covers: list[str]
+
+
+class ModuleLoras(pydantic.BaseModel):
+    """The LoRAs a slot's image model can take.
+
+    Attributes:
+        family: The model's family, or None when nothing serves the slot
+            or its model belongs to none.
+        family_name: The family's name for people.
+        supported: Whether Bloom applies LoRAs to that family.
+        why_not: Why not, in words, when it does not.
+        loras: The library's LoRAs for that family, newest first; empty
+            when it takes none.
+    """
+
+    family: str | None
+    family_name: str | None
+    supported: bool
+    why_not: str | None
+    loras: list[ModuleLora]
+
+
 class InstalledModule(pydantic.BaseModel):
     """A module just installed, and what enabling it would take.
 

@@ -36,6 +36,7 @@ from starlette import background
 from app import catalog
 from app import graph
 from app import ledger
+from app import lora
 from app import pictures
 from app import plan
 from app import problems
@@ -337,17 +338,20 @@ async def create_image_from_graph(
 ) -> responses.Response:
     """Draws the picture a graph of ComfyUI's classic nodes makes.
 
-    The graph is Load Checkpoint (the role's model), CLIP Text Encode,
-    Empty Latent Image or VAE Encode, KSampler and one VAE Decode, wired
-    by their handles. It is folded into the one request it amounts to,
-    then drawn and answered as `images/generations` draws and answers
-    it, with the same checks. A KSampler's `denoise` is ComfyUI's: it
-    runs its steps of a schedule of `steps / denoise`.
+    The graph is Load Checkpoint (the role's model), Load LoRA and Load
+    LoRA (model only), CLIP Text Encode, Empty Latent Image or VAE
+    Encode, KSampler and one VAE Decode, wired by their handles. It is
+    folded into the one request it amounts to, then drawn and answered as
+    `images/generations` draws and answers it, with the same checks. A
+    KSampler's `denoise` is ComfyUI's: it runs its steps of a schedule of
+    `steps / denoise`.
 
     Every refusal of the graph names its `node`: `invalid_graph` (a
     broken or mistyped link, no prompt, not exactly one VAE Decode),
     `not_expressible` (what one request cannot say, such as a KSampler
-    fed by another), or a problem of the request it folds into.
+    fed by another, or a LoRA that changes the text encoder at a CLIP
+    strength other than its model strength), `lora_not_found`, or a
+    problem of the request it folds into.
     """
     painter = _painter(rt, body.model)
     picture = graph.lower(body)
@@ -357,6 +361,9 @@ async def create_image_from_graph(
         name=painter.model.name,
         role=body.model,
         stream=body.stream,
+        covers={
+            entry.id: entry.covers for entry in rt.library.entries.values()
+        },
     )
     try:
         return await _draw(rt, request, painter, unnamed=unnamed)
@@ -397,26 +404,41 @@ async def _draw(
     fewer-references refusal and other models left unnamed included.
     """
     model, variant = painter.model, painter.variant
+    body, ignored = strip_lora_tags(body)
     inputs = image_inputs(body, model.name, model.image)
-    references = len(inputs.ref_images)
-    fewer = [
-        sdcpp.for_references(painter.spec, variant.memory, count)
-        for count in range(references - 1, -1, -1)
-    ]
-    spec = sdcpp.for_references(painter.spec, variant.memory, references)
-    width, height = sdcpp.fit_size(body.size, model.image.size)
-    drawn = (width, height)
-    if body.hires is not None:
-        (width, height), drawn = sdcpp.fit_hires(
-            body.size, body.hires.size, model.image.size
+    loras, names, file_mb, beside_mb = _loras(rt, body, painter)
+    stack = contextlib.AsyncExitStack()
+    # Held before anything awaits: not deleted while the pictures are
+    # fitted, the request waits for its model, or it draws.
+    stack.enter_context(rt.library.hold([asked.id for asked in body.loras]))
+    try:
+        inputs = dataclasses.replace(inputs, loras=loras)
+        references = len(inputs.ref_images)
+        without_loras = [
+            sdcpp.for_references(painter.spec, variant.memory, count)
+            for count in range(references, -1, -1)
+        ]
+        spec, *fewer = [
+            sdcpp.for_loras(plain, file_mb, beside_mb)
+            for plain in without_loras
+        ]
+        width, height = sdcpp.fit_size(body.size, model.image.size)
+        drawn = (width, height)
+        if body.hires is not None:
+            (width, height), drawn = sdcpp.fit_hires(
+                body.size, body.hires.size, model.image.size
+            )
+        inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
+        before = rt.scheduler.get(spec.key)
+        ready = before is not None and before.state is ledger.State.READY
+        instance = await stack.enter_async_context(
+            rt.acquire(spec, fewer, loras=names, without_loras=without_loras)
         )
-    inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
+    except BaseException:
+        await stack.aclose()
+        raise
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
-    stack = contextlib.AsyncExitStack()
-    before = rt.scheduler.get(spec.key)
-    ready = before is not None and before.state is ledger.State.READY
-    instance = await stack.enter_async_context(rt.acquire(spec, fewer))
     tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
         instance.handle,
@@ -446,6 +468,8 @@ async def _draw(
                 "takes a few seconds longer.",
             )
         )
+    if ignored:
+        notes.append(_LORA_TAGS)
     native = model.image.size
     if (
         body.hires is not None
@@ -470,6 +494,7 @@ async def _draw(
         "scheduler": inputs.scheduler,
         "model": model.id,
         "variant": spec.key,
+        "loras": body.loras,
         "notes": notes,
     }
     if body.stream:
@@ -497,6 +522,134 @@ async def _draw(
     )
     return responses.Response(
         out.model_dump_json(), media_type="application/json"
+    )
+
+
+# A1111's way of naming a LoRA in a prompt. `sd-server` reads it as words.
+_LORA_TAG = re.compile(r"<lora:[^>]*>", re.IGNORECASE)
+_LORA_TAGS = schemas.Note(
+    code="lora_tag_ignored",
+    message="Left <lora:…> out of the prompt: Bloom applies LoRAs only "
+    "when they are chosen (in the Lab, with a Load LoRA node).",
+)
+
+
+def strip_lora_tags(
+    body: schemas.ImagesIn,
+) -> tuple[schemas.ImagesIn, bool]:
+    """Leaves `<lora:…>` out of a request's prompts.
+
+    Returns:
+        The request without them, and whether there were any.
+    """
+    prompt = _untagged(body.prompt)
+    negative = body.negative_prompt and _untagged(body.negative_prompt)
+    if prompt == body.prompt and negative == body.negative_prompt:
+        return body, False
+    # A prompt of nothing but tags draws from nothing, as an empty one.
+    prompt = prompt.strip() or " "
+    changed = body.model_copy(
+        update={"prompt": prompt, "negative_prompt": negative}
+    )
+    return changed, True
+
+
+def _untagged(text: str) -> str:
+    """`text` without `<lora:…>`, even one that removing another forms."""
+    while True:
+        stripped = _LORA_TAG.sub("", text)
+        if stripped == text:
+            return text
+        text = stripped
+
+
+def _loras(
+    rt: runtime.Runtime, body: schemas.ImagesIn, painter: _Painter
+) -> tuple[tuple[sdcpp.Lora, ...], list[str], int, int]:
+    """Checks a request's LoRAs against its model.
+
+    Returns:
+        The LoRAs to apply; their names for people; their files' MiB; the
+        MiB they hold in RAM beside their files (`sdcpp.for_loras`).
+
+    Raises:
+        problems.ProblemError: One is not in the library, or not made for
+            the model, or the model takes none.
+    """
+    if not body.loras:
+        return (), [], 0, 0
+    model = painter.model
+    family = lora.FAMILIES.get(model.family or "")
+    if family is None or not family.loras:
+        raise problems.ProblemError(
+            400,
+            "lora_unsupported",
+            "No LoRAs for this model",
+            f"{model.name} takes no LoRAs. "
+            f"{family.why_not if family else ''}".strip(),
+            field="loras.0",
+        )
+    found = []
+    names = []
+    file_bytes = beside_bytes = 0
+    for index, asked in enumerate(body.loras):
+        field = f"loras.{index}"
+        entry = rt.library.entries.get(asked.id)
+        if entry is None:
+            raise problems.ProblemError(
+                400,
+                "lora_not_found",
+                "LoRA not found",
+                f"The library has no LoRA {asked.id!r}. Choose one it "
+                "has, or ask an admin to add it in Models › Find.",
+                field=field,
+            )
+        fit = rt.library.fit(entry, painter.variant)
+        if entry.family != family.id or (
+            fit is not None and fit.coverage < lora.MIN_COVERAGE
+        ):
+            made = lora.FAMILIES.get(entry.family)
+            raise problems.ProblemError(
+                400,
+                "lora_incompatible",
+                "LoRA made for another model",
+                f"{entry.name} was made for "
+                f"{made.name if made else entry.family}, not {model.name}. "
+                f"Choose a LoRA made for {family.name}."
+                if entry.family != family.id
+                else f"{entry.name} changes layers {model.name} does not "
+                f"have: it was made for another {family.name} model. "
+                "Choose another.",
+                field=field,
+            )
+        suffix = ".gguf" if entry.format == "gguf" else ".safetensors"
+        found.append(
+            sdcpp.Lora(
+                name=f"{entry.id}{suffix}",
+                blob=rt.store.blob(entry.sha256),
+                multiplier=asked.strength,
+            )
+        )
+        names.append(entry.name)
+        file_bytes += entry.bytes
+        if fit is None:
+            # Unread, it may change every weight of the diffusion model.
+            beside_bytes += sum(
+                file.bytes
+                for file in painter.variant.source.files
+                if file.component in ("model", "diffusion_model")
+            )
+        else:
+            beside_bytes += (
+                sdcpp.RUNTIME_LORA_MB * 2**20
+                if fit.at_runtime
+                else fit.covered_bytes
+            )
+    return (
+        tuple(found),
+        names,
+        math.ceil(file_bytes / 2**20),
+        math.ceil(beside_bytes / 2**20),
     )
 
 

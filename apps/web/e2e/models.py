@@ -11,7 +11,8 @@ It also offers two downloaded image models, FLUX.2 klein 4B (the default)
 and SDXS 512, whose roles it binds and plans itself, and draws a picture
 of the size asked: a gradient the seed chooses, after a second. A prompt
 starting "Too many references" is refused as the manager refuses more
-reference pictures than fit. Every other
+reference pictures than fit. It keeps every picture request it was sent,
+for a test to read at `GET /e2e/images`. Every other
 request goes to the model manager at `BLOOM_E2E_UPSTREAM` (core's tests'
 `tests/fake_models.py`, or a real one).
 
@@ -157,6 +158,22 @@ _PAINTERS = {
         _SDXS,
     ),
 }
+# An SDXL model, of the family the library's one LoRA is for
+# (tests/fake_models.py): the Lab's LoRA tests bind its painter to it.
+_PAINTERS["sdxl-e2e"] = (
+    "SDXL Base",
+    {"id": "stability", "name": "Stability AI"},
+    "huggingface",
+    "sdxl-e2e-q8",
+    {"size": 1024, "steps": 20, "max_steps": 50, "negative_prompt": True},
+)
+# As tests/fake_models.py lists them: SDXL has the library's LoRAs, klein
+# takes LoRAs but has none yet, and SDXS takes none.
+_FAMILIES = {
+    "sdxl-e2e": "sdxl",
+    "flux.2-klein-4b": "flux2-klein-4b",
+    "sdxs-512": "sdxs",
+}
 _VARIANTS = {spec[3]: model for model, spec in _PAINTERS.items()}
 # Image roles bound here, to a variant; unbound ones get klein.
 _bound: dict[str, str] = {}
@@ -170,6 +187,7 @@ def _painter_model(model: str) -> dict[str, Any]:
         "maker": maker,
         "logo": logo,
         "capability": "image",
+        "family": _FAMILIES.get(model),
         "license": {"spdx": "Apache-2.0", "commercial": True},
         "image": image,
         "description": "Draws pictures for the e2e suite.",
@@ -333,12 +351,22 @@ _SAID = (
     "scheduler",
     "steps",
     "cfg_scale",
+    "loras",
 )
+# Every picture request, oldest first, as `GET /e2e/images` gives them.
+_received: list[dict[str, Any]] = []
+
+
+@app.get("/e2e/images")
+async def received() -> list[dict[str, Any]]:
+    """The picture requests the stand-in was sent, oldest first."""
+    return _received
 
 
 @app.post("/v1/images/generations")
 async def images(body: dict[str, Any]) -> Any:
     """Draws one gradient of the size asked, as the model manager would."""
+    _received.append(body)
     if body["prompt"].startswith("Too many references"):
         return fastapi.responses.JSONResponse(
             {
@@ -399,6 +427,7 @@ async def images(body: dict[str, Any]) -> Any:
         "scheduler": body.get("scheduler"),
         "model": _VARIANTS[variant],
         "variant": variant,
+        "loras": body.get("loras", []),
         "notes": notes,
     }
 
@@ -419,9 +448,10 @@ async def image_graph(body: dict[str, Any]) -> Any:
     """Draws a graph of classic nodes as the request it folds into.
 
     Only what the e2e suite needs of the fold: the prompts, the first
-    KSampler's settings, the Empty Latent Image's size, a second KSampler
-    as `hires`, and two refusals, on their nodes: a third KSampler, and a
-    Model Sampling node, since the stand-in's models are not shifted.
+    KSampler's settings, the Load LoRAs it samples through, the Empty
+    Latent Image's size, a second KSampler as `hires`, and two refusals,
+    on their nodes: a third KSampler, and a Model Sampling node, since the
+    stand-in's models are not shifted.
     """
     nodes = body["nodes"]
 
@@ -452,6 +482,7 @@ async def image_graph(body: dict[str, Any]) -> Any:
     first = samplers[-1]
     given = nodes[first]["inputs"]
     model = source(nodes[first], "model")
+    loras, model = _loras(nodes, model)
     if nodes[model]["type"] != "sd.load_checkpoint":
         return _not_expressible(
             model,
@@ -460,6 +491,8 @@ async def image_graph(body: dict[str, Any]) -> Any:
             "as it is, unshifted. Remove the node.",
         )
     request: dict[str, Any] = {"model": body["model"]}
+    if loras:
+        request["loras"] = loras
     latent = nodes[source(nodes[first], "latent_image")]
     width = latent["inputs"].get("width")
     height = latent["inputs"].get("height")
@@ -488,6 +521,19 @@ async def image_graph(body: dict[str, Any]) -> Any:
     if len(samplers) == _PASSES:
         request["hires"] = _hires(nodes, samplers, request)
     return await images(request)
+
+
+def _loras(
+    nodes: dict[str, Any], model: str
+) -> tuple[list[dict[str, Any]], str]:
+    """The Load LoRAs a model comes through, and the node before them."""
+    loras = []
+    while nodes[model]["type"] in ("sd.load_lora", "sd.load_lora_model_only"):
+        given = nodes[model]["inputs"]
+        strength = given.get("strength_model", 1.0)
+        loras.insert(0, {"id": given["lora_name"], "strength": strength})
+        model = nodes[model]["inputs"]["model"]["from"]
+    return loras, model
 
 
 def _hires(

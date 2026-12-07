@@ -35,6 +35,14 @@ CREATE TABLE IF NOT EXISTS footprints (
     want_mb INTEGER NOT NULL,
     PRIMARY KEY (variant, device_kind, context)
 );
+CREATE TABLE IF NOT EXISTS settings (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS secrets (
+    name TEXT PRIMARY KEY,
+    value BLOB NOT NULL
+);
 -- Replaced by footprints: its values were taken unchecked, some from idle
 -- engines, so none is carried over and the catalog's priors apply again.
 DROP TABLE IF EXISTS measurements;
@@ -286,6 +294,45 @@ class Store:
                 "DO UPDATE SET want_mb = excluded.want_mb",
                 (variant, device_kind, context, want_mb),
             )
+
+    def setting(self, name: str) -> str | None:
+        """Returns a setting, as the JSON it was stored as."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM settings WHERE name = ?", (name,)
+            ).fetchone()
+        return row[0] if row else None
+
+    def put_setting(self, name: str, value: str) -> None:
+        """Creates or replaces a setting."""
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO settings VALUES (?, ?) ON CONFLICT (name) "
+                "DO UPDATE SET value = excluded.value",
+                (name, value),
+            )
+
+    def secret(self, name: str) -> bytes | None:
+        """Returns an encrypted secret, if it is set."""
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT value FROM secrets WHERE name = ?", (name,)
+            ).fetchone()
+        return row[0] if row else None
+
+    def put_secret(self, name: str, value: bytes | None) -> None:
+        """Sets an encrypted secret; None removes it."""
+        with self._connect() as connection:
+            if value is None:
+                connection.execute(
+                    "DELETE FROM secrets WHERE name = ?", (name,)
+                )
+            else:
+                connection.execute(
+                    "INSERT INTO secrets VALUES (?, ?) ON CONFLICT (name) "
+                    "DO UPDATE SET value = excluded.value",
+                    (name, value),
+                )
 
 
 def _drop_external(connection: sqlite3.Connection) -> bool:

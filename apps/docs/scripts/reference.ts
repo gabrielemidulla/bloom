@@ -42,6 +42,7 @@ const MODULE = [
   'announce_items_changed',
   'stay_busy',
   'get_own_model_plan',
+  'list_own_slot_loras',
 ];
 // A user, or a module with the `tools` permission acting for one.
 const TOOL_GATEWAY = ['list_tools', 'call_tool', 'get_tool_call'];
@@ -175,6 +176,7 @@ const changed = [
       roles: 'Roles',
       loaded: 'Loaded models',
       storage: 'Storage',
+      library: 'Library',
       events: 'Events',
       inference: 'Inference',
     }),

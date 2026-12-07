@@ -99,6 +99,23 @@ async def call(
     return response.json() if response.content else None
 
 
+async def picture(client: httpx.AsyncClient, path: str) -> bytes:
+    """Gets a picture the model manager serves, as `call` gets JSON.
+
+    Raises:
+        problems.ApiError: As `call` does.
+    """
+    try:
+        response = await client.get(path)
+    except httpx.TransportError as e:
+        raise problems.ApiError(
+            http.HTTPStatus.BAD_GATEWAY, "models_unreachable", UNREACHABLE
+        ) from e
+    if not response.is_success:
+        raise _problem(response, "GET", path)
+    return response.content
+
+
 def _slot_plan(
     slot: manifest.ModelSlot,
     found: manager_schemas.SlotPlan,
