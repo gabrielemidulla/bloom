@@ -118,7 +118,11 @@ function Socket({
   type: Socket;
   label: string;
   connected: boolean;
+  /** Beside a label above its control, rather than the row's middle. */
+  top?: boolean;
 }) {
+  // The mark is drawn inside the handle: a turned handle would turn React
+  // Flow's centring with it, off the node's edge.
   return (
     <Handle
       type={kind}
@@ -128,11 +132,20 @@ function Socket({
       data-socket={type}
       style={socketColour(type)}
       className={cn(
-        'size-3! border-2! border-(--socket)! transition-colors duration-(--duration-fast)',
-        connected ? 'bg-(--socket)!' : 'bg-card!',
-        SHAPE[type],
+        'size-3! border-0! bg-transparent!',
+        SHAPE[type] === HANDLE && 'w-4!',
+        top && 'top-3.5!',
       )}
-    />
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'pointer-events-none absolute inset-0 border-2 border-(--socket) transition-colors duration-(--duration-fast)',
+          connected ? 'bg-(--socket)' : 'bg-card',
+          SHAPE[type],
+        )}
+      />
+    </Handle>
   );
 }
 
@@ -600,6 +613,7 @@ function InputRow({
           type={input.type}
           label={`${input.label} in`}
           connected={link !== null}
+          top={wide}
         />
       )}
       <label
@@ -789,6 +803,22 @@ export function NodeCard({
     given(input.field) &&
     !given(data.inputs?.[input.name]);
   const shown = all.filter(input => more || !tucked(input));
+  // On the canvas the first inputs, plain sockets, share their rows with
+  // the outputs, as ComfyUI draws them: in on the left, out on the right.
+  const outputs = sockets ? (type.outputs ?? []) : [];
+  let beside = 0;
+  while (sockets && beside < shown.length && !shown[beside].field) beside++;
+  const rest = shown.length > beside || folding;
+  const inputRow = (input: InputSpec) => (
+    <InputRow
+      key={input.name}
+      node={id}
+      data={data}
+      input={input}
+      invalid={problems.some(problem => problem.input === input.name)}
+      sockets={sockets}
+    />
+  );
   const convertible = type.type === 'model.generate_image';
   const why = convertible ? unconvertible(lab.doc, id) : null;
   const hidden = all.length - shown.length;
@@ -891,37 +921,33 @@ export function NodeCard({
             : 'No image model serves the Lab yet.'}
         </p>
       )}
-      {sockets && (type.outputs ?? []).length > 0 && (
-        <div className="flex flex-col pt-1.5">
-          {type.outputs!.map(output => (
-            <div
-              key={output.name}
-              className="relative flex min-h-7 items-center justify-end px-4 text-caption"
-            >
-              {output.label}
-              <Socket
-                kind="source"
-                name={output.name}
-                type={output.type}
-                label={`${output.label} out`}
-                connected={linked.has(output.name)}
-              />
-            </div>
-          ))}
+      {outputs.length + beside > 0 && (
+        <div className={cn('flex pt-1.5', rest || 'pb-1.5')}>
+          <div className="flex min-w-0 flex-1 flex-col">
+            {shown.slice(0, beside).map(inputRow)}
+          </div>
+          <div className="flex shrink-0 flex-col">
+            {outputs.map(output => (
+              <div
+                key={output.name}
+                className="relative flex min-h-9 items-center justify-end px-4 text-caption"
+              >
+                {output.label}
+                <Socket
+                  kind="source"
+                  name={output.name}
+                  type={output.type}
+                  label={`${output.label} out`}
+                  connected={linked.has(output.name)}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       )}
-      {shown.length > 0 && (
+      {rest && (
         <div className="flex flex-col py-1.5">
-          {shown.map(input => (
-            <InputRow
-              key={input.name}
-              node={id}
-              data={data}
-              input={input}
-              invalid={problems.some(problem => problem.input === input.name)}
-              sockets={sockets}
-            />
-          ))}
+          {shown.slice(beside).map(inputRow)}
           {folding && (
             <button
               type="button"
