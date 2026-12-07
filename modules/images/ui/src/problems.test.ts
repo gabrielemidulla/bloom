@@ -3,10 +3,10 @@ import {test} from 'node:test';
 
 import {explain} from './problems.ts';
 
-void test('a model that can never fit asks for fewer references', () => {
+void test('a model that can never fit sends the person to an admin', () => {
   assert.deepEqual(explain({code: 'insufficient_memory'}), [
     'The image model does not fit in memory.',
-    'Use fewer reference pictures, or ask an admin to choose a smaller model.',
+    'Ask an admin to choose a smaller model, or to unload another one.',
   ]);
 });
 
@@ -17,7 +17,7 @@ void test('how many reference pictures fit is told in every mode', () => {
     'Send at most 1 reference picture, or unpin a model.';
 
   assert.deepEqual(explain({code: 'insufficient_memory', detail}), [
-    'The image model does not fit in memory.',
+    'These are more reference pictures than fit in memory.',
     'Use at most 1 reference picture, or ask an admin to choose a smaller model.',
   ]);
   assert.equal(

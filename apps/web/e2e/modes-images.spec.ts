@@ -167,7 +167,7 @@ test('a picture with too many references says how many fit, in both modes', asyn
 
   const failed = images.getByRole('alert');
   await expect(
-    failed.getByText('The image model does not fit in memory.'),
+    failed.getByText('These are more reference pictures than fit in memory.'),
   ).toBeVisible();
   await expect(
     failed.getByText(

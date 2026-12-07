@@ -14,7 +14,7 @@ const PROBLEMS: Record<string, [string, string]> = {
   ],
   insufficient_memory: [
     'The image model does not fit in memory.',
-    'Use fewer reference pictures, or ask an admin to choose a smaller model.',
+    'Ask an admin to choose a smaller model, or to unload another one.',
   ],
   queue_full: ['The models are busy.', 'Try again in a moment.'],
   engine_failed: [
@@ -99,7 +99,7 @@ export function explain(problem: Problem | null | undefined): [string, string] {
   const count = Number(most[1]);
   const pictures = count === 1 ? 'picture' : 'pictures';
   return [
-    known[0],
+    'These are more reference pictures than fit in memory.',
     `Use at most ${count} reference ${pictures}, or ask an admin to choose a smaller model.`,
   ];
 }
