@@ -1,9 +1,12 @@
 """Tests of the scheduler with fake engines and a fake clock."""
 
 import asyncio
+from collections.abc import Collection
 import dataclasses
 import itertools
+import pathlib
 
+import psutil
 import pytest
 
 from app import hardware
@@ -1930,6 +1933,89 @@ async def test_an_unloaded_instance_leaves_room_for_no_one() -> None:
     # swap.
     assert a not in scheduler.instances()
     assert a.room_for == ()
+
+
+class _Engine:
+    """An engine's process, without children."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def children(self, recursive: bool) -> list:
+        del recursive  # Unused.
+        return []
+
+
+@pytest.mark.parametrize(
+    ("others", "klein", "shmem", "capacity"),
+    [
+        # Round seven: the kernel took sd-server's pages out of its RSS,
+        # its anonymous ones to swap, but RAM still held its shared ones
+        # (system Shmem did not move): they are still klein's, and both
+        # models stay.
+        (4338, 13 + 6010, 123 + 6010, 31_000 - 1024 - 4338),
+        # Written out to swap, the shared ones left RAM too, as other
+        # programs grew into it: that reads as theirs, less at most their
+        # own shared memory (123 MiB of tmpfs), resident in no engine.
+        (4338 + 6010, 13, 123, 31_000 - 1024 - (4338 + 6010 - 123)),
+    ],
+    ids=["reclaimed", "swapped"],
+)
+async def test_shared_memory_out_of_an_engine_counts_while_ram_holds_it(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    others: int,
+    klein: int,
+    shmem: int,
+    capacity: int,
+) -> None:
+    monkeypatch.setattr(psutil, "Process", _Engine)
+
+    def status(pid: int, anon: int, shmem: int, swap: int) -> None:
+        (tmp_path / str(pid)).mkdir(exist_ok=True)
+        (tmp_path / str(pid) / "status").write_text(
+            f"VmSwap:\t{swap * 1024} kB\nRssAnon:\t{anon * 1024} kB\n"
+            f"RssShmem:\t{shmem * 1024} kB\n"
+        )
+
+    # Qwen4 and klein q8 at their least, as measured, beside 4,338 MiB of
+    # other programs, 123 of it their shared memory. `klein` is what
+    # klein's engine holds in RAM.
+    ram = {"others": 4338, "klein": 0, "shmem": 123}
+
+    def reads(device: str, pids: Collection[int]) -> hardware.Usage:
+        own = {pid: hardware._own_ram_mb(pid, tmp_path) for pid in pids}
+        qwen = 2000 if 1 in pids else 0
+        return hardware.Usage(
+            total_mb=31_000,
+            used_mb=ram["others"] + qwen + ram["klein"],
+            held_mb={pid: held for pid, (held, _) in own.items()},
+            shared_mb={pid: shared for pid, (_, shared) in own.items()},
+            shmem_mb=ram["shmem"],
+        )
+
+    scheduler = sched.Scheduler(
+        {"fake": FakeEngine()}, reads, reserve_mb={"cpu": 1024}
+    )
+    status(1, 2000, 0, 0)
+    status(2, 846, 6010, 0)
+    scheduler.release(await scheduler.acquire(_spec("qwen", 15_614, ("cpu",))))
+    scheduler.release(await scheduler.acquire(_spec("klein", 7805, ("cpu",))))
+    ram.update(klein=846 + 6010, shmem=123 + 6010)
+    await scheduler.reap()
+
+    # Qwen4 reads its weights: the kernel takes sd-server's pages out of
+    # its resident set.
+    status(2, 13, 0, 819)
+    ram.update(others=others, klein=klein, shmem=shmem)
+
+    assert scheduler.capacity_mb("cpu") == capacity
+    await scheduler.reap()
+    if others == 4338:
+        assert {i.key for i in scheduler.instances()} == {"klein", "qwen"}
+        # An engine that exited holds nothing, even before it is dropped.
+        scheduler.get("klein").handle.exited = True
+        assert scheduler.capacity_mb("cpu") == capacity - 6010
 
 
 async def test_a_shrunk_instance_names_an_admin_cap() -> None:
