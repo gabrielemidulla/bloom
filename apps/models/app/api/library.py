@@ -25,7 +25,7 @@ async def search_library(
     family: Annotated[str | None, fastapi.Query(max_length=64)] = None,
     cursor: Annotated[str | None, fastapi.Query(max_length=400)] = None,
     kind: library.Kind = "lora",
-) -> library.Page:
+) -> library.LibraryPage:
     """Searches a source for LoRAs Bloom could add, a page at a time.
 
     Only LoRAs for families Bloom takes LoRAs for are asked for, and what
@@ -39,7 +39,7 @@ async def search_library(
 @router.get("/sources/{source}/versions/{version_id}", responses=_SOURCE_ERRORS)
 async def get_library_version(
     source: library.Source, version_id: _Version, rt: deps.Runtime
-) -> library.Offer:
+) -> library.LibraryOffer:
     """Says what a file is before anything downloads, and if Bloom can add it.
 
     Its licence in words, what it costs on disk and leaves free, the family
@@ -51,8 +51,8 @@ async def get_library_version(
 
 @router.post("/imports", status_code=202, responses=_SOURCE_ERRORS)
 async def create_library_import(
-    body: library.ImportIn, rt: deps.Runtime
-) -> library.Import:
+    body: library.LibraryImportIn, rt: deps.Runtime
+) -> library.LibraryImport:
     """Starts adding a file to the library; follow it on `GET /imports`.
 
     Refused, with the offer's reason, when it cannot be added. The file is
@@ -64,13 +64,13 @@ async def create_library_import(
 
 
 @router.get("/imports")
-def list_library_imports(rt: deps.Runtime) -> list[library.Import]:
+def list_library_imports(rt: deps.Runtime) -> list[library.LibraryImport]:
     """Lists this run's imports, newest first, with their progress."""
     return rt.library.imports()
 
 
 @router.get("/entries")
-def list_library_entries(rt: deps.Runtime) -> list[library.EntryOut]:
+def list_library_entries(rt: deps.Runtime) -> list[library.LibraryEntryOut]:
     """Lists what was added to the library, newest first."""
     entries = sorted(
         rt.library.entries.values(), key=lambda e: e.added_at, reverse=True
@@ -92,7 +92,7 @@ async def delete_library_entry(
 
 
 @router.get("/settings")
-def get_library_settings(rt: deps.Runtime) -> library.SettingsOut:
+def get_library_settings(rt: deps.Runtime) -> library.LibrarySettingsOut:
     """The admin's settings, which keys are set and the families.
 
     Keys are never shown. Each family says whether Bloom takes LoRAs for
@@ -103,8 +103,8 @@ def get_library_settings(rt: deps.Runtime) -> library.SettingsOut:
 
 @router.patch("/settings", responses=problems.responses(409))
 def update_library_settings(
-    body: library.SettingsIn, rt: deps.Runtime
-) -> library.SettingsOut:
+    body: library.LibrarySettingsIn, rt: deps.Runtime
+) -> library.LibrarySettingsOut:
     """Changes the settings; what is left out stays.
 
     A key is kept encrypted and never shown again; an empty one removes it.

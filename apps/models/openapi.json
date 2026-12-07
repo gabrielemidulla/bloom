@@ -1573,7 +1573,7 @@
           "storage"
         ],
         "summary": "Reclaim Storage",
-        "description": "Deletes what no role references (mark and sweep).\n\nKept: variants bound to a role or loaded, and running downloads.\nEverything else in the store goes, unfinished downloads included.",
+        "description": "Deletes what no role references (mark and sweep).\n\nKept: variants bound to a role or loaded, running downloads, and the\nlibrary's LoRAs (deleted only from the library).\nEverything else in the store goes, unfinished downloads included.",
         "operationId": "reclaim_storage",
         "responses": {
           "200": {
@@ -1688,6 +1688,899 @@
               }
             },
             "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/search": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Search Library",
+        "description": "Searches a source for LoRAs Bloom could add, a page at a time.\n\nOnly LoRAs for families Bloom takes LoRAs for are asked for, and what\nthe admin's settings leave out (mature content, real people) is never\nlisted. Nothing is sent with a key.",
+        "operationId": "search_library",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "civitai",
+                "hf"
+              ],
+              "type": "string",
+              "default": "civitai",
+              "title": "Source"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "name": "family",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Family"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 400
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "const": "lora",
+              "type": "string",
+              "default": "lora",
+              "title": "Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/sources/{source}/versions/{version_id}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get Library Version",
+        "description": "Says what a file is before anything downloads, and if Bloom can add it.\n\nIts licence in words, what it costs on disk and leaves free, the family\nit was made for and its trigger words. `refusal` says why Bloom cannot\nadd it, when it cannot.",
+        "operationId": "get_library_version",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "civitai",
+                "hf"
+              ],
+              "type": "string",
+              "title": "Source"
+            }
+          },
+          {
+            "name": "version_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "title": "Version Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryOffer"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/imports": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "List Library Imports",
+        "description": "Lists this run's imports, newest first, with their progress.",
+        "operationId": "list_library_imports",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryImport"
+                  },
+                  "type": "array",
+                  "title": "Response List Library Imports"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Create Library Import",
+        "description": "Starts adding a file to the library; follow it on `GET /imports`.\n\nRefused, with the offer's reason, when it cannot be added. The file is\ndownloaded no further than its stated size, its SHA-256 checked, its\nheader read and its family decided from its own layers before it is\nadded; a file that fails any of these is thrown away.",
+        "operationId": "create_library_import",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryImportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryImport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Bad Gateway",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/library/entries": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "List Library Entries",
+        "description": "Lists what was added to the library, newest first.",
+        "operationId": "list_library_entries",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryEntryOut"
+                  },
+                  "type": "array",
+                  "title": "Response List Library Entries"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/library/entries/{entry_id}": {
+      "delete": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Delete Library Entry",
+        "description": "Deletes an entry and its file; refused while a picture uses it.",
+        "operationId": "delete_library_entry",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "title": "Entry Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/settings": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get Library Settings",
+        "description": "The admin's settings, which keys are set and the families.\n\nKeys are never shown. Each family says whether Bloom takes LoRAs for\nit, and why not when it does not.",
+        "operationId": "get_library_settings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Update Library Settings",
+        "description": "Changes the settings; what is left out stays.\n\nA key is kept encrypted and never shown again; an empty one removes it.",
+        "operationId": "update_library_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibrarySettingsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySettingsOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/library/thumbnails/{thumbnail_id}": {
+      "get": {
+        "tags": [
+          "library"
+        ],
+        "summary": "Get Library Thumbnail",
+        "description": "A search result's picture, fetched and re-encoded here as WebP.\n\nBlurred unless it is rated PG. Only pictures a search or offer named\nsince the manager started are known.",
+        "operationId": "get_library_thumbnail",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "thumbnail_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "title": "Thumbnail Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "image/webp": {}
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Gateway"
           },
           "422": {
             "description": "Validation Error",
@@ -2650,7 +3543,7 @@
           "inference"
         ],
         "summary": "Create Image From Graph",
-        "description": "Draws the picture a graph of ComfyUI's classic nodes makes.\n\nThe graph is Load Checkpoint (the role's model), CLIP Text Encode,\nEmpty Latent Image or VAE Encode, KSampler and one VAE Decode, wired\nby their handles. It is folded into the one request it amounts to,\nthen drawn and answered as `images/generations` draws and answers\nit, with the same checks. A KSampler's `denoise` is ComfyUI's: it\nruns its steps of a schedule of `steps / denoise`.\n\nEvery refusal of the graph names its `node`: `invalid_graph` (a\nbroken or mistyped link, no prompt, not exactly one VAE Decode),\n`not_expressible` (what one request cannot say, such as a KSampler\nfed by another), or a problem of the request it folds into.",
+        "description": "Draws the picture a graph of ComfyUI's classic nodes makes.\n\nThe graph is Load Checkpoint (the role's model), Load LoRA and Load\nLoRA (model only), CLIP Text Encode, Empty Latent Image or VAE\nEncode, KSampler and one VAE Decode, wired by their handles. It is\nfolded into the one request it amounts to, then drawn and answered as\n`images/generations` draws and answers it, with the same checks. A\nKSampler's `denoise` is ComfyUI's: it runs its steps of a schedule of\n`steps / denoise`.\n\nEvery refusal of the graph names its `node`: `invalid_graph` (a\nbroken or mistyped link, no prompt, not exactly one VAE Decode),\n`not_expressible` (what one request cannot say, such as a KSampler\nfed by another, or a LoRA that changes the text encoder at a CLIP\nstrength other than its model strength), `lora_not_found`, or a\nproblem of the request it folds into.",
         "operationId": "create_image_from_graph",
         "security": [
           {
@@ -3687,6 +4580,12 @@
                     "$ref": "#/components/schemas/LoadCheckpointNode"
                   },
                   {
+                    "$ref": "#/components/schemas/LoadLoraNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LoadLoraModelOnlyNode"
+                  },
+                  {
                     "$ref": "#/components/schemas/EncodePromptNode"
                   },
                   {
@@ -3708,6 +4607,8 @@
                     "sd.empty_latent": "#/components/schemas/EmptyLatentNode",
                     "sd.encode_prompt": "#/components/schemas/EncodePromptNode",
                     "sd.load_checkpoint": "#/components/schemas/LoadCheckpointNode",
+                    "sd.load_lora": "#/components/schemas/LoadLoraNode",
+                    "sd.load_lora_model_only": "#/components/schemas/LoadLoraModelOnlyNode",
                     "sd.sampler": "#/components/schemas/SamplerNode",
                     "sd.vae_decode": "#/components/schemas/VaeDecodeNode",
                     "sd.vae_encode": "#/components/schemas/VaeEncodeNode"
@@ -3915,6 +4816,15 @@
             "title": "Ref Images",
             "default": []
           },
+          "loras": {
+            "items": {
+              "$ref": "#/components/schemas/LoraIn"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Loras",
+            "default": []
+          },
           "response_format": {
             "type": "string",
             "const": "b64_json",
@@ -3934,7 +4844,7 @@
           "prompt"
         ],
         "title": "ImagesIn",
-        "description": "OpenAI image generation request; `model` is a role name.\n\nAttributes:\n    model: The role to draw with.\n    prompt: What to draw.\n    n: How many pictures; picture *i* uses `seed + i`.\n    size: `WxH`, kept up to the model's native area and scaled down,\n        aspect kept, beyond it; `auto` is the native square.\n    seed: Makes a picture repeatable; drawn at random when unset.\n    steps: Sampling steps; the model's own default when unset.\n    negative_prompt: What to steer away from; only for a model that\n        declares `negative_prompt`, with guidance above 1.\n    cfg_scale: Classifier-free guidance; only within the model's\n        declared `max_cfg_scale`.\n    guidance: The guidance a distilled model such as FLUX.1 dev\n        takes as an input; only where the model declares it.\n    sampler: A sampling method the model declares.\n    scheduler: A sigma scheduler the model declares.\n    init_image: A picture to start from (image to image), base64 PNG,\n        JPEG or WebP, plain or as a data URL, at most 16 MP; cropped\n        to fill the size drawn.\n    strength: How far to move from `init_image`, from 0 (not at all)\n        to 1 (a new picture); with `init_image` only.\n    mask_image: Where to repaint over `init_image`: white is repainted,\n        black kept; with `init_image` only, cropped as it is.\n    ref_images: Pictures to condition on, as many as the model\n        declares (at most 4), shrunk to 1 MP between them.\n    response_format: Only `b64_json`: Bloom keeps no pictures.\n    stream: Answer with server-sent events: `image_generation.progress`\n        while it works, one `image_generation.completed` per picture,\n        or an `error`.\n\nA setting the model does not declare (`image` in its catalog entry) is\nrefused with `feature_unsupported`, one beyond its range with\n`parameter_out_of_range`: never silently ignored."
+        "description": "OpenAI image generation request; `model` is a role name.\n\nAttributes:\n    model: The role to draw with.\n    prompt: What to draw.\n    n: How many pictures; picture *i* uses `seed + i`.\n    size: `WxH`, kept up to the model's native area and scaled down,\n        aspect kept, beyond it; `auto` is the native square.\n    seed: Makes a picture repeatable; drawn at random when unset.\n    steps: Sampling steps; the model's own default when unset.\n    negative_prompt: What to steer away from; only for a model that\n        declares `negative_prompt`, with guidance above 1.\n    cfg_scale: Classifier-free guidance; only within the model's\n        declared `max_cfg_scale`.\n    guidance: The guidance a distilled model such as FLUX.1 dev\n        takes as an input; only where the model declares it.\n    sampler: A sampling method the model declares.\n    scheduler: A sigma scheduler the model declares.\n    init_image: A picture to start from (image to image), base64 PNG,\n        JPEG or WebP, plain or as a data URL, at most 16 MP; cropped\n        to fill the size drawn.\n    strength: How far to move from `init_image`, from 0 (not at all)\n        to 1 (a new picture); with `init_image` only.\n    mask_image: Where to repaint over `init_image`: white is repainted,\n        black kept; with `init_image` only, cropped as it is.\n    ref_images: Pictures to condition on, as many as the model\n        declares (at most 4), shrunk to 1 MP between them.\n    loras: LoRAs from the library, each once, made for the model's\n        family. `<lora:…>` in a prompt is not one: it is left out of\n        the prompt, and a note says so.\n    response_format: Only `b64_json`: Bloom keeps no pictures.\n    stream: Answer with server-sent events: `image_generation.progress`\n        while it works, one `image_generation.completed` per picture,\n        or an `error`.\n\nA setting the model does not declare (`image` in its catalog entry) is\nrefused with `feature_unsupported`, one beyond its range with\n`parameter_out_of_range`: never silently ignored."
       },
       "ImagesOut": {
         "properties": {
@@ -4019,6 +4929,14 @@
             "type": "string",
             "title": "Variant"
           },
+          "loras": {
+            "items": {
+              "$ref": "#/components/schemas/LoraIn"
+            },
+            "type": "array",
+            "title": "Loras",
+            "default": []
+          },
           "notes": {
             "items": {
               "$ref": "#/components/schemas/Note"
@@ -4039,7 +4957,7 @@
           "variant"
         ],
         "title": "ImagesOut",
-        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    cfg_scale: The classifier-free guidance used.\n    guidance: The guidance used, for a distilled model that takes it.\n    strength: How far it moved from `init_image`, when one was sent.\n    sampler: The sampling method used; None for the engine's own\n        default for the model's architecture.\n    scheduler: The sigma scheduler used; None as for `sampler`.\n    model: The catalog model.\n    variant: The catalog variant: with `model`, what makes the\n        pictures again.\n    notes: What the model gave up to make them."
+        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    cfg_scale: The classifier-free guidance used.\n    guidance: The guidance used, for a distilled model that takes it.\n    strength: How far it moved from `init_image`, when one was sent.\n    sampler: The sampling method used; None for the engine's own\n        default for the model's architecture.\n    scheduler: The sigma scheduler used; None as for `sampler`.\n    model: The catalog model.\n    variant: The catalog variant: with `model`, what makes the\n        pictures again.\n    loras: The LoRAs applied, and their strengths.\n    notes: What the model gave up to make them, and what of the\n        request was left out (`lora_tag_ignored`)."
       },
       "Kind": {
         "type": "string",
@@ -4052,6 +4970,786 @@
         ],
         "title": "Kind",
         "description": "Kinds of cloud provider; each speaks OpenAI's chat completions."
+      },
+      "LibraryCard": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "civitai",
+              "hf"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "creator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "family_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Name"
+          },
+          "bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes"
+          },
+          "nsfw_level": {
+            "type": "integer",
+            "title": "Nsfw Level",
+            "default": 1
+          },
+          "thumbnail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail"
+          },
+          "blurred": {
+            "type": "boolean",
+            "title": "Blurred",
+            "default": false
+          },
+          "trained_words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trained Words",
+            "default": []
+          },
+          "added": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "id",
+          "name",
+          "url"
+        ],
+        "title": "LibraryCard",
+        "description": "One search result.\n\nAttributes:\n    source: Where it is.\n    id: Its version's id at the source: Civitai's version id, or a\n        Hugging Face repository as `owner--name`.\n    name: Its name.\n    creator: Who made it.\n    url: Its page at the source, for people.\n    family: The family it was made for, as the source says; checked\n        from the file itself when it is added.\n    family_name: That family's name for people.\n    bytes: Its size, where the source says it before opening.\n    nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).\n    thumbnail: A picture of it to fetch from `GET /library/thumbnails`.\n    blurred: Whether that picture comes blurred: it is not PG.\n    trained_words: Words that call it up in a prompt.\n    added: The entry it already is, if added."
+      },
+      "LibraryEntryOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "const": "lora",
+            "title": "Kind",
+            "default": "lora"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "creator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/LibraryOrigin"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "bytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Bytes"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "safetensors",
+              "gguf"
+            ],
+            "title": "Format",
+            "default": "safetensors"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family"
+          },
+          "license": {
+            "$ref": "#/components/schemas/LibraryLicense",
+            "default": {
+              "terms": [],
+              "base": []
+            }
+          },
+          "nsfw_level": {
+            "type": "integer",
+            "title": "Nsfw Level",
+            "default": 1
+          },
+          "covers": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "model",
+                "text_encoder"
+              ]
+            },
+            "type": "array",
+            "title": "Covers",
+            "default": [
+              "model"
+            ]
+          },
+          "trained_words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trained Words",
+            "default": []
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Added At"
+          },
+          "family_name": {
+            "type": "string",
+            "title": "Family Name"
+          },
+          "in_use": {
+            "type": "boolean",
+            "title": "In Use"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "origin",
+          "sha256",
+          "bytes",
+          "family",
+          "added_at",
+          "family_name",
+          "in_use"
+        ],
+        "title": "LibraryEntryOut",
+        "description": "An entry, and what it is now.\n\nAttributes:\n    family_name: Its family's name for people.\n    in_use: Whether a picture is being drawn with it now."
+      },
+      "LibraryFamily": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "loras": {
+            "type": "boolean",
+            "title": "Loras"
+          },
+          "why_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why Not"
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "loras"
+        ],
+        "title": "LibraryFamily",
+        "description": "A model family, and whether Bloom takes LoRAs for it.\n\nAttributes:\n    id: Its id.\n    name: Its name for people.\n    loras: Whether Bloom offers LoRAs for it.\n    why_not: Why not, when it does not.\n    models: The catalog's models of the family."
+      },
+      "LibraryImport": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "civitai",
+              "hf"
+            ],
+            "title": "Source"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "entry": {
+            "type": "string",
+            "title": "Entry"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LibraryImportStatus"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "downloading",
+              "checking"
+            ],
+            "title": "Stage",
+            "default": "downloading"
+          },
+          "bytes_total": {
+            "type": "integer",
+            "title": "Bytes Total"
+          },
+          "bytes_done": {
+            "type": "integer",
+            "title": "Bytes Done",
+            "default": 0
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "version",
+          "entry",
+          "name",
+          "status",
+          "bytes_total",
+          "started_at"
+        ],
+        "title": "LibraryImport",
+        "description": "An import of one file.\n\nAttributes:\n    id: Its id.\n    source: Where the file comes from.\n    version: Its version's id there.\n    entry: The entry it makes.\n    name: What it is called.\n    status: Running, completed or failed.\n    stage: `downloading`, then `checking`.\n    bytes_total: Its size.\n    bytes_done: What has arrived.\n    error: Why it failed.\n    started_at: When it started.\n    finished_at: When it ended."
+      },
+      "LibraryImportIn": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "civitai",
+              "hf"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source",
+          "id"
+        ],
+        "title": "LibraryImportIn",
+        "description": "What to add.\n\nAttributes:\n    source: Where it is.\n    id: Its version's id there, as search and offers give it."
+      },
+      "LibraryImportStatus": {
+        "type": "string",
+        "enum": [
+          "running",
+          "completed",
+          "failed"
+        ],
+        "title": "LibraryImportStatus",
+        "description": "Lifecycle of an import."
+      },
+      "LibraryLicense": {
+        "properties": {
+          "terms": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Terms",
+            "default": []
+          },
+          "base": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Base",
+            "default": []
+          },
+          "spdx": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spdx"
+          }
+        },
+        "type": "object",
+        "title": "LibraryLicense",
+        "description": "A file's licence, in words.\n\nAttributes:\n    terms: What its creator allows, one sentence each.\n    base: The licence of each model of its family it runs on.\n    spdx: The licence's id, where the source names one."
+      },
+      "LibraryOffer": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "civitai",
+              "hf"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "creator": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Creator"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "family_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Name"
+          },
+          "bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes"
+          },
+          "nsfw_level": {
+            "type": "integer",
+            "title": "Nsfw Level",
+            "default": 1
+          },
+          "thumbnail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thumbnail"
+          },
+          "blurred": {
+            "type": "boolean",
+            "title": "Blurred",
+            "default": false
+          },
+          "trained_words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trained Words",
+            "default": []
+          },
+          "added": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "license": {
+            "$ref": "#/components/schemas/LibraryLicense",
+            "default": {
+              "terms": [],
+              "base": []
+            }
+          },
+          "disk_free_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Free Bytes"
+          },
+          "disk_free_after_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disk Free After Bytes"
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LibraryRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "id",
+          "name",
+          "url"
+        ],
+        "title": "LibraryOffer",
+        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    version: Its version's name, where the source has versions.\n    file: The file that would be added.\n    license: Its licence, in words.\n    disk_free_bytes: What the disk has free now.\n    disk_free_after_bytes: What it would have free after.\n    refusal: Why Bloom cannot add it, if it cannot."
+      },
+      "LibraryOrigin": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "civitai",
+              "hf"
+            ],
+            "title": "Source"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "download": {
+            "type": "string",
+            "title": "Download"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "id",
+          "url",
+          "download"
+        ],
+        "title": "LibraryOrigin",
+        "description": "Where an entry came from.\n\nAttributes:\n    source: The source.\n    id: Its version's id there.\n    url: Its page, for people.\n    download: Where the file was fetched."
+      },
+      "LibraryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryCard"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "LibraryPage",
+        "description": "A page of search results.\n\nAttributes:\n    items: The results Bloom could add, in the source's order.\n    next: Pass as `cursor` for the next page; None on the last."
+      },
+      "LibraryRefusal": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "LibraryRefusal",
+        "description": "Why Bloom cannot add a file.\n\nAttributes:\n    code: Stable code, e.g. `unsafe_format`.\n    detail: What is wrong, and what to do."
+      },
+      "LibrarySettingsIn": {
+        "properties": {
+          "max_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pg13",
+                  "r",
+                  "x"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Level"
+          },
+          "civitai_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Civitai Key"
+          },
+          "hf_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hf Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LibrarySettingsIn",
+        "description": "A change to the library's settings; what is left out stays.\n\nAttributes:\n    max_level: The most mature content shown or added.\n    civitai_key: A Civitai API key; empty removes it.\n    hf_token: A Hugging Face read token; empty removes it."
+      },
+      "LibrarySettingsOut": {
+        "properties": {
+          "max_level": {
+            "type": "string",
+            "enum": [
+              "pg13",
+              "r",
+              "x"
+            ],
+            "title": "Max Level",
+            "default": "pg13"
+          },
+          "civitai_key": {
+            "type": "boolean",
+            "title": "Civitai Key"
+          },
+          "hf_token": {
+            "type": "boolean",
+            "title": "Hf Token"
+          },
+          "families": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryFamily"
+            },
+            "type": "array",
+            "title": "Families"
+          }
+        },
+        "type": "object",
+        "required": [
+          "civitai_key",
+          "hf_token",
+          "families"
+        ],
+        "title": "LibrarySettingsOut",
+        "description": "The library's settings, and which keys are set (never the keys).\n\nAttributes:\n    civitai_key: Whether a Civitai API key is set.\n    hf_token: Whether a Hugging Face read token is set.\n    families: The families Bloom offers LoRAs for, and those it does\n        not, with why."
       },
       "License": {
         "properties": {
@@ -4126,6 +5824,117 @@
         ],
         "title": "LoadCheckpointNode",
         "description": "Load Checkpoint: the role's model, as its MODEL, CLIP and VAE."
+      },
+      "LoadLoraInputs": {
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a MODEL.",
+            "x-bloom-socket": "model"
+          },
+          "clip": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a CLIP.",
+            "x-bloom-socket": "clip"
+          },
+          "lora_name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Lora Name"
+          },
+          "strength_model": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": -100.0,
+            "title": "Strength Model",
+            "default": 1.0
+          },
+          "strength_clip": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": -100.0,
+            "title": "Strength Clip",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "clip",
+          "lora_name"
+        ],
+        "title": "LoadLoraInputs",
+        "description": "Load LoRA's inputs, as ComfyUI names them.\n\nAttributes:\n    model: The diffusion model to apply it to.\n    clip: The text encoder to apply it to.\n    lora_name: The LoRA: its library id (`GET /library/entries`).\n    strength_model: How strongly it changes the diffusion model.\n    strength_clip: How strongly it changes the text encoder. Bloom's\n        engine applies one strength to both: for a LoRA that changes\n        the text encoder, the two must be equal."
+      },
+      "LoadLoraModelOnlyInputs": {
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a MODEL.",
+            "x-bloom-socket": "model"
+          },
+          "lora_name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Lora Name"
+          },
+          "strength_model": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": -100.0,
+            "title": "Strength Model",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "lora_name"
+        ],
+        "title": "LoadLoraModelOnlyInputs",
+        "description": "Load LoRA (model only)'s inputs, as ComfyUI names them.\n\nAttributes:\n    model: The diffusion model to apply it to.\n    lora_name: The LoRA: its library id.\n    strength_model: How strongly it changes the diffusion model."
+      },
+      "LoadLoraModelOnlyNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.load_lora_model_only",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/LoadLoraModelOnlyInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "LoadLoraModelOnlyNode",
+        "description": "Load LoRA (model only): a LoRA applied to a MODEL alone."
+      },
+      "LoadLoraNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.load_lora",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/LoadLoraInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "LoadLoraNode",
+        "description": "Load LoRA: a LoRA from the library, applied to a MODEL and a CLIP."
       },
       "Loaded": {
         "properties": {
@@ -4262,6 +6071,29 @@
         ],
         "title": "Loaded",
         "description": "A loaded (or loading) instance.\n\nAttributes:\n    id: Instance id: the variant id.\n    model: Catalog model id.\n    variant: Catalog variant id.\n    engine: Engine running it.\n    device: Device it runs on.\n    state: `loading`, `ready` or `stopping`.\n    estimate_mb: Memory it wants on its device, for full speed.\n    measured_mb: Memory measured after loading.\n    reserved_mb: Memory granted to it in the ledger: its engine's\n        budget, less than `estimate_mb` when it runs in less.\n    pinned: Never unloaded automatically.\n    busy: Requests in flight.\n    keep_alive: Seconds it stays loaded when idle.\n    unloads_in: Seconds until the keep-alive unloads it, if idle.\n    loaded_at: When it became ready.\n    roles: Roles bound to it.\n    notes: What it gave up to run."
+      },
+      "LoraIn": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "title": "Id"
+          },
+          "strength": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": -100.0,
+            "title": "Strength",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "LoraIn",
+        "description": "A LoRA a picture is drawn with.\n\nAttributes:\n    id: Its library entry (`GET /library/entries`).\n    strength: How strongly it applies, as ComfyUI's Load LoRA has it:\n        1 as trained, 0 not at all, negative the opposite way."
       },
       "Maker": {
         "properties": {
@@ -4506,6 +6338,18 @@
                 "type": "null"
               }
             ]
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9._-]*$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
           },
           "sampling": {
             "anyOf": [

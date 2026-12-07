@@ -5,7 +5,7 @@ downloads, what it is: its name and creator, its licence in words, what it
 costs on disk and what the disk keeps free after, the family of models it
 was made for and its trigger words. Whatever Bloom cannot take is refused
 there, with the reason: a pickle or unscanned file, an archived model, a
-real person (unless an admin allows them), mature content past the admin's
+real person, mature content past the admin's
 ceiling (`max_level`) and a minor in anything past PG-13, always.
 
 An import streams the file into the blob store, never past the size the
@@ -96,20 +96,18 @@ _LORA_TYPES = ("LORA", "LoCon", "DoRA")
 _FORMATS = {"SafeTensor": "safetensors", "GGUF": "gguf"}
 
 
-class Settings(pydantic.BaseModel):
+class LibrarySettings(pydantic.BaseModel):
     """What an admin allows the library.
 
     Attributes:
         max_level: The most mature content shown or added: `pg13` (the
             default), `r` or `x`. XXX never.
-        allow_real_people: Whether models of real people may be added.
     """
 
     max_level: Level = "pg13"
-    allow_real_people: bool = False
 
 
-class License(pydantic.BaseModel):
+class LibraryLicense(pydantic.BaseModel):
     """A file's licence, in words.
 
     Attributes:
@@ -123,7 +121,7 @@ class License(pydantic.BaseModel):
     spdx: str | None = None
 
 
-class Refusal(pydantic.BaseModel):
+class LibraryRefusal(pydantic.BaseModel):
     """Why Bloom cannot add a file.
 
     Attributes:
@@ -135,7 +133,7 @@ class Refusal(pydantic.BaseModel):
     detail: str
 
 
-class Card(pydantic.BaseModel):
+class LibraryCard(pydantic.BaseModel):
     """One search result.
 
     Attributes:
@@ -171,7 +169,7 @@ class Card(pydantic.BaseModel):
     added: str | None = None
 
 
-class Page(pydantic.BaseModel):
+class LibraryPage(pydantic.BaseModel):
     """A page of search results.
 
     Attributes:
@@ -179,11 +177,11 @@ class Page(pydantic.BaseModel):
         next: Pass as `cursor` for the next page; None on the last.
     """
 
-    items: list[Card]
+    items: list[LibraryCard]
     next: str | None = None
 
 
-class Offer(Card):
+class LibraryOffer(LibraryCard):
     """What a person is shown before anything downloads.
 
     Attributes:
@@ -197,13 +195,13 @@ class Offer(Card):
 
     version: str | None = None
     file: str | None = None
-    license: License = License()
+    license: LibraryLicense = LibraryLicense()
     disk_free_bytes: int | None = None
     disk_free_after_bytes: int | None = None
-    refusal: Refusal | None = None
+    refusal: LibraryRefusal | None = None
 
 
-class Origin(pydantic.BaseModel):
+class LibraryOrigin(pydantic.BaseModel):
     """Where an entry came from.
 
     Attributes:
@@ -219,7 +217,7 @@ class Origin(pydantic.BaseModel):
     download: str
 
 
-class Entry(pydantic.BaseModel):
+class LibraryEntry(pydantic.BaseModel):
     """A LoRA added to the library, as its YAML file holds it.
 
     Attributes:
@@ -244,19 +242,19 @@ class Entry(pydantic.BaseModel):
     kind: Literal["lora"] = "lora"
     name: str
     creator: str | None = None
-    origin: Origin
+    origin: LibraryOrigin
     sha256: catalog.Sha256
     bytes: pydantic.PositiveInt
     format: Literal["safetensors", "gguf"] = "safetensors"
     family: str
-    license: License = License()
+    license: LibraryLicense = LibraryLicense()
     nsfw_level: int = _PG
     covers: list[lora.Part] = ["model"]
     trained_words: list[str] = []
     added_at: datetime.datetime
 
 
-class EntryOut(Entry):
+class LibraryEntryOut(LibraryEntry):
     """An entry, and what it is now.
 
     Attributes:
@@ -268,7 +266,7 @@ class EntryOut(Entry):
     in_use: bool
 
 
-class ImportStatus(enum.StrEnum):
+class LibraryImportStatus(enum.StrEnum):
     """Lifecycle of an import."""
 
     RUNNING = "running"
@@ -276,7 +274,7 @@ class ImportStatus(enum.StrEnum):
     FAILED = "failed"
 
 
-class Import(pydantic.BaseModel):
+class LibraryImport(pydantic.BaseModel):
     """An import of one file.
 
     Attributes:
@@ -299,16 +297,16 @@ class Import(pydantic.BaseModel):
     version: str
     entry: str
     name: str
-    status: ImportStatus
+    status: LibraryImportStatus
     stage: Literal["downloading", "checking"] = "downloading"
     bytes_total: int
     bytes_done: int = 0
-    error: Refusal | None = None
+    error: LibraryRefusal | None = None
     started_at: datetime.datetime
     finished_at: datetime.datetime | None = None
 
 
-class ImportIn(pydantic.BaseModel):
+class LibraryImportIn(pydantic.BaseModel):
     """What to add.
 
     Attributes:
@@ -322,7 +320,7 @@ class ImportIn(pydantic.BaseModel):
     id: Annotated[str, pydantic.StringConstraints(max_length=200)]
 
 
-class SettingsOut(Settings):
+class LibrarySettingsOut(LibrarySettings):
     """The library's settings, and which keys are set (never the keys).
 
     Attributes:
@@ -334,10 +332,10 @@ class SettingsOut(Settings):
 
     civitai_key: bool
     hf_token: bool
-    families: list["FamilyOut"]
+    families: list["LibraryFamily"]
 
 
-class FamilyOut(pydantic.BaseModel):
+class LibraryFamily(pydantic.BaseModel):
     """A model family, and whether Bloom takes LoRAs for it.
 
     Attributes:
@@ -355,12 +353,11 @@ class FamilyOut(pydantic.BaseModel):
     models: list[str] = []
 
 
-class SettingsIn(pydantic.BaseModel):
+class LibrarySettingsIn(pydantic.BaseModel):
     """A change to the library's settings; what is left out stays.
 
     Attributes:
         max_level: The most mature content shown or added.
-        allow_real_people: Whether models of real people may be added.
         civitai_key: A Civitai API key; empty removes it.
         hf_token: A Hugging Face read token; empty removes it.
     """
@@ -368,14 +365,13 @@ class SettingsIn(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     max_level: Level | None = None
-    allow_real_people: bool | None = None
     civitai_key: pydantic.SecretStr | None = None
     hf_token: pydantic.SecretStr | None = None
 
 
 @dataclasses.dataclass
 class _Running:
-    record: Import
+    record: LibraryImport
     task: asyncio.Task | None = None
 
 
@@ -417,10 +413,12 @@ class Library:
         # Each instance's links to the LoRAs of the picture it draws.
         self.links = root / "loras"
         self.links.mkdir(parents=True, exist_ok=True)
-        self.entries: dict[str, Entry] = {}
+        self.entries: dict[str, LibraryEntry] = {}
         for path in sorted(self.directory.glob("*.yaml")):
             try:
-                entry = Entry.model_validate(yaml.safe_load(path.read_text()))
+                entry = LibraryEntry.model_validate(
+                    yaml.safe_load(path.read_text())
+                )
             except (yaml.YAMLError, pydantic.ValidationError) as error:
                 _LOG.warning("Skipping %s: %s", path, error)
                 continue
@@ -437,19 +435,23 @@ class Library:
 
     # Settings and keys.
 
-    def settings(self) -> Settings:
+    def settings(self) -> LibrarySettings:
         """The admin's settings."""
         raw = self._db.setting("library")
-        return Settings.model_validate_json(raw) if raw else Settings()
+        return (
+            LibrarySettings.model_validate_json(raw)
+            if raw
+            else LibrarySettings()
+        )
 
-    def settings_out(self) -> SettingsOut:
+    def settings_out(self) -> LibrarySettingsOut:
         """The settings, which keys are set, and the families."""
-        return SettingsOut(
+        return LibrarySettingsOut(
             **self.settings().model_dump(),
             civitai_key=self._db.secret("library.civitai") is not None,
             hf_token=self._db.secret("library.hf") is not None,
             families=[
-                FamilyOut(
+                LibraryFamily(
                     id=family.id,
                     name=family.name,
                     loras=family.loras,
@@ -460,7 +462,7 @@ class Library:
             ],
         )
 
-    def update(self, change: SettingsIn) -> SettingsOut:
+    def update(self, change: LibrarySettingsIn) -> LibrarySettingsOut:
         """Changes the settings; a key given empty is removed.
 
         Raises:
@@ -549,7 +551,7 @@ class Library:
         q: str | None,
         family: str | None,
         cursor: str | None,
-    ) -> Page:
+    ) -> LibraryPage:
         """One page of LoRAs Bloom could add, from a source.
 
         Args:
@@ -567,7 +569,7 @@ class Library:
             return await self._civitai_search(q, families, cursor)
         return await self._hf_search(q, families, cursor)
 
-    async def offer(self, source: Source, version: str) -> Offer:
+    async def offer(self, source: Source, version: str) -> LibraryOffer:
         """What one file is, and whether Bloom can add it.
 
         Raises:
@@ -587,7 +589,7 @@ class Library:
             offer.disk_free_after_bytes = disk.free - offer.bytes
             floor = max(FLOOR_BYTES, int(disk.total * FLOOR_SHARE))
             if offer.refusal is None and offer.disk_free_after_bytes < floor:
-                offer.refusal = Refusal(
+                offer.refusal = LibraryRefusal(
                     code="disk_full",
                     detail=f"Adding it would leave "
                     f"{_gb(offer.disk_free_after_bytes)} free, and Bloom "
@@ -598,7 +600,7 @@ class Library:
 
     async def _civitai_search(
         self, q: str | None, families: list[lora.Family], cursor: str | None
-    ) -> Page:
+    ) -> LibraryPage:
         mask = LEVELS[self.settings().max_level]
         params: list[tuple[str, str | int]] = [
             ("types", kind) for kind in _LORA_TYPES
@@ -620,11 +622,11 @@ class Library:
             if card is not None:
                 items.append(card)
         metadata = data.get("metadata") or {}
-        return Page(items=items, next=metadata.get("nextCursor") or None)
+        return LibraryPage(items=items, next=metadata.get("nextCursor") or None)
 
     def _civitai_card(
         self, model: dict, mask: int, families: list[lora.Family]
-    ) -> Card | None:
+    ) -> LibraryCard | None:
         """A result, or None for one Bloom would never add."""
         level = int(model.get("nsfwLevel") or _PG)
         if level & ~mask or (model.get("minor") and level & ~_PG13):
@@ -634,7 +636,7 @@ class Library:
             "Public",
         ):
             return None
-        if model.get("poi") and not self.settings().allow_real_people:
+        if model.get("poi"):
             return None
         offered = {base: each for each in families for base in each.civitai}
         for version in model.get("modelVersions") or []:
@@ -645,7 +647,7 @@ class Library:
             main = next((f for f in files if f.get("primary")), None) or (
                 files[0] if files else {}
             )
-            card = Card(
+            card = LibraryCard(
                 source="civitai",
                 id=str(version.get("id")),
                 name=str(model.get("name") or "Untitled"),
@@ -687,7 +689,7 @@ class Library:
             return key, level != _PG
         return None, False
 
-    async def _civitai_offer(self, version_id: str) -> Offer:
+    async def _civitai_offer(self, version_id: str) -> LibraryOffer:
         version = await self._json(
             "civitai", f"{CIVITAI}/api/v1/model-versions/{version_id}"
         )
@@ -711,7 +713,7 @@ class Library:
         level = int(model.get("nsfwLevel") or _PG) | int(
             version.get("nsfwLevel") or 0
         )
-        offer = Offer(
+        offer = LibraryOffer(
             source="civitai",
             id=str(version.get("id")),
             name=str(model.get("name") or "Untitled"),
@@ -725,7 +727,7 @@ class Library:
             file=main.get("name"),
             nsfw_level=level,
             trained_words=_words(version.get("trainedWords")),
-            license=License(
+            license=LibraryLicense(
                 terms=_civitai_terms(model),
                 base=self._base_license(family.id if family else None),
             ),
@@ -740,7 +742,7 @@ class Library:
 
     async def _hf_search(
         self, q: str | None, families: list[lora.Family], cursor: str | None
-    ) -> Page:
+    ) -> LibraryPage:
         params: list[tuple[str, str | int]] = [
             ("filter", "lora"),
             ("limit", _PAGE),
@@ -763,11 +765,11 @@ class Library:
             card = self._hf_card(model, mask, families)
             if card is not None:
                 items.append(card)
-        return Page(items=items, next=_next_cursor(reply))
+        return LibraryPage(items=items, next=_next_cursor(reply))
 
     def _hf_card(
         self, model: dict, mask: int, families: list[lora.Family]
-    ) -> Card | None:
+    ) -> LibraryCard | None:
         repo = str(model.get("id") or "")
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
             return None
@@ -778,7 +780,7 @@ class Library:
         family = _hf_family(tags, families)
         if family is None:
             return None
-        card = Card(
+        card = LibraryCard(
             source="hf",
             id=repo.replace("/", "--"),
             name=repo.partition("/")[2],
@@ -792,7 +794,7 @@ class Library:
         card.added = entry if entry in self.entries else None
         return card
 
-    async def _hf_offer(self, version: str) -> Offer:
+    async def _hf_offer(self, version: str) -> LibraryOffer:
         repo = version.replace("--", "/", 1)
         if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or "--" in repo:
             raise _not_found("hf", version)
@@ -827,7 +829,7 @@ class Library:
         main = files[0] if files else None
         spdx = card.get("license") or None
         words = card.get("instance_prompt")
-        offer = Offer(
+        offer = LibraryOffer(
             source="hf",
             id=version,
             name=repo.partition("/")[2],
@@ -840,7 +842,7 @@ class Library:
             file=main["rfilename"] if main else None,
             nsfw_level=level,
             trained_words=_words([words] if isinstance(words, str) else words),
-            license=License(
+            license=LibraryLicense(
                 terms=[
                     f"Licence: {spdx}. Read it on the model's page before "
                     "you use or share what you make."
@@ -861,11 +863,11 @@ class Library:
         main: dict | None,
         family: lora.Family | None,
         level: int,
-    ) -> Refusal | None:
+    ) -> LibraryRefusal | None:
         if level & ~LEVELS[self.settings().max_level]:
             return _too_mature()
         if main is None:
-            return Refusal(
+            return LibraryRefusal(
                 code="unsafe_format",
                 detail="It has no SafeTensors or GGUF file Bloom can check. "
                 "Bloom never adds pickle files (.ckpt, .pt), which can run "
@@ -874,7 +876,7 @@ class Library:
         if model.get("gated") and not self._keys().get(
             urllib.parse.urlsplit(self._hf).hostname or ""
         ):
-            return Refusal(
+            return LibraryRefusal(
                 code="key_required",
                 detail="It is gated: accept its licence on Hugging Face, "
                 "then an admin adds a Hugging Face read token in Models › "
@@ -882,14 +884,14 @@ class Library:
             )
         return _family_refusal(family)
 
-    def _entry_id(self, source: Source, card: Card) -> str:
+    def _entry_id(self, source: Source, card: LibraryCard) -> str:
         if source == "civitai":
             return f"civitai-{card.id}"
         return "hf-" + hashlib.sha256(card.id.encode()).hexdigest()[:16]
 
     # Imports.
 
-    def imports(self) -> list[Import]:
+    def imports(self) -> list[LibraryImport]:
         """Every import of this run, newest first."""
         return [job.record for job in reversed(self._imports.values())]
 
@@ -899,7 +901,7 @@ class Library:
             self._importing.values()
         )
 
-    async def start(self, source: Source, version: str) -> Import:
+    async def start(self, source: Source, version: str) -> LibraryImport:
         """Starts adding a file, after checking it as `offer` does.
 
         Raises:
@@ -924,17 +926,17 @@ class Library:
             )
         for job in self._imports.values():
             if job.record.entry == entry_id and (
-                job.record.status is ImportStatus.RUNNING
+                job.record.status is LibraryImportStatus.RUNNING
             ):
                 return job.record
         download, sha256 = await self._file(source, offer)
-        record = Import(
+        record = LibraryImport(
             id=uuid.uuid4().hex,
             source=source,
             version=offer.id,
             entry=entry_id,
             name=offer.name,
-            status=ImportStatus.RUNNING,
+            status=LibraryImportStatus.RUNNING,
             bytes_total=offer.bytes or 0,
             started_at=_now(),
         )
@@ -943,7 +945,9 @@ class Library:
         job.task = asyncio.create_task(self._run(job, offer, download, sha256))
         return record
 
-    async def _file(self, source: Source, offer: Offer) -> tuple[str, str]:
+    async def _file(
+        self, source: Source, offer: LibraryOffer
+    ) -> tuple[str, str]:
         """Where an offer's file downloads from, and its SHA-256."""
         if source == "civitai":
             version = await self._json(
@@ -981,7 +985,7 @@ class Library:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _run(
-        self, job: _Running, offer: Offer, download: str, sha256: str
+        self, job: _Running, offer: LibraryOffer, download: str, sha256: str
     ) -> None:
         record = job.record
         try:
@@ -999,14 +1003,14 @@ class Library:
             )
         except _FailedError as failure:
             self._discard(sha256)
-            self._finish(record, ImportStatus.FAILED, failure.refusal)
+            self._finish(record, LibraryImportStatus.FAILED, failure.refusal)
             return
         except (httpx.HTTPError, OSError) as error:
             _LOG.warning("Import of %s failed: %s", record.name, error)
             self._finish(
                 record,
-                ImportStatus.FAILED,
-                Refusal(
+                LibraryImportStatus.FAILED,
+                LibraryRefusal(
                     code="download_failed",
                     detail=f"The download stopped: {error}. Adding it again "
                     "resumes where it stopped.",
@@ -1017,10 +1021,13 @@ class Library:
             self._importing.pop(record.id, None)
         self.entries[entry.id] = entry
         record.bytes_done = record.bytes_total
-        self._finish(record, ImportStatus.COMPLETED, None)
+        self._finish(record, LibraryImportStatus.COMPLETED, None)
 
     def _finish(
-        self, record: Import, status: ImportStatus, error: Refusal | None
+        self,
+        record: LibraryImport,
+        status: LibraryImportStatus,
+        error: LibraryRefusal | None,
     ) -> None:
         record.status = status
         record.error = error
@@ -1032,7 +1039,9 @@ class Library:
         for path in (self._store.blob(sha256), self._store.partial(sha256)):
             path.unlink(missing_ok=True)
 
-    async def _download(self, record: Import, url: str, sha256: str) -> None:
+    async def _download(
+        self, record: LibraryImport, url: str, sha256: str
+    ) -> None:
         """Streams a file into the store, capped and checked."""
         blob = self._store.blob(sha256)
         if blob.exists():
@@ -1074,8 +1083,12 @@ class Library:
         partial.rename(blob)
 
     def _check(
-        self, record: Import, offer: Offer, download: str, sha256: str
-    ) -> Entry:
+        self,
+        record: LibraryImport,
+        offer: LibraryOffer,
+        download: str,
+        sha256: str,
+    ) -> LibraryEntry:
         """Reads the file's header and decides its family; writes its entry."""
         path = self._store.blob(sha256)
         try:
@@ -1120,11 +1133,11 @@ class Library:
                         f"{model.name} has: it was made for another model "
                         f"of the {known.name} family. Choose another.",
                     )
-        entry = Entry(
+        entry = LibraryEntry(
             id=record.entry,
             name=offer.name,
             creator=offer.creator,
-            origin=Origin(
+            origin=LibraryOrigin(
                 source=record.source,
                 id=offer.id,
                 url=offer.url,
@@ -1151,10 +1164,10 @@ class Library:
 
     # Entries.
 
-    def out(self, entry: Entry) -> EntryOut:
+    def out(self, entry: LibraryEntry) -> LibraryEntryOut:
         """An entry as the API shows it."""
         family = lora.FAMILIES.get(entry.family)
-        return EntryOut(
+        return LibraryEntryOut(
             **entry.model_dump(),
             family_name=family.name if family else entry.family,
             in_use=self.in_use(entry.id),
@@ -1200,14 +1213,16 @@ class Library:
 
     # Fit.
 
-    def shape_of(self, entry: Entry) -> lora.Shape:
+    def shape_of(self, entry: LibraryEntry) -> lora.Shape:
         """What an entry's file changes, read once."""
         if entry.id not in self._shapes:
             header = tensors.read(self._store.blob(entry.sha256))
             self._shapes[entry.id] = lora.shape(header)
         return self._shapes[entry.id]
 
-    def fit(self, entry: Entry, variant: catalog.Variant) -> lora.Fit | None:
+    def fit(
+        self, entry: LibraryEntry, variant: catalog.Variant
+    ) -> lora.Fit | None:
         """How an entry fits a variant; None if the variant is not on disk."""
         key = (entry.id, variant.id)
         if key not in self._fits:
@@ -1363,7 +1378,7 @@ class Library:
 class _FailedError(Exception):
     def __init__(self, code: str, detail: str) -> None:
         super().__init__(detail)
-        self.refusal = Refusal(code=code, detail=detail)
+        self.refusal = LibraryRefusal(code=code, detail=detail)
 
 
 def _cipher(secret_key: str) -> aead.AESGCM:
@@ -1392,14 +1407,14 @@ def _offered(family: str | None) -> list[lora.Family]:
     return [found]
 
 
-def _family_refusal(family: lora.Family | None) -> Refusal | None:
+def _family_refusal(family: lora.Family | None) -> LibraryRefusal | None:
     if family is None:
-        return Refusal(
+        return LibraryRefusal(
             code="family_unsupported",
             detail="It was made for a model Bloom has no LoRAs for.",
         )
     if not family.loras:
-        return Refusal(
+        return LibraryRefusal(
             code="family_unsupported",
             detail=f"It was made for {family.name}, and Bloom takes no "
             f"LoRAs for {family.name}. {family.why_not}",
@@ -1407,8 +1422,8 @@ def _family_refusal(family: lora.Family | None) -> Refusal | None:
     return None
 
 
-def _too_mature() -> Refusal:
-    return Refusal(
+def _too_mature() -> LibraryRefusal:
+    return LibraryRefusal(
         code="too_mature",
         detail="It is more mature than this Bloom allows. An admin sets "
         "the limit in Models › Find › Settings.",
@@ -1421,44 +1436,44 @@ def _civitai_refusal(  # noqa: PLR0911 (one refusal per rule)
     main: dict,
     family: lora.Family | None,
     level: int,
-    settings: Settings,
-) -> Refusal | None:
+    settings: LibrarySettings,
+) -> LibraryRefusal | None:
     """Why Bloom cannot add a Civitai version, if it cannot."""
     if model.get("type") not in _LORA_TYPES:
         kind = str(model.get("type") or "this kind of file").lower()
-        return Refusal(
+        return LibraryRefusal(
             code="not_a_lora",
             detail=f"It is a {kind}, not a LoRA. Bloom adds only LoRAs "
             "for now.",
         )
     if model.get("mode") or version.get("status") not in (None, "Published"):
-        return Refusal(
+        return LibraryRefusal(
             code="unavailable",
             detail="Its creator or Civitai has archived or taken it down.",
         )
     if version.get("usageControl") not in (None, "Download") or version.get(
         "earlyAccessConfig"
     ):
-        return Refusal(
+        return LibraryRefusal(
             code="not_downloadable",
             detail="Civitai does not offer it for download yet.",
         )
     if model.get("minor") and level & ~_PG13:
-        return Refusal(
+        return LibraryRefusal(
             code="minor_mature",
             detail="It depicts a minor and is rated past PG-13. Bloom "
             "never adds it.",
         )
     if level & ~LEVELS[settings.max_level]:
         return _too_mature()
-    if model.get("poi") and not settings.allow_real_people:
-        return Refusal(
+    if model.get("poi"):
+        return LibraryRefusal(
             code="real_person",
-            detail="It depicts a real person. An admin may allow models of "
-            "real people in Models › Find › Settings.",
+            detail="It depicts a real person. Bloom does not add models of "
+            "real people.",
         )
     if (main.get("metadata") or {}).get("format") not in _FORMATS:
-        return Refusal(
+        return LibraryRefusal(
             code="unsafe_format",
             detail="Its file is not SafeTensors or GGUF. Bloom never adds "
             "pickle files (.ckpt, .pt), which can run code.",
@@ -1467,7 +1482,7 @@ def _civitai_refusal(  # noqa: PLR0911 (one refusal per rule)
         main.get("pickleScanResult") != "Success"
         or main.get("virusScanResult") != "Success"
     ):
-        return Refusal(
+        return LibraryRefusal(
             code="scan_failed",
             detail="Civitai's scans of its file did not pass, or have not "
             "run yet.",

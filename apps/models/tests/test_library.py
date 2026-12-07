@@ -373,23 +373,12 @@ def test_offer_refuses_what_bloom_will_not_add(
 def test_a_minor_is_refused_past_pg13_at_every_ceiling(
     client: testclient.TestClient, sources: Sources
 ) -> None:
-    _settings(client, max_level="x", allow_real_people=True)
+    _settings(client, max_level="x")
     found = sources.add_civitai(b"x", model={"minor": True, "nsfwLevel": 8})
 
     offer = client.get(f"/library/sources/civitai/versions/{found}").json()
 
     assert offer["refusal"]["code"] == "minor_mature"
-
-
-def test_an_admin_may_allow_real_people(
-    client: testclient.TestClient, sources: Sources
-) -> None:
-    _settings(client, allow_real_people=True)
-    found = sources.add_civitai(b"x", model={"poi": True})
-
-    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
-
-    assert offer["refusal"] is None
 
 
 def test_offer_refuses_what_would_leave_the_disk_too_full(
