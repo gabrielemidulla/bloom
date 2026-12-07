@@ -814,7 +814,10 @@ engines** — never another model manager, or two things would own the VRAM.
   counted as gone, so idle neighbours are unloaded by the usual rules
   (the request cannot run without that memory: it is a need, not growth
   for speed). It is refused only where it could never fit, before it
-  waits, saying how many reference pictures would. A
+  waits, saying how many reference pictures would. Grown either way, it
+  keeps the larger least and RAM until it unloads (RAM after such a
+  request was not measured to fall back), so a model asked for next
+  shares with it at that least, or unloads it where they no longer fit. A
   `llamacpp` variant may be split in shards, carry a vision projector
   (`component: mmproj`, run on the CPU), and declare what Bloom computes
   its placement from: a fixed `context` (never shrunk; refused with a
