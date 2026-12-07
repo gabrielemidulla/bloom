@@ -1334,7 +1334,7 @@ async def test_a_shrunk_instance_regrows_once_its_neighbour_unloads(
     [
         # Qwen4 32k: both fit at their least, so the picture leaves the
         # chat room to come back shrunk beside it, and nothing loads again.
-        (8807, 32_768, [11_397, 2590, 8807], [("image", 2590), ("chat", 8807)]),
+        (8807, 32_768, [11_397, 2574, 8823], [("image", 2574), ("chat", 8823)]),
         # Qwen4 131k: they never fit together, so each evicts the other.
         (10_027, 32_768, [11_397, 8488] * 3, [("image", 8488)]),
         # 32k, but RAM cannot hold the experts and the picture's weights
@@ -1424,8 +1424,8 @@ async def test_a_shared_gpu_stays_shared_after_a_pause(
     assert (
         sorted(i.reserved_mb for i in scheduler.instances())
         == {
-            "chat": [2590, 8807],
-            "image": [2560, 8837],
+            "chat": [2574, 8823],
+            "image": [2576, 8821],
         }[first]
     )
     assert machine.raw_ooms == []
@@ -1850,20 +1850,20 @@ async def test_an_instance_says_it_left_room_for_a_model_it_unloaded() -> None:
     # `a` holds the GPU: `b` unloads it, and leaves it room to come back.
     b = await scheduler.acquire(_spec("b", 7000, min_mb=3000))
 
-    assert b.reserved_mb == 6000
+    assert b.reserved_mb == 5984
     assert [note.message for note in scheduler.notes(b)] == [
-        "Runs in 5.9 GB of the 6.8 GB it wants on the GPU, leaving room for "
+        "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, leaving room for "
         "a to come back, so it is slower."
     ]
     assert [note.message for note in scheduler.notes(b, unnamed=True)] == [
-        "Runs in 5.9 GB of the 6.8 GB it wants on the GPU, leaving room for "
+        "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, leaving room for "
         "other models to come back, so it is slower."
     ]
     scheduler.release(b)
     a = await scheduler.acquire(_spec("a", 8000, min_mb=4000))
-    assert a.reserved_mb == 4000
+    assert a.reserved_mb == 4016
     assert [note.message for note in scheduler.notes(b)] == [
-        "Runs in 5.9 GB of the 6.8 GB it wants on the GPU, next to a, so it "
+        "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, next to a, so it "
         "is slower."
     ]
     scheduler.release(a)
@@ -1912,7 +1912,7 @@ async def test_an_instance_leaves_room_only_while_the_model_may_come_back() -> (
     # Nor once it is cold.
     clock.now += 60
     assert scheduler.notes(b)[0].message == (
-        "Runs in 5.9 GB of the 6.8 GB it wants on the GPU, which was all the "
+        "Runs in 5.8 GB of the 6.8 GB it wants on the GPU, which was all the "
         "GPU had for it when it loaded, so it is slower."
     )
 

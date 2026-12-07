@@ -52,6 +52,13 @@ _NOTABLE_MB = 512
 # restarted only for at least this much more. That margin also keeps
 # capacity that wavers around a grant from restarting it back and forth.
 _REGROW = 1.15
+# What a GPU driver holds for each process but does not attribute to it,
+# so readings count it as other programs': 12 MiB per engine, measured on
+# an RTX 3060. Room left for a neighbour to come back is sized from a
+# reading without the loading engine's. The margin is small on purpose:
+# the default pair, Qwen4 and klein q8 at their least, leaves that card
+# only 22 MiB beyond the 12.
+_UNLISTED_MB = 16
 _HELD_BY = {
     "others": "other programs use {}",
     "stray": "a model Bloom could not stop holds {}",
@@ -782,7 +789,10 @@ def _beside(
     """
     need, device = placement.need, placement.device
     back = tuple(i for i in warm if i.placement.device == device)
-    smaller = room[device] - sum(i.placement.need.min_mb for i in back)
+    unlisted = 0 if hardware.kind(device) == "cpu" else _UNLISTED_MB
+    smaller = (
+        room[device] - unlisted - sum(i.placement.need.min_mb for i in back)
+    )
     if smaller < need.min_mb or smaller >= grant:
         return grant, ()
     held = ledger.needs(placement, smaller)

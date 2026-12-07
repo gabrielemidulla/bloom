@@ -233,11 +233,12 @@ def test_a_warm_model_it_evicts_is_left_room_to_come_back() -> None:
 
     decided = _plan(_spec("chat", 8000, 4000), [picture])
 
-    # Its want would evict the picture back at its next turn; at 5 GB the
-    # picture comes back beside it at its least.
+    # Its want would evict the picture back at its next turn; at 5 GB,
+    # less what the driver will hold for it unlisted, the picture comes
+    # back beside it at its least.
     assert decided.step is plan.Step.EVICT_WARM
     assert decided.victims == (picture,)
-    assert decided.grant_mb == 5000
+    assert decided.grant_mb == 5000 - plan._UNLISTED_MB
 
 
 def test_no_room_is_left_where_the_two_would_not_fit_together() -> None:
@@ -262,16 +263,17 @@ def test_room_is_left_only_for_what_comes_back_on_the_same_gpu() -> None:
     )
     picture = _picture()
 
-    # At 5 GB the chat keeps 4 GB in RAM and the picture 3: all 7 there are.
+    # At 5 GB (less what the driver holds unlisted) the chat keeps 4 GB in
+    # RAM and the picture 3: all there are.
     decided = _plan(
         _spec("chat", 8000, 4000, ram=1000),
         [other, picture],
-        _readings(cpu=7000),
+        _readings(cpu=7000 + plan._UNLISTED_MB),
     )
 
     assert decided.step is plan.Step.EVICT_WARM
     assert set(decided.victims) == {other, picture}
-    assert decided.grant_mb == 5000
+    assert decided.grant_mb == 5000 - plan._UNLISTED_MB
 
 
 def _experts() -> ledger.LoadSpec:
@@ -770,14 +772,15 @@ def test_klein_q8_shares_a_12_gb_card_with_qwen4_until_a_reference() -> None:
     assert decided.grant_mb == text.placements[0].need.want_mb
 
 
-@pytest.mark.parametrize(("ram", "settles"), [(23_413, False), (23_414, True)])
+@pytest.mark.parametrize(("ram", "settles"), [(23_422, False), (23_423, True)])
 def test_the_default_pair_shares_only_where_ram_holds_both_at_their_least(
     ram: int, settles: bool
 ) -> None:
     """Qwen4 32k and klein 4B q8 on a 12 GB card, by what RAM holds.
 
-    Together at their leasts (8,807 + 2,582 on the GPU) they hold 15,618 +
-    7,796 = 23,414 MiB of RAM.
+    klein takes what Qwen4's least leaves, less the 16 MiB the driver
+    holds for it unlisted: 2,566. Together (8,807 + 2,566 on the GPU) they
+    hold 15,618 + 7,805 = 23,423 MiB of RAM.
     """
     text, _ = _klein_q8()
     readings = {"cuda:0": _reading(11_389), "cpu": _reading(ram)}
@@ -793,21 +796,24 @@ def test_the_default_pair_shares_only_where_ram_holds_both_at_their_least(
         assert klein.grant_mb == 9610
         assert klein.room_for == ()
         return
-    # Room is kept for Qwen4 to come back at its least, and it does.
-    assert klein.grant_mb == 2582
+    # Room is kept for Qwen4 to come back at its least, and it does,
+    # though the driver then holds 12 MiB for klein that the reading counts
+    # as other programs'.
+    assert klein.grant_mb == 2566
     assert klein.room_for == (qwen,)
-    loaded = _instance("klein", 2582, spec=text, last_used=_WARM)
-    back = _plan(qwen.spec, [loaded], readings)
+    loaded = _instance("klein", 2566, spec=text, last_used=_WARM)
+    resident = {**readings, "cuda:0": _reading(11_389 - 12)}
+    back = _plan(qwen.spec, [loaded], resident)
     assert (back.step, back.grant_mb, back.victims) == (
         plan.Step.SHRINK,
-        8807,
+        8811,
         (),
     )
 
 
 def test_the_room_left_for_a_model_is_not_taken_back_while_it_is_warm() -> None:
     text, _ = _klein_q8()
-    readings = {"cuda:0": _reading(11_389), "cpu": _reading(23_414)}
+    readings = {"cuda:0": _reading(11_389), "cpu": _reading(28_000)}
     qwen = _qwen4(11_389, last_used=_WARM)
     first = _plan(text, [qwen], readings)
     assert first.room_for == (qwen,)
@@ -821,7 +827,7 @@ def test_the_room_left_for_a_model_is_not_taken_back_while_it_is_warm() -> None:
     assert again.step is plan.Step.REUSE
     assert (back.step, back.grant_mb, back.victims) == (
         plan.Step.SHRINK,
-        8807,
+        8823,
         (),
     )
     # Once Qwen4 is cold, or loaded again, it is no longer awaited.
@@ -883,26 +889,28 @@ def test_the_default_pair_reads_the_same_ram_from_either_side(
 ) -> None:
     monkeypatch.setattr(psutil, "Process", _Engine)
     text, _ = _klein_q8()
-    gpu = _reading(11_389)
     qwen = _qwen4(11_389, last_used=_WARM)
     beside = _ram(tmp_path / "1", 6000, {qwen: _QWEN4_RSS})
-    loaded = _instance("klein", 2582, spec=text, last_used=_WARM)
+    loaded = _instance("klein", 2566, spec=text, last_used=_WARM)
     behind = _ram(tmp_path / "2", 6000, {loaded: _KLEIN_RSS})
 
     # klein's shared memory is its own, not other programs'.
     assert (beside.others_mb, behind.others_mb) == (6000, 6000)
-    klein = _plan(text, [qwen], {"cuda:0": gpu, "cpu": beside})
-    back = _plan(qwen.spec, [loaded], {"cuda:0": gpu, "cpu": behind})
+    klein = _plan(text, [qwen], {"cuda:0": _reading(11_389), "cpu": beside})
+    # The GPU, as measured: 12 MiB of klein's the driver does not list.
+    back = _plan(
+        qwen.spec, [loaded], {"cuda:0": _reading(11_377), "cpu": behind}
+    )
 
     # Each leaves the other room: the pair shares after one reload.
     assert (klein.step, klein.grant_mb, klein.room_for) == (
         plan.Step.EVICT_WARM,
-        2582,
+        2566,
         (qwen,),
     )
     assert (back.step, back.grant_mb, back.victims) == (
         plan.Step.SHRINK,
-        8807,
+        8811,
         (),
     )
 
