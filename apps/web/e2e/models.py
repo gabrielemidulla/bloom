@@ -404,38 +404,64 @@ async def images(body: dict[str, Any]) -> Any:
 async def image_graph(body: dict[str, Any]) -> Any:
     """Draws a graph of classic nodes as the request it folds into.
 
-    Only what the e2e suite needs of the fold: the prompts, the KSampler's
-    settings, the Empty Latent Image's size, and the refusal of a KSampler
-    fed by another, on that node.
+    Only what the e2e suite needs of the fold: the prompts, the first
+    KSampler's settings, the Empty Latent Image's size, and two refusals,
+    on their nodes: a third KSampler, and a Model Sampling node, since
+    the stand-in's model is not a flow model.
     """
     nodes = body["nodes"]
+
+    def source(node: dict[str, Any], name: str) -> str:
+        return node["inputs"][name]["from"]
+
     [decode] = [n for n in nodes.values() if n["type"] == "sd.vae_decode"]
-    sampler = decode["inputs"]["samples"]["from"]
-    given = nodes[sampler]["inputs"]
-    latent = nodes[given["latent_image"]["from"]]
-    if latent["type"] == "sd.sampler":
-        return fastapi.responses.JSONResponse(
-            {
-                "type": "about:blank",
-                "title": "Not expressible",
-                "status": 400,
-                "code": "not_expressible",
-                "node": sampler,
-                "detail": "This KSampler starts from a latent another "
-                "KSampler made, which one picture request cannot say. "
-                "Start it from an Empty Latent Image or a VAE Encode.",
-            },
-            status_code=400,
-            media_type="application/problem+json",
+    samplers = []
+    at = source(decode, "samples")
+    while at:
+        node = nodes[at]
+        if node["type"] == "sd.sampler":
+            samplers.append(at)
+            at = source(node, "latent_image")
+        elif node["type"] in _BETWEEN:
+            at = source(node, "samples")
+        else:
+            break
+    if len(samplers) > _PASSES:
+        return _not_expressible(
+            samplers[0],
+            f"KSampler “{samplers[0]}” samples a third time what other "
+            "KSamplers made, and Bloom’s engine samples a picture at most "
+            "twice. Remove a KSampler, or put a VAE Decode and a VAE "
+            "Encode between two of them.",
         )
+    first = samplers[-1]
+    given = nodes[first]["inputs"]
+    model = source(nodes[first], "model")
+    while nodes[model]["type"] != "sd.load_checkpoint":
+        title = _SAMPLING.get(nodes[model]["type"])
+        if title:
+            return _not_expressible(
+                model,
+                f"{title} “{model}” shifts the schedule its way, and "
+                f"{body['model']} is not a flow model whose schedule Bloom’s "
+                "engine shifts. Remove it.",
+            )
+        model = source(nodes[model], "model")
     request: dict[str, Any] = {"model": body["model"]}
+    latent = nodes[source(nodes[first], "latent_image")]
     width = latent["inputs"].get("width")
     height = latent["inputs"].get("height")
     if latent["type"] == "sd.empty_latent" and (width or height):
         request["size"] = f"{width or height}x{height or width}"
-    request["prompt"] = nodes[given["positive"]["from"]]["inputs"]["text"]
-    negative = nodes[given["negative"]["from"]]["inputs"].get("text")
-    if negative:
+
+    def text(side: str) -> str | None:
+        at = nodes[source(nodes[first], side)]
+        while at["type"] != "sd.encode_prompt":
+            at = nodes[source(at, "conditioning")]
+        return at["inputs"].get("text")
+
+    request["prompt"] = text("positive")
+    if negative := text("negative"):
         request["negative_prompt"] = negative
     named = {
         "seed": "seed",
@@ -448,6 +474,38 @@ async def image_graph(body: dict[str, Any]) -> Any:
         if given.get(name) is not None:
             request[to] = given[name]
     return await images(request)
+
+
+# Bloom's engine samples a picture at most twice; what a latent passes
+# through between two KSamplers; the Model Sampling nodes by title.
+_PASSES = 2
+_BETWEEN = {
+    "sd.latent_upscale",
+    "sd.latent_upscale_by",
+    "sd.set_latent_noise_mask",
+}
+_SAMPLING = {
+    "sd.model_sampling_sd3": "Model Sampling SD3",
+    "sd.model_sampling_auraflow": "Model Sampling AuraFlow",
+    "sd.model_sampling_flux": "Model Sampling Flux",
+}
+
+
+def _not_expressible(
+    node: str, detail: str
+) -> fastapi.responses.JSONResponse:
+    return fastapi.responses.JSONResponse(
+        {
+            "type": "about:blank",
+            "title": "Not expressible",
+            "status": 400,
+            "code": "not_expressible",
+            "node": node,
+            "detail": detail,
+        },
+        status_code=400,
+        media_type="application/problem+json",
+    )
 
 
 @app.api_route(

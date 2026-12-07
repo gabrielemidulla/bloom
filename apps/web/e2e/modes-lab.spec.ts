@@ -291,7 +291,7 @@ test('a refusal shows on the classic node it is about', async ({
   });
   const made = await page.request.post('/api/modules/lab/workflows', {
     data: {
-      name: 'Two samplers',
+      name: 'Three samplers',
       nodes: {
         ckpt: {type: 'sd.load_checkpoint'},
         pos: encode('a heron'),
@@ -299,9 +299,10 @@ test('a refusal shows on the classic node it is about', async ({
         empty: {type: 'sd.empty_latent'},
         first: sampler('empty', 'latent'),
         second: sampler('first', 'latent'),
+        third: sampler('second', 'latent'),
         out: {
           type: 'sd.vae_decode',
-          inputs: {samples: link('second', 'latent'), vae: link('ckpt', 'vae')},
+          inputs: {samples: link('third', 'latent'), vae: link('ckpt', 'vae')},
         },
       },
     },
@@ -309,14 +310,104 @@ test('a refusal shows on the classic node it is about', async ({
   expect(made.ok()).toBe(true);
   await page.reload();
   const lab = page.frameLocator('iframe[title="Module"]');
-  await lab.getByRole('button', {name: /^Two samplers/}).click();
+  await lab.getByRole('button', {name: /^Three samplers/}).click();
   await lab.getByRole('button', {name: 'Run', exact: true}).click();
 
-  const second = lab.getByRole('group', {name: 'KSampler “second”'});
-  await expect(second.getByRole('alert')).toContainText(
-    'another KSampler made',
-    {timeout: 30_000},
+  const third = lab.getByRole('group', {name: 'KSampler “third”'});
+  await expect(third.getByRole('alert')).toContainText('samples a third time', {
+    timeout: 30_000,
+  });
+  // What it says pushes the node below it down, never under it.
+  const below = lab.getByRole('group', {name: 'VAE Decode “out”'});
+  const said = await third.boundingBox();
+  const under = await below.boundingBox();
+  if (said && under && Math.abs(said.x - under.x) < said.width) {
+    expect(under.y).toBeGreaterThanOrEqual(said.y + said.height);
+  }
+});
+
+test('a hires fix draws in two passes, and masks have their own socket', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  const lab = await openLab(page);
+  await expect(
+    lab.getByRole('button', {name: /Inpaint \(nodes\)/}),
+  ).toBeVisible();
+  await lab.getByRole('button', {name: /Hires fix \(nodes\)/}).click();
+  await expect(lab.getByRole('textbox', {name: 'Workflow name'})).toHaveValue(
+    'Hires fix (nodes)',
   );
+  await expect(
+    lab.getByRole('group', {name: 'Upscale Latent By “upscale”'}),
+  ).toBeVisible();
+  await lab.getByRole('button', {name: 'Run', exact: true}).click();
+  await expect(
+    lab.getByRole('button', {name: /^Open the picture of “decode”/}),
+  ).toBeVisible({timeout: 30_000});
+
+  // The legend says what a mask's socket looks like.
+  await lab.getByRole('button', {name: 'Socket colours'}).click();
+  await expect(
+    lab.getByRole('list', {name: 'Socket colours'}).getByText('Mask'),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // The mask nodes are found by ComfyUI's names, under Masks.
+  await lab.getByRole('button', {name: 'Add a node'}).click();
+  await lab.getByRole('textbox', {name: 'Find a node'}).fill('GrowMask');
+  await expect(lab.getByRole('group', {name: 'Masks'})).toBeVisible();
+  await page.keyboard.press('Enter');
+  const grow = lab.getByRole('group', {name: 'Grow Mask “grow_mask”'});
+  await expect(grow.getByLabel('Mask in', {exact: true})).toHaveAttribute(
+    'data-socket',
+    'mask',
+  );
+});
+
+test('a Model Sampling node the model does not take is refused on it', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  await openLab(page);
+  const starters = (await (
+    await page.request.get('/api/modules/lab/starters')
+  ).json()) as {
+    id: string;
+    workflow: {
+      nodes: Record<
+        string,
+        {type: string; inputs?: Record<string, unknown>; ui?: unknown}
+      >;
+    };
+  }[];
+  const {nodes} = starters.find(each => each.id === 'classic_nodes')!.workflow;
+  nodes.shift = {
+    type: 'sd.model_sampling_auraflow',
+    inputs: {model: {from: 'checkpoint', output: 'model'}},
+    ui: {x: 320, y: 900},
+  };
+  nodes.sampler.inputs = {
+    ...nodes.sampler.inputs,
+    model: {from: 'shift', output: 'model'},
+  };
+  const made = await page.request.post('/api/modules/lab/workflows', {
+    data: {name: 'Shifted', nodes},
+  });
+  expect(made.ok()).toBe(true);
+  await page.reload();
+  const again = page.frameLocator('iframe[title="Module"]');
+  await again.getByRole('button', {name: /^Shifted/}).click();
+  await again.getByRole('button', {name: 'Run', exact: true}).click();
+
+  const shift = again.getByRole('group', {
+    name: 'Model Sampling AuraFlow “shift”',
+  });
+  await expect(shift.getByRole('alert')).toContainText('is not a flow model', {
+    timeout: 30_000,
+  });
 });
 
 test('a wire is moved and removed by dragging its end', async ({
