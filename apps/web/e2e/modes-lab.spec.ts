@@ -343,9 +343,21 @@ test('a hires fix draws in two passes, and masks have their own socket', async (
     lab.getByRole('group', {name: 'Upscale Latent By “upscale”'}),
   ).toBeVisible();
   await lab.getByRole('button', {name: 'Run', exact: true}).click();
+  // Drawn at the second pass's size, half again the first's, and kept
+  // within the model's native square, which the result says.
   await expect(
-    lab.getByRole('button', {name: /^Open the picture of “decode”/}),
+    lab.getByRole('button', {
+      name: 'Open the picture of “decode”, 512 × 512',
+    }),
   ).toBeVisible({timeout: 30_000});
+  await expect(
+    lab
+      .getByRole('group', {name: 'VAE Decode “decode”'})
+      .getByText(
+        'Drawn at 336 × 336, then 512 × 512: the second pass is kept ' +
+          'within what FLUX.2 klein 4B draws well.',
+      ),
+  ).toBeVisible();
 
   // The legend says what a mask's socket looks like.
   await lab.getByRole('button', {name: 'Socket colours'}).click();
@@ -405,9 +417,11 @@ test('a Model Sampling node the model does not take is refused on it', async ({
   const shift = again.getByRole('group', {
     name: 'Model Sampling AuraFlow “shift”',
   });
-  await expect(shift.getByRole('alert')).toContainText('is not a flow model', {
-    timeout: 30_000,
-  });
+  await expect(shift.getByRole('alert')).toContainText(
+    'Bloom’s engine runs FLUX.2 klein 4B’s schedule as it is, unshifted. ' +
+      'Remove the node.',
+    {timeout: 30_000},
+  );
 });
 
 test('a wire is moved and removed by dragging its end', async ({

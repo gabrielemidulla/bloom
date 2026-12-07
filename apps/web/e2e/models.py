@@ -354,15 +354,29 @@ async def images(body: dict[str, Any]) -> Any:
             status_code=503,
             media_type="application/problem+json",
         )
-    variant = _bound.get(body["model"], _PAINTERS["flux.2-klein-4b"][3])
-    image = _PAINTERS[_VARIANTS[variant]][4]
+    name, _, _, variant, image = _painter_of(body["model"])
     native = image["size"]
     width, height = (native, native)
     if body.get("size", "auto") != "auto":
         width, height = (int(side) for side in body["size"].split("x"))
-        scale = min(1.0, math.sqrt(native * native / (width * height)))
-        width = int(width * scale) // 16 * 16
-        height = int(height * scale) // 16 * 16
+    notes = []
+    # A hires fix draws its second pass; both are scaled alike.
+    first = (width, height)
+    if "hires" in body:
+        width, height = (int(side) for side in body["hires"]["size"].split("x"))
+    scale = min(1.0, math.sqrt(native * native / (width * height)))
+    width = int(width * scale) // 16 * 16
+    height = int(height * scale) // 16 * 16
+    if "hires" in body and scale < 1:
+        drawn = [int(side * scale) // 16 * 16 for side in first]
+        notes.append(
+            {
+                "code": "scaled",
+                "message": f"Drawn at {drawn[0]} × {drawn[1]}, then {width} × "
+                f"{height}: the second pass is kept within what {name} draws "
+                "well.",
+            }
+        )
     seed = body.get("seed")
     seed = random.randrange(2**31) if seed is None else seed
     # The picture follows all the request says, as a model's would: the
@@ -385,7 +399,7 @@ async def images(body: dict[str, Any]) -> Any:
         "scheduler": body.get("scheduler"),
         "model": _VARIANTS[variant],
         "variant": variant,
-        "notes": [],
+        "notes": notes,
     }
 
     async def stream() -> AsyncIterator[str]:
@@ -405,9 +419,9 @@ async def image_graph(body: dict[str, Any]) -> Any:
     """Draws a graph of classic nodes as the request it folds into.
 
     Only what the e2e suite needs of the fold: the prompts, the first
-    KSampler's settings, the Empty Latent Image's size, and two refusals,
-    on their nodes: a third KSampler, and a Model Sampling node, since
-    the stand-in's model is not a flow model.
+    KSampler's settings, the Empty Latent Image's size, a second KSampler
+    as `hires`, and two refusals, on their nodes: a third KSampler, and a
+    Model Sampling node, since the stand-in's models are not shifted.
     """
     nodes = body["nodes"]
 
@@ -422,7 +436,8 @@ async def image_graph(body: dict[str, Any]) -> Any:
         if node["type"] == "sd.sampler":
             samplers.append(at)
             at = source(node, "latent_image")
-        elif node["type"] in _BETWEEN:
+        elif "samples" in node["inputs"]:
+            # Between two KSamplers: an upscale or a mask.
             at = source(node, "samples")
         else:
             break
@@ -437,16 +452,13 @@ async def image_graph(body: dict[str, Any]) -> Any:
     first = samplers[-1]
     given = nodes[first]["inputs"]
     model = source(nodes[first], "model")
-    while nodes[model]["type"] != "sd.load_checkpoint":
-        title = _SAMPLING.get(nodes[model]["type"])
-        if title:
-            return _not_expressible(
-                model,
-                f"{title} “{model}” shifts the schedule its way, and "
-                f"{body['model']} is not a flow model whose schedule Bloom’s "
-                "engine shifts. Remove it.",
-            )
-        model = source(nodes[model], "model")
+    if nodes[model]["type"] != "sd.load_checkpoint":
+        return _not_expressible(
+            model,
+            f"Model Sampling “{model}” shifts the schedule its way, and "
+            f"Bloom’s engine runs {_painter_of(body['model'])[0]}’s schedule "
+            "as it is, unshifted. Remove the node.",
+        )
     request: dict[str, Any] = {"model": body["model"]}
     latent = nodes[source(nodes[first], "latent_image")]
     width = latent["inputs"].get("width")
@@ -473,27 +485,45 @@ async def image_graph(body: dict[str, Any]) -> Any:
     for name, to in named.items():
         if given.get(name) is not None:
             request[to] = given[name]
+    if len(samplers) == _PASSES:
+        request["hires"] = _hires(nodes, samplers, request)
     return await images(request)
 
 
-# Bloom's engine samples a picture at most twice; what a latent passes
-# through between two KSamplers; the Model Sampling nodes by title.
+def _hires(
+    nodes: dict[str, Any], samplers: list[str], request: dict[str, Any]
+) -> dict[str, Any]:
+    """The second KSampler as `hires`; it has the first's seed."""
+    second, first = (nodes[each]["inputs"] for each in samplers)
+    if second.get("seed") != first.get("seed"):
+        message = "The Lab sends both passes one seed."
+        raise AssertionError(message)
+    native = _painter_of(request["model"])[4]["size"]
+    width, height = native, native
+    if "size" in request:
+        width, height = (int(side) for side in request["size"].split("x"))
+    upscale = nodes[second["latent_image"]["from"]]["inputs"]
+    if "scale_by" in upscale:
+        scale = upscale["scale_by"]
+        width = round(width / 8 * scale) * 8
+        height = round(height / 8 * scale) * 8
+    else:
+        width = upscale.get("width", width)
+        height = upscale.get("height", height)
+    return {"size": f"{width}x{height}", "denoise": second.get("denoise", 1)}
+
+
+def _painter_of(role: str) -> tuple[Any, ...]:
+    """The catalog entry of the model drawing for a role."""
+    variant = _bound.get(role, _PAINTERS["flux.2-klein-4b"][3])
+    return _PAINTERS[_VARIANTS[variant]]
+
+
+# Bloom's engine samples a picture at most twice.
 _PASSES = 2
-_BETWEEN = {
-    "sd.latent_upscale",
-    "sd.latent_upscale_by",
-    "sd.set_latent_noise_mask",
-}
-_SAMPLING = {
-    "sd.model_sampling_sd3": "Model Sampling SD3",
-    "sd.model_sampling_auraflow": "Model Sampling AuraFlow",
-    "sd.model_sampling_flux": "Model Sampling Flux",
-}
 
 
-def _not_expressible(
-    node: str, detail: str
-) -> fastapi.responses.JSONResponse:
+def _not_expressible(node: str, detail: str) -> fastapi.responses.JSONResponse:
     return fastapi.responses.JSONResponse(
         {
             "type": "about:blank",
