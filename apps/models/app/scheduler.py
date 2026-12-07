@@ -187,6 +187,9 @@ class Scheduler:
         self._queue: collections.deque[object] = collections.deque()
         # Per key, requests waiting for their instance (`_reuse`).
         self._lines: dict[str, collections.deque[object]] = {}
+        # Pinned instances dropped as their memory did not come back: pinned
+        # again at their next load.
+        self._repin: set[str] = set()
         self._changed = asyncio.Condition()
         # Spawns on a device run one at a time, so its growth during a load
         # is that load's when nothing else there started, ended or stopped
@@ -372,10 +375,12 @@ class Scheduler:
         """
         deadline = self._clock() + self._queue_timeout
         ticket = object()
+        waited = False
         try:
             while True:
                 instance = await self._live(spec.key)
                 if instance is not None:
+                    waited = True
                     # Waiting on its instance, it must not hold up loads of
                     # other models, nor count twice against the bound.
                     if ticket in self._queue:
@@ -400,15 +405,27 @@ class Scheduler:
                             return placed
                         # Its memory did not come back: planned again.
                         continue
-                if ticket not in self._queue:
-                    self._check_room_to_wait()
-                    self._queue.append(ticket)
+                self._join_queue(ticket, waited)
+                waited = True
                 await self._wait_for_change(deadline)
         finally:
             self._leave_line(spec.key, ticket)
             if ticket in self._queue:
                 self._queue.remove(ticket)
                 await self._notify()
+
+    def _join_queue(self, ticket: object, waited: bool) -> None:
+        """Queues a request, if not yet queued.
+
+        Raises:
+            QueueFullError: The queue is full, and it has not `waited` yet:
+                let in once, it is never turned away for those after it.
+        """
+        if ticket in self._queue:
+            return
+        if not waited:
+            self._check_room_to_wait()
+        self._queue.append(ticket)
 
     def _check_room_to_wait(self) -> None:
         """Raises `QueueFullError` if no other request may wait."""
@@ -716,7 +733,8 @@ class Scheduler:
         Runs without awaiting, right after `plan()`, so decisions and
         reservations are atomic.
         """
-        pinned = False
+        pinned = spec.key in self._repin
+        self._repin.discard(spec.key)
         for victim in decided.victims:
             victim.state = ledger.State.STOPPING
             if victim.key != spec.key:
@@ -767,6 +785,8 @@ class Scheduler:
 
         Raises:
             LoadFailedError: The engine failed wherever it was tried.
+            InsufficientMemoryError: A restart for a request, back as it
+                was, since its memory did not come back.
         """
         await asyncio.gather(*(self._stop(victim) for victim in victims))
         try:
@@ -779,12 +799,22 @@ class Scheduler:
             and instance.spec is not fallback.spec
         ):
             # A restart for a request (pinned perhaps) whose larger grant
-            # other programs kept: as it was beats unloaded and unpinned. A
-            # restart to grow, never pinned, is planned again with what is
-            # there.
+            # other programs kept: as it was beats unloaded and unpinned,
+            # and the request is refused for what happened, not as if the
+            # engine failed. A restart to grow is planned again with what
+            # is there (pinned again, if an admin pinned it meanwhile).
             error = TimeoutError("its memory did not come back")
-            return await self._load_instead(instance, error, fallback)
+            restored = await self._load_instead(instance, error, fallback)
+            if restored is not None:
+                self.release(restored)
+            raise InsufficientMemoryError(
+                "other programs took back the memory it was to restart in, "
+                "so it runs as it was",
+                frozenset({"others"}),
+            )
         if not spawned:
+            if instance.pinned:
+                self._repin.add(instance.key)
             self._drop(instance)
             instance.settled.set()
             self._on_event("unloaded", instance)

@@ -14,7 +14,7 @@ const PROBLEMS: Record<string, [string, string]> = {
   ],
   insufficient_memory: [
     'The image model does not fit in memory.',
-    'Try again when other models are idle, or ask an admin to choose a smaller one.',
+    'Use fewer reference pictures, or ask an admin to choose a smaller model.',
   ],
   queue_full: ['The models are busy.', 'Try again in a moment.'],
   engine_failed: [
@@ -78,11 +78,28 @@ export interface Problem {
   detail?: unknown;
 }
 
+/** How many reference pictures the model manager says would fit. */
+const AT_MOST = /Send at most (\d+) reference pictures?\b/;
+
 /**
  * Says what went wrong, as a title and a hint. An unknown problem's detail
- * is written for whoever reads the logs: Advanced shows it on its own.
+ * is written for whoever reads the logs: Advanced shows it on its own. A
+ * picture with more reference pictures than fit is told how many do, in
+ * both modes: that is what the person can change.
  */
 export function explain(problem: Problem | null | undefined): [string, string] {
   const known = problem?.code ? PROBLEMS[problem.code] : undefined;
-  return known ?? ['Something went wrong.', 'Try again in a moment.'];
+  if (!known) return ['Something went wrong.', 'Try again in a moment.'];
+  const detail = problem?.detail;
+  const most =
+    problem?.code === 'insufficient_memory' && typeof detail === 'string'
+      ? AT_MOST.exec(detail)
+      : null;
+  if (!most) return known;
+  const count = Number(most[1]);
+  const pictures = count === 1 ? 'picture' : 'pictures';
+  return [
+    known[0],
+    `Use at most ${count} reference ${pictures}, or ask an admin to choose a smaller model.`,
+  ];
 }

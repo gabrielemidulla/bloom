@@ -770,9 +770,8 @@ engines** — never another model manager, or two things would own the VRAM.
   decides how a request decodes: in one piece only when the grant is the
   whole want and the catalog says the want was measured in one piece
   (`one_piece`), and the request sends no reference pictures, in tiles
-  otherwise (a picture
-  to start from adds little to the peak, each reference its own tokens to
-  sampling): decoding in one piece is not bound by `--max-vram`
+  otherwise (a picture to start from adds little to the peak, each
+  reference its own tokens to sampling): decoding in one piece is not bound by `--max-vram`
   (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
   cannot allocate crashes the process. Its RAM need is what the catalog
   measured: `memory.ram_mb` at a full grant and `memory.min_ram_mb` at its
@@ -813,7 +812,9 @@ engines** — never another model manager, or two things would own the VRAM.
   less restarts for it once idle, planned as a first load with itself
   counted as gone, so idle neighbours are unloaded by the usual rules
   (the request cannot run without that memory: it is a need, not growth
-  for speed). It is refused only where it could never fit, before it
+  for speed), on the CPU if only it can hold the request; the next request
+  the GPU can hold brings it back, as a model put on a slower kind of
+  device for want of memory returns. It is refused only where it could never fit, before it
   waits, saying how many reference pictures would. Grown either way, it
   keeps the larger least and RAM until it unloads (RAM after such a
   request was not measured to fall back), so a model asked for next
@@ -856,10 +857,12 @@ engines** — never another model manager, or two things would own the VRAM.
 - **Hardware**: NVML for GPUs, psutil + cgroup limits for RAM. A device's
   capacity is live: its size, minus what other programs use now, minus a
   fixed reserve (512 MiB per GPU, 1 GiB of RAM), at most the admin's cap.
-  Resolution sizes a GPU as if empty, but RAM by what was available when
-  the manager started, less the reserve: a variant whose RAM beside a GPU,
-  at the grant that GPU gives it, does not fit there does not fit this
-  computer, said before its download rather than refused after it.
+  Resolution sizes a GPU as if empty, and RAM as three quarters of the
+  machine less the reserve (at most the admin's cap), never by what was
+  running at start, since every request places its model again: a
+  variant whose RAM beside a GPU, at the grant that GPU gives it, does not
+  fit there does not fit this computer, said before its download rather
+  than refused after it. Only the scheduler reads what is free now.
   A GPU's size leaves out what its driver keeps for itself (NVML's
   `reserved`), which every reading counts as used
   (`BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB`). It is read before every
