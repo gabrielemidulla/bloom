@@ -117,28 +117,38 @@ export const modelIn = (model: RemoteModel) => ({
   context: model.context,
 });
 
+/** What a provider's secret is called: a Bloom worker's is its token. */
+export function secretOf(kind: Kind): 'key' | 'token' {
+  return kind === 'bloom' ? 'token' : 'key';
+}
+
 /** Why a provider could not be reached, for people, and which field. */
 export function providerFailure(
   error: unknown,
   name: string,
+  kind: Kind,
 ): {title: string; detail: string; field?: 'key' | 'url'} {
   if (!(error instanceof ApiError)) {
     return {title: 'Not added', detail: String(error)};
   }
   const {code, detail, title} = error.problem;
   const said = detail ?? title;
+  const secret = secretOf(kind);
   switch (code) {
     case 'provider_key_rejected':
       return {
-        title: `${name} refused the key`,
-        detail: 'Check that it was copied whole and is still active.',
+        title: `${name} refused the ${secret}`,
+        detail:
+          kind === 'bloom'
+            ? 'Enter the worker’s BLOOM_MODELS_TOKEN, copied whole.'
+            : 'Check that it was copied whole and is still active.',
         field: 'key',
       };
     case 'provider_key_required':
       // A saved key is only sent to the address it was entered for.
       return {
-        title: 'Enter the key again',
-        detail: `A new address needs ${name}’s key with it.`,
+        title: `Enter the ${secret} again`,
+        detail: `A new address needs ${name}’s ${secret} with it.`,
         field: 'key',
       };
     case 'provider_refused':
@@ -209,7 +219,7 @@ function ConnectStep({
       });
       onConnected(check.provider, check.available);
     } catch (error) {
-      setProblem(providerFailure(error, name || chosen.name));
+      setProblem(providerFailure(error, name || chosen.name, kind));
     }
   }
 
@@ -529,7 +539,13 @@ export function ProviderStatus({provider}: {provider: Provider}) {
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-xs text-destructive">
       <span className="size-1.5 rounded-full bg-destructive" />
-      {provider.status === 'key_rejected' ? 'Key refused' : 'Can’t reach'}
+      {provider.status === 'key_rejected'
+        ? provider.kind === 'bloom'
+          ? 'Token refused'
+          : 'Key refused'
+        : provider.status === 'incompatible'
+          ? 'Versions differ'
+          : 'Can’t reach'}
     </span>
   );
 }

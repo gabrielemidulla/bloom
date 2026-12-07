@@ -12,8 +12,30 @@ const WORKER = 'gpu:sdxl-e2e-q8';
 // test, failed or not.
 test.afterEach(async ({page}) => {
   await page.request.delete('/api/v1/models/roles/images.painter');
+  await page.request.delete('/api/v1/models/roles/lab.painter');
   await page.request.delete('/api/v1/models/providers/gpu');
 });
+
+/** Adds the worker, offers its model and binds `role` to it, as an admin. */
+async function bindToWorker(page: Page, role: string) {
+  const added = await page.request.post('/api/v1/models/providers', {
+    data: {
+      kind: 'bloom',
+      base_url: 'https://gpu.example.com:4101',
+      api_key: 'the-token',
+    },
+  });
+  expect(added.ok()).toBe(true);
+  const offered = await page.request.put(
+    '/api/v1/models/providers/gpu/models',
+    {data: {models: [{model: 'sdxl-e2e-q8'}]}},
+  );
+  expect(offered.ok()).toBe(true);
+  const bound = await page.request.put(`/api/v1/models/roles/${role}`, {
+    data: {variant: WORKER},
+  });
+  expect(bound.ok()).toBe(true);
+}
 
 async function openImages(page: Page) {
   const enabled = await page.request.post('/api/v1/modules/images/enable', {
@@ -57,7 +79,9 @@ test('a Bloom worker is added and draws for Images, in Advanced', async ({
     .fill('https://gpu.example.com:4101');
   await dialog.getByLabel('Token').fill('wrong');
   await dialog.getByRole('button', {name: 'Connect'}).click();
-  await expect(dialog.getByText('Bloom worker refused the key')).toBeVisible();
+  await expect(
+    dialog.getByText('Bloom worker refused the token'),
+  ).toBeVisible();
 
   await dialog.getByLabel('Token').fill('the-token');
   await dialog.getByRole('button', {name: 'Connect'}).click();
@@ -70,8 +94,11 @@ test('a Bloom worker is added and draws for Images, in Advanced', async ({
 
   const images = await openImages(page);
   await images.getByRole('button', {name: /^Model: /}).click();
+  // The worker's model is told apart from a local one by its worker.
   await images
-    .getByRole('menuitemradio', {name: 'SDXL Base Leaves this machine'})
+    .getByRole('menuitemradio', {
+      name: 'SDXL Base GPU box Leaves this machine',
+    })
     .click();
   const consent = page.getByRole('dialog', {name: 'Send to GPU box?'});
   await expect(consent.getByText(/\(gpu\.example\.com\)/)).toBeVisible();
@@ -95,23 +122,7 @@ test('Images bound to a worker draws there, in both modes', async ({
   mode,
 }) => {
   // An admin added the worker and bound Images to it, as above.
-  const added = await page.request.post('/api/v1/models/providers', {
-    data: {
-      kind: 'bloom',
-      base_url: 'https://gpu.example.com:4101',
-      api_key: 'the-token',
-    },
-  });
-  expect(added.ok()).toBe(true);
-  const offered = await page.request.put(
-    '/api/v1/models/providers/gpu/models',
-    {data: {models: [{model: 'sdxl-e2e-q8'}]}},
-  );
-  expect(offered.ok()).toBe(true);
-  const bound = await page.request.put('/api/v1/models/roles/images.painter', {
-    data: {variant: WORKER},
-  });
-  expect(bound.ok()).toBe(true);
+  await bindToWorker(page, 'images.painter');
 
   const images = await openImages(page);
   // Consent is never Advanced-only: both modes say where pictures go.
@@ -128,4 +139,70 @@ test('Images bound to a worker draws there, in both modes', async ({
     images.getByRole('button', {name: `Open “${prompt}”`}),
   ).toBeVisible();
   expect(await drawnWith(page, prompt)).toEqual([WORKER]);
+});
+
+test('a Lab graph runs on a worker’s model, in Advanced', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (modes-lab).');
+  const enabled = await page.request.post('/api/v1/modules/lab/enable', {
+    timeout: 120_000,
+  });
+  expect(enabled.ok()).toBe(true);
+  await bindToWorker(page, 'lab.painter');
+  const link = (from: string, output: string) => ({from, output});
+  const encode = (text: string) => ({
+    type: 'sd.encode_prompt',
+    inputs: {clip: link('ckpt', 'clip'), text},
+  });
+  const name = `On the worker ${Date.now()}`;
+  const made = await page.request.post('/api/modules/lab/workflows', {
+    data: {
+      name,
+      nodes: {
+        ckpt: {type: 'sd.load_checkpoint'},
+        pos: encode('a heron on a worker'),
+        neg: encode(''),
+        empty: {type: 'sd.empty_latent'},
+        sample: {
+          type: 'sd.sampler',
+          inputs: {
+            model: link('ckpt', 'model'),
+            positive: link('pos', 'conditioning'),
+            negative: link('neg', 'conditioning'),
+            latent_image: link('empty', 'latent'),
+            seed: 5,
+          },
+        },
+        out: {
+          type: 'sd.vae_decode',
+          inputs: {samples: link('sample', 'latent'), vae: link('ckpt', 'vae')},
+        },
+      },
+    },
+  });
+  expect(made.ok()).toBe(true);
+  // What the stand-in model manager was sent, and with which variant.
+  const sent = async () =>
+    (await (
+      await page.request.get(`${process.env.BLOOM_MODELS_URL}/e2e/images`)
+    ).json()) as {model: string; prompt: string; variant: string}[];
+  const before = (await sent()).length;
+
+  await page.goto('/m/lab');
+  const lab = page.frameLocator('iframe[title="Module"]');
+  await lab.getByRole('button', {name: new RegExp(`^${name}`)}).click();
+  await lab.getByRole('button', {name: 'Run', exact: true}).click();
+
+  await expect(
+    lab.getByRole('button', {name: /^Open the picture of “out”/}),
+  ).toBeVisible({timeout: 30_000});
+  expect(
+    (await sent())
+      .slice(before)
+      .map(({model, prompt, variant}) => [model, prompt, variant]),
+  ).toEqual([['lab.painter', 'a heron on a worker', WORKER]]);
+  const {id} = (await made.json()) as {id: string};
+  await page.request.delete(`/api/modules/lab/workflows/${id}`);
 });
