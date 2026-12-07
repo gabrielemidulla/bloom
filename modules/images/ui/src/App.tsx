@@ -3,7 +3,14 @@
  * bottom. A picture opens large at the route `/g/<id>`.
  */
 
-import {Advanced, Art, Popover, PopoverAnchor, useAdvanced} from '@bloom/ui';
+import {
+  Advanced,
+  Art,
+  LeavesMachine,
+  Popover,
+  PopoverAnchor,
+  useAdvanced,
+} from '@bloom/ui';
 import {BloomBridgeError} from '@bloom/ui/bridge';
 import {Composer, ComposerDock, ModelChip, usePhoneWidth} from '@bloom/ui/chat';
 import type {SlotModels} from '@bloom/ui/protocol';
@@ -161,11 +168,16 @@ export function App() {
     });
   }, [bloom, refresh]);
 
+  // Simple needs the slot's model too: to say when pictures leave this
+  // machine.
+  useEffect(() => {
+    bloom.slotModels?.(SLOT).then(setModels, () => setModels(undefined));
+  }, [bloom]);
+
   useEffect(() => {
     if (!advanced) return;
     getPainter().then(setPainter, () => setPainter(null));
-    bloom.slotModels?.(SLOT).then(setModels, () => setModels(undefined));
-  }, [bloom, advanced]);
+  }, [advanced]);
 
   // Follow pictures while they develop.
   const developing = generations?.some(g => g.status === 'generating') ?? false;
@@ -347,6 +359,15 @@ export function App() {
                 placeholder="Describe a picture"
                 label="Describe a picture"
                 disabled={sending}
+                // Consent is never Advanced-only: both modes say it.
+                note={
+                  models?.current?.remote && (
+                    <LeavesMachine
+                      provider={models.current.remote.provider}
+                      host={models.current.remote.host}
+                    />
+                  )
+                }
                 attachments={
                   advanced &&
                   (fitShown || draft.init_image || draft.ref_images.length)

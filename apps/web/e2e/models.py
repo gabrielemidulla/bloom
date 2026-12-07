@@ -12,7 +12,9 @@ and SDXS 512, whose roles it binds and plans itself, and draws a picture
 of the size asked: a gradient the seed chooses, after a second. A prompt
 starting "Too many references" is refused as the manager refuses more
 reference pictures than fit. It keeps every picture request it was sent,
-for a test to read at `GET /e2e/images`. Every other
+for a test to read at `GET /e2e/images`. Adding a provider of kind
+`bloom` adds a Bloom worker, `gpu`, which offers SDXL as `gpu:sdxl-e2e-q8`;
+a role bound to it is drawn here as if there. Every other
 request goes to the model manager at `BLOOM_E2E_UPSTREAM` (core's tests'
 `tests/fake_models.py`, or a real one).
 
@@ -177,6 +179,14 @@ _FAMILIES = {
 _VARIANTS = {spec[3]: model for model, spec in _PAINTERS.items()}
 # Image roles bound here, to a variant; unbound ones get klein.
 _bound: dict[str, str] = {}
+# A Bloom worker a test may add as provider `gpu`: it offers its SDXL,
+# which is drawn here as if there, named `gpu:<variant>` as the model
+# manager names a worker's models.
+_WORKER = "gpu"
+_WORKER_MODEL = _PAINTERS["sdxl-e2e"][3]
+_WORKER_VARIANT = f"{_WORKER}:{_WORKER_MODEL}"
+# The worker as added; empty until a test adds it.
+_worker: dict[str, Any] = {}
 
 
 def _painter_model(model: str) -> dict[str, Any]:
@@ -218,8 +228,42 @@ def _painter_model(model: str) -> dict[str, Any]:
     }
 
 
+def _variant_of(role: str) -> str:
+    """The variant drawing for a role: its own, else klein's."""
+    return _bound.get(role, _PAINTERS["flux.2-klein-4b"][3])
+
+
+def _remote() -> dict[str, Any]:
+    """The worker's SDXL, as a binding and a plan carry it."""
+    name, _, _, variant, image = _PAINTERS[_VARIANTS[_WORKER_MODEL]]
+    return {
+        "provider": _WORKER,
+        "provider_name": "GPU box",
+        "kind": "bloom",
+        "model": variant,
+        "name": name,
+        "host": "gpu.example.com",
+        "logo": "cloud",
+        "capability": "image",
+        "features": [],
+        "family": _FAMILIES["sdxl-e2e"],
+        "image": image,
+    }
+
+
 def _image_plan(role: str) -> dict[str, Any]:
-    variant = _bound.get(role, _PAINTERS["flux.2-klein-4b"][3])
+    variant = _variant_of(role)
+    if variant == _WORKER_VARIANT:
+        return {
+            "role": role,
+            "status": "ok",
+            "source": "admin",
+            "variant": variant,
+            "remote": _remote(),
+            "downloaded": True,
+            "required": True,
+            "reason": "Answered by GPU box (gpu.example.com).",
+        }
     return {
         "role": role,
         "status": "ok",
@@ -239,14 +283,15 @@ def _image_plan(role: str) -> dict[str, Any]:
 
 def _image_role(role: str) -> dict[str, Any]:
     bound = role in _bound
+    remote = _variant_of(role) == _WORKER_VARIANT
     return {
         "role": role,
         "capability": "image",
         "system": role == "image.default",
         "binding": {
-            "model": _VARIANTS[_bound[role]],
+            "model": None if remote else _VARIANTS[_bound[role]],
             "variant": _bound[role],
-            "remote": None,
+            "remote": _remote() if remote else None,
             "dimensions": None,
             "keep_alive": None,
             "origin": "admin",
@@ -285,7 +330,15 @@ async def roles(request: fastapi.Request) -> Any:
 async def put_role(role: str, request: fastapi.Request) -> Any:
     """Binds an image role here; anything else upstream."""
     body = await request.json()
-    if body.get("variant") not in _VARIANTS:
+    offered = bool(_worker.get("models"))
+    if body.get("variant") == _WORKER_VARIANT and not offered:
+        return _problem(
+            409,
+            "remote_model_gone",
+            "Not offered",
+            "GPU box no longer offers SDXL Base.",
+        )
+    if body.get("variant") not in {*_VARIANTS, _WORKER_VARIANT}:
         return await forward(f"roles/{role}", request)
     _bound[role] = body["variant"]
     return _image_role(role)
@@ -297,6 +350,122 @@ async def delete_role(role: str, request: fastapi.Request) -> Any:
     if _bound.pop(role, None) is None:
         return await forward(f"roles/{role}", request)
     return fastapi.Response(status_code=204)
+
+
+def _problem(status: int, code: str, title: str, detail: str) -> Any:
+    return fastapi.responses.JSONResponse(
+        {
+            "type": "about:blank",
+            "title": title,
+            "status": status,
+            "code": code,
+            "detail": detail,
+        },
+        status_code=status,
+        media_type="application/problem+json",
+    )
+
+
+def _worker_model(exposed: bool) -> dict[str, Any]:
+    remote = _remote()
+    return {
+        "variant": _WORKER_VARIANT,
+        "model": remote["model"],
+        "name": remote["name"],
+        "capability": "image",
+        "features": [],
+        "context": None,
+        "family": remote["family"],
+        "image": remote["image"],
+        "exposed": exposed,
+        "roles": [role for role, at in _bound.items() if at == _WORKER_VARIANT],
+    }
+
+
+def _worker_out() -> dict[str, Any]:
+    return {
+        **_worker,
+        "models": [_worker_model(True)] if _worker["models"] else [],
+    }
+
+
+@app.get("/providers")
+async def list_providers(request: fastapi.Request) -> Any:
+    """The upstream providers, and the worker once added."""
+    found = (await _upstream.get("/providers", headers=_auth(request))).json()
+    return found + ([_worker_out()] if _worker else [])
+
+
+@app.post("/providers")
+async def create_provider(request: fastapi.Request) -> Any:
+    """Adds the worker; any other kind upstream.
+
+    The token `wrong` is refused as the worker refuses one it was not
+    started with.
+    """
+    body = await request.json()
+    if body["kind"] != "bloom":
+        return await forward("providers", request)
+    if body.get("api_key") == "wrong":
+        return _problem(
+            502,
+            "provider_key_rejected",
+            "Bad Gateway",
+            "GPU box refused the key: check that it is the worker's "
+            "BLOOM_MODELS_TOKEN.",
+        )
+    _worker.update(
+        {
+            "id": _WORKER,
+            "kind": "bloom",
+            "name": body.get("name") or "GPU box",
+            "base_url": body["base_url"],
+            "host": "gpu.example.com",
+            "logo": "cloud",
+            "has_key": True,
+            "private": False,
+            "status": "ok",
+            "status_detail": None,
+            "checked_at": _AT,
+            "models": [],
+        }
+    )
+    return fastapi.responses.JSONResponse(
+        {"provider": _worker_out(), "available": [_worker_model(False)]},
+        status_code=201,
+    )
+
+
+@app.api_route("/providers/{provider_id}", methods=["GET", "PATCH", "DELETE"])
+async def provider(provider_id: str, request: fastapi.Request) -> Any:
+    """The worker, or another provider upstream."""
+    if provider_id != _WORKER or not _worker:
+        return await forward(f"providers/{provider_id}", request)
+    if request.method == "DELETE":
+        _worker.clear()
+        for role in [r for r, at in _bound.items() if at == _WORKER_VARIANT]:
+            del _bound[role]
+        return fastapi.Response(status_code=204)
+    return _worker_out()
+
+
+@app.post("/providers/{provider_id}/test")
+async def test_provider(provider_id: str, request: fastapi.Request) -> Any:
+    """Checks the worker, listing what it offers."""
+    if provider_id != _WORKER or not _worker:
+        return await forward(f"providers/{provider_id}/test", request)
+    exposed = bool(_worker["models"])
+    return {"provider": _worker_out(), "available": [_worker_model(exposed)]}
+
+
+@app.put("/providers/{provider_id}/models")
+async def set_models(provider_id: str, request: fastapi.Request) -> Any:
+    """Chooses whether the worker offers its SDXL."""
+    if provider_id != _WORKER or not _worker:
+        return await forward(f"providers/{provider_id}/models", request)
+    models = (await request.json())["models"]
+    _worker["models"] = [model["model"] for model in models]
+    return _worker_out()
 
 
 @app.post("/plan")
@@ -426,7 +595,8 @@ async def images(body: dict[str, Any]) -> Any:
         "sampler": body.get("sampler") or image.get("sampler"),
         "scheduler": body.get("scheduler"),
         "model": _VARIANTS[variant],
-        "variant": variant,
+        # A worker's picture is named as the model manager names it.
+        "variant": _variant_of(body["model"]),
         "loras": body.get("loras", []),
         "notes": notes,
     }
@@ -560,8 +730,8 @@ def _hires(
 
 
 def _painter_of(role: str) -> tuple[Any, ...]:
-    """The catalog entry of the model drawing for a role."""
-    variant = _bound.get(role, _PAINTERS["flux.2-klein-4b"][3])
+    """The catalog entry of the model drawing for a role, here or there."""
+    variant = _variant_of(role).removeprefix(f"{_WORKER}:")
     return _PAINTERS[_VARIANTS[variant]]
 
 

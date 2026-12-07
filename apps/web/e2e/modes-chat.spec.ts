@@ -74,6 +74,7 @@ test('a chat on a cloud model says so in both modes', async ({page, mode}) => {
               model: 'gpt-5',
               name: 'GPT-5',
               variant: 'openai:gpt-5',
+              capability: 'chat',
               features: ['tools'],
               context: 400_000,
               exposed: true,

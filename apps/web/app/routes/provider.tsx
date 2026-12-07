@@ -182,36 +182,40 @@ function ModelRow({
           {model.model}
         </code>
       </span>
-      <span
-        role="group"
-        aria-label={`What ${model.name} can do`}
-        // A wrapped line sits a touch target below the last, so no chip's
-        // target reaches into another's.
-        className="flex flex-wrap gap-x-1.5 gap-y-3 max-sm:order-last max-sm:basis-full"
-      >
-        {REMOTE_FEATURES.map(feature => {
-          const on = model.features.includes(feature.id);
-          return (
-            <Tooltip key={feature.id} label={feature.label}>
-              <Chip
-                pressed={on}
-                disabled={!manage || pending}
-                onClick={() =>
-                  onChange(
-                    on
-                      ? model.features.filter(other => other !== feature.id)
-                      : [...model.features, feature.id],
-                  )
-                }
-                className="disabled:pointer-events-none"
-              >
-                <feature.icon aria-hidden />
-                {feature.short}
-              </Chip>
-            </Tooltip>
-          );
-        })}
-      </span>
+      {/* A worker says what its picture models can do; only chat models
+          take features from a person. */}
+      {model.capability === 'chat' && (
+        <span
+          role="group"
+          aria-label={`What ${model.name} can do`}
+          // A wrapped line sits a touch target below the last, so no chip's
+          // target reaches into another's.
+          className="flex flex-wrap gap-x-1.5 gap-y-3 max-sm:order-last max-sm:basis-full"
+        >
+          {REMOTE_FEATURES.map(feature => {
+            const on = model.features.includes(feature.id);
+            return (
+              <Tooltip key={feature.id} label={feature.label}>
+                <Chip
+                  pressed={on}
+                  disabled={!manage || pending}
+                  onClick={() =>
+                    onChange(
+                      on
+                        ? model.features.filter(other => other !== feature.id)
+                        : [...model.features, feature.id],
+                    )
+                  }
+                  className="disabled:pointer-events-none"
+                >
+                  <feature.icon aria-hidden />
+                  {feature.short}
+                </Chip>
+              </Tooltip>
+            );
+          })}
+        </span>
+      )}
       <UsedBy roles={model.roles} />
       {inUse ? (
         <Tooltip label="In use: change its roles first">
@@ -394,10 +398,12 @@ function ProviderPage({provider}: {provider: Provider}) {
             />
           ) : (
             <>
-              <p className="mb-3 text-caption text-muted-foreground">
-                Say what each can do: Bloom only offers a model to roles that
-                need what it has.
-              </p>
+              {provider.kind !== 'bloom' && (
+                <p className="mb-3 text-caption text-muted-foreground">
+                  Say what each can do: Bloom only offers a model to roles that
+                  need what it has.
+                </p>
+              )}
               <ul className="divide-y border-y">
                 {provider.models.map(model => (
                   <ModelRow
