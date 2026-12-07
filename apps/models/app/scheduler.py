@@ -749,9 +749,10 @@ class Scheduler:
         """Evicts the victims, spawns the engine and waits for its health.
 
         If the engine fails, a restart in place starts again as it was
-        (`fallback`), and anything else on the next candidate device; when
-        none is left, the instance is dropped and every waiter gets the
-        error.
+        (`fallback`), as does a restart for a request whose memory does not
+        come back; anything else that fails is tried on the next candidate
+        device. When none is left, the instance is dropped and every waiter
+        gets the error.
 
         Returns:
             The ready instance, busy with one request: `instance`, or its
@@ -765,6 +766,17 @@ class Scheduler:
         try:
             spawned = await self._spawn_in_room(instance)
         except Exception as error:  # Engines fail in many ways.
+            return await self._load_instead(instance, error, fallback)
+        if (
+            not spawned
+            and fallback is not None
+            and instance.spec is not fallback.spec
+        ):
+            # A restart for a request (pinned perhaps) whose larger grant
+            # other programs kept: as it was beats unloaded and unpinned. A
+            # restart to grow, never pinned, is planned again with what is
+            # there.
+            error = TimeoutError("its memory did not come back")
             return await self._load_instead(instance, error, fallback)
         if not spawned:
             self._drop(instance)
