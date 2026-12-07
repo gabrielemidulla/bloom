@@ -1048,12 +1048,21 @@ Bloom's engine reads no workflow and no node ever becomes engine source.
 LoRAs found on Civitai or Hugging Face. Search and an offer show, before
 anything downloads, the name, creator, licence in words, the disk it
 costs and leaves free, the family and the trigger words, or why Bloom
-refuses it: not a LoRA, a pickle or unscanned file, an archived or early
-access model, a real person, a minor in anything past PG-13, content past
-the admin's ceiling (`max_level`, PG-13 by default, at most X; XXX never),
-a family the engine at the pin cannot apply LoRAs to, a disk left under
-10 GB or 10%. Thumbnails are fetched here and re-encoded as WebP, blurred
-unless rated PG. An import streams into the blob store capped at the
+refuses it. Content is the admin's call, with safe defaults: content
+past the ceiling (`max_level`: PG-13 by default, then R, X or XXX;
+Civitai content not rated yet counts as R) and models of real people
+(`allow_real_people`, off by default) are refused until an admin changes
+the settings, who is then responsible for what they add. Whatever the
+settings, Bloom refuses a minor in anything past PG-13, a pickle or a file
+whose scans failed (they can run code), an archived, taken-down or
+early-access version, a family the engine at the pin cannot apply LoRAs
+to, and a disk left under 10 GB or 10% (counting running imports).
+Hugging Face rates nothing and marks no real people or minors, so its
+offers say Bloom cannot check what they depict. Thumbnails are fetched
+here and re-encoded as WebP; past PG they are blurred until a person
+clicks to see them (`reveal`), and none past the ceiling is served.
+Redirects are followed only over https and never to this machine or a
+private address. An import streams into the blob store capped at the
 source's size, checks its SHA-256, reads only the safetensors header and
 decides the family from its own tensor names (90% of its layers must
 match an installed variant, `lora_incompatible` otherwise); it is then an
