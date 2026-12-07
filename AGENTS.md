@@ -65,8 +65,9 @@ than you found it, and prefer deleting code to adding it.
 ## Design language
 
 Monochrome: black, white and greys; colour only for state (destructive,
-success), inside art, in other products' logos and for data types on the
-Lab's canvas (the `socket-*` tokens). Art is `Art` from
+success), inside art, in other products' logos, and for data types and
+the positive/negative prompt on the Lab's canvas (the `socket-*` and
+`node-*` tokens). Art is `Art` from
 `@bloom/ui`: soft blurred colour with film grain, one scene per first-party
 surface, a cover seeded by id for the rest. Inter for text, Geist Mono for
 code. Large radii, pill buttons, generous padding, one clear action per view.

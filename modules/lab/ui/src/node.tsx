@@ -761,8 +761,8 @@ function Made({
 
 // A prompt's header says which side of a KSampler it is on.
 const ROLE = {
-  positive: {label: 'Positive', tint: 'bg-success/10'},
-  negative: {label: 'Negative', tint: 'bg-destructive/10'},
+  positive: {label: 'Positive', tint: 'bg-node-positive'},
+  negative: {label: 'Negative', tint: 'bg-node-negative'},
 };
 
 /**

@@ -4,7 +4,7 @@
  * /sdk/v1/tokens.css, which built module UIs load after their own copy so
  * they follow the host's values. Monochrome; colour only for state, in
  * art (components/art.tsx), in other products' logos and for data types
- * on the Lab's canvas.
+ * on the Lab's canvas, and a prompt node's side there.
  */
 :root {
   color-scheme: light;
@@ -49,6 +49,14 @@
   --socket-vae: oklch(0.56 0.18 25);
   --socket-conditioning: oklch(0.63 0.14 55);
   --socket-latent: oklch(0.57 0.2 345);
+
+  /*
+   * A prompt node's header on the Lab's canvas, by the side of a KSampler
+   * it feeds, as ComfyUI tints them: soft, far from `destructive`, so a
+   * negative prompt never reads as a failure.
+   */
+  --node-positive: oklch(0.95 0.04 155);
+  --node-negative: oklch(0.95 0.035 350);
 
   /* Radii: generous */
   --radius-chip: 0.5rem;
@@ -135,6 +143,9 @@
   --socket-vae: oklch(0.71 0.16 25);
   --socket-conditioning: oklch(0.79 0.15 65);
   --socket-latent: oklch(0.78 0.16 345);
+
+  --node-positive: oklch(0.3 0.05 155);
+  --node-negative: oklch(0.3 0.045 350);
 
   --grain-opacity: 0.22;
 

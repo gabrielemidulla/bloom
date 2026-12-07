@@ -80,6 +80,8 @@
   --color-socket-vae: var(--socket-vae);
   --color-socket-conditioning: var(--socket-conditioning);
   --color-socket-latent: var(--socket-latent);
+  --color-node-positive: var(--node-positive);
+  --color-node-negative: var(--node-negative);
 
   --radius-*: initial;
   --radius-sm: var(--radius-chip);
