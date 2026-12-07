@@ -802,7 +802,7 @@ async def test_a_restart_for_a_request_that_fails_starts_again_as_it_was() -> (
     assert again.busy == 0
     assert str(failed.value) == (
         "Klein failed to start with the memory this request needs, and runs "
-        "again as it was. Send fewer reference pictures, or try again"
+        "again as it was. Send fewer reference pictures or LoRAs, or try again"
     )
 
 

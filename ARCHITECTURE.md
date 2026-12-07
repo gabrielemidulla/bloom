@@ -1132,11 +1132,19 @@ Images and graphs take `loras: [{id, strength}]` (at most 8): the manager
 hard-links each entry's blob into the instance's own `--lora-model-dir` for
 the request, so nothing a person types becomes a path; `<lora:…>` tags in
 a prompt are stripped with a `lora_tag_ignored` note. A LoRA is priced
-before the load, as an unmeasured prior: its file on the GPU's minimum,
-and its file plus the weights it covers in RAM, where sd.cpp keeps
-merged copies. That RAM is held beside the grant on any device
-(`Need.ram_mb`, which on the CPU is only ever a request's addition), so
-a loaded instance reserves it in place or restarts for it as for
+before the load, by how sd.cpp at the pin applies it, decided from the
+model's own tensor types (`resolve_lora_mode`): on a model with any
+quantized weight (GGUF block types, fp8 E5M2) it is applied as the
+model samples, priced as measured on FLUX.2 klein 4B q4_0, its file on
+the GPU's minimum and its file plus 64 MiB in RAM; on any other it is
+merged into the weights, priced as an unmeasured prior, its file on the
+GPU's minimum and its file plus the weights it covers in RAM, where
+merged copies may sit. sd.cpp keeps the last request's LoRAs on the
+device until the next request with LoRAs replaces them, so a grown
+reservation stays with the instance until it restarts or unloads, and a
+neighbour never takes that room. That RAM is held beside the grant on
+any device (`Need.ram_mb`, which on the CPU is only ever a request's
+addition), so a loaded instance reserves it in place or restarts for it as for
 reference pictures, and, as with them, a request with LoRAs runs on no
 slower kind of device than the model alone (`LoadSpec.plain`). Where it
 cannot fit, it is refused (`insufficient_memory`) naming the LoRAs, and

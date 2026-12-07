@@ -443,11 +443,14 @@ class Fit:
         missing: Some of the layers the model lacks, for the curious.
         covered_bytes: What the model's layers it changes take in the
             model's file: what merging the update may copy.
+        at_runtime: Whether `sd-server` applies it as it samples rather
+            than merging it into the weights (`tensors.quantized`).
     """
 
     coverage: float
     missing: tuple[str, ...]
     covered_bytes: int
+    at_runtime: bool = False
 
 
 def fit(lora: Shape, base: Iterable[tensors.Header]) -> Fit:
@@ -462,8 +465,13 @@ def fit(lora: Shape, base: Iterable[tensors.Header]) -> Fit:
         Its coverage, and the bytes of the layers it changes.
     """
     sizes: dict[str, int] = {}
+    # `sd-server` at the pin (`resolve_lora_mode`, automatic mode) merges a
+    # LoRA into the weights unless any weight of the model is quantized:
+    # then it applies it as it samples, keeping its file on the device.
+    at_runtime = False
     for header in base:
         for name, tensor in header.tensors.items():
+            at_runtime = at_runtime or tensors.quantized(tensor)
             layer = base_module(name)
             if layer is not None:
                 sizes[layer] = sizes.get(layer, 0) + tensor.nbytes
@@ -475,11 +483,12 @@ def fit(lora: Shape, base: Iterable[tensors.Header]) -> Fit:
     if fused:
         wanted = {_fused(layer) for layer in wanted}
     if not wanted:
-        return Fit(0.0, (), 0)
+        return Fit(0.0, (), 0, at_runtime)
     present = wanted & sizes.keys()
     missing = tuple(sorted(wanted - present)[:5])
     return Fit(
         len(present) / len(wanted),
         missing,
         sum(sizes[layer] for layer in present),
+        at_runtime,
     )
