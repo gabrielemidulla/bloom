@@ -69,7 +69,7 @@ To pin a version, name a tag or commit before the path: `github:gabrielemidulla/
 | `@bloom/ui/protocol` | The `bloom/1` protocol's types, for hosts. |
 | `@bloom/ui/theme.css` | Tailwind's theme on Bloom's tokens, the fonts and the base styles. |
 | `@bloom/ui/vite` | `bloom()`, the Vite plugin. |
-| `@bloom/ui/eslint` | `mode`, the lint rule that keeps reads of the mode to `<Advanced>` and `useAdvanced()`. |
+| `@bloom/ui/eslint` | `mode`, the lint rule that keeps reads of the mode to `<Advanced>` and `useAdvanced()`; `globals`, which refuses browser globals named like a variable (`top`, `name`, `event`…) unless written `window.top`. |
 
 Style with Tailwind's classes on the theme's tokens, such as `bg-card`, `text-muted-foreground`, `rounded-lg` and `shadow-xs`, never with hard-coded colours, radii or durations. The page background is transparent, so the dashboard's surface shows through.
 
@@ -205,12 +205,12 @@ Read the mode nowhere else. `@bloom/ui/eslint` has a rule for it; add it to `esl
 
 ```js
 import gts from 'gts';
-import {mode} from '@bloom/ui/eslint';
+import {globals, mode} from '@bloom/ui/eslint';
 
-export default [{ignores: ['dist/', 'src/api/']}, ...gts, mode];
+export default [{ignores: ['dist/', 'src/api/']}, ...gts, mode, globals];
 ```
 
-It refuses `something.mode` and comparisons with `'advanced'`, so every advanced part carries the same mark. `<html>` gets `data-mode="simple"` or `"advanced"` for tests and screenshots; do not style by it. Without React, read `bloom.mode` and `bloom.onModeChange`. A host older than modes sends none, and the bridge then says `simple`.
+`mode` refuses `something.mode` and comparisons with `'advanced'`, so every advanced part carries the same mark. `globals` refuses a bare `top`, `name`, `event` and the like: a prop you forgot to destructure would otherwise read the browser's, type-check, and always be there. `<html>` gets `data-mode="simple"` or `"advanced"` for tests and screenshots; do not style by it. Without React, read `bloom.mode` and `bloom.onModeChange`. A host older than modes sends none, and the bridge then says `simple`.
 
 ### Without a generated client
 

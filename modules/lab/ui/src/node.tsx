@@ -112,6 +112,7 @@ function Socket({
   type,
   label,
   connected,
+  top,
 }: {
   kind: 'target' | 'source';
   name: string;
