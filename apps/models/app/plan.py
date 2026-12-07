@@ -27,6 +27,9 @@
   device for want of memory, once a faster one could hold it again. A
   restart is planned and run with the instance's own spec; if the larger
   grant fails to start, it starts again in the grant it had.
+- A request that needs more than an instance was granted (an image model
+  sent more reference pictures) waits until it is idle, then restarts it
+  with the request's spec, planned as a new load with it gone.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -132,10 +135,41 @@ def plan(
     """
     called = _namer(names)
     existing = next((i for i in instances if i.key == spec.key), None)
-    if existing is not None:
+    if existing is None:
+        return _load(spec, instances, readings, now, warm_for, called)
+    asked = next(
+        (p for p in spec.placements if p.device == existing.placement.device),
+        None,
+    )
+    if asked is None or existing.reserved_mb >= asked.need.min_mb:
         return _keep_or_restart(
             existing, instances, readings, now, warm_for, called
         )
+    # This request needs more than its grant (more reference pictures):
+    # it loads anew once idle, as if it had gone.
+    if existing.busy:
+        return Plan(Step.WAIT)
+    found = _load(spec, instances, readings, now, warm_for, called, existing)
+    if found.step in (Step.WAIT, Step.REFUSE):
+        return found
+    return _restart(
+        found,
+        existing,
+        f"this request needs at least {_gb(asked.need.min_mb)}",
+        "Restarting with more memory, which this request needs.",
+    )
+
+
+def _load(
+    spec: ledger.LoadSpec,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    now: float,
+    warm_for: float,
+    called: Callable[[str], str],
+    gone: ledger.Instance | None = None,
+) -> Plan:
+    """Plans a load of `spec`, counting `gone` as stopped (`plan()`)."""
     reasons = []
     causes = set()
     wait = False
@@ -151,7 +185,9 @@ def plan(
                 )
                 causes.add("unreadable")
                 continue
-            rung = _ladder(placement, instances, readings, now, warm_for)
+            rung = _ladder(
+                placement, instances, readings, now, warm_for, gone=gone
+            )
             if rung is not None:
                 found.append(rung)
                 continue

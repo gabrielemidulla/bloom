@@ -238,12 +238,18 @@ class LlamaCpp:
             await self._restore_slot(handle, self._slots[port])
         return True
 
-    async def stop(self, handle: process.ProcessHandle) -> None:
-        """Saves its conversation, if it keeps one, and stops the server."""
+    async def stop(self, handle: process.ProcessHandle, keep: bool) -> None:
+        """Stops the server; saves its conversation if it keeps one.
+
+        Not saved, and any earlier save deleted, when not `keep`: the
+        person unloaded it, and asked it to forget.
+        """
         port = process.port_of(handle)
         slot = self._slots.pop(port, None)
         self._restore.discard(port)
-        if slot is not None and not handle.exited:
+        if slot is not None and not keep:
+            slot.unlink(missing_ok=True)
+        elif slot is not None and not handle.exited:
             await self._save_slot(handle, slot)
         await process.stop(handle)
         self._ports.give_back(port)

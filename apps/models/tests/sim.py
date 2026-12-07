@@ -210,8 +210,9 @@ class Engine:
         handle.loading = False
         return True
 
-    async def stop(self, handle: Process) -> None:
+    async def stop(self, handle: Process, keep: bool) -> None:
         """Ends the process; its memory comes back now or a little later."""
+        del keep  # Unused.
         await self._turns()
         if self.chaos and self._rng.random() < 0.1:
             for _ in range(self._rng.randint(20, 60)):

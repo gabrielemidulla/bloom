@@ -1247,11 +1247,23 @@ export type Memory = {
      * One Piece
      */
     one_piece?: boolean;
+    /**
+     * Ref Mb
+     */
+    ref_mb?: number;
     experts?: Experts | null;
     /**
      * Ram Mb
      */
     ram_mb?: number | null;
+    /**
+     * Min Ram Mb
+     */
+    min_ram_mb?: number | null;
+    /**
+     * Encoder In Ram
+     */
+    encoder_in_ram?: boolean;
 };
 
 /**

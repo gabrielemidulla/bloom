@@ -565,6 +565,36 @@ def test_a_busy_or_pinned_instance_is_not_regrown(
     assert _plan(spec, [b]).step is plan.Step.REUSE
 
 
+def test_a_request_needing_more_than_the_grant_restarts_it_larger() -> None:
+    b = _instance("b", 2000, spec=_spec("b", 6000, 2000))
+    a = _instance("a", 5000, last_used=_WARM)
+
+    # Reference pictures raise this request's least to 4 GB.
+    decided = _plan(_spec("b", 6000, 4000), [b, a], _readings(gpu=9000))
+
+    assert decided.step is plan.Step.RESTART
+    assert decided.grant_mb == 4000
+    assert decided.victims == (b,)
+    assert decided.placement.need.min_mb == 4000
+
+
+def test_a_request_needing_more_than_the_grant_waits_while_it_is_busy() -> None:
+    b = _instance("b", 2000, spec=_spec("b", 6000, 2000), busy=1)
+
+    decided = _plan(_spec("b", 6000, 4000), [b])
+
+    assert decided.step is plan.Step.WAIT
+
+
+def test_a_request_within_the_grant_reuses_it() -> None:
+    b = _instance("b", 4000, spec=_spec("b", 6000, 2000))
+    a = _instance("a", 5000, last_used=_WARM)
+
+    decided = _plan(_spec("b", 6000, 4000), [b, a], _readings(gpu=9000))
+
+    assert decided.step is plan.Step.REUSE
+
+
 def test_a_regrown_instance_is_not_restarted_again_as_things_stand() -> None:
     """No thrash: restarting is a fixed point, and always worth 15 %.
 

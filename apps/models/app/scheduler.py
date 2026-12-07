@@ -417,7 +417,7 @@ class Scheduler:
                 "loading" if instance.state is ledger.State.LOADING else "busy"
             )
             raise BusyError(f"{key!r} is {doing}; try again when it is idle.")
-        await self._stop(instance)
+        await self._stop(instance, keep=False)
 
     def pin(self, key: str, pinned: bool) -> ledger.Instance:
         """Pins (or unpins) an instance so it is never unloaded automatically.
@@ -465,7 +465,9 @@ class Scheduler:
         for stray in list(self._strays):
             if not stray.handle.exited:
                 with contextlib.suppress(Exception):
-                    await self._engines[stray.spec.engine].stop(stray.handle)
+                    await self._engines[stray.spec.engine].stop(
+                        stray.handle, keep=True
+                    )
             if stray.handle.exited:
                 self._strays.remove(stray)
                 await self._notify()
@@ -558,10 +560,20 @@ class Scheduler:
             await self._settle(instance, deadline)
             return None
         decided = self._plan(spec)
+        if decided.step is plan.Step.REFUSE:
+            raise InsufficientMemoryError(decided.reason, decided.causes)
+        if decided.step is plan.Step.WAIT:
+            # It serves requests that need less than this one does.
+            await self._wait_for_change(deadline)
+            return None
         if decided.step is plan.Step.RESTART:
             _LOG.info("Restarting %s: %s", instance.key, decided.reason)
-            # With its own spec, which the restart was planned with.
-            restarted = await self._place(instance.spec, decided)
+            # With the spec the restart was planned with: its own, or this
+            # request's where it needs more than the instance was granted.
+            own = decided.placement in instance.spec.placements
+            restarted = await self._place(
+                instance.spec if own else spec, decided
+            )
             if restarted is None:
                 return None
             restarted.keep_alive = max(
@@ -831,7 +843,7 @@ class Scheduler:
                 while not await engine.health(handle):
                     await asyncio.sleep(_HEALTH_INTERVAL)
         except BaseException:
-            await engine.stop(handle)
+            await engine.stop(handle, keep=True)
             raise
         after = self._read_usage(device, [handle.pid])
         if after is None:
@@ -852,8 +864,10 @@ class Scheduler:
             instance.state = ledger.State.STOPPING
         await asyncio.gather(*(self._stop(instance) for instance in instances))
 
-    async def _stop(self, instance: ledger.Instance) -> None:
+    async def _stop(self, instance: ledger.Instance, keep: bool = True) -> None:
         """Stops an instance and drops it from the ledger, whatever happens.
+
+        Only an unload by hand does not `keep` (`ledger.Engine.stop`).
 
         If the engine fails to stop and its process still runs, it is
         asked again at every reaper tick; meanwhile its memory counts
@@ -868,7 +882,9 @@ class Scheduler:
             self._leaving.append(instance)
         try:
             if instance.handle is not None:
-                await self._engines[instance.spec.engine].stop(instance.handle)
+                await self._engines[instance.spec.engine].stop(
+                    instance.handle, keep
+                )
         except Exception:  # Engines fail in many ways.
             _LOG.exception("Stopping %s failed", instance.key)
             if not instance.handle.exited:

@@ -214,8 +214,14 @@ class Engine(Protocol):
         """Returns whether the server answers; raises if it died."""
         ...
 
-    async def stop(self, handle: Handle) -> None:
-        """Stops the server and frees its memory."""
+    async def stop(self, handle: Handle, keep: bool) -> None:
+        """Stops the server and frees its memory.
+
+        Args:
+            handle: What `spawn` returned.
+            keep: Whether to keep what it saves for its next load (a
+                conversation); False when a person unloads it by hand.
+        """
         ...
 
 

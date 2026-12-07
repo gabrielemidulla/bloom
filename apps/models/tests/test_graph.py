@@ -596,6 +596,30 @@ def test_a_graph_is_drawn_as_the_request_it_folds_into(
     assert {**drawn.json(), "created": 0} == {**asked.json(), "created": 0}
 
 
+def test_a_graph_reserves_memory_as_its_request_does(
+    client: testclient.TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _bind(client)
+    priced = []
+    price = sdcpp.for_references
+
+    def for_references(spec: Any, memory: Any, count: int) -> Any:  # noqa: ANN401
+        priced.append((spec, memory, count))
+        return price(spec, memory, count)
+
+    monkeypatch.setattr(sdcpp, "for_references", for_references)
+    settings = {"prompt": "a fox", "seed": 7}
+
+    client.post("/v1/images/graph", json=_chain(settings))
+    client.post(
+        "/v1/images/generations",
+        json=_generate_image(settings).model_dump(exclude_none=True),
+    )
+
+    assert len(priced) == 2
+    assert priced[0] == priced[1]
+
+
 def test_a_graph_streams_as_images_do(client: testclient.TestClient) -> None:
     _bind(client)
 

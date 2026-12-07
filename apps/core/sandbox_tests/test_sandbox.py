@@ -303,13 +303,23 @@ def test_first_party_modules_work_sandboxed(admin: httpx.Client) -> None:
         if admin.get(chat).json()["state"] in ("done", "stopped", "failed"):
             break
         time.sleep(0.5)
-    # The reply runs in the module; its log streams until the client leaves.
+    # The reply runs in the module; its log streams until the client leaves,
+    # so a reply that never ends must fail the test, not hang it.
     reply = ""
-    with admin.stream("GET", f"{chat}/events") as events:
-        for line in events.iter_lines():
-            reply += line
-            if '"state":"done"' in line:
-                break
+    deadline = time.monotonic() + 60
+    try:
+        with admin.stream("GET", f"{chat}/events", timeout=30) as events:
+            for line in events.iter_lines():
+                reply += line
+                if any(
+                    f'"state":"{state}"' in line
+                    for state in ("done", "stopped", "failed")
+                ):
+                    break
+                if time.monotonic() > deadline:
+                    pytest.fail(f"No reply in 60 s; last seen: {reply[-500:]}")
+    except httpx.ReadTimeout:
+        pytest.fail(f"The reply went silent; last seen: {reply[-500:]}")
     note = admin.post(
         "/api/modules/voice/notes",
         content=recording.getvalue(),
@@ -325,7 +335,7 @@ def test_first_party_modules_work_sandboxed(admin: httpx.Client) -> None:
     assert greeting == {"message": "Hello, Ada!"}
     assert poem.json() == {"text": "model=hello.writer"}
     assert sent.status_code == httpx.codes.ACCEPTED
-    assert '"type":"done"' in reply
+    assert '"type":"done"' in reply, reply[-500:]
     assert "model=chat.assistant" in reply
     assert note["summary"] == "model=voice.summarizer"
     assert audio.content == recording.getvalue()

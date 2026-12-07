@@ -349,6 +349,7 @@ def _run(
     server: _Server,
     spec: ledger.LoadSpec,
     monkeypatch: pytest.MonkeyPatch,
+    keep: bool = True,
 ) -> None:
     """Loads `spec` and stops it, as the scheduler would."""
     monkeypatch.setattr(engine, "_slot_action", server.action)
@@ -356,7 +357,7 @@ def _run(
     async def run() -> None:
         handle = await engine.spawn(spec, "cuda:0", 2048)
         assert await engine.health(handle)
-        await engine.stop(handle)
+        await engine.stop(handle, keep)
 
     asyncio.run(run())
 
@@ -391,6 +392,23 @@ def test_a_conversation_is_saved_on_stop_and_restored_on_the_next_load(
     ]
     assert server.restored == b"the conversation"
     assert _saved(tmp_path) == [saved]
+
+
+def test_an_unload_by_hand_saves_nothing_and_forgets_the_last_save(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    engine = _saving(tmp_path)
+    server = _Server(monkeypatch, tmp_path)
+
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+    _run(engine, server, _spec(tmp_path), monkeypatch, keep=False)
+    _run(engine, server, _spec(tmp_path), monkeypatch)
+
+    assert [action.split()[0] for action in server.actions] == [
+        "save",
+        "restore",
+        "save",
+    ]
 
 
 @pytest.mark.parametrize("fields", [{"embedding": True}, {"one_window": False}])

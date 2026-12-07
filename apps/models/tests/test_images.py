@@ -92,6 +92,84 @@ def test_fit_size(size: str, native: int, expected: tuple[int, int]) -> None:
     assert sdcpp.fit_size(size, native) == expected
 
 
+@pytest.mark.parametrize(
+    ("references", "least"), [(0, 2560), (1, 2560), (2, 3560), (4, 5560)]
+)
+def test_each_reference_past_the_first_raises_the_least_on_a_gpu(
+    references: int, least: int
+) -> None:
+    memory = catalog.Memory(weights_mb=4888, overhead_mb=3600, ref_mb=1000)
+    spec = ledger.LoadSpec(
+        key="klein",
+        engine="sdcpp",
+        placements=(
+            ledger.Placement("cuda:0", ledger.Need(8488, 2560)),
+            ledger.Placement("cpu", ledger.Need(8488, 8488)),
+        ),
+        keep_alive=60,
+    )
+
+    raised = sdcpp.for_references(spec, memory, references)
+
+    assert [p.need.min_mb for p in raised.placements] == [least, 8488]
+
+
+def test_with_references_the_ram_at_the_least_stays_reserved() -> None:
+    memory = catalog.Memory(
+        weights_mb=4888,
+        overhead_mb=3600,
+        min_mb=2560,
+        ref_mb=1000,
+        ram_mb=2816,
+        min_ram_mb=6144,
+    )
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    need = engine.need(types.SimpleNamespace(memory=memory), "cuda", 0)
+    spec = ledger.LoadSpec(
+        "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 60
+    )
+
+    [placement] = sdcpp.for_references(spec, memory, 4).placements
+
+    # The larger grant holds sampling, not more of its weights.
+    assert placement.need.min_mb == 5560
+    assert ledger.needs(placement, 5560)["cpu"] == 6144
+
+
+def test_the_least_for_references_is_never_above_the_want() -> None:
+    memory = catalog.Memory(weights_mb=1000, ref_mb=5000)
+    spec = ledger.LoadSpec(
+        key="small",
+        engine="sdcpp",
+        placements=(ledger.Placement("cuda:0", ledger.Need(3000, 2000)),),
+        keep_alive=60,
+    )
+
+    [placement] = sdcpp.for_references(spec, memory, 4).placements
+
+    assert placement.need.min_mb == 3000
+
+
+@pytest.mark.parametrize(
+    ("grant", "ram"), [(8488, 2816), (6000, 2816), (4000, 4704), (2560, 6144)]
+)
+def test_measured_ram_is_reserved_at_the_least_and_less_above_it(
+    grant: int, ram: int
+) -> None:
+    memory = catalog.Memory(
+        weights_mb=4888,
+        overhead_mb=3600,
+        min_mb=2560,
+        ram_mb=2816,
+        min_ram_mb=6144,
+    )
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    need = engine.need(types.SimpleNamespace(memory=memory), "cuda", 0)
+    placement = ledger.Placement("cuda:0", need)
+
+    assert ledger.needs(placement, grant)["cpu"] == ram
+
+
 def test_parts_download_from_their_own_repositories(
     client: testclient.TestClient,
 ) -> None:
@@ -466,8 +544,8 @@ def test_sdcpp_reports_progress_and_returns_pictures_in_order(
         (True, 6000, sdcpp.Inputs(), False),
         (True, 5999, sdcpp.Inputs(), True),
         (False, 6000, sdcpp.Inputs(), True),
-        # Pictures sent with a request: never measured in one piece.
-        (True, 6000, sdcpp.Inputs(init_image="i"), True),
+        # A picture to start from adds little; references add tokens.
+        (True, 6000, sdcpp.Inputs(init_image="i", mask_image="m"), False),
         (True, 6000, sdcpp.Inputs(ref_images=("r",)), True),
     ],
 )
@@ -535,6 +613,7 @@ def _spawn(
     tmp_path: pathlib.Path,
     device: str,
     grant: int = 2048,
+    encoder_in_ram: bool = False,
 ) -> tuple[sdcpp.SdCpp, dict]:
     """Spawns `sd-server` with a fake `process.start`; returns its call."""
     started = {}
@@ -568,6 +647,7 @@ def _spawn(
             },
             steps=4,
             cfg_scale=1.0,
+            encoder_in_ram=encoder_in_ram,
         ),
     )
     started["handle"] = asyncio.run(engine.spawn(spec, device, grant))
@@ -611,6 +691,28 @@ def test_sdcpp_budget_is_its_grant_less_the_cuda_context(
     _, started = _spawn(monkeypatch, tmp_path, "cuda:0", grant)
 
     assert started["command"][-2:] == ["--max-vram", budget]
+
+
+@pytest.mark.parametrize(
+    ("encoder_in_ram", "device", "kept"),
+    [(True, "cuda:0", True), (True, "cpu", False), (False, "cuda:0", False)],
+)
+def test_sdcpp_keeps_text_encoders_in_ram_on_a_gpu_where_measured(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: pathlib.Path,
+    encoder_in_ram: bool,
+    device: str,
+    kept: bool,
+) -> None:
+    _, started = _spawn(
+        monkeypatch, tmp_path, device, encoder_in_ram=encoder_in_ram
+    )
+    command = started["command"]
+
+    assert ("--params-backend" in command) is kept
+    if kept:
+        assert command[command.index("--params-backend") + 1] == "te=cpu"
+        assert command[-2:] == ["--max-vram", "1.50"]
 
 
 def test_sdcpp_runs_keyed_on_loopback_in_a_private_directory(
@@ -661,7 +763,7 @@ def test_sdcpp_stop_removes_the_directory(
         del handle  # Unused.
 
     monkeypatch.setattr(sdcpp.process, "stop", stop)
-    asyncio.run(engine.stop(started["handle"]))
+    asyncio.run(engine.stop(started["handle"], keep=True))
 
     assert not started["cwd"].exists()
 

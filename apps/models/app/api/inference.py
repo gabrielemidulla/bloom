@@ -301,10 +301,11 @@ async def create_image(
 
     Pictures sent with it are decoded here, at most 16 MP each, or refused
     (`invalid_image`); `sd-server` gets PNGs made here, a picture to start
-    from and its mask cropped to the size drawn. Such a request decodes in
-    tiles.
+    from and its mask cropped to the size drawn. A request with reference
+    pictures decodes in tiles, and needs more memory for each past the
+    first (`memory.ref_mb`): an instance loaded in less restarts for it.
     """
-    return await _draw(rt, body, *_painter(rt, body.model))
+    return await _draw(rt, body, _painter(rt, body.model))
 
 
 @router.post(
@@ -329,33 +330,46 @@ async def create_image_from_graph(
     `not_expressible` (what one request cannot say, such as a KSampler
     fed by another), or a problem of the request it folds into.
     """
-    spec, model = _painter(rt, body.model)
-    assert model.image is not None
+    painter = _painter(rt, body.model)
     request = graph.fold(
-        graph.lower(body), model.image, role=body.model, stream=body.stream
+        graph.lower(body),
+        painter.model.image,
+        role=body.model,
+        stream=body.stream,
     )
-    return await _draw(rt, request, spec, model)
+    return await _draw(rt, request, painter)
 
 
-def _painter(
-    rt: runtime.Runtime, role: str
-) -> tuple[ledger.LoadSpec, catalog.Model]:
-    """What an image role loads, and its catalog model."""
+@dataclasses.dataclass(frozen=True)
+class _Painter:
+    """What an image role loads, and its model and variant in the catalog."""
+
+    spec: ledger.LoadSpec
+    model: catalog.Model
+    variant: catalog.Variant
+
+
+def _painter(rt: runtime.Runtime, role: str) -> _Painter:
     spec = rt.spec(rt.binding(role, catalog.Capability.IMAGE))
-    model, _ = rt.catalog.variant(spec.key) or (None, None)
-    assert model is not None and model.image is not None
-    return spec, model
+    model, variant = rt.catalog.variant(spec.key) or (None, None)
+    assert model is not None and variant is not None and model.image is not None
+    return _Painter(spec, model, variant)
 
 
 async def _draw(
-    rt: runtime.Runtime,
-    body: schemas.ImagesIn,
-    spec: ledger.LoadSpec,
-    model: catalog.Model,
+    rt: runtime.Runtime, body: schemas.ImagesIn, painter: _Painter
 ) -> responses.Response:
-    """Draws the pictures a request asks of a model, and answers them."""
+    """Draws the pictures a request asks of a model, and answers them.
+
+    Both routes draw here, so a graph and the request it folds into are
+    priced alike: memory for each reference picture included.
+    """
+    model, variant = painter.model, painter.variant
     assert model.image is not None
     inputs = image_inputs(body, model.name, model.image)
+    spec = sdcpp.for_references(
+        painter.spec, variant.memory, len(inputs.ref_images)
+    )
     width, height = sdcpp.fit_size(body.size, model.image.size)
     inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
@@ -545,7 +559,8 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
 # decoded. Pictures are decoded here, never by `sd-server`'s C decoder.
 PICTURE_PIXELS = 16_000_000
 # What reference pictures share: each adds its own tokens to what the model
-# attends to, and none larger has been measured.
+# attends to. Their memory grows with how many there are (the catalog's
+# `ref_mb` each), not with this size; none larger has been tried.
 REFERENCE_PIXELS = 1024 * 1024
 _FORMATS = ("PNG", "JPEG", "WEBP")
 

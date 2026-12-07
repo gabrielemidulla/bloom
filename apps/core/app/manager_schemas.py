@@ -88,8 +88,11 @@ class Memory(pydantic.BaseModel):
     overhead_mb: int = 0
     min_mb: int | None = None
     one_piece: bool = False
+    ref_mb: int = 0
     experts: Experts | None = None
     ram_mb: int | None = None
+    min_ram_mb: int | None = None
+    encoder_in_ram: bool = False
 
 
 class VariantFit(pydantic.BaseModel):
