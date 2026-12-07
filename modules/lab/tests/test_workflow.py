@@ -1,10 +1,20 @@
 """Tests of the workflow format, the validator and the order of a run."""
 
+import pathlib
+
 import pydantic
 import pytest
 
 import starters
 import workflow
+
+# The node types' reference, which says what `NODE_TYPES` says.
+# Read rather than generated into the page, which has prose around it.
+# A module never imports from `apps/`; this only reads a file there.
+_DOCS = (
+    pathlib.Path(__file__).parents[3]
+    / "apps/docs/content/docs/reference/lab-workflows.mdx"
+)
 
 
 def _workflow(**nodes: dict) -> workflow.WorkflowIn:
@@ -291,3 +301,125 @@ def test_order_puts_each_node_after_what_feeds_it() -> None:
     assert everything.index("s") < everything.index("draw")
     assert set(everything) == set(found.nodes)
     assert to_ask == ["idea", "ask"]
+
+
+def _classic() -> workflow.WorkflowIn:
+    return _workflow(
+        idea={"type": "lab.text", "inputs": {"text": "a fox"}},
+        ckpt={"type": "sd.load_checkpoint"},
+        pos={
+            "type": "sd.encode_prompt",
+            "inputs": {
+                "clip": _link("ckpt", "clip"),
+                "text": _link("idea", "text"),
+            },
+        },
+        neg={
+            "type": "sd.encode_prompt",
+            "inputs": {"clip": _link("ckpt", "clip")},
+        },
+        empty={"type": "sd.empty_latent"},
+        k={
+            "type": "sd.sampler",
+            "inputs": {
+                "model": _link("ckpt", "model"),
+                "positive": _link("pos", "conditioning"),
+                "negative": _link("neg", "conditioning"),
+                "latent_image": _link("empty", "latent"),
+            },
+        },
+        out={
+            "type": "sd.vae_decode",
+            "inputs": {
+                "samples": _link("k", "latent"),
+                "vae": _link("ckpt", "vae"),
+            },
+        },
+    )
+
+
+def test_a_segment_is_a_decode_and_its_handles() -> None:
+    found = _classic()
+
+    members = workflow.segment(found, "out")
+
+    assert workflow.validate(found, complete=True) == []
+    assert members == ["empty", "ckpt", "neg", "pos", "k", "out"]
+    assert workflow.segment(found, "idea") == ["idea"]
+    folded = [
+        node_id
+        for node_id, node in found.nodes.items()
+        if workflow.TYPES[node.type].folded
+    ]
+    assert folded == ["ckpt", "pos", "neg", "empty", "k"]
+
+
+def test_a_handle_takes_only_its_own_socket() -> None:
+    found = _classic()
+    found.nodes["k"].inputs["model"] = workflow.Link(from_="ckpt", output="vae")
+
+    assert _codes(found) == [("k", "model", "type_mismatch")]
+
+
+def test_save_image_version_one_is_migrated() -> None:
+    found = _workflow(
+        photo={"type": "lab.picture"},
+        keep={
+            "type": "lab.save_image",
+            "inputs": {"image": _link("photo", "image")},
+        },
+    )
+
+    migrated = workflow.migrate(found)
+
+    current = workflow.TYPES["lab.save_image"].version
+    assert migrated.nodes["keep"].version == current
+    assert migrated.nodes["keep"].inputs == {
+        "images": workflow.Link(from_="photo", output="image")
+    }
+    assert _codes(migrated, complete=False) == []
+
+
+def _table() -> str:
+    """The reference's table of node types, as the types are."""
+
+    def names(items: list) -> str:
+        return ", ".join(f"`{each.name}`" for each in items)
+
+    rows = ["| Type | Title | Inputs | Outputs |", "| --- | --- | --- | --- |"]
+    for spec in workflow.NODE_TYPES:
+        cells = [f"`{spec.type}`", spec.title, names(spec.inputs)]
+        cells.append(names(spec.outputs))
+        rows.append("|" + "".join(f" {c} |" if c else " |" for c in cells))
+    return "\n".join(rows)
+
+
+def test_the_reference_lists_every_node_type_as_it_is() -> None:
+    assert _table() in _DOCS.read_text()
+
+
+def test_a_migration_never_drops_a_link() -> None:
+    found = _workflow(
+        photo={"type": "lab.picture"},
+        keep={
+            "type": "lab.save_image",
+            "version": 1,
+            "inputs": {
+                "image": _link("photo", "image"),
+                "images": _link("photo", "image"),
+            },
+        },
+    )
+
+    migrated = workflow.migrate(found)
+
+    assert set(migrated.nodes["keep"].inputs) == {"image", "images"}
+    assert ("keep", "image", "unknown_input") in _codes(migrated)
+
+
+def test_every_older_version_has_a_migration() -> None:
+    for spec in workflow.NODE_TYPES:
+        for version in range(1, spec.version):
+            assert (spec.type, version) in workflow.MIGRATIONS
+    for node_type, version in workflow.MIGRATIONS:
+        assert version < workflow.TYPES[node_type].version

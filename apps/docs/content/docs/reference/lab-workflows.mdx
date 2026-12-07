@@ -37,23 +37,65 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 
 ## Node types
 
-`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node, or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it.
+`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node (with its range, or a text's `max_length`), or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it. A type is `cached` when a run reuses its result while what it takes is the same, `seeded` when without a seed it is asked again each run (a picture is then kept under the seed it drew, so keeping that seed reuses it), and `folded` when it gives only handles and runs inside the VAE Decode it feeds ([classic nodes](#classic-nodes)). KSampler's ranges are the model manager's: `steps` 1 to 100, `cfg` 1 to 30, `denoise` 0.01 to 1.
 
-| Type | Inputs | Outputs |
-| --- | --- | --- |
-| `lab.text` | `text` | `text` |
-| `lab.template` | `template`; each `{name}` in it becomes a `text` input, unless it is `{template}` | `text` |
-| `lab.number` | `value` | `number` |
-| `lab.seed` | `seed`; empty draws a new one each run | `seed` |
-| `lab.picture` | `picture`, the id of an upload | `image` |
-| `lab.resize` | `image`, `width`, `height`, `mode` (`fill`, `fit` or `stretch`) | `image` |
-| `lab.save_image` | `image` | |
-| `model.chat` | `prompt`, `instructions`, `seed` | `text` |
-| `model.generate_image` | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1` to `reference_4` | `image`, `seed` |
+| Type | Title | Inputs | Outputs |
+| --- | --- | --- | --- |
+| `lab.text` | Text | `text` | `text` |
+| `lab.template` | Template | `template` | `text` |
+| `lab.number` | Number | `value` | `number` |
+| `lab.seed` | Seed | `seed` | `seed` |
+| `lab.picture` | Picture | `picture` | `image` |
+| `lab.resize` | Resize | `image`, `width`, `height`, `mode` | `image` |
+| `lab.save_image` | Save to gallery | `images` | |
+| `lab.preview_image` | Preview | `images` | |
+| `model.chat` | Chat | `prompt`, `instructions`, `seed` | `text` |
+| `model.generate_image` | Generate image | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1`, `reference_2`, `reference_3`, `reference_4` | `image`, `seed` |
+| `sd.load_checkpoint` | Load Checkpoint | | `model`, `clip`, `vae` |
+| `sd.encode_prompt` | CLIP Text Encode | `clip`, `text` | `conditioning` |
+| `sd.empty_latent` | Empty Latent Image | `width`, `height` | `latent` |
+| `sd.sampler` | KSampler | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
+| `sd.vae_encode` | VAE Encode | `pixels`, `vae` | `latent` |
+| `sd.vae_decode` | VAE Decode | `samples`, `vae` | `image` |
+
+Each `{name}` in a Template's `template` becomes a `text` input of that name, except `{template}`. A Seed left empty draws a new one each run. A Picture's `picture` is the id of an upload. Resize's `mode` is `fill`, `fit` or `stretch`. Save to gallery took `image` in its version 1.
 
 Generate image takes one side alone as a square, and neither as the model's own size. `sampler` and `scheduler` are set on the node only, from what the model offers (`GET /api/modules/lab/painter`). Its settings have no range of their own: the model manager checks them against the model, and a node it refuses fails with its code and words. The canvas shows each setting's range as the model declares it.
 
-Chat with a `seed` gives the same answer to the same question; without one, each run asks again.
+Chat with a `seed` gives the same answer to the same question; without one, each run asks again. Save Image keeps a picture in the gallery; Preview Image only shows it on the canvas.
+
+### Socket colours [#socket-colours]
+
+On the canvas a socket and the wires from it take the colour of what they carry, as in ComfyUI, and a shape that says it again without colour. The canvas's **Socket colours** button shows this legend.
+
+| Socket | Colour | Shape |
+| --- | --- | --- |
+| `model` | lavender | capsule |
+| `clip` | yellow | capsule |
+| `conditioning` | orange | capsule |
+| `latent` | pink | capsule |
+| `vae` | red | capsule |
+| `image` (a picture) | blue | square |
+| `text` | teal | circle |
+| `number` | grey | diamond |
+
+A CLIP Text Encode's header says which side of a KSampler it feeds: soft green and **Positive**, or soft rose and **Negative**, as ComfyUI tints them. A node that failed has a red border instead.
+
+### Classic nodes [#classic-nodes]
+
+The `sd.*` nodes are ComfyUI's classic image pipeline, under its names, inputs and outputs: Load Checkpoint, CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode. The menu finds them by ComfyUI's ids too, such as `KSampler` or `CLIPTextEncode`. Load Checkpoint is the Lab's image model (the `painter` slot); it takes no file. The starter **Text to image (nodes)** is ComfyUI's text to image chain, ready to run.
+
+Their `model`, `clip`, `vae`, `conditioning` and `latent` sockets are handles: they name something inside one call to the model manager and carry no data a run keeps. A VAE Decode and every node that feeds it through handles are one *segment*: the run sends it whole to the model manager's [image graphs](/reference/model-manager-api#image-graphs), which draws it as one picture request. The nodes of a segment share its events (`running`, then `done`, `cached` or `skipped`), and only the VAE Decode has outputs and progress. A node with handle outputs only does not run on its own, and cannot be the `to` of a run (`not_runnable`). Text, numbers and pictures from other nodes, such as a Text into CLIP Text Encode or a Picture into VAE Encode, are given to the segment as values.
+
+KSampler's `denoise` has ComfyUI's meaning: below 1, it runs the last `steps` steps of a schedule of `int(steps / denoise)` steps, from the latent it is given; from an Empty Latent Image it must be 1. `seed` left empty is new at each run: the Lab draws one per KSampler per run, the same for every VAE Decode that takes its latent, and shows it on the node after the run, with **Keep** to set it. A new run draws a new seed, so it draws again; the picture is kept under the seed drawn, so **Keep** reuses it. `sampler_name` and `scheduler` are the model's own, as Generate image's are. Its other settings are checked by the model manager against the model, like Generate image's.
+
+What one picture request cannot say is refused before anything is drawn, with `not_expressible` on the node it is about and what to change: a KSampler that starts from another KSampler's latent, a VAE Decode not fed by a KSampler, or a `denoise` below 1 from an Empty Latent Image. A segment is reused from the cache when its nodes, their settings and what feeds them are the same, whatever the nodes are called.
+
+On the canvas, **Convert to nodes** in a Generate image's menu replaces it with the classic nodes that draw the same picture for the same seed: its VAE Decode keeps the node's id, so what took its picture still does. It is offered for a Generate image without a starting picture, references or guidance, whose `seed` output feeds nothing.
+
+### Versions [#versions]
+
+A node type's `version` moves on when its inputs or outputs change. A workflow saved with an older version is brought up to date when it is read or saved; `lab.save_image` version 1 called its input `image`, version 2 `images`, as ComfyUI does.
 
 ## Checks
 
@@ -67,7 +109,7 @@ Saving checks the shape and answers `422` with code `invalid_workflow`, a `detai
 | `unknown_output` | A link names an output its node does not have. |
 | `missing_node` | A link names a node the workflow does not have. |
 | `invalid_value` | A value does not fit its field (a number out of range, text over 20,000 characters, a choice not offered), an input that cannot be connected is linked, or a template's field is named `{template}`. |
-| `type_mismatch` | A link joins sockets of different types, other than a `number` into `text`. |
+| `type_mismatch` | A link joins sockets of different types, other than a `number` into `text`. A handle joins only its own kind. |
 | `cycle` | Nodes take from each other in a loop. |
 | `too_large` | More than 200 nodes, or more than a million characters. |
 
@@ -75,7 +117,7 @@ Inputs may be missing while a workflow is built. Running it, or running it up to
 
 ## Runs
 
-`POST /api/modules/lab/workflows/{id}/runs` with `{"revision": <the one read>}` runs the whole workflow, and with `"to": <node id>` as well that node and what it takes from (`node_not_found` if there is none). A revision saved since answers `409 workflow_changed`. A run may ask the models at most 16 times (`422 too_large`): run part of it with `to`, or split the workflow. It answers `202` with the run; a fourth waiting run answers `429 too_many_waiting`. `POST /api/modules/lab/runs/{id}/cancel` stops one, waiting or working.
+`POST /api/modules/lab/workflows/{id}/runs` with `{"revision": <the one read>}` runs the whole workflow, and with `"to": <node id>` as well that node and what it takes from (`node_not_found` if there is none, `not_runnable` if it runs only inside a [segment](#classic-nodes)). A revision saved since answers `409 workflow_changed`. A run may ask the models at most 16 times (`422 too_large`): run part of it with `to`, or split the workflow. It answers `202` with the run; a fourth waiting run answers `429 too_many_waiting`. `POST /api/modules/lab/runs/{id}/cancel` stops one, waiting or working.
 
 A model busy with other work is asked again after 2, 4, 8 and up to 30 seconds, its node `waiting` meanwhile. After ten minutes the node fails with `queue_full`. A node's text may be at most 100,000 characters: a Template that would make more, or a Chat that writes more, fails with `text_too_long`. A run that breaks outside any node ends `failed` with the run's `error` `run_failed`.
 

@@ -216,6 +216,27 @@ if can and can["ref_images"]:
     )
 ```
 
+A picture can also be asked as a graph of ComfyUI's classic nodes (Load Checkpoint, CLIP Text Encode, Empty Latent Image or VAE Encode, KSampler, VAE Decode), as the Lab's Sampling nodes do. The model manager folds the graph into the same request, so the same checks apply; what one request cannot say fails with `not_expressible`, and the error's `node` names the node:
+
+```python
+clip = {"from": "load", "output": "clip"}
+picture = await app.models.generate_image_graph("painter", {
+    "load": {"type": "sd.load_checkpoint", "inputs": {}},
+    "pos": {"type": "sd.encode_prompt", "inputs": {"clip": clip, "text": "A fox in snow"}},
+    "neg": {"type": "sd.encode_prompt", "inputs": {"clip": clip, "text": ""}},
+    "noise": {"type": "sd.empty_latent", "inputs": {"width": 1024, "height": 768}},
+    "sample": {"type": "sd.sampler", "inputs": {
+        "model": {"from": "load", "output": "model"},
+        "positive": {"from": "pos", "output": "conditioning"},
+        "negative": {"from": "neg", "output": "conditioning"},
+        "latent_image": {"from": "noise", "output": "latent"},
+        "seed": 7}},
+    "decode": {"type": "sd.vae_decode", "inputs": {
+        "samples": {"from": "sample", "output": "latent"},
+        "vae": {"from": "load", "output": "vae"}}},
+})
+```
+
 ## Next
 
 - [Python SDK](/build/python-sdk)

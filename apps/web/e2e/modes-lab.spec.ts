@@ -94,7 +94,10 @@ test('a phone lists the steps, with the graph a tap away', async ({
     name: 'Steps, in the order a run takes them',
   });
   await expect(steps.getByRole('listitem')).toHaveCount(4);
-  await expect(steps.getByRole('listitem').first()).toContainText('idea');
+  await expect(steps.getByRole('listitem').first()).toHaveAttribute(
+    'data-step',
+    'idea',
+  );
   await expect(lab.getByRole('group', {name: 'Zoom'})).toHaveCount(0);
 
   await lab.getByRole('button', {name: 'Run', exact: true}).click();
@@ -132,21 +135,251 @@ test('nodes are added, wired and undone from the keyboard', async ({
   await chat.getByRole('button', {name: 'Connect Prompt'}).click();
   const menu = lab.getByRole('menu');
   await expect(menu.getByRole('menuitem')).toHaveCount(1);
-  await menu.getByRole('menuitem', {name: /Text of “text”/}).click();
-  await expect(chat.getByText('from “text”')).toBeVisible();
+  await menu.getByRole('menuitem', {name: /Text · Text/}).click();
+  const disconnect = chat.getByRole('button', {name: 'Disconnect Prompt'});
+  await expect(disconnect).toBeAttached();
+  // The wire and its sockets carry the type they connect, as colour does.
+  await expect(
+    lab.locator('.react-flow__edge[data-socket="text"]'),
+  ).toHaveCount(1);
+  await expect(chat.getByLabel('Prompt in', {exact: true})).toHaveAttribute(
+    'data-socket',
+    'text',
+  );
 
-  await chat.getByRole('button', {name: 'Disconnect Prompt'}).click();
-  await expect(chat.getByText('from “text”')).toHaveCount(0);
+  await disconnect.focus();
+  await page.keyboard.press('Enter');
+  await expect(disconnect).toHaveCount(0);
   await lab.getByRole('button', {name: 'Undo'}).click();
-  await expect(chat.getByText('from “text”')).toBeVisible();
+  await expect(disconnect).toBeAttached();
   await lab.getByRole('button', {name: 'Redo'}).click();
-  await expect(chat.getByText('from “text”')).toHaveCount(0);
+  await expect(disconnect).toHaveCount(0);
 
   // A run says what is missing, on the node.
   await lab.getByRole('button', {name: 'Run', exact: true}).click();
   await expect(
     chat.getByText('“Chat” needs its prompt', {exact: false}),
   ).toBeVisible();
+});
+
+/** The id of the picture a node drew in its workflow's last run. */
+async function drawn(page: Page, node: string): Promise<string> {
+  const [{id}] = (await (
+    await page.request.get('/api/modules/lab/workflows')
+  ).json()) as {id: string}[];
+  const found = await page.request.get(`/api/modules/lab/workflows/${id}`);
+  const {last_run} = (await found.json()) as {last_run: {id: string}};
+  const events = await page.request.get(
+    `/api/modules/lab/runs/${last_run.id}/events`,
+  );
+  for (const line of (await events.text()).split('\n')) {
+    if (!line.startsWith('data:')) continue;
+    const {event} = JSON.parse(line.slice(5));
+    if (event.node === node && event.state === 'done') {
+      return event.outputs.image.id;
+    }
+  }
+  throw new Error(`“${node}” drew nothing.`);
+}
+
+test('Generate image converts to classic nodes that draw the same', async ({
+  page,
+  mode,
+}) => {
+  const lab = await openLab(page);
+  if (mode === 'simple') {
+    // The classic nodes are part of the Lab, which Simple does not show.
+    await expect(page.locator('iframe[title="Module"]')).toHaveCount(0);
+    await expect(page.getByText('KSampler')).toHaveCount(0);
+    return;
+  }
+  await lab.getByRole('button', {name: 'New workflow'}).click();
+  const add = lab.getByRole('button', {name: 'Add a node'});
+  await add.click();
+  // ComfyUI's names find its nodes.
+  await lab.getByRole('textbox', {name: 'Find a node'}).fill('CLIPTextEncode');
+  await expect(
+    lab.getByRole('option', {name: /^CLIP Text Encode/}),
+  ).toBeVisible();
+  await lab.getByRole('textbox', {name: 'Find a node'}).fill('Generate image');
+  await page.keyboard.press('Enter');
+  const draw = lab.getByRole('group', {
+    name: 'Generate image “generate_image”',
+  });
+  await draw.getByRole('textbox', {name: 'Prompt'}).fill('a heron at dawn');
+  await draw.getByRole('button', {name: /^More settings/}).click();
+  await draw.getByRole('textbox', {name: 'Seed'}).fill('7');
+  // Every setting the stand-in model takes, so the conversion must carry
+  // each over for the same picture to come back.
+  await draw.getByRole('textbox', {name: 'Avoid'}).fill('fog');
+  await draw.getByRole('spinbutton', {name: 'Width'}).fill('384');
+  await draw.getByRole('spinbutton', {name: 'Height'}).fill('256');
+  await draw.getByRole('spinbutton', {name: 'Steps'}).fill('6');
+  await draw.getByRole('spinbutton', {name: 'CFG scale'}).fill('3');
+  await draw.getByRole('combobox', {name: 'Sampler'}).click();
+  await lab.getByRole('option', {name: 'heun'}).click();
+
+  const run = lab.getByRole('button', {name: 'Run', exact: true});
+  const picture = lab.getByRole('button', {
+    name: /^Open the picture of “generate_image”/,
+  });
+  await run.click();
+  await expect(picture).toBeVisible({timeout: 30_000});
+  await expect(run).toBeVisible();
+  const before = await drawn(page, 'generate_image');
+
+  await draw.getByRole('button', {name: 'More for “generate_image”'}).click();
+  await lab.getByRole('menuitem', {name: 'Convert to nodes'}).click();
+  const decode = lab.getByRole('group', {name: 'VAE Decode “generate_image”'});
+  await expect(decode).toBeVisible();
+  const sampler = lab.getByRole('group', {
+    name: 'KSampler “generate_image_sampler”',
+  });
+  await expect(sampler).toBeVisible();
+  // A KSampler's settings show whole, its sockets typed; its prompts say
+  // which side they feed.
+  await expect(sampler.getByRole('textbox', {name: 'Seed'})).toBeVisible();
+  await expect(
+    sampler.getByRole('spinbutton', {name: 'Denoise'}),
+  ).toBeVisible();
+  await expect(
+    sampler.getByRole('button', {name: /^More settings/}),
+  ).toHaveCount(0);
+  await expect(sampler.getByLabel('Latent in', {exact: true})).toHaveAttribute(
+    'data-socket',
+    'latent',
+  );
+  await expect(
+    lab.locator('.react-flow__edge[data-socket="conditioning"]'),
+  ).toHaveCount(2);
+  await expect(
+    lab.getByRole('group', {
+      name: 'CLIP Text Encode “generate_image_negative”',
+    }),
+  ).toContainText('Negative');
+
+  await run.click();
+  await expect(lab.getByRole('button', {name: 'Stop'})).toBeVisible();
+  await expect(run).toBeVisible({timeout: 30_000});
+  await expect(
+    decode.getByRole('button', {name: /^Open the picture of “generate_image”/}),
+  ).toBeVisible();
+  // The same seed draws the same picture, kept once by its content.
+  expect(await drawn(page, 'generate_image')).toBe(before);
+});
+
+test('a refusal shows on the classic node it is about', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  await openLab(page);
+  const link = (from: string, output: string) => ({from, output});
+  const encode = (text: string) => ({
+    type: 'sd.encode_prompt',
+    inputs: {clip: link('ckpt', 'clip'), text},
+  });
+  const sampler = (latent: string, output: string) => ({
+    type: 'sd.sampler',
+    inputs: {
+      model: link('ckpt', 'model'),
+      positive: link('pos', 'conditioning'),
+      negative: link('neg', 'conditioning'),
+      latent_image: link(latent, output),
+      seed: 3,
+    },
+  });
+  const made = await page.request.post('/api/modules/lab/workflows', {
+    data: {
+      name: 'Two samplers',
+      nodes: {
+        ckpt: {type: 'sd.load_checkpoint'},
+        pos: encode('a heron'),
+        neg: encode(''),
+        empty: {type: 'sd.empty_latent'},
+        first: sampler('empty', 'latent'),
+        second: sampler('first', 'latent'),
+        out: {
+          type: 'sd.vae_decode',
+          inputs: {samples: link('second', 'latent'), vae: link('ckpt', 'vae')},
+        },
+      },
+    },
+  });
+  expect(made.ok()).toBe(true);
+  await page.reload();
+  const lab = page.frameLocator('iframe[title="Module"]');
+  await lab.getByRole('button', {name: /^Two samplers/}).click();
+  await lab.getByRole('button', {name: 'Run', exact: true}).click();
+
+  const second = lab.getByRole('group', {name: 'KSampler “second”'});
+  await expect(second.getByRole('alert')).toContainText(
+    'another KSampler made',
+    {timeout: 30_000},
+  );
+});
+
+test('a wire is moved and removed by dragging its end', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  await page.setViewportSize({width: 1440, height: 900});
+  await openLab(page);
+  const made = await page.request.post('/api/modules/lab/workflows', {
+    data: {
+      name: 'Two chats',
+      nodes: {
+        idea: {type: 'lab.text', inputs: {text: 'a fox'}, ui: {x: 0, y: 0}},
+        first: {
+          type: 'model.chat',
+          inputs: {prompt: {from: 'idea', output: 'text'}},
+          ui: {x: 400, y: 0},
+        },
+        second: {type: 'model.chat', ui: {x: 400, y: 320}},
+      },
+    },
+  });
+  expect(made.ok()).toBe(true);
+  await page.reload();
+  const lab = page.frameLocator('iframe[title="Module"]');
+  await lab.getByRole('button', {name: /^Two chats/}).click();
+  const wires = lab.locator('.react-flow__edge');
+  await expect(wires).toHaveCount(1);
+  const middle = async (where: ReturnType<FrameLocator['locator']>) => {
+    const box = (await where.boundingBox())!;
+    return {x: box.x + box.width / 2, y: box.y + box.height / 2};
+  };
+  const drag = async (to: {x: number; y: number}) => {
+    const end = await middle(lab.locator('.react-flow__edgeupdater-target'));
+    await page.mouse.move(end.x, end.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, {steps: 12});
+    await page.mouse.up();
+  };
+  const into = (node: string) =>
+    lab
+      .getByRole('group', {name: `Chat “${node}”`})
+      .getByLabel('Prompt in', {exact: true});
+
+  // Onto another input that takes it: the wire moves there.
+  await drag(await middle(into('second')));
+  await expect(wires).toHaveCount(1);
+  await expect(
+    lab
+      .getByRole('group', {name: 'Chat “second”'})
+      .getByRole('button', {name: 'Disconnect Prompt'}),
+  ).toBeAttached();
+  await expect(
+    lab
+      .getByRole('group', {name: 'Chat “first”'})
+      .getByRole('button', {name: 'Disconnect Prompt'}),
+  ).toHaveCount(0);
+
+  // Off into the canvas: the wire is gone.
+  const canvas = (await lab.locator('.react-flow__pane').boundingBox())!;
+  await drag({x: canvas.x + canvas.width - 40, y: canvas.y + 40});
+  await expect(wires).toHaveCount(0);
 });
 
 /**
@@ -210,6 +443,12 @@ test('a role that may open the Lab uses it in either mode', async ({
   const listed = await person.get('/api/modules/lab/workflows');
   expect(listed.status()).toBe(200);
   expect(await listed.json()).toEqual([]);
+  // The classic nodes too: what Simple hides is still the role's to use.
+  const types = await person.get('/api/modules/lab/node-types');
+  expect(types.status()).toBe(200);
+  expect(
+    ((await types.json()) as {type: string}[]).map(each => each.type),
+  ).toContain('sd.sampler');
   await person.dispose();
   await admin.dispose();
 });
@@ -226,6 +465,9 @@ test('a role that may not open the Lab is refused in either mode', async ({
     ['GET', '/api/modules/lab/workflows'],
     ['POST', '/api/modules/lab/workflows'],
     ['GET', '/api/modules/lab/gallery'],
+    ['GET', '/api/modules/lab/node-types'],
+    // Running classic nodes, which Simple never shows, is refused alike.
+    ['POST', '/api/modules/lab/workflows/any/runs'],
   ]) {
     const response = await person.fetch(path, {
       method,

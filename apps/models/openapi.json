@@ -2643,6 +2643,177 @@
           }
         }
       }
+    },
+    "/v1/images/graph": {
+      "post": {
+        "tags": [
+          "inference"
+        ],
+        "summary": "Create Image From Graph",
+        "description": "Draws the picture a graph of ComfyUI's classic nodes makes.\n\nThe graph is Load Checkpoint (the role's model), CLIP Text Encode,\nEmpty Latent Image or VAE Encode, KSampler and one VAE Decode, wired\nby their handles. It is folded into the one request it amounts to,\nthen drawn and answered as `images/generations` draws and answers\nit, with the same checks. A KSampler's `denoise` is ComfyUI's: it\nruns its steps of a schedule of `steps / denoise`.\n\nEvery refusal of the graph names its `node`: `invalid_graph` (a\nbroken or mistyped link, no prompt, not exactly one VAE Decode),\n`not_expressible` (what one request cannot say, such as a KSampler\nfed by another), or a problem of the request it folds into.",
+        "operationId": "create_image_from_graph",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Bloom-Unnamed",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Say \"other models\" for the models a `shared` note names: core sets it for callers who may not see the models.",
+              "default": false,
+              "title": "X-Bloom-Unnamed"
+            },
+            "description": "Say \"other models\" for the models a `shared` note names: core sets it for callers who may not see the models."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImageGraphIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The pictures, or server-sent events when `stream` is true.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImagesOut"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3036,6 +3207,102 @@
         "title": "EmbeddingsIn",
         "description": "OpenAI embeddings request; `model` is a role name."
       },
+      "EmptyLatentInputs": {
+        "properties": {
+          "width": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4096.0,
+                "minimum": 16.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width"
+          },
+          "height": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 4096.0,
+                "minimum": 16.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EmptyLatentInputs",
+        "description": "Empty Latent Image's inputs.\n\nAttributes:\n    width: Width in pixels; alone, the side of a square.\n    height: Height in pixels; alone, the side of a square. With\n        neither, the model's native square."
+      },
+      "EmptyLatentNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.empty_latent",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/EmptyLatentInputs",
+            "default": {}
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "EmptyLatentNode",
+        "description": "Empty Latent Image: noise the size of the picture."
+      },
+      "EncodePromptInputs": {
+        "properties": {
+          "clip": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a CLIP.",
+            "x-bloom-socket": "clip"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000,
+            "title": "Text",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "clip"
+        ],
+        "title": "EncodePromptInputs",
+        "description": "CLIP Text Encode's inputs.\n\nAttributes:\n    clip: The text encoder.\n    text: The prompt; empty is none."
+      },
+      "EncodePromptNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.encode_prompt",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/EncodePromptInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "EncodePromptNode",
+        "description": "CLIP Text Encode: a prompt, as conditioning."
+      },
       "Experts": {
         "properties": {
           "layers": {
@@ -3406,6 +3673,68 @@
         "title": "ImageDefaults",
         "description": "What an image model can do, and what a request that does not say gets.\n\nA setting it does not declare is fixed: a request that sets it is\nrefused, never silently ignored. Every model takes a seed.\n\nAttributes:\n    size: Side of its native square, in pixels; larger requests are\n        scaled down to this area.\n    steps: Sampling steps.\n    max_steps: The most steps worth asking for; without it, `steps`\n        is fixed.\n    cfg_scale: Classifier-free guidance; 1 (none) for distilled models.\n    max_cfg_scale: The most guidance worth asking for; without it,\n        `cfg_scale` is fixed.\n    guidance: The guidance a guidance-distilled model (FLUX.1 dev)\n        takes as an input, if it takes one.\n    max_guidance: The most of it worth asking for; without it,\n        `guidance` is fixed.\n    negative_prompt: Whether a negative prompt does something: only\n        with classifier-free guidance above 1, so only where\n        `max_cfg_scale` lets a request raise it.\n    samplers: Sampling methods a request may choose.\n    sampler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    schedulers: Sigma schedulers a request may choose.\n    scheduler: The one used when a request does not choose; the\n        engine's own default for the architecture when unset.\n    init_image: Whether it starts from a picture (`init_image` and\n        `strength`): image to image.\n    strength: How far it moves from a picture to start from when a\n        request does not say, above 0 up to 1; with `init_image` only.\n    mask: Whether it repaints only the white of a mask over the\n        starting picture: inpainting, which needs `init_image`.\n    ref_images: How many reference pictures it takes as conditioning\n        (FLUX.2, Kontext-style editing), up to 4; 0 for none."
       },
+      "ImageGraphIn": {
+        "properties": {
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "nodes": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,39}$": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/LoadCheckpointNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/EncodePromptNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/EmptyLatentNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SamplerNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/VaeEncodeNode"
+                  },
+                  {
+                    "$ref": "#/components/schemas/VaeDecodeNode"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "type",
+                  "mapping": {
+                    "sd.empty_latent": "#/components/schemas/EmptyLatentNode",
+                    "sd.encode_prompt": "#/components/schemas/EncodePromptNode",
+                    "sd.load_checkpoint": "#/components/schemas/LoadCheckpointNode",
+                    "sd.sampler": "#/components/schemas/SamplerNode",
+                    "sd.vae_decode": "#/components/schemas/VaeDecodeNode",
+                    "sd.vae_encode": "#/components/schemas/VaeEncodeNode"
+                  }
+                }
+              }
+            },
+            "type": "object",
+            "maxProperties": 50,
+            "minProperties": 1,
+            "title": "Nodes"
+          },
+          "stream": {
+            "type": "boolean",
+            "title": "Stream",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "nodes"
+        ],
+        "title": "ImageGraphIn",
+        "description": "A picture, as a graph of ComfyUI's classic nodes.\n\nAttributes:\n    model: The image role to draw with.\n    nodes: The nodes, by id: exactly one VAE Decode, and what it takes\n        from. Nodes it does not take from are left out.\n    stream: Answer with server-sent events, as `images/generations`\n        does."
+      },
       "ImageOut": {
         "properties": {
           "b64_json": {
@@ -3433,6 +3762,7 @@
           },
           "prompt": {
             "type": "string",
+            "maxLength": 100000,
             "minLength": 1,
             "title": "Prompt"
           },
@@ -3747,6 +4077,55 @@
         ],
         "title": "License",
         "description": "License terms of a model, shown before download.\n\nAttributes:\n    spdx: SPDX identifier, or `LicenseRef-<name>` for custom licenses.\n    commercial: Whether commercial use is allowed.\n    gated: Whether the repository needs an accepted agreement and token."
+      },
+      "Link": {
+        "properties": {
+          "from": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,39}$",
+            "title": "From"
+          },
+          "output": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Output"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "from",
+          "output"
+        ],
+        "title": "Link",
+        "description": "An input fed by another node's output: a handle.\n\nAttributes:\n    from_: The node's id, as `from`.\n    output: The name of its output."
+      },
+      "LoadCheckpointInputs": {
+        "properties": {},
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LoadCheckpointInputs",
+        "description": "None: the checkpoint is the role's model."
+      },
+      "LoadCheckpointNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.load_checkpoint",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/LoadCheckpointInputs",
+            "default": {}
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "LoadCheckpointNode",
+        "description": "Load Checkpoint: the role's model, as its MODEL, CLIP and VAE."
       },
       "Loaded": {
         "properties": {
@@ -4281,6 +4660,17 @@
               }
             ],
             "title": "Errors"
+          },
+          "node": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node"
           }
         },
         "type": "object",
@@ -4291,7 +4681,7 @@
           "code"
         ],
         "title": "Problem",
-        "description": "An error, for people first and programs second.\n\nAttributes:\n    type: URI of the problem type; `about:blank` when the code says it.\n    title: Short summary of the problem type.\n    status: HTTP status code.\n    detail: What happened and what to do next.\n    code: Stable machine-readable code, e.g. `model_not_downloaded`.\n    errors: The invalid fields, for a `validation_failed`."
+        "description": "An error, for people first and programs second.\n\nAttributes:\n    type: URI of the problem type; `about:blank` when the code says it.\n    title: Short summary of the problem type.\n    status: HTTP status code.\n    detail: What happened and what to do next.\n    code: Stable machine-readable code, e.g. `model_not_downloaded`.\n    errors: The invalid fields, for a `validation_failed`.\n    node: The node of an image graph it is about."
       },
       "ProviderCheck": {
         "properties": {
@@ -4915,6 +5305,130 @@
         "title": "Sampler",
         "description": "Sampling settings, as llama-server's chat completions take them."
       },
+      "SamplerInputs": {
+        "properties": {
+          "model": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a MODEL.",
+            "x-bloom-socket": "model"
+          },
+          "positive": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a CONDITIONING.",
+            "x-bloom-socket": "conditioning"
+          },
+          "negative": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a CONDITIONING.",
+            "x-bloom-socket": "conditioning"
+          },
+          "latent_image": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a LATENT.",
+            "x-bloom-socket": "latent"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
+          },
+          "cfg": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 30.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cfg"
+          },
+          "sampler_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sampler Name"
+          },
+          "scheduler": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduler"
+          },
+          "denoise": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.01,
+            "title": "Denoise",
+            "default": 1.0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "model",
+          "positive",
+          "negative",
+          "latent_image"
+        ],
+        "title": "SamplerInputs",
+        "description": "KSampler's inputs, as ComfyUI names them.\n\nAttributes:\n    model: The diffusion model.\n    positive: What to draw.\n    negative: What to keep out.\n    latent_image: What to start from.\n    seed: The noise's seed; drawn at random when unset.\n    steps: The steps it runs; the model's own when unset.\n    cfg: Classifier-free guidance; the model's own when unset.\n    sampler_name: A sampling method the model declares.\n    scheduler: A sigma scheduler the model declares.\n    denoise: The part of the schedule it runs, 0.01 to 1."
+      },
+      "SamplerNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.sampler",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/SamplerInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "SamplerNode",
+        "description": "KSampler: samples a latent, guided by a prompt and a negative."
+      },
       "Sampling": {
         "properties": {
           "thinking": {
@@ -5416,6 +5930,91 @@
         ],
         "title": "Tier",
         "description": "A machine class and the model to use on it.\n\nAttributes:\n    min_vram_gb: Smallest total VRAM of the largest GPU.\n    min_ram_gb: Smallest total RAM.\n    device: Device kind to run on; any when unset.\n    model: Model id."
+      },
+      "VaeDecodeInputs": {
+        "properties": {
+          "samples": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a LATENT.",
+            "x-bloom-socket": "latent"
+          },
+          "vae": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a VAE.",
+            "x-bloom-socket": "vae"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "samples",
+          "vae"
+        ],
+        "title": "VaeDecodeInputs",
+        "description": "VAE Decode's inputs.\n\nAttributes:\n    samples: The latent to decode.\n    vae: The VAE."
+      },
+      "VaeDecodeNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.vae_decode",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/VaeDecodeInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "VaeDecodeNode",
+        "description": "VAE Decode: the latent, as the picture the graph draws."
+      },
+      "VaeEncodeInputs": {
+        "properties": {
+          "pixels": {
+            "type": "string",
+            "maxLength": 12000000,
+            "minLength": 1,
+            "title": "Pixels"
+          },
+          "vae": {
+            "$ref": "#/components/schemas/Link",
+            "description": "A link to an output that gives a VAE.",
+            "x-bloom-socket": "vae"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "pixels",
+          "vae"
+        ],
+        "title": "VaeEncodeInputs",
+        "description": "VAE Encode's inputs.\n\nAttributes:\n    pixels: The picture: base64 PNG, JPEG or WebP, plain or as a data\n        URL, at most 16 MP.\n    vae: The VAE."
+      },
+      "VaeEncodeNode": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "sd.vae_encode",
+            "title": "Type"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/VaeEncodeInputs"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "type",
+          "inputs"
+        ],
+        "title": "VaeEncodeNode",
+        "description": "VAE Encode: a picture, as a latent to start from."
       },
       "ValidationError": {
         "properties": {

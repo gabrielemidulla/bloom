@@ -1,9 +1,13 @@
 """Runs a workflow: its nodes in order, one at a time, with a cache.
 
 Each node gets its literals and what the nodes feeding it made. A node
-whose inputs are the same as before reuses its earlier result (`CACHED`
-types only); one fed by a node that failed is skipped, and the rest of the
+whose inputs are the same as before reuses its earlier result (types
+`cached` only); one fed by a node that failed is skipped, and the rest of the
 workflow goes on. Every step is an event in the run's log.
+
+Classic nodes that give only handles (a model, a latent) do not run on
+their own: the VAE Decode they feed runs them, as one call to the model
+manager (`workflow.segment`), and its events are theirs too.
 """
 
 import asyncio
@@ -28,8 +32,10 @@ KEPT = datetime.timedelta(days=1)
 WAIT_FIRST = 2.0
 WAIT_LONGEST = 30.0
 WAIT_MOST = 600.0
-# Nodes asked again only with a seed: without one, each run should differ.
-_SEEDED = frozenset({"model.chat", "model.generate_image"})
+# How the model manager folds a segment into one picture request. Raised
+# when that changes what a segment draws, so no picture drawn the old way
+# is reused: 2 keeps the steps of a partial denoise as ComfyUI does.
+_FOLD = 2
 
 _logger = logging.getLogger(__name__)
 
@@ -52,6 +58,12 @@ def _value(output: runlog.Output, into: workflow.InputSpec) -> Any:
     if into.type == "text" and isinstance(output, runlog.NumberOutput):
         number = output.value
         return str(int(number)) if number.is_integer() else str(number)
+    if (
+        isinstance(output, runlog.NumberOutput)
+        and into.field is not None
+        and into.field.integer
+    ):
+        return int(output.value)
     return output.value
 
 
@@ -68,6 +80,10 @@ def _prepare(
     signature: dict[str, Any] = {}
     for name, spec in workflow.inputs_of(node).items():
         given = node.inputs.get(name)
+        if isinstance(given, workflow.Link) and spec.type in workflow.HANDLES:
+            # Inside the segment's one call: see `_segment`.
+            values[name] = signature[name] = given
+            continue
         if isinstance(given, workflow.Link):
             output = made[given.from_][given.output]
             values[name] = _value(output, spec)
@@ -86,8 +102,56 @@ def _prepare(
     return values, signature
 
 
+def _segment(
+    document: workflow.WorkflowIn,
+    members: list[str],
+    made: dict[str, dict[str, runlog.Output]],
+    seeds: dict[str, int],
+) -> tuple[dict[str, Any], list[Any], dict[str, int | None]]:
+    """A segment's one call to the model manager.
+
+    Args:
+        document: The workflow.
+        members: The segment's nodes, the VAE Decode last.
+        made: What the nodes run so far made.
+        seeds: The seeds drawn this run, by KSampler: one KSampler is one
+            latent, however many VAE Decodes take it.
+
+    Returns:
+        The graph the model manager takes; what of it a cache key holds,
+        each member by its place rather than its id, so renaming a node
+        keeps its result; and the seeds the Lab drew, by KSampler.
+    """
+    graph: dict[str, Any] = {}
+    signature: list[Any] = []
+    place = {member: index for index, member in enumerate(members)}
+    drawn: dict[str, int | None] = {}
+    for member in members:
+        node = document.nodes[member]
+        values, signed = _prepare(node, made)
+        # Drawn here rather than by the model manager, so the node can say
+        # which seed it was and the person can keep it.
+        if workflow.TYPES[node.type].seeded and values["seed"] is None:
+            if member not in seeds:
+                seeds[member] = nodes.draw_seed()
+            values["seed"] = drawn[member] = seeds[member]
+            # Keyed by the seed drawn: Keep then finds the picture it drew.
+            signed["seed"] = seeds[member]
+        inputs: dict[str, Any] = {}
+        for name, value in values.items():
+            if isinstance(value, workflow.Link):
+                inputs[name] = value.model_dump(by_alias=True)
+                signed[name] = [place[value.from_], value.output]
+            elif value is not None:
+                inputs[name] = value
+        graph[member] = {"type": node.type, "inputs": inputs}
+        version = workflow.TYPES[node.type].version
+        signature.append([node.type, version, signed])
+    return graph, [_FOLD, *signature], drawn
+
+
 def _key(
-    user_id: str, node: workflow.Node, signature: dict[str, Any], variant: Any
+    user_id: str, node: workflow.Node, signature: Any, variant: Any
 ) -> str:
     material = {
         "user": user_id,
@@ -100,6 +164,25 @@ def _key(
     return hashlib.sha256(
         json.dumps(material, sort_keys=True).encode()
     ).hexdigest()
+
+
+def _drawn_key(
+    user_id: str,
+    node: workflow.Node,
+    signature: dict[str, Any],
+    variant: Any,
+    outputs: dict[str, runlog.Output],
+) -> str | None:
+    """The key of what a node made with the seed its model drew.
+
+    The key it would have had with that seed set, so Keep reuses it.
+    """
+    seed = outputs.get("seed")
+    if seed is None:
+        return None
+    # As a seed set on the node is signed: whole.
+    given = _value(seed, workflow.inputs_of(node)["seed"])
+    return _key(user_id, node, {**signature, "seed": given}, variant)
 
 
 @dataclasses.dataclass(eq=False)
@@ -123,6 +206,45 @@ class Job:
     log: runlog.Log
 
 
+class _Events:
+    """A run's node events, a segment's members at a time."""
+
+    def __init__(self, log: runlog.Log) -> None:
+        self._log = log
+        # A node an earlier segment settled, such as a Load Checkpoint two
+        # decodes share, is left as it was.
+        self._settled: set[str] = set()
+
+    def open(self, members: list[str]) -> list[str]:
+        """The members no earlier segment settled."""
+        return [m for m in members if m not in self._settled]
+
+    async def __call__(
+        self,
+        members: list[str],
+        state: runlog.NodeState,
+        outputs: dict[str, runlog.Output] | None = None,
+        drawn: dict[str, int | None] | None = None,
+    ) -> None:
+        """Says a segment's state on each of its members.
+
+        What the segment made is its last node's, the one that called; a
+        KSampler's is the seed the Lab drew for it.
+        """
+        for member in self.open(members):
+            if state in {"done", "cached"}:
+                self._settled.add(member)
+            given = outputs
+            if member != members[-1]:
+                seed = (drawn or {}).get(member)
+                given = None
+                if seed is not None:
+                    given = {"seed": runlog.NumberOutput(value=seed)}
+            await self._log.append(
+                runlog.NodeEvent(node=member, state=state, outputs=given)
+            )
+
+
 async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     """Runs a workflow's nodes, up to the job's target, into its log.
 
@@ -134,30 +256,31 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     log, user_id, document = job.log, job.user_id, job.document
     variants = await _variants(app)
     made: dict[str, dict[str, runlog.Output]] = {}
+    drawn_seeds: dict[str, int] = {}
+    each = _Events(log)
+
     for node_id in workflow.order(document, job.target):
         node = document.nodes[node_id]
         spec = workflow.TYPES[node.type]
-        if any(link.from_ not in made for _, link in workflow.links(node)):
-            await log.append(runlog.NodeEvent(node=node_id, state="skipped"))
+        if spec.folded:
             continue
-        values, signature = _prepare(node, made)
-        if node.type == "lab.seed" and values["seed"] is None:
-            values["seed"] = signature["seed"] = nodes.draw_seed()
+        members = workflow.segment(document, node_id)
+        if not _ready(document, members, made):
+            await each(members, "skipped")
+            continue
+        values, signature, drawn = _call(document, members, made, drawn_seeds)
+        variant = variants.get(spec.slot or "")
+        # A seed the model will draw is not known yet: nothing to look up.
+        known = None not in drawn.values()
         key = None
-        if node.type in nodes.CACHED and not (
-            node.type in _SEEDED and values["seed"] is None
-        ):
-            key = _key(user_id, node, signature, variants.get(spec.slot or ""))
+        if spec.cached and known:
+            key = _key(user_id, node, signature, variant)
             found = await _cached(app, user_id, key)
             if found is not None:
                 made[node_id] = found
-                await log.append(
-                    runlog.NodeEvent(
-                        node=node_id, state="cached", outputs=found
-                    )
-                )
+                await each(members, "cached", found)
                 continue
-        await log.append(runlog.NodeEvent(node=node_id, state="running"))
+        await each(members, "running")
 
         def tell(progress: float | None, text: str | None, node_id=node_id):
             log.tell(
@@ -168,9 +291,9 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
 
         context = nodes.Context(app, user_id, job.workflow_id, tell)
         try:
-            outputs = await _run(context, log, node_id, node, values)
+            outputs = await _run(context, log, each.open(members), node, values)
         except asyncio.CancelledError:
-            await log.append(runlog.NodeEvent(node=node_id, state="cancelled"))
+            await each(members, "cancelled")
             raise
         except Exception as e:
             if not isinstance(
@@ -179,36 +302,83 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             ):
                 _logger.exception("Node %s (%s) failed.", node_id, node.type)
             failed = nodes.failure(e)
+            # The node the model manager named, else the one that called.
+            at = failed.node if failed.node in members else node_id
+            await each([m for m in members if m != at], "skipped")
+            error = runlog.Failure(code=failed.code, detail=failed.detail)
             await log.append(
-                runlog.NodeEvent(
-                    node=node_id,
-                    state="failed",
-                    error=runlog.Failure(
-                        code=failed.code, detail=failed.detail
-                    ),
-                )
+                runlog.NodeEvent(node=at, state="failed", error=error)
             )
             continue
         made[node_id] = outputs
+        if spec.cached and not known:
+            key = _drawn_key(user_id, node, signature, variant, outputs)
         if key is not None:
             await _remember(app, user_id, key, outputs)
-        await log.append(
-            runlog.NodeEvent(node=node_id, state="done", outputs=outputs)
-        )
-    return len(made) == len(workflow.order(document, job.target))
+        await each(members, "done", outputs, drawn)
+    return all(
+        node_id in made
+        for node_id in workflow.order(document, job.target)
+        if not workflow.TYPES[document.nodes[node_id].type].folded
+    )
+
+
+def _call(
+    document: workflow.WorkflowIn,
+    members: list[str],
+    made: dict[str, dict[str, runlog.Output]],
+    seeds: dict[str, int],
+) -> tuple[dict[str, Any], Any, dict[str, int | None]]:
+    """What a node, or a segment as one `graph`, is called with.
+
+    Returns:
+        Its input values, what of them its cache key holds, and the nodes
+        that draw a seed of their own: with the seed the Lab drew, or None
+        when the node draws it itself.
+    """
+    if len(members) > 1:
+        graph, signature, drawn = _segment(document, members, made, seeds)
+        return {"graph": graph}, signature, drawn
+    node = document.nodes[members[0]]
+    values, signature = _prepare(node, made)
+    if node.type == "lab.seed" and values["seed"] is None:
+        values["seed"] = signature["seed"] = nodes.draw_seed()
+    fresh = workflow.TYPES[node.type].seeded and values["seed"] is None
+    return values, signature, {members[0]: None} if fresh else {}
+
+
+def _ready(
+    document: workflow.WorkflowIn,
+    members: list[str],
+    made: dict[str, dict[str, runlog.Output]],
+) -> bool:
+    """Whether what a segment takes from outside it was made.
+
+    Handles are made inside its call; only data must be ready.
+    """
+    for member in members:
+        node = document.nodes[member]
+        inputs = workflow.inputs_of(node)
+        for name, link in workflow.links(node):
+            if inputs[name].type not in workflow.HANDLES and (
+                link.from_ not in made
+            ):
+                return False
+    return True
 
 
 async def _run(
     context: nodes.Context,
     log: runlog.Log,
-    node_id: str,
+    members: list[str],
     node: workflow.Node,
     values: dict[str, Any],
 ) -> dict[str, runlog.Output]:
     """Runs a node, waiting while its model is busy, within the limits.
 
     Bloom slows down rather than fails: a model with too much work is
-    asked again, its node `waiting` meanwhile, for up to `WAIT_MOST`.
+    asked again, its node (each member of its segment) `waiting`
+    meanwhile, for up to `WAIT_MOST`.
     """
     waited, wait = 0.0, WAIT_FIRST
     while True:
@@ -218,11 +388,13 @@ async def _run(
         except bloom_sdk.BloomError as e:
             if not nodes.busy(e) or waited >= WAIT_MOST:
                 raise
-        await log.append(runlog.NodeEvent(node=node_id, state="waiting"))
+        for member in members:
+            await log.append(runlog.NodeEvent(node=member, state="waiting"))
         await asyncio.sleep(wait)
         waited += wait
         wait = min(wait * 2, WAIT_LONGEST)
-        await log.append(runlog.NodeEvent(node=node_id, state="running"))
+        for member in members:
+            await log.append(runlog.NodeEvent(node=member, state="running"))
     if any(
         isinstance(output, runlog.TextOutput)
         and len(output.value) > workflow.MAX_MADE_TEXT

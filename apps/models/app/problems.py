@@ -42,6 +42,7 @@ class Problem(pydantic.BaseModel):
         detail: What happened and what to do next.
         code: Stable machine-readable code, e.g. `model_not_downloaded`.
         errors: The invalid fields, for a `validation_failed`.
+        node: The node of an image graph it is about.
     """
 
     type: str = "about:blank"
@@ -50,6 +51,7 @@ class Problem(pydantic.BaseModel):
     detail: str
     code: str
     errors: list[FieldError] | None = None
+    node: str | None = None
 
 
 class ProblemError(Exception):
@@ -61,6 +63,9 @@ class ProblemError(Exception):
         title: Short summary.
         detail: What happened and what to do next.
         headers: Extra response headers, e.g. `Retry-After`.
+        node: The node of an image graph it is about.
+        field: The request's field it is about, never sent: an image
+            graph names the node that field came from.
     """
 
     def __init__(
@@ -70,12 +75,16 @@ class ProblemError(Exception):
         title: str,
         detail: str,
         headers: dict[str, str] | None = None,
+        *,
+        node: str | None = None,
+        field: str | None = None,
     ) -> None:
         super().__init__(detail)
         self.problem = Problem(
-            title=title, status=status, detail=detail, code=code
+            title=title, status=status, detail=detail, code=code, node=node
         )
         self.headers = headers
+        self.field = field
 
 
 def responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
@@ -134,12 +143,19 @@ def install(app: fastapi.FastAPI) -> None:
             FieldError(loc=list(item["loc"]), message=item["msg"])
             for item in error.errors()
         ]
+        # An image graph's field is under its node: the first one named.
+        nodes = [
+            str(each.loc[2])
+            for each in errors
+            if each.loc[:2] == ["body", "nodes"] and each.loc[2:]
+        ]
         problem = Problem(
             title="Invalid request",
             status=422,
             detail="Some fields are invalid. Correct them and try again.",
             code="validation_failed",
             errors=errors,
+            node=nodes[0] if nodes else None,
         )
         return _response(problem)
 

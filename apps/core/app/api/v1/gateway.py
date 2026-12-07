@@ -439,6 +439,40 @@ async def models_set_provider_models(
 router.include_router(models_router)
 
 
+# The most a request to a model may send: far past any prompt, graph or
+# upload a person makes, and read whole before it is parsed.
+MAX_BODY = 100 * 1024 * 1024
+
+
+def _too_large() -> problems.ApiError:
+    return problems.ApiError(
+        http.HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+        "payload_too_large",
+        f"The request is larger than {MAX_BODY // 2**20} MB, the most a "
+        "model is sent. Send smaller pictures or audio, or fewer of them.",
+    )
+
+
+def _refuse_declared(request: fastapi.Request) -> None:
+    """Refuses a request whose `Content-Length` is past `MAX_BODY`."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_BODY:
+        raise _too_large()
+
+
+async def _body(request: fastapi.Request) -> bytes:
+    """Reads a request's body, refusing it once past `MAX_BODY`.
+
+    Counted as it arrives, as a body need not say its length.
+    """
+    read = bytearray()
+    async for chunk in request.stream():
+        read += chunk
+        if len(read) > MAX_BODY:
+            raise _too_large()
+    return bytes(read)
+
+
 async def _user_body(
     request: fastapi.Request,
 ) -> tuple[dict[str, object], str]:
@@ -451,7 +485,7 @@ async def _user_body(
     """
     if request.headers.get("content-type", "").startswith("multipart/"):
         return {"content": request.stream()}, ""
-    content = await request.body()
+    content = await _body(request)
     try:
         payload = json.loads(content)
     except ValueError:
@@ -498,7 +532,7 @@ async def _module_body(
         body: dict[str, object] = {"data": fields, "files": files}
     else:
         try:
-            payload = json.loads(await request.body())
+            payload = json.loads(await _body(request))
         except ValueError as e:
             raise problems.ApiError(
                 http.HTTPStatus.BAD_REQUEST,
@@ -556,6 +590,7 @@ async def inference_gateway(
     Callers are signed-in users, who name roles as `model`, or modules, by
     their token, who name their slots.
     """
+    _refuse_declared(request)
     module_id = deps.calling_module(request, module_supervisor)
     headers = forwarding.request_headers(request, body_rewritten=True)
     user_session = await concurrency.run_in_threadpool(

@@ -406,3 +406,60 @@ async def test_generate_image_raises_problems_and_stream_errors(
         "generation_failed",
         "Out of memory.",
     )
+
+
+async def test_generate_image_graph_sends_the_nodes_and_returns_the_picture(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/graph",
+        lambda request: testing.image_reply(b"PNG", seed=9, size="512x512"),
+    )
+    heard = []
+    nodes = {
+        "start": {"type": "sd.vae_encode", "inputs": {"pixels": b"start"}},
+        "decode": {
+            "type": "sd.vae_decode",
+            "inputs": {"samples": {"from": "sampler", "output": "latent"}},
+        },
+    }
+
+    image = await module.models.generate_image_graph(
+        "painter", nodes, on_progress=heard.append
+    )
+
+    assert (image.data, image.seed) == (b"PNG", 9)
+    assert heard == [0.5]
+    assert conftest.json_body(core.requests[0]) == {
+        "model": "painter",
+        "nodes": {
+            "start": {
+                "type": "sd.vae_encode",
+                "inputs": {"pixels": "c3RhcnQ="},
+            },
+            "decode": nodes["decode"],
+        },
+        "stream": True,
+    }
+
+
+async def test_generate_image_graph_says_which_node_was_refused(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/graph",
+        lambda request: testing.problem(
+            400, "not_expressible", "Put a VAE Decode between them.", "again"
+        ),
+    )
+
+    with pytest.raises(bloom_sdk.BloomError) as refused:
+        await module.models.generate_image_graph("painter", {})
+
+    assert (refused.value.code, refused.value.node) == (
+        "not_expressible",
+        "again",
+    )
+    assert str(refused.value) == "Put a VAE Decode between them."

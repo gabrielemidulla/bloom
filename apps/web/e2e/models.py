@@ -293,7 +293,7 @@ async def plan(request: fastapi.Request) -> Any:
     return planned
 
 
-def _png(width: int, height: int, seed: int) -> bytes:
+def _png(width: int, height: int, seed: int | str) -> bytes:
     """A gradient between two colours the seed picks, as PNG."""
     pick = random.Random(seed)
     top, bottom = (
@@ -326,6 +326,16 @@ def _png(width: int, height: int, seed: int) -> bytes:
     )
 
 
+_SAID = (
+    "prompt",
+    "negative_prompt",
+    "sampler",
+    "scheduler",
+    "steps",
+    "cfg_scale",
+)
+
+
 @app.post("/v1/images/generations")
 async def images(body: dict[str, Any]) -> Any:
     """Draws one gradient of the size asked, as the model manager would."""
@@ -355,9 +365,14 @@ async def images(body: dict[str, Any]) -> Any:
         height = int(height * scale) // 16 * 16
     seed = body.get("seed")
     seed = random.randrange(2**31) if seed is None else seed
+    # The picture follows all the request says, as a model's would: the
+    # same picture is the same request.
+    said = json.dumps(
+        [body.get(name) for name in _SAID] + [width, height, seed]
+    )
     done = {
         "type": "image_generation.completed",
-        "b64_json": base64.b64encode(_png(width, height, seed)).decode(),
+        "b64_json": base64.b64encode(_png(width, height, said)).decode(),
         "seed": seed,
         "size": f"{width}x{height}",
         "steps": body.get("steps") or image["steps"],
@@ -383,6 +398,56 @@ async def images(body: dict[str, Any]) -> Any:
     return fastapi.responses.StreamingResponse(
         stream(), media_type="text/event-stream"
     )
+
+
+@app.post("/v1/images/graph")
+async def image_graph(body: dict[str, Any]) -> Any:
+    """Draws a graph of classic nodes as the request it folds into.
+
+    Only what the e2e suite needs of the fold: the prompts, the KSampler's
+    settings, the Empty Latent Image's size, and the refusal of a KSampler
+    fed by another, on that node.
+    """
+    nodes = body["nodes"]
+    [decode] = [n for n in nodes.values() if n["type"] == "sd.vae_decode"]
+    sampler = decode["inputs"]["samples"]["from"]
+    given = nodes[sampler]["inputs"]
+    latent = nodes[given["latent_image"]["from"]]
+    if latent["type"] == "sd.sampler":
+        return fastapi.responses.JSONResponse(
+            {
+                "type": "about:blank",
+                "title": "Not expressible",
+                "status": 400,
+                "code": "not_expressible",
+                "node": sampler,
+                "detail": "This KSampler starts from a latent another "
+                "KSampler made, which one picture request cannot say. "
+                "Start it from an Empty Latent Image or a VAE Encode.",
+            },
+            status_code=400,
+            media_type="application/problem+json",
+        )
+    request: dict[str, Any] = {"model": body["model"]}
+    width = latent["inputs"].get("width")
+    height = latent["inputs"].get("height")
+    if latent["type"] == "sd.empty_latent" and (width or height):
+        request["size"] = f"{width or height}x{height or width}"
+    request["prompt"] = nodes[given["positive"]["from"]]["inputs"]["text"]
+    negative = nodes[given["negative"]["from"]]["inputs"].get("text")
+    if negative:
+        request["negative_prompt"] = negative
+    named = {
+        "seed": "seed",
+        "steps": "steps",
+        "cfg": "cfg_scale",
+        "sampler_name": "sampler",
+        "scheduler": "scheduler",
+    }
+    for name, to in named.items():
+        if given.get(name) is not None:
+            request[to] = given[name]
+    return await images(request)
 
 
 @app.api_route(

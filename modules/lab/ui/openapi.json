@@ -846,6 +846,17 @@
               }
             ],
             "title": "Placeholder"
+          },
+          "max_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Length"
           }
         },
         "type": "object",
@@ -853,7 +864,7 @@
           "kind"
         ],
         "title": "Field",
-        "description": "How a person sets an input's literal.\n\nAttributes:\n    kind: `text` (one line), `long_text`, `number`, `choice` or\n        `picture` (one the person uploaded).\n    default: What it is when left empty, if anything.\n    minimum: The least a number may be.\n    maximum: The most a number may be.\n    integer: A number must be whole.\n    choices: What a `choice` may be. Empty for `sampler` and\n        `scheduler`, whose choices are the painter's model's.\n    placeholder: Shown in it while empty."
+        "description": "How a person sets an input's literal.\n\nAttributes:\n    kind: `text` (one line), `long_text`, `number`, `choice` or\n        `picture` (one the person uploaded).\n    default: What it is when left empty, if anything.\n    minimum: The least a number may be.\n    maximum: The most a number may be.\n    integer: A number must be whole.\n    choices: What a `choice` may be. Empty for `sampler` and\n        `scheduler`, whose choices are the painter's model's.\n    placeholder: Shown in it while empty.\n    max_length: The most characters a text may have."
       },
       "GalleryPicture": {
         "properties": {
@@ -951,7 +962,12 @@
                 "enum": [
                   "text",
                   "number",
-                  "image"
+                  "image",
+                  "model",
+                  "clip",
+                  "vae",
+                  "conditioning",
+                  "latent"
                 ]
               },
               {
@@ -1228,7 +1244,8 @@
               "Text",
               "Numbers",
               "Pictures",
-              "Models"
+              "Models",
+              "Sampling"
             ],
             "title": "Category"
           },
@@ -1267,6 +1284,30 @@
             "type": "boolean",
             "title": "Template Fields",
             "default": false
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aliases",
+            "default": []
+          },
+          "cached": {
+            "type": "boolean",
+            "title": "Cached",
+            "default": false
+          },
+          "seeded": {
+            "type": "boolean",
+            "title": "Seeded",
+            "default": false
+          },
+          "folded": {
+            "type": "boolean",
+            "title": "Folded",
+            "description": "It gives handles only: it runs in the calls they reach.",
+            "readOnly": true
           }
         },
         "type": "object",
@@ -1274,10 +1315,11 @@
           "type",
           "title",
           "category",
-          "description"
+          "description",
+          "folded"
         ],
         "title": "NodeType",
-        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes.\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name."
+        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,\n        `sd.*` for ComfyUI's classic nodes.\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's for its nodes.\n    cached: Its result is kept, and reused while what it takes is the\n        same; the rest cost less than a lookup, or act each time.\n    seeded: It is asked again each run unless given a seed."
       },
       "NumberOutput": {
         "properties": {
@@ -1314,7 +1356,12 @@
             "enum": [
               "text",
               "number",
-              "image"
+              "image",
+              "model",
+              "clip",
+              "vae",
+              "conditioning",
+              "latent"
             ],
             "title": "Type"
           }

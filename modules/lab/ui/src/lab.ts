@@ -25,6 +25,8 @@ export interface Lab {
   runTo: (node: string) => void;
   duplicate: (node: string) => void;
   remove: (node: string) => void;
+  /** Turns a Generate image into classic nodes, laid out as measured. */
+  convert: (node: string) => void;
   upload: (node: string, input: string, file: File) => void;
   /** Opens a picture large. */
   view: (picture: string) => void;

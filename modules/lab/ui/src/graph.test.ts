@@ -1,20 +1,40 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
 import type {NodeType, Painter, WorkflowIn} from './api/index.ts';
 import {
   addNode,
+  arrange,
   connect,
   duplicate,
   inputsOf,
+  LEGEND,
   limits,
   order,
+  promptRole,
   refusal,
   removeNodes,
+  setInput,
   supported,
   templateFields,
+  toClassic,
+  unconvertible,
   wires,
 } from './graph.ts';
+
+// The Lab's own node types, as `/node-types` serves them: a Python test
+// holds this copy to the server's.
+const SERVED = new Map<string, NodeType>(
+  (
+    JSON.parse(
+      readFileSync(
+        new URL('testdata/node-types.json', import.meta.url),
+        'utf8',
+      ),
+    ) as NodeType[]
+  ).map(type => [type.type, type]),
+);
 
 const TYPES = new Map<string, NodeType>(
   [
@@ -189,23 +209,263 @@ void test('steps are listed in the order a run takes them', () => {
       ask: {
         type: 'model.chat',
         inputs: {prompt: {from: 'idea', output: 'text'}},
+        ui: {x: 300, y: 0},
       },
-      idea: {type: 'lab.text'},
-      seed: {type: 'lab.seed'},
+      idea: {type: 'lab.text', ui: {x: 0, y: 0}},
+      seed: {type: 'lab.seed', ui: {x: 0, y: 200}},
     },
   };
-  assert.deepEqual(order(later), ['idea', 'ask', 'seed', 'draw']);
+  assert.deepEqual(order(later), ['idea', 'seed', 'ask', 'draw']);
+});
+
+void test('converted steps read as ComfyUI’s', () => {
+  const doc = toClassic(
+    {
+      name: 'Test',
+      nodes: {
+        draw: {type: 'model.generate_image', ui: {x: 400, y: 0}},
+        keep: {
+          type: 'lab.save_image',
+          inputs: {images: {from: 'draw', output: 'image'}},
+          ui: {x: 100, y: 0},
+        },
+      },
+    },
+    'draw',
+    TYPES,
+  );
+  assert.deepEqual(order(doc), [
+    'draw_checkpoint',
+    'draw_positive',
+    'draw_negative',
+    'draw_latent',
+    'draw_sampler',
+    'draw',
+    'keep',
+  ]);
+});
+
+void test('nodes in a column stack as measured, a gap apart', () => {
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      low: {type: 'lab.text', ui: {x: 0, y: 300}},
+      top: {type: 'lab.text', ui: {x: 0, y: 10}},
+      beside: {type: 'lab.text', ui: {x: 340, y: 10}},
+      other: {type: 'lab.text', ui: {x: 0, y: 40}},
+    },
+  };
+  const next = arrange(
+    doc,
+    new Map([
+      ['low', 100],
+      ['top', 420],
+      ['beside', 50],
+    ]),
+    24,
+  );
+  assert.deepEqual(next.nodes!.top.ui, {x: 0, y: 10});
+  assert.deepEqual(next.nodes!.low.ui, {x: 0, y: 454});
+  assert.deepEqual(next.nodes!.beside.ui, {x: 340, y: 10});
+  // Only the nodes measured move.
+  assert.deepEqual(next.nodes!.other.ui, {x: 0, y: 40});
 });
 
 void test('model settings take the painter’s ranges', () => {
   const steps = {name: 'steps', label: 'Steps', feature: 'steps'};
-  const painter = {max_steps: 8} as Painter;
+  const painter = {max_steps: 8, max_cfg_scale: 4} as Painter;
   assert.deepEqual(limits(steps, painter), {minimum: 1, maximum: 8});
   assert.deepEqual(limits(steps, null), {minimum: 1, maximum: undefined});
+  // A CFG below 1 is never offered, on either node.
+  for (const [type, name] of [
+    ['sd.sampler', 'cfg'],
+    ['model.generate_image', 'cfg_scale'],
+  ]) {
+    const cfg = SERVED.get(type)!.inputs!.find(i => i.name === name)!;
+    assert.deepEqual(limits(cfg, painter), {minimum: 1, maximum: 4});
+  }
   const width = {
     name: 'width',
     label: 'Width',
     field: {kind: 'number' as const, minimum: 16, maximum: 4096},
   };
   assert.deepEqual(limits(width, painter), {minimum: 16, maximum: 4096});
+});
+
+void test('Generate image becomes the classic nodes that draw it', () => {
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      idea: {type: 'lab.text', inputs: {text: 'a fox'}},
+      draw: {
+        type: 'model.generate_image',
+        inputs: {
+          prompt: {from: 'idea', output: 'text'},
+          negative_prompt: 'blur',
+          width: 768,
+          seed: 7,
+          steps: 4,
+          cfg_scale: 5,
+          sampler: 'euler',
+        },
+        ui: {x: 100, y: 50},
+      },
+      keep: {
+        type: 'lab.save_image',
+        inputs: {images: {from: 'draw', output: 'image'}},
+        ui: {x: 440, y: 50},
+      },
+    },
+  };
+
+  const next = toClassic(doc, 'draw', TYPES);
+
+  const nodes = next.nodes!;
+  assert.deepEqual(Object.keys(nodes).sort(), [
+    'draw',
+    'draw_checkpoint',
+    'draw_latent',
+    'draw_negative',
+    'draw_positive',
+    'draw_sampler',
+    'idea',
+    'keep',
+  ]);
+  assert.equal(nodes.draw.type, 'sd.vae_decode');
+  assert.deepEqual(nodes.draw.inputs, {
+    samples: {from: 'draw_sampler', output: 'latent'},
+    vae: {from: 'draw_checkpoint', output: 'vae'},
+  });
+  assert.deepEqual(nodes.draw_positive.inputs, {
+    clip: {from: 'draw_checkpoint', output: 'clip'},
+    text: {from: 'idea', output: 'text'},
+  });
+  assert.equal(nodes.draw_negative.inputs?.text, 'blur');
+  assert.deepEqual(nodes.draw_latent.inputs, {width: 768});
+  assert.deepEqual(nodes.draw_sampler.inputs, {
+    model: {from: 'draw_checkpoint', output: 'model'},
+    positive: {from: 'draw_positive', output: 'conditioning'},
+    negative: {from: 'draw_negative', output: 'conditioning'},
+    latent_image: {from: 'draw_latent', output: 'latent'},
+    seed: 7,
+    steps: 4,
+    cfg: 5,
+    sampler_name: 'euler',
+  });
+  // What took the picture still does, moved right of the new nodes.
+  assert.deepEqual(nodes.keep.inputs, doc.nodes!.keep.inputs);
+  assert.ok(nodes.keep.ui!.x! > nodes.draw.ui!.x!);
+  assert.deepEqual(nodes.draw_checkpoint.ui, {x: 100, y: 50});
+});
+
+void test('a prompt is named for the side of the KSampler it feeds', () => {
+  const doc = toClassic(
+    {name: 'Test', nodes: {draw: {type: 'model.generate_image'}}},
+    'draw',
+    TYPES,
+  );
+  assert.equal(promptRole(doc, 'draw_positive'), 'positive');
+  assert.equal(promptRole(doc, 'draw_negative'), 'negative');
+  assert.equal(promptRole(doc, 'draw_sampler'), null);
+  const both = connect(doc, {
+    from: 'draw_positive',
+    output: 'conditioning',
+    to: 'draw_sampler',
+    input: 'negative',
+  });
+  assert.equal(promptRole(both, 'draw_positive'), null);
+});
+
+void test('what classic nodes cannot say is not converted', () => {
+  const started = setInput(DOC, 'draw', 'init_image', {
+    from: 'idea',
+    output: 'text',
+  });
+  assert.match(unconvertible(started, 'draw') ?? '', /starting picture/);
+  assert.equal(toClassic(started, 'draw', TYPES), started);
+  const seeded = connect(DOC, {
+    from: 'draw',
+    output: 'seed',
+    to: 'again',
+    input: 'prompt',
+  });
+  assert.match(unconvertible(seeded, 'draw') ?? '', /seed/);
+  assert.equal(unconvertible(DOC, 'ask'), 'Only Generate image.');
+  assert.equal(unconvertible(DOC, 'draw'), null);
+});
+
+void test('converted ids never collide and stay short', () => {
+  const long = 'd'.repeat(40);
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      [long]: {type: 'model.generate_image', inputs: {prompt: 'x'}},
+      [`${long.slice(0, 29)}_checkpoint`]: {type: 'lab.text'},
+    },
+  };
+  const ids = Object.keys(toClassic(doc, long, TYPES).nodes!);
+  assert.equal(ids.length, 7);
+  assert.ok(ids.includes(`${long.slice(0, 27)}_checkpoint_2`));
+  assert.ok(ids.every(id => id.length <= 40));
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+void test('a conversion says every setting, on inputs its nodes have', () => {
+  const draw = SERVED.get('model.generate_image')!;
+  // A value for every setting a conversion can say; the rest block it.
+  const settings: Record<string, string | number> = {};
+  for (const [at, input] of (draw.inputs ?? []).entries()) {
+    // Each its own, so one carried over cannot stand for another.
+    const value =
+      input.field?.kind === 'number' ? 2 + at : `${input.name} given`;
+    const alone: WorkflowIn = {
+      name: 'Test',
+      nodes: {
+        draw: {type: 'model.generate_image', inputs: {[input.name]: value}},
+      },
+    };
+    if (input.field && !unconvertible(alone, 'draw')) {
+      settings[input.name] = value;
+    }
+  }
+
+  const doc = toClassic(
+    {
+      name: 'Test',
+      nodes: {draw: {type: 'model.generate_image', inputs: settings}},
+    },
+    'draw',
+    SERVED,
+  );
+
+  const given: unknown[] = [];
+  for (const node of Object.values(doc.nodes ?? {})) {
+    const type = SERVED.get(node.type);
+    assert.ok(type, `the Lab has no ${node.type}`);
+    for (const [name, value] of Object.entries(node.inputs ?? {})) {
+      assert.ok(
+        type.inputs?.some(input => input.name === name),
+        `${node.type} has no input ${name}`,
+      );
+      given.push(value);
+    }
+  }
+  for (const [name, value] of Object.entries(settings)) {
+    assert.ok(given.includes(value), `${name} was not carried over`);
+  }
+  assert.ok(Object.keys(settings).length >= 8, 'too few settings convert');
+});
+
+void test('the docs’ socket colours are the legend’s, row for row', () => {
+  // The reference page people read, kept from drifting from the canvas.
+  const docs = readFileSync(
+    new URL(
+      '../../../../apps/docs/content/docs/reference/lab-workflows.mdx',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const table = docs.slice(docs.indexOf('| Socket | Colour | Shape |'));
+  const rows = [...table.matchAll(/^\| `([a-z]+)`/gm)].map(match => match[1]);
+  assert.deepEqual(rows.slice(0, 8), Object.keys(LEGEND));
 });

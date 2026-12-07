@@ -1,4 +1,4 @@
 import gts from 'gts';
-import {mode} from '@bloom/ui/eslint';
+import {globals, mode} from '@bloom/ui/eslint';
 
-export default [{ignores: ['dist/', 'src/api/']}, ...gts, mode];
+export default [{ignores: ['dist/', 'src/api/']}, ...gts, mode, globals];

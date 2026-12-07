@@ -91,6 +91,7 @@ export type Failure = {
  * choices: What a `choice` may be. Empty for `sampler` and
  * `scheduler`, whose choices are the painter's model's.
  * placeholder: Shown in it while empty.
+ * max_length: The most characters a text may have.
  */
 export type Field = {
     /**
@@ -121,6 +122,10 @@ export type Field = {
      * Placeholder
      */
     placeholder?: string | null;
+    /**
+     * Max Length
+     */
+    max_length?: number | null;
 };
 
 /**
@@ -216,7 +221,7 @@ export type InputSpec = {
     /**
      * Type
      */
-    type?: 'text' | 'number' | 'image' | null;
+    type?: 'text' | 'number' | 'image' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | null;
     field?: Field | null;
     /**
      * Required
@@ -373,7 +378,8 @@ export type NodeEvent = {
  * What a node of this type takes, makes and means.
  *
  * Attributes:
- * type: Its id: `lab.*` for Lab ops, `model.*` for model nodes.
+ * type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
+ * `sd.*` for ComfyUI's classic nodes.
  * version: Its current version.
  * title: Its name for people.
  * category: Where the menu lists it.
@@ -383,6 +389,10 @@ export type NodeEvent = {
  * slot: The model slot a model node uses.
  * template_fields: Each `{field}` of its `template` input becomes
  * a `text` input of that name.
+ * aliases: Other names it is found by: ComfyUI's for its nodes.
+ * cached: Its result is kept, and reused while what it takes is the
+ * same; the rest cost less than a lookup, or act each time.
+ * seeded: It is asked again each run unless given a seed.
  */
 export type NodeType = {
     /**
@@ -400,7 +410,7 @@ export type NodeType = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Models';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Models' | 'Sampling';
     /**
      * Description
      */
@@ -421,6 +431,24 @@ export type NodeType = {
      * Template Fields
      */
     template_fields?: boolean;
+    /**
+     * Aliases
+     */
+    aliases?: Array<string>;
+    /**
+     * Cached
+     */
+    cached?: boolean;
+    /**
+     * Seeded
+     */
+    seeded?: boolean;
+    /**
+     * Folded
+     *
+     * It gives handles only: it runs in the calls they reach.
+     */
+    readonly folded: boolean;
 };
 
 /**
@@ -456,7 +484,7 @@ export type OutputSpec = {
     /**
      * Type
      */
-    type: 'text' | 'number' | 'image';
+    type: 'text' | 'number' | 'image' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent';
 };
 
 /**
@@ -931,6 +959,79 @@ export type WorkflowUpdate = {
      * Revision
      */
     revision: number;
+};
+
+/**
+ * NodeType
+ *
+ * What a node of this type takes, makes and means.
+ *
+ * Attributes:
+ * type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
+ * `sd.*` for ComfyUI's classic nodes.
+ * version: Its current version.
+ * title: Its name for people.
+ * category: Where the menu lists it.
+ * description: What it does, in a sentence.
+ * inputs: Its inputs.
+ * outputs: Its outputs.
+ * slot: The model slot a model node uses.
+ * template_fields: Each `{field}` of its `template` input becomes
+ * a `text` input of that name.
+ * aliases: Other names it is found by: ComfyUI's for its nodes.
+ * cached: Its result is kept, and reused while what it takes is the
+ * same; the rest cost less than a lookup, or act each time.
+ * seeded: It is asked again each run unless given a seed.
+ */
+export type NodeTypeWritable = {
+    /**
+     * Type
+     */
+    type: string;
+    /**
+     * Version
+     */
+    version?: number;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Category
+     */
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Models' | 'Sampling';
+    /**
+     * Description
+     */
+    description: string;
+    /**
+     * Inputs
+     */
+    inputs?: Array<InputSpec>;
+    /**
+     * Outputs
+     */
+    outputs?: Array<OutputSpec>;
+    /**
+     * Slot
+     */
+    slot?: string | null;
+    /**
+     * Template Fields
+     */
+    template_fields?: boolean;
+    /**
+     * Aliases
+     */
+    aliases?: Array<string>;
+    /**
+     * Cached
+     */
+    cached?: boolean;
+    /**
+     * Seeded
+     */
+    seeded?: boolean;
 };
 
 export type ListNodeTypesData = {

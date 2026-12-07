@@ -358,7 +358,9 @@ async def _owned(workflow_id: str, user: bloom_sdk.User) -> Workflow:
     )
     if row is None:
         raise _not_found("workflow")
-    saved = workflow.WorkflowIn.model_validate_json(row["document"])
+    saved = workflow.migrate(
+        workflow.WorkflowIn.model_validate_json(row["document"])
+    )
     return Workflow(
         **saved.model_dump(),
         id=row["id"],
@@ -387,7 +389,11 @@ OwnedRun = Annotated[Run, fastapi.Depends(_owned_run)]
 
 
 def _checked(body: workflow.WorkflowIn) -> str:
-    """The workflow as saved, if its shape is right."""
+    """The workflow as saved, if its shape is right.
+
+    Nodes made with an older version of their type are brought up to date.
+    """
+    body = workflow.migrate(body)
     problems = workflow.validate(body, complete=False)
     if problems:
         raise _InvalidError(problems, running=False)
@@ -543,6 +549,13 @@ async def start_run(found: Owned, body: RunIn, user: bloom_sdk.User) -> Run:
     ]
     if problems:
         raise _InvalidError(problems, running=True)
+    if body.to is not None and workflow.TYPES[found.nodes[body.to].type].folded:
+        raise bloom_sdk.ProblemError(
+            http.HTTPStatus.UNPROCESSABLE_CONTENT,
+            "not_runnable",
+            "This node runs inside the VAE Decode it feeds. Run to that "
+            "node instead.",
+        )
     asked = sum(
         1 for node_id in shown if workflow.TYPES[found.nodes[node_id].type].slot
     )

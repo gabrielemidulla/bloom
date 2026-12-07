@@ -445,10 +445,20 @@ def image_reply(
     )
 
 
-def problem(status: int, code: str, detail: str) -> httpx.Response:
-    """Returns an error as core sends it: a problem document with a code."""
+def problem(
+    status: int, code: str, detail: str, node: str | None = None
+) -> httpx.Response:
+    """Returns an error as core sends it: a problem document with a code.
+
+    Args:
+        status: The HTTP status.
+        code: Its stable code.
+        detail: What happened and what to do, for people.
+        node: The node of an image graph it is about, if any.
+    """
+    body = {"status": status, "code": code, "detail": detail}
+    if node is not None:
+        body["node"] = node
     return httpx.Response(
-        status,
-        json={"status": status, "code": code, "detail": detail},
-        headers={"content-type": "application/problem+json"},
+        status, json=body, headers={"content-type": "application/problem+json"}
     )

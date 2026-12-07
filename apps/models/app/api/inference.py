@@ -36,6 +36,7 @@ from PIL import ImageOps
 from starlette import background
 
 from app import catalog
+from app import graph
 from app import ledger
 from app import plan
 from app import problems
@@ -266,31 +267,37 @@ async def create_speech(
     )
 
 
+_PICTURES = {
+    200: {
+        "model": schemas.ImagesOut,
+        "description": "The pictures, or server-sent events when `stream` "
+        "is true.",
+        "content": {"text/event-stream": {"schema": {"type": "string"}}},
+    },
+    **_ERRORS,
+}
+
+
+# Core sets it for callers who may not see the models.
+_Unnamed = Annotated[
+    bool,
+    fastapi.Header(
+        alias="X-Bloom-Unnamed",
+        description='Say "other models" for the models a `shared` note '
+        "names: core sets it for callers who may not see the models.",
+    ),
+]
+
+
 @router.post(
     "/images/generations",
     response_class=responses.Response,
-    responses={
-        200: {
-            "model": schemas.ImagesOut,
-            "description": "The pictures, or server-sent events when "
-            "`stream` is true.",
-            "content": {"text/event-stream": {"schema": {"type": "string"}}},
-        },
-        **_ERRORS,
-    },
+    responses=_PICTURES,
 )
 async def create_image(
     body: schemas.ImagesIn,
     rt: deps.Runtime,
-    unnamed: Annotated[
-        bool,
-        fastapi.Header(
-            alias="X-Bloom-Unnamed",
-            description='Say "other models" for the models a `shared` '
-            "note names: core sets it for callers who may not see the "
-            "models.",
-        ),
-    ] = False,
+    unnamed: _Unnamed = False,
 ) -> responses.Response:
     """Draws pictures with the role's model.
 
@@ -314,17 +321,82 @@ async def create_image(
     it could never fit, the request is refused (`insufficient_memory`)
     saying how many reference pictures would fit.
     """
-    binding = rt.binding(body.model, catalog.Capability.IMAGE)
-    spec = rt.spec(binding)
+    return await _draw(rt, body, _painter(rt, body.model), unnamed=unnamed)
+
+
+@router.post(
+    "/images/graph",
+    response_class=responses.Response,
+    responses=_PICTURES,
+)
+async def create_image_from_graph(
+    body: graph.ImageGraphIn, rt: deps.Runtime, unnamed: _Unnamed = False
+) -> responses.Response:
+    """Draws the picture a graph of ComfyUI's classic nodes makes.
+
+    The graph is Load Checkpoint (the role's model), CLIP Text Encode,
+    Empty Latent Image or VAE Encode, KSampler and one VAE Decode, wired
+    by their handles. It is folded into the one request it amounts to,
+    then drawn and answered as `images/generations` draws and answers
+    it, with the same checks. A KSampler's `denoise` is ComfyUI's: it
+    runs its steps of a schedule of `steps / denoise`.
+
+    Every refusal of the graph names its `node`: `invalid_graph` (a
+    broken or mistyped link, no prompt, not exactly one VAE Decode),
+    `not_expressible` (what one request cannot say, such as a KSampler
+    fed by another), or a problem of the request it folds into.
+    """
+    painter = _painter(rt, body.model)
+    picture = graph.lower(body)
+    request = graph.fold(
+        picture, painter.model.image, role=body.model, stream=body.stream
+    )
+    try:
+        return await _draw(rt, request, painter, unnamed=unnamed)
+    except problems.ProblemError as error:
+        # A check of the request it folds into, on the node it came from.
+        if error.problem.node is None and error.field is not None:
+            error.problem.node = graph.places(picture).get(error.field)
+        raise
+
+
+@dataclasses.dataclass(frozen=True)
+class _Painter:
+    """What an image role loads, and its model and variant in the catalog."""
+
+    spec: ledger.LoadSpec
+    model: catalog.Model
+    variant: catalog.Variant
+
+
+def _painter(rt: runtime.Runtime, role: str) -> _Painter:
+    spec = rt.spec(rt.binding(role, catalog.Capability.IMAGE))
     model, variant = rt.catalog.variant(spec.key) or (None, None)
     assert model is not None and variant is not None and model.image is not None
+    return _Painter(spec, model, variant)
+
+
+async def _draw(
+    rt: runtime.Runtime,
+    body: schemas.ImagesIn,
+    painter: _Painter,
+    *,
+    unnamed: bool,
+) -> responses.Response:
+    """Draws the pictures a request asks of a model, and answers them.
+
+    Both routes draw here, so a graph and the request it folds into are
+    priced, loaded and noted alike: memory for each reference picture, the
+    fewer-references refusal and other models left unnamed included.
+    """
+    model, variant = painter.model, painter.variant
     inputs = image_inputs(body, model.name, model.image)
     references = len(inputs.ref_images)
     fewer = [
-        sdcpp.for_references(spec, variant.memory, count)
+        sdcpp.for_references(painter.spec, variant.memory, count)
         for count in range(references - 1, 0, -1)
     ]
-    spec = sdcpp.for_references(spec, variant.memory, references)
+    spec = sdcpp.for_references(painter.spec, variant.memory, references)
     width, height = sdcpp.fit_size(body.size, model.image.size)
     inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
@@ -415,43 +487,67 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
         problems.ProblemError: The model cannot do what the request asks.
     """
 
-    def unsupported(what: str, instead: str) -> problems.ProblemError:
+    def unsupported(
+        what: str, instead: str, field: str
+    ) -> problems.ProblemError:
         return problems.ProblemError(
             400,
             "feature_unsupported",
             "Setting not supported",
             f"{name} cannot take {what}. {instead}",
+            field=field,
         )
 
-    def out_of_range(detail: str) -> problems.ProblemError:
+    def out_of_range(detail: str, field: str) -> problems.ProblemError:
         return problems.ProblemError(
-            400, "parameter_out_of_range", "Setting out of range", detail
+            400,
+            "parameter_out_of_range",
+            "Setting out of range",
+            detail,
+            field=field,
         )
 
-    for what, asked, default, most in (
-        ("steps", body.steps, image.steps, image.max_steps),
-        ("a CFG scale", body.cfg_scale, image.cfg_scale, image.max_cfg_scale),
-        ("guidance", body.guidance, image.guidance, image.max_guidance),
+    for field, what, asked, default, most in (
+        ("steps", "steps", body.steps, image.steps, image.max_steps),
+        (
+            "cfg_scale",
+            "a CFG scale",
+            body.cfg_scale,
+            image.cfg_scale,
+            image.max_cfg_scale,
+        ),
+        (
+            "guidance",
+            "guidance",
+            body.guidance,
+            image.guidance,
+            image.max_guidance,
+        ),
     ):
         if asked is None or asked == default:
             continue
         if default is None:
-            raise unsupported(what, "Leave it out, or set its CFG scale.")
+            raise unsupported(
+                what, "Leave it out, or set its CFG scale.", field
+            )
         if most is None:
             raise unsupported(
                 f"other {what.removeprefix('a ')}",
                 f"It always uses {default:g}; leave it out.",
+                field,
             )
         if asked > most:
             raise out_of_range(
                 f"{name} takes {what.removeprefix('a ')} up to {most:g}; "
-                f"{asked:g} is too much."
+                f"{asked:g} is too much.",
+                field,
             )
     if body.negative_prompt:
         if not image.negative_prompt:
             raise unsupported(
                 "a negative prompt",
                 "Say what you want in the prompt instead.",
+                "negative_prompt",
             )
         if (body.cfg_scale or image.cfg_scale) <= 1:
             raise problems.ProblemError(
@@ -460,6 +556,7 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
                 "Negative prompt does nothing",
                 "A negative prompt does nothing at a CFG scale of 1. Raise "
                 "the CFG scale above 1, or leave the negative prompt out.",
+                field="negative_prompt",
             )
     # A model's own default is always taken, as a recipe of it repeats it.
     for kind, asked, default, offered in (
@@ -472,9 +569,12 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
                 f"Choose one of: {', '.join(offered)}."
                 if offered
                 else f"Leave the {kind} to the model.",
+                kind,
             )
     if body.init_image is not None and not image.init_image:
-        raise unsupported("a starting picture", "Describe the picture instead.")
+        raise unsupported(
+            "a starting picture", "Describe the picture instead.", "init_image"
+        )
     if body.init_image is None and (
         body.strength is not None or body.mask_image is not None
     ):
@@ -486,15 +586,20 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
             "one, or leave them out.",
         )
     if body.mask_image is not None and not image.mask:
-        raise unsupported("a mask", "Leave it out to change the whole picture.")
+        raise unsupported(
+            "a mask", "Leave it out to change the whole picture.", "mask_image"
+        )
     if len(body.ref_images) > image.ref_images:
         if not image.ref_images:
             raise unsupported(
-                "reference pictures", "Describe what you want instead."
+                "reference pictures",
+                "Describe what you want instead.",
+                "ref_images",
             )
         raise out_of_range(
             f"{name} takes at most {image.ref_images} reference pictures; "
-            "send fewer."
+            "send fewer.",
+            "ref_images",
         )
     started = body.init_image is not None
     return sdcpp.Inputs(
@@ -540,13 +645,17 @@ def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
     size = (width, height)
     start = mask = None
     if inputs.init_image is not None:
-        start = _png(ImageOps.fit(_decode(inputs.init_image, "RGB"), size))
+        start = _png(
+            ImageOps.fit(_decode(inputs.init_image, "RGB", "init_image"), size)
+        )
     if inputs.mask_image is not None:
-        mask = _png(ImageOps.fit(_decode(inputs.mask_image, "L"), size))
+        mask = _png(
+            ImageOps.fit(_decode(inputs.mask_image, "L", "mask_image"), size)
+        )
     share = REFERENCE_PIXELS / max(1, len(inputs.ref_images))
     references = []
     for sent in inputs.ref_images:
-        picture = _decode(sent, "RGB")
+        picture = _decode(sent, "RGB", "ref_images")
         scale = min(1.0, math.sqrt(share / (picture.width * picture.height)))
         picture.thumbnail(
             (
@@ -563,7 +672,7 @@ def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
     )
 
 
-def _decode(sent: str, mode: str) -> Image.Image:
+def _decode(sent: str, mode: str, field: str) -> Image.Image:
     """A base64 PNG, JPEG or WebP, or a data URL of one, upright."""
 
     def too_large(size: str) -> problems.ProblemError:
@@ -573,6 +682,7 @@ def _decode(sent: str, mode: str) -> Image.Image:
             "Picture too large",
             f"A picture sent with the request is {size}more than "
             f"{PICTURE_PIXELS // 1_000_000} MP. Send a smaller one.",
+            field=field,
         )
 
     if sent.startswith("data:"):
@@ -594,6 +704,7 @@ def _decode(sent: str, mode: str) -> Image.Image:
             "Not a picture",
             "A picture sent with the request is not a base64 PNG, JPEG or "
             "WebP. Send it again as one.",
+            field=field,
         ) from error
 
 

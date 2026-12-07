@@ -3,7 +3,8 @@
  * (both import theme.css, which imports this file); core also serves it at
  * /sdk/v1/tokens.css, which built module UIs load after their own copy so
  * they follow the host's values. Monochrome; colour only for state, in
- * art (components/art.tsx) and in other products' logos.
+ * art (components/art.tsx), in other products' logos and for data types
+ * on the Lab's canvas, and a prompt node's side there.
  */
 :root {
   color-scheme: light;
@@ -34,6 +35,28 @@
   --destructive: oklch(0.55 0.22 27);
   --success: oklch(0.56 0.15 150);
   --warning: oklch(0.62 0.14 70);
+
+  /*
+   * Data types on the Lab's canvas, on sockets and wires: ComfyUI's hues,
+   * so its people read them at a glance. Each is 3:1 or more on a card and
+   * on a muted header; the socket's shape is the cue that is not colour.
+   */
+  --socket-text: oklch(0.58 0.09 190);
+  --socket-number: oklch(0.56 0.02 270);
+  --socket-image: oklch(0.56 0.14 250);
+  --socket-model: oklch(0.55 0.14 295);
+  --socket-clip: oklch(0.63 0.12 85);
+  --socket-vae: oklch(0.56 0.18 25);
+  --socket-conditioning: oklch(0.63 0.14 55);
+  --socket-latent: oklch(0.57 0.2 345);
+
+  /*
+   * A prompt node's header on the Lab's canvas, by the side of a KSampler
+   * it feeds, as ComfyUI tints them: soft, far from `destructive`, so a
+   * negative prompt never reads as a failure.
+   */
+  --node-positive: oklch(0.95 0.04 155);
+  --node-negative: oklch(0.95 0.035 350);
 
   /* Radii: generous */
   --radius-chip: 0.5rem;
@@ -111,6 +134,18 @@
   --destructive: oklch(0.68 0.2 25);
   --success: oklch(0.74 0.17 150);
   --warning: oklch(0.8 0.14 80);
+
+  --socket-text: oklch(0.77 0.11 190);
+  --socket-number: oklch(0.66 0.02 270);
+  --socket-image: oklch(0.74 0.12 245);
+  --socket-model: oklch(0.76 0.11 295);
+  --socket-clip: oklch(0.87 0.16 95);
+  --socket-vae: oklch(0.71 0.16 25);
+  --socket-conditioning: oklch(0.79 0.15 65);
+  --socket-latent: oklch(0.78 0.16 345);
+
+  --node-positive: oklch(0.3 0.05 155);
+  --node-negative: oklch(0.3 0.045 350);
 
   --grain-opacity: 0.22;
 

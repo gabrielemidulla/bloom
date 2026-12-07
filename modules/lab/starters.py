@@ -66,7 +66,7 @@ STARTERS = [
                     prompt=_link("writer", "text"),
                 ),
                 "keep": _node(
-                    "lab.save_image", 1060, 40, image=_link("draw", "image")
+                    "lab.save_image", 1060, 40, images=_link("draw", "image")
                 ),
             },
         ),
@@ -104,7 +104,53 @@ STARTERS = [
                     strength=0.6,
                 ),
                 "keep": _node(
-                    "lab.save_image", 1060, 40, image=_link("draw", "image")
+                    "lab.save_image", 1060, 40, images=_link("draw", "image")
+                ),
+            },
+        ),
+    ),
+    Starter(
+        id="classic_nodes",
+        description=(
+            "Text to image as ComfyUI draws it: a checkpoint, two prompts, "
+            "an empty latent, a KSampler and a VAE Decode."
+        ),
+        workflow=workflow.WorkflowIn(
+            name="Text to image (nodes)",
+            nodes={
+                "checkpoint": _node("sd.load_checkpoint", 0, 0),
+                "positive": _node(
+                    "sd.encode_prompt",
+                    320,
+                    0,
+                    clip=_link("checkpoint", "clip"),
+                    text="a lighthouse on a quiet winter sea, soft light",
+                ),
+                "negative": _node(
+                    "sd.encode_prompt",
+                    320,
+                    300,
+                    clip=_link("checkpoint", "clip"),
+                ),
+                "latent": _node("sd.empty_latent", 320, 600),
+                "sampler": _node(
+                    "sd.sampler",
+                    640,
+                    0,
+                    model=_link("checkpoint", "model"),
+                    positive=_link("positive", "conditioning"),
+                    negative=_link("negative", "conditioning"),
+                    latent_image=_link("latent", "latent"),
+                ),
+                "decode": _node(
+                    "sd.vae_decode",
+                    960,
+                    0,
+                    samples=_link("sampler", "latent"),
+                    vae=_link("checkpoint", "vae"),
+                ),
+                "keep": _node(
+                    "lab.save_image", 1280, 0, images=_link("decode", "image")
                 ),
             },
         ),

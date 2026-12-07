@@ -300,6 +300,19 @@ def test_a_picture_without_a_seed_is_drawn_each_run(
     assert ["seed" in call for call in _calls(core, _GENERATE)] == [False] * 2
 
 
+def test_keeping_the_seed_a_picture_drew_reuses_it(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GENERATE, _painter)
+    with core.client() as client:
+        _, first = _run(client, _save(client, _draw(seed=None)))
+        seed = _done(first)["draw"]["seed"]["value"]
+        _, kept = _run(client, _save(client, _draw(seed=seed)))
+
+    assert len(_calls(core, _GENERATE)) == 1
+    assert ("draw", "cached") in _nodes(kept)
+
+
 def test_a_seed_left_empty_is_drawn_and_shown(core: testing.FakeCore) -> None:
     core.on("POST", _GENERATE, _painter)
     document = {
@@ -761,6 +774,35 @@ def test_lab_ops_make_text_numbers_and_pictures(core: testing.FakeCore) -> None:
         50,
     )
     assert filled.status_code == http.HTTPStatus.OK
+
+
+def test_a_resize_given_the_same_is_reused(core: testing.FakeCore) -> None:
+    with core.client() as client:
+        photo = client.post(
+            "/pictures", json={"data": base64.b64encode(_png()).decode()}
+        ).json()
+        document = {
+            "name": "Smaller",
+            "nodes": {
+                "photo": {
+                    "type": "lab.picture",
+                    "inputs": {"picture": photo["id"]},
+                },
+                "small": {
+                    "type": "lab.resize",
+                    "inputs": {
+                        "image": _link("photo", "image"),
+                        "width": 32,
+                        "height": 32,
+                    },
+                },
+            },
+        }
+        workflow_id = _save(client, document)
+        _run(client, workflow_id)
+        _, again = _run(client, workflow_id)
+
+    assert ("small", "cached") in _nodes(again)
 
 
 def test_a_picture_not_held_fails_its_node(core: testing.FakeCore) -> None:
