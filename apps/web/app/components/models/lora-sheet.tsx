@@ -1,0 +1,389 @@
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  CircleAlertIcon,
+  CircleSlashIcon,
+  CopyIcon,
+  EyeOffIcon,
+  PlusIcon,
+  RotateCwIcon,
+} from 'lucide-react';
+import {useState} from 'react';
+
+import {
+  Advanced,
+  Art,
+  Badge,
+  Button,
+  cn,
+  DialogDescription,
+  DialogTitle,
+  FormError,
+  Progress,
+  Skeleton,
+  Spinner,
+} from '@bloom/ui';
+import {copyText, SidePanel} from '~/components/settings/parts';
+import {
+  libraryThumbnail,
+  useAddLora,
+  useCan,
+  useLibraryImports,
+  useLibraryOffer,
+} from '~/data/queries';
+import type {LibraryCard, LibraryImport, LibraryOffer} from '~/data/types';
+import {formatBytes} from '~/lib/format';
+
+export const SOURCES = {civitai: 'Civitai', hf: 'Hugging Face'} as const;
+
+/**
+ * A LoRA's picture as the source shows it, blurred when the model manager
+ * blurred it; its own cover when there is none, or it does not load.
+ */
+export function LoraPicture({
+  card,
+  className,
+}: {
+  card: Pick<LibraryCard, 'id' | 'thumbnail' | 'blurred'>;
+  className?: string;
+}) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <div className={cn('relative overflow-hidden bg-muted', className)}>
+      {card.thumbnail && !broken ? (
+        <img
+          src={libraryThumbnail(card.thumbnail)}
+          alt=""
+          loading="lazy"
+          onError={() => setBroken(true)}
+          className="size-full object-cover"
+        />
+      ) : (
+        <Art seed={card.id} className="size-full" />
+      )}
+      {card.blurred && (
+        <Badge
+          variant="secondary"
+          className="absolute bottom-2.5 left-2.5 bg-background/80 text-muted-foreground backdrop-blur-sm"
+        >
+          <EyeOffIcon />
+          Blurred
+        </Badge>
+      )}
+    </div>
+  );
+}
+
+/** The words that call a LoRA up, as quiet mono pills. */
+export function TriggerWords({
+  words = [],
+  limit,
+  className,
+}: {
+  words?: string[];
+  limit?: number;
+  className?: string;
+}) {
+  if (!words.length) return null;
+  const shown = limit ? words.slice(0, limit) : words;
+  const more = words.length - shown.length;
+  return (
+    <p className={cn('flex min-w-0 flex-wrap gap-1', className)}>
+      {shown.map(word => (
+        <span
+          key={word}
+          className="max-w-full truncate rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground"
+        >
+          {word}
+        </span>
+      ))}
+      {more > 0 && (
+        <span className="px-1 py-0.5 text-xs text-muted-foreground">
+          +{more}
+        </span>
+      )}
+    </p>
+  );
+}
+
+/** The newest import of a version, if it was ever started. */
+export const importOf = (
+  imports: LibraryImport[] | undefined,
+  card: Pick<LibraryCard, 'source' | 'id'>,
+) =>
+  imports?.find(
+    found => found.source === card.source && found.version === card.id,
+  );
+
+/** How far an import is, in words and as 0–1. */
+export function importProgress(found: LibraryImport) {
+  if (found.stage === 'checking') {
+    return {value: 1, words: 'Checking the file is safe to use'};
+  }
+  const value = found.bytes_total ? found.bytes_done! / found.bytes_total : 0;
+  return {
+    value,
+    words: `Downloading · ${Math.round(value * 100)}% of ${formatBytes(found.bytes_total)}`,
+  };
+}
+
+const PICTURE = 'aspect-[16/10] w-full rounded-(--radius-card)';
+
+function Fact({label, children}: {label: string; children: React.ReactNode}) {
+  return (
+    <div className="flex items-baseline justify-between gap-4 py-2.5">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-right break-words">{children}</dd>
+    </div>
+  );
+}
+
+/** Where the person stands with this LoRA, and the one thing to do. */
+function Action({offer, found}: {offer: LibraryOffer; found?: LibraryImport}) {
+  const manage = useCan('models:manage');
+  const add = useAddLora();
+  const source = SOURCES[offer.source];
+  const start = () => add.mutate({source: offer.source, id: offer.id});
+
+  if (found?.status === 'running') {
+    const {value, words} = importProgress(found);
+    return (
+      <div className="space-y-2.5 motion-enter" aria-live="polite">
+        <p className="flex items-center gap-2 font-medium">
+          <Spinner />
+          Adding {offer.name}
+        </p>
+        <Progress value={value} label={`Adding ${offer.name}`} />
+        <p className="text-caption text-muted-foreground">{words}</p>
+      </div>
+    );
+  }
+  if (offer.added) {
+    return (
+      <p
+        className="flex items-center gap-2 font-medium motion-enter"
+        aria-live="polite"
+      >
+        <CheckIcon className="size-4 text-success" />
+        In your library
+      </p>
+    );
+  }
+  if (offer.refusal) {
+    return (
+      <div className="flex gap-3 rounded-xl bg-muted px-4 py-3 motion-enter">
+        <CircleSlashIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 break-words">
+          <p className="font-medium">Bloom can’t add this</p>
+          <p className="text-caption text-muted-foreground">
+            {offer.refusal.detail}
+          </p>
+        </div>
+      </div>
+    );
+  }
+  if (!manage) {
+    return (
+      <div className="space-y-3">
+        <p className="text-muted-foreground">Ask an admin to add this.</p>
+        <Button variant="secondary" className="w-full" asChild>
+          <a href={offer.url} target="_blank" rel="noreferrer">
+            Open on {source}
+            <ArrowUpRightIcon />
+          </a>
+        </Button>
+      </div>
+    );
+  }
+  const failed = found?.status === 'failed' && found.error;
+  return (
+    <div className="space-y-3">
+      {failed && (
+        <div
+          role="alert"
+          className="flex gap-3 rounded-xl bg-destructive/10 px-4 py-3 text-destructive motion-enter"
+        >
+          <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
+          <div className="min-w-0 break-words">
+            <p className="font-medium">It wasn’t added</p>
+            <p className="text-caption opacity-90">{found.error!.detail}</p>
+          </div>
+        </div>
+      )}
+      <FormError error={add.error} />
+      <Button className="w-full" disabled={add.isPending} onClick={start}>
+        {add.isPending ? <Spinner /> : failed ? <RotateCwIcon /> : <PlusIcon />}
+        {failed ? 'Try again' : 'Add'}
+      </Button>
+    </div>
+  );
+}
+
+function CopyWord({word}: {word: string}) {
+  return (
+    <button
+      type="button"
+      onClick={() => void copyText(word, 'Trigger word')}
+      aria-label={`Copy ${word}`}
+      className="hit-area inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted px-3 py-1 font-mono text-xs transition-colors duration-(--duration-fast) ease-out hover:bg-accent [&_svg]:size-3 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
+    >
+      <span className="truncate">{word}</span>
+      <CopyIcon />
+    </button>
+  );
+}
+
+function OfferBody({
+  offer,
+  found,
+}: {
+  offer: LibraryOffer;
+  found?: LibraryImport;
+}) {
+  const source = SOURCES[offer.source];
+  const after = offer.disk_free_after_bytes;
+  const words = offer.trained_words ?? [];
+  const license = offer.license ?? {};
+  const terms = license.terms ?? [];
+  const base = license.base ?? [];
+  return (
+    <>
+      <div className="flex flex-col gap-7 p-6 pb-8">
+        {/* The title first: the panel's close button sits beside it. */}
+        <div className="min-w-0 space-y-1 pr-8">
+          <DialogTitle className="text-lg font-semibold tracking-tight break-words">
+            {offer.name}
+          </DialogTitle>
+          <DialogDescription>
+            {offer.creator ? `By ${offer.creator} on ${source}` : source}
+          </DialogDescription>
+        </div>
+        <LoraPicture card={offer} className={PICTURE} />
+        {words.length > 0 && (
+          <section className="space-y-2">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              Trigger words · put them in a prompt
+            </h3>
+            <p className="flex flex-wrap gap-1.5">
+              {words.map(word => (
+                <CopyWord key={word} word={word} />
+              ))}
+            </p>
+          </section>
+        )}
+        <dl className="divide-y border-y text-caption">
+          <Fact label="Family">{offer.family_name ?? 'Unknown'}</Fact>
+          {offer.bytes !== null && offer.bytes !== undefined && (
+            <Fact label="Disk">
+              Uses {formatBytes(offer.bytes)}
+              {after !== null && after !== undefined && (
+                <span className="text-muted-foreground">
+                  {' '}
+                  · {formatBytes(Math.max(0, after))} stays free
+                </span>
+              )}
+            </Fact>
+          )}
+          <Fact label="Source">
+            <a
+              href={offer.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 underline-offset-4 hover:underline [&_svg]:size-3.5"
+            >
+              {source}
+              <ArrowUpRightIcon />
+            </a>
+          </Fact>
+          <Advanced>
+            {offer.file && (
+              <Fact label="File">
+                <span className="font-mono text-xs">{offer.file}</span>
+              </Fact>
+            )}
+            {offer.version && <Fact label="Version">{offer.version}</Fact>}
+            {license.spdx && (
+              <Fact label="Licence id">
+                <span className="font-mono text-xs">{license.spdx}</span>
+              </Fact>
+            )}
+          </Advanced>
+        </dl>
+        {(terms.length > 0 || base.length > 0) && (
+          <section className="space-y-2">
+            <h3 className="text-xs font-medium text-muted-foreground">
+              Licence
+            </h3>
+            <ul className="space-y-1.5 text-caption">
+              {terms.map(term => (
+                <li key={term}>{term}</li>
+              ))}
+            </ul>
+            {base.length > 0 && (
+              <p className="text-caption text-muted-foreground">
+                It runs on {base.join('; ')}.
+              </p>
+            )}
+          </section>
+        )}
+      </div>
+      <div className="sticky bottom-0 mt-auto border-t bg-popover p-6">
+        <Action offer={offer} found={found} />
+      </div>
+    </>
+  );
+}
+
+/** A search result in full, and the one way to add it to the library. */
+export function LoraSheet({
+  card,
+  onClose,
+}: {
+  card?: LibraryCard;
+  onClose: () => void;
+}) {
+  const offer = useLibraryOffer(card);
+  const found = importOf(
+    useLibraryImports().data,
+    card ?? {source: 'civitai', id: ''},
+  );
+  return (
+    <SidePanel
+      open={card !== undefined}
+      onOpenChange={open => !open && onClose()}
+    >
+      {card &&
+        (offer.isPending ? (
+          <div className="flex flex-col gap-7 p-6">
+            <div className="space-y-2 pr-8">
+              <DialogTitle className="text-lg font-semibold tracking-tight">
+                {card.name}
+              </DialogTitle>
+              <DialogDescription className="sr-only">
+                Loading what it is and whether Bloom can add it.
+              </DialogDescription>
+              <Skeleton className="h-4 w-40" />
+            </div>
+            <LoraPicture card={card} className={PICTURE} />
+            <Skeleton className="h-32 rounded-xl" />
+          </div>
+        ) : offer.isError ? (
+          <div className="flex flex-col gap-4 p-6">
+            <DialogTitle className="pr-8 text-lg font-semibold tracking-tight">
+              {card.name}
+            </DialogTitle>
+            <DialogDescription>
+              {SOURCES[card.source]} didn’t say what this file is:{' '}
+              {offer.error.message}
+            </DialogDescription>
+            <Button variant="secondary" onClick={() => void offer.refetch()}>
+              <RotateCwIcon />
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <OfferBody offer={offer.data} found={found} />
+        ))}
+    </SidePanel>
+  );
+}
