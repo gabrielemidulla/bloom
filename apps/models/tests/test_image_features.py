@@ -567,6 +567,36 @@ def test_a_segment_over_its_budget_is_memory_not_the_prompt(
     }
 
 
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=4800, cpu_budget_mb=20000)]
+)
+def test_on_the_cpu_a_picture_says_what_it_needs_itself(
+    client: testclient.TestClient,
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    client.post("/loaded/tiny-q8/pin", json={"pinned": True})
+    _bind(client)
+    picture = {"model": "image.default", "prompt": "a fox"}
+
+    notes = []
+    for references in (2, 0):
+        body = {**picture, "ref_images": [_PNG] * references}
+        response = client.post("/v1/images/generations", json=body)
+        assert response.status_code == 200, response.text
+        notes.append(response.json()["notes"])
+
+    # Loaded on the CPU for two references, then kept there for none.
+    assert [n["code"] for n in notes[0]] == ["cpu"]
+    assert "at least 3.4 GB" in notes[0][0]["message"]
+    assert [n["code"] for n in notes[1]] == ["cpu"]
+    assert "at least 2.0 GB" in notes[1][0]["message"]
+
+
 def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:

@@ -91,7 +91,8 @@ class Plan:
         victims: Idle instances to stop first.
         notes: What the instance gives up to run, besides memory on its
             device (`shared()` says that as things stand); for `RESTART`,
-            why it restarts.
+            why it restarts; for a `REUSE` on the CPU, why this request
+            cannot run on a faster device, in place of its load's.
         reason: Why: for the log (`RESTART`), for people (`REFUSE`).
         causes: `REFUSE` only, what stands in the way besides the devices'
             size: `pinned` instances, `others` (other programs), a `stray`
@@ -345,7 +346,9 @@ def _keep_or_restart(
     faster), so that one loaded on the CPU for a larger request comes back
     with the next that fits; or where it is, with its own spec, when that
     grants it at least `_REGROW` times as much without unloading any other
-    instance, if its need `regrows`.
+    instance, if its need `regrows`. Kept on the CPU where a faster device
+    could never hold this request, it says why for this request: the one
+    it loaded for may have needed more.
 
     A restart to grow never undoes a share: a neighbour it unloaded, cold
     or warm, would at its next request leave it less again (`_beside`),
@@ -353,8 +356,7 @@ def _keep_or_restart(
     programs, or a neighbour whose keep-alive ended, gave back.
     """
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
-    if existing.busy or existing.pinned:
-        return keep
+    movable = not (existing.busy or existing.pinned)
     devices = [p.device for p in spec.placements]
     here = existing.placement.device
     # Not a device it failed on: its own spec leaves those out.
@@ -367,23 +369,28 @@ def _keep_or_restart(
         if p.device in tried
     ]
     kind = hardware.kind(here)
+    reasons = []
     for group in _by_kind(earlier):
         if hardware.kind(group[0].device) == kind:
             continue
-        found = [
-            rung
-            for placement in group
-            if all(
-                readings[d] is not None
+        found = []
+        for placement in group:
+            if any(
+                readings[d] is None
                 for d in ledger.needs(placement, placement.need.min_mb)
+            ):
+                continue
+            rung = _ladder(
+                placement, instances, readings, now, warm_for, gone=existing
             )
-            and (
-                rung := _ladder(
-                    placement, instances, readings, now, warm_for, gone=existing
-                )
-            )
-            is not None
-        ]
+            if rung is not None:
+                found.append(rung)
+                continue
+            shortfalls = _never_fits(placement, instances, readings, existing)
+            if shortfalls:
+                reasons.append(_refusal(shortfalls, called))
+        if found and not movable:
+            return keep
         if found:
             best = min(found, key=_rung)
             return _restart(
@@ -394,7 +401,13 @@ def _keep_or_restart(
                 f"Restarting on {called(best.placement.device)}, which has "
                 "room for it again, so that it runs faster.",
             )
-    if not (existing.short and existing.placement.need.regrows):
+    if reasons and here == "cpu":
+        # Why this request stays on the CPU: what it loaded for may have
+        # needed more (`Instance.notes` keeps that load's note).
+        why = "; ".join(reasons)
+        note = ledger.Note("cpu", f"Runs on the CPU, slowly: {why}.")
+        keep = dataclasses.replace(keep, notes=(note,))
+    if not (movable and existing.short and existing.placement.need.regrows):
         return keep
     found = _ladder(
         existing.placement,

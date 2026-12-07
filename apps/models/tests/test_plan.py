@@ -816,6 +816,32 @@ def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
     assert _plan(text, [qwen, on_gpu], readings).step is plan.Step.REUSE
 
 
+def test_kept_on_the_cpu_it_says_what_this_request_needs() -> None:
+    text, two = _klein(cpu=True)
+    qwen = _instance(
+        "qwen",
+        9000,
+        spec=_spec("qwen", 9000, devices=("cuda:0",)),
+        last_used=_WARM,
+        pinned=True,
+    )
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
+    loaded = _plan(two, [qwen], readings)
+    assert "at least 3.5 GB" in loaded.notes[-1].message
+    on_cpu = _instance(
+        "klein", loaded.grant_mb, spec=two, last_used=_WARM, device="cpu"
+    )
+
+    kept = _plan(text, [qwen, on_cpu], readings)
+
+    # Without references it needs 2.5 GB, which the GPU cannot hold either.
+    assert kept.step is plan.Step.REUSE
+    assert [n.code for n in kept.notes] == ["cpu"]
+    assert kept.notes[0].message.startswith(
+        "Runs on the CPU, slowly: it needs at least 2.5 GB on the GPU"
+    )
+
+
 def test_a_request_that_can_never_fit_is_refused_before_it_waits() -> None:
     b = _instance("b", 2000, spec=_spec("b", 6000, 2000), busy=1)
     a = _instance("a", 4000, pinned=True)
