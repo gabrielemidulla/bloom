@@ -101,8 +101,11 @@ const NODE_WIDTH = 288;
 const STAGGER = 24;
 /** The canvas's margin around the graph, in screen pixels. */
 const MARGIN = 32;
-/** Smaller than this, a node's text is hard to read: the graph opens at 1. */
-const LEAST_FITTED_ZOOM = 0.9;
+/**
+ * Smaller than this, a node's text is hard to read: the graph opens at 1.
+ * A converted Generate image, four columns, still fits a laptop's canvas.
+ */
+const LEAST_FITTED_ZOOM = 0.85;
 /** The gap between nodes a conversion stacks in a column. */
 const GAP = 32;
 const MIN_ZOOM = 0.2;

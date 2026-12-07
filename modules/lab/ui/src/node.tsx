@@ -508,12 +508,18 @@ function From({link}: {link: Link}) {
   const {doc, types} = useLab();
   const source = types.get(doc.nodes?.[link.from]?.type ?? '');
   const output = source?.outputs?.find(each => each.name === link.output);
+  // Two CLIP Text Encodes are told apart by the side they feed, first, as
+  // their headers tell them apart.
+  const side = promptRole(doc, link.from);
+  const said =
+    (source?.title ?? 'A missing node') +
+    (side ? ` (${ROLE[side].label})` : '') +
+    (output ? ` · ${output.label}` : '');
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+    <span className="ml-auto flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
       {output && <SocketMark type={output.type} />}
-      <span className="truncate">
-        {source?.title ?? 'A missing node'}
-        {output && ` · ${output.label}`}
+      <span className="truncate" title={said}>
+        {said}
       </span>
     </span>
   );
@@ -600,6 +606,8 @@ function InputRow({
         className={cn(
           'min-w-0 flex-1 truncate text-caption',
           link ? 'text-foreground' : 'text-muted-foreground',
+          // The label is the row's; where it comes from gives way first.
+          link && !sockets && 'flex-none',
           invalid && 'text-destructive',
         )}
       >

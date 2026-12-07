@@ -356,7 +356,7 @@ const SAID = new Set<string>(
  * The distance between columns of nodes a conversion lays out, and its
  * guess at a row's height: the canvas then stacks them as measured.
  */
-const COLUMN = 340;
+const COLUMN = 320;
 const ROW = 300;
 
 /**
