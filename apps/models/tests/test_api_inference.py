@@ -1,6 +1,7 @@
 """Tests of the OpenAI-compatible inference endpoints."""
 
 import contextlib
+import dataclasses
 import json
 import pathlib
 import threading
@@ -8,6 +9,7 @@ import threading
 from fastapi import testclient
 import pytest
 
+from app import ledger
 from app import problems
 from app.api import inference
 from tests import conftest
@@ -281,6 +283,43 @@ def test_who_may_not_see_the_models_is_not_told_which_one_needed_memory(
             "memory it was using.",
         }
     ]
+
+
+def test_who_may_not_see_the_models_hears_it_shares_with_other_models(
+    client: testclient.TestClient,
+    engine: conftest.FakeEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(inference, "_SAY_LOADING_AFTER", 0)
+    need = engine.need
+
+    def runs_in_less(*args: object, **kwargs: object) -> ledger.Need:
+        found = need(*args, **kwargs)
+        return dataclasses.replace(found, min_mb=found.want_mb // 4)
+
+    monkeypatch.setattr(engine, "need", runs_in_less)
+    _bind(client, "image.default", "painter-q4")
+    _bind(client, "chat.default", "seer-q4")
+    client.post(
+        "/v1/images/generations", json={"model": "image.default", "prompt": "x"}
+    )
+    client.post("/loaded/painter-q4/pin", json={"pinned": True})
+
+    engine.loading = threading.Event()
+    with client.stream(
+        "POST",
+        "/v1/chat/completions",
+        json={**_CHAT, **_SAY_LOADING},
+        headers={"X-Bloom-Unnamed": "true"},
+    ) as response:
+        lines = (line for line in response.iter_lines() if line)
+        first = json.loads(next(lines).removeprefix("data: "))
+        engine.loading.set()
+        list(lines)
+
+    [note] = first["loading"]["notes"]
+    assert note["code"] == "shared"
+    assert "next to other models" in note["message"]
 
 
 def test_a_load_that_fails_after_the_stream_began_ends_it_with_an_error(

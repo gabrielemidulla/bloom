@@ -532,6 +532,67 @@ async def test_a_request_waiting_on_its_instance_holds_up_no_other_load() -> (
     scheduler.release(await larger)
 
 
+async def test_a_request_behind_one_awaiting_its_loading_instance_plans() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 5000
+    d = await scheduler.acquire(_spec("d", 3000))
+    c = await scheduler.acquire(_spec("c", 1000))
+    first = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=2000))
+    )
+    await _turns()
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=4500))
+    )
+    await _turns()
+    engine.gate = asyncio.Event()
+    scheduler.release(d)
+    await scheduler.unload("d")
+    await _turns()
+    assert scheduler.get("b").state is ledger.State.LOADING
+
+    # "larger" waits for "b", still loading, out of the queue: "e" plans.
+    scheduler.release(c)
+    e = asyncio.create_task(scheduler.acquire(_spec("e", 1000)))
+    await _turns()
+
+    assert scheduler.get("e") is not None
+    engine.gate.set()
+    for task in (first, e, larger):
+        scheduler.release(await task)
+
+
+async def test_a_request_that_waited_for_its_instance_is_not_turned_away() -> (
+    None
+):
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock(), queue_max=1)
+    async with scheduler.use(_spec("a", 9000)):
+        pass
+    engine.stop_gate = asyncio.Event()
+    # "c" unloads "a"; a request for "a" waits for it to stop...
+    c = asyncio.create_task(scheduler.acquire(_spec("c", 9000)))
+    await _turns()
+    again = asyncio.create_task(scheduler.acquire(_spec("a", 9000)))
+    await _turns()
+    # ...while another fills the queue.
+    other = asyncio.create_task(scheduler.acquire(_spec("z", 5000)))
+    await _turns()
+
+    engine.stop_gate.set()
+    await _turns()
+
+    # Gone, "a" loads afresh: the request waits for it in the queue.
+    assert not again.done()
+    for task in (c, again, other):
+        task.cancel()
+    await asyncio.gather(c, again, other, return_exceptions=True)
+
+
 async def test_a_request_needing_more_unloads_an_idle_neighbour() -> None:
     engine = FakeEngine()
     scheduler = _scheduler(engine, FakeClock())
@@ -615,11 +676,52 @@ async def test_a_restart_whose_memory_does_not_come_back_starts_as_it_was(
     await _turns()
     clock.now += 31
 
-    with pytest.raises(sched.LoadFailedError, match="runs again as it was"):
+    # Nothing failed: other programs took the memory.
+    with pytest.raises(sched.InsufficientMemoryError) as refused:
         await larger
+    assert str(refused.value) == (
+        "other programs took back the memory it was to restart in, so it "
+        "runs as it was"
+    )
+    assert refused.value.causes == {"others"}
     again = scheduler.get("b")
     assert again.reserved_mb == 4000
     assert again.pinned
+    assert again.busy == 0
+
+
+async def test_a_pin_outlasts_a_restart_whose_memory_never_comes_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sched, "_ROOM_POLL", 0)
+    engine = FakeEngine()
+    clock = FakeClock()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, clock, devices=devices)
+    devices.foreign["cuda:0"] = 6000
+    async with scheduler.use(_spec("b", 8000, min_mb=2000)):
+        pass
+    scheduler.pin("b", True)
+    devices.foreign["cuda:0"] = 0
+    engine.stop_gate = asyncio.Event()
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=5000))
+    )
+    await _turns()
+
+    # Other programs take even what it had, while it stops.
+    devices.foreign["cuda:0"] = 7000
+    engine.stop_gate.set()
+    for _ in range(2):
+        await _turns()
+        clock.now += 31
+    with pytest.raises(sched.InsufficientMemoryError):
+        await larger
+    assert scheduler.get("b") is None
+
+    devices.foreign["cuda:0"] = 0
+    async with scheduler.use(_spec("b", 8000, min_mb=2000)) as again:
+        assert again.pinned
 
 
 async def test_a_restart_for_a_request_that_fails_starts_again_as_it_was() -> (

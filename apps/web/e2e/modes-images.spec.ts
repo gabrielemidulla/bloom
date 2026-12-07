@@ -157,3 +157,21 @@ test('the parameters follow the model chosen', async ({page, mode}) => {
     1,
   );
 });
+
+test('a picture with too many references says how many fit, in both modes', async ({
+  page,
+}) => {
+  const images = await openImages(page);
+
+  await draw(images, `Too many references ${Date.now()}`);
+
+  const failed = images.getByRole('alert');
+  await expect(
+    failed.getByText('These are more reference pictures than fit in memory.'),
+  ).toBeVisible();
+  await expect(
+    failed.getByText(
+      'Use at most 1 reference picture, or ask an admin to choose a smaller model.',
+    ),
+  ).toBeVisible();
+});

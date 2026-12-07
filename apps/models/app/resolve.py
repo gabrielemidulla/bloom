@@ -113,6 +113,7 @@ class Facts:
         need: Memory a variant needs on a device kind at a context size.
         store: The blob store, for download state.
         remote: Providers' models by variant id.
+        ram_cap_mb: The admin's cap on the RAM Bloom may use, if any.
     """
 
     catalog: catalog.Catalog
@@ -125,6 +126,7 @@ class Facts:
     remote: dict[str, providers.Remote] = dataclasses.field(
         default_factory=dict
     )
+    ram_cap_mb: int | None = None
 
 
 def context_for(
@@ -319,8 +321,8 @@ def _ram_short(facts: Facts, device: hardware.Device, need: ledger.Need) -> int:
     It keeps the most granted the least, but the grant a device can give
     it is what counts. It is compared with the RAM models may use
     (`_ram_room`), not the machine's total: the system, Bloom's own
-    services and a browser hold several GB of it for good, and a variant
-    that only fits the total would be refused after its download.
+    services and a browser hold several GB of it, and a variant that only
+    fits the total would be refused after its download.
 
     Returns:
         The RAM it needs, or 0 when the machine's RAM can hold it.
@@ -333,12 +335,17 @@ def _ram_short(facts: Facts, device: hardware.Device, need: ledger.Need) -> int:
 
 
 def _ram_room(facts: Facts) -> int:
-    """Returns the RAM models may use: available at start, less a reserve."""
-    return next(
-        d.budget_mb
-        for d in facts.hardware.devices
-        if d.kind == catalog.DeviceKind.CPU
-    )
+    """Returns the RAM models may use: three quarters, less a reserve.
+
+    A fixed share of the machine, as a GPU is sized as if empty
+    (`hardware.detect`): what happened to be running when the manager
+    started must not decide for good what fits, as every request resolves
+    its placements again. Only the scheduler reads what is free now.
+    """
+    room = facts.hardware.ram_total_mb * 3 // 4 - hardware.RAM_RESERVE_MB
+    if facts.ram_cap_mb is not None:
+        room = min(room, facts.ram_cap_mb)
+    return room
 
 
 def _gpu_name(hw: hardware.Hardware, device: hardware.Device) -> str:

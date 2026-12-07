@@ -1,5 +1,6 @@
 """Tests of resolution: which variant a slot runs, where, and why."""
 
+from collections.abc import Callable
 import dataclasses
 import datetime
 import json
@@ -550,9 +551,10 @@ def test_qwen4_is_refused_on_an_8_gb_gpu_for_its_smallest_window(
     ("ram_mb", "variant"),
     [
         # 131k granted 11,397 MiB keeps 4,352 + 1,024 + 858 MiB and the
-        # 9,550 of experts the grant leaves out: 15,784, plus the reserve.
-        (15_784 + hardware.RAM_RESERVE_MB, f"{_QWEN4}-131k"),
-        (15_784 + hardware.RAM_RESERVE_MB - 1, f"{_QWEN4}-32k"),
+        # 9,550 of experts the grant leaves out: 15,784, plus the reserve,
+        # within three quarters of the machine.
+        (22_411, f"{_QWEN4}-131k"),
+        (22_410, f"{_QWEN4}-32k"),
     ],
 )
 def test_qwen4_takes_the_largest_window_whose_experts_ram_holds(
@@ -576,12 +578,12 @@ def test_qwen4_is_refused_where_ram_cannot_hold_its_experts(
     assert fit.kind == "none"
     assert fit.reason == (
         "Needs 12.7 GB of RAM beside the GPU to keep its weights at hand; "
-        "Bloom may use 11 GB of this machine's 12 GB."
+        "Bloom may use 8 GB of this machine's 12 GB."
     )
     assert plan.status == "unsatisfied"
     assert plan.reason == (
         "Qwen4 35B-A3B needs 12.7 GB of RAM beside the GPU to keep its "
-        "weights at hand; Bloom may use 11 GB of this machine's 12 GB."
+        "weights at hand; Bloom may use 8 GB of this machine's 12 GB."
     )
 
 
@@ -589,44 +591,98 @@ def test_a_ram_refusal_gives_mib_where_gb_would_read_the_same(
     tmp_path: pathlib.Path,
 ) -> None:
     # 131k keeps 15,784 MiB beside the GPU; Bloom may use one MiB less.
-    facts = _shipped_facts(
-        tmp_path, 12_288, 15_784 + hardware.RAM_RESERVE_MB - 1
-    )
+    facts = _shipped_facts(tmp_path, 12_288, 22_410)
 
     fit = _qwen4(facts, "-131k")
 
     assert fit.reason == (
         "Needs 15,784 MiB of RAM beside the GPU to keep its weights at hand; "
-        "Bloom may use 15,783 MiB of this machine's 16.4 GB."
+        "Bloom may use 15,783 MiB of this machine's 21.9 GB."
     )
 
 
+def _shipped_need(
+    tmp_path: pathlib.Path,
+) -> Callable[[catalog.Variant, str, int], ledger.Need]:
+    """Each shipped variant's need from its own engine."""
+    images = sdcpp.SdCpp("sd-server", None, tmp_path, None)
+    chats = llamacpp.LlamaCpp("llama-server", process.Ports(1), tmp_path)
+    return lambda v, kind, context: (
+        images if v.engine == "sdcpp" else chats
+    ).need(v, kind, context)
+
+
 @pytest.mark.parametrize(
-    ("variant", "fits"),
+    ("ram_gib", "refused"),
     [
-        ("flux.1-schnell-q8_0", False),
-        ("flux.2-klein-9b-q8_0", False),
-        ("flux.2-klein-4b-q4_0", True),
+        (
+            16,
+            {
+                "flux.1-schnell-q8_0",
+                "flux.1-dev-q8_0",
+                "flux.2-klein-9b-q8_0",
+                "qwen-image-q4_0",
+                f"{_QWEN4}-32k",
+                f"{_QWEN4}-131k",
+            },
+        ),
+        (24, set()),
+        (31, set()),
+        (32, set()),
     ],
 )
-def test_an_image_model_ram_cannot_hold_is_not_offered_on_16_gb(
-    tmp_path: pathlib.Path, variant: str, fits: bool
+def test_variants_whose_ram_a_host_cannot_hold_are_not_offered(
+    tmp_path: pathlib.Path, ram_gib: int, refused: set[str]
 ) -> None:
-    # 16 GB, of which the system, Bloom's services and a browser hold 5.
-    facts = _shipped_facts(tmp_path, 12_288, 16_000, available_mb=11_000)
-    engine = sdcpp.SdCpp("sd-server", None, tmp_path, None)
-    facts = dataclasses.replace(facts, need=engine.need)
-    model, found = facts.catalog.variant(variant)
+    # Beside a 12 GB card; the 262k window never fits its VRAM.
+    facts = _shipped_facts(tmp_path, 12_288, ram_gib * 1024)
+    facts = dataclasses.replace(facts, need=_shipped_need(tmp_path))
+    found = {
+        variant.id
+        for model in facts.catalog.models.values()
+        for variant in model.variants
+        if (variant.engine == "sdcpp" or variant.id.startswith(_QWEN4))
+        and variant.id != _QWEN4
+        and resolve.fit(facts, model, variant).kind == "none"
+    }
 
-    fit = resolve.fit(facts, model, found)
+    assert found == refused
 
-    assert (fit.kind != "none") == fits
-    if not fits:
-        assert fit.reason.startswith("Needs ")
-        assert fit.reason.endswith(
-            " of RAM beside the GPU to keep its weights at hand; Bloom may "
-            "use 9.7 GB of this machine's 15.6 GB."
-        )
+
+def test_a_16_gb_host_hears_how_much_ram_models_may_use(
+    tmp_path: pathlib.Path,
+) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 16_000)
+    facts = dataclasses.replace(facts, need=_shipped_need(tmp_path))
+    model, variant = facts.catalog.variant("flux.1-schnell-q8_0")
+
+    assert resolve.fit(facts, model, variant).reason == (
+        "Needs 12.4 GB of RAM beside the GPU to keep its weights at hand; "
+        "Bloom may use 10.7 GB of this machine's 15.6 GB."
+    )
+
+
+def test_what_ran_when_the_manager_started_does_not_change_what_fits(
+    tmp_path: pathlib.Path,
+) -> None:
+    # 31 GB, of which an IDE, a browser and a build held 16 at start.
+    facts = _shipped_facts(tmp_path, 12_288, 31 * 1024, available_mb=15_000)
+    model, variant = facts.catalog.variant(f"{_QWEN4}-131k")
+
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert plan.variant == f"{_QWEN4}-131k"
+    # A bound model is placed on every request: it is not refused either.
+    assert resolve.placements(facts, model, variant)
+
+
+def test_an_admin_cap_on_ram_bounds_what_fits(tmp_path: pathlib.Path) -> None:
+    facts = _shipped_facts(tmp_path, 12_288, 31 * 1024)
+    facts = dataclasses.replace(facts, ram_cap_mb=15_000)
+
+    plan = resolve.resolve(facts, _slot(tiers=_QWEN4_TIER))
+
+    assert plan.variant == f"{_QWEN4}-32k"
 
 
 def test_a_refusal_gives_mib_where_gb_would_read_the_same(

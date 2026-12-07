@@ -1035,16 +1035,17 @@ async def _after_load(
     """
     try:
         instance = rt.scheduler.get(key)
-        notes = rt.notes(instance) if instance is not None else []
+        notes = (
+            rt.notes(instance, unnamed=unnamed) if instance is not None else []
+        )
         if unnamed:
-            # `shared` names the models next to it, `reloaded` the one it
-            # made room for: who used what is not theirs to know.
+            # `reloaded` names the model it made room for: who used what is
+            # not theirs to know (`shared` says "other models" already).
             notes = [
                 schemas.Note(code=n.code, message=_RELOADED_UNNAMED.message)
                 if n.code == "reloaded"
                 else n
                 for n in notes
-                if n.code != "shared"
             ]
         yield _sse(
             {

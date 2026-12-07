@@ -459,6 +459,36 @@ def test_a_failing_node_skips_what_it_feeds(core: testing.FakeCore) -> None:
     assert listed[0]["state"] == "failed"
 
 
+def test_a_model_that_cannot_take_the_references_says_how_many_fit(
+    core: testing.FakeCore,
+) -> None:
+    detail = (
+        "FLUX.2 klein 4B cannot take 3 reference pictures: it needs at least "
+        "4.4 GB on the GPU, where pinned models hold 8.6 GB, leaving 2.5 GB. "
+        "Send at most 1 reference picture, or unpin a model."
+    )
+    core.on(
+        "POST",
+        _GENERATE,
+        lambda _: testing.problem(
+            http.HTTPStatus.SERVICE_UNAVAILABLE, "insufficient_memory", detail
+        ),
+    )
+    document = {
+        "name": "Too many",
+        "nodes": {
+            "draw": {"type": "model.generate_image", "inputs": {"prompt": "x"}}
+        },
+    }
+    with core.client() as client:
+        _, entries = _run(client, _save(client, document))
+
+    failed = next(
+        e["event"] for e in entries if e["event"].get("state") == "failed"
+    )
+    assert failed["error"] == {"code": "insufficient_memory", "detail": detail}
+
+
 def test_an_unexpected_failure_says_so(core: testing.FakeCore) -> None:
     def broken(_: httpx.Request) -> httpx.Response:
         return testing.image_reply(b"not a png")

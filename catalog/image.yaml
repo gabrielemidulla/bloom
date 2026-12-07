@@ -543,9 +543,8 @@ models:
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
         # Measured with the encoder on the GPU: one piece 9,516, 7.0 s; RSS
         # 2,386; at a 2.0 GiB budget 2,250, RSS 6,861. The encoder in RAM is
-        # DERIVED
-        # from q4_0: its overhead, and 1,755 MiB more file (min_ram_mb
-        # 6,208 + 1,755).
+        # DERIVED from q4_0: its overhead, and 1,755 MiB more file
+        # (min_ram_mb 6,208 + 1,755).
         memory:
           weights_mb: 4261
           overhead_mb: 5349

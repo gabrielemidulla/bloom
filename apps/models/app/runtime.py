@@ -160,6 +160,7 @@ class Runtime:
             need=self.need,
             store=self.store,
             remote=self.remote_models(),
+            ram_cap_mb=self.settings.ram_mb,
         )
 
     def remote_models(self) -> dict[str, providers.Remote]:

@@ -652,17 +652,23 @@ def test_without_ram_for_it_in_place_the_instance_restarts_larger() -> None:
     assert decided.grant_mb == 6000
 
 
-def _klein() -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
-    """FLUX.2 klein 4B q4 as shipped, and as asked with two references."""
+def _klein(cpu: bool = False) -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
+    """FLUX.2 klein 4B q4 as shipped, and as asked with two references.
+
+    Args:
+        cpu: Whether it may also run on the CPU.
+    """
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
     )
     _, variant = shipped.variant("flux.2-klein-4b-q4_0")
     engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
-    need = engine.need(variant, "cuda", 0)
-    spec = ledger.LoadSpec(
-        "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 300
-    )
+    placements = [ledger.Placement("cuda:0", engine.need(variant, "cuda", 0))]
+    if cpu:
+        placements.append(
+            ledger.Placement("cpu", engine.need(variant, "cpu", 0))
+        )
+    spec = ledger.LoadSpec("klein", "sdcpp", tuple(placements), 300)
     return spec, sdcpp.for_references(spec, variant.memory, 2)
 
 
@@ -709,6 +715,51 @@ def test_a_request_needing_more_is_planned_as_a_first_load(
         assert loaded.grant_mb == grant
         assert loaded.victims == (klein, *fresh.victims)
         assert loaded.fallback is klein
+
+
+def _applied(decided: plan.Plan, spec: ledger.LoadSpec) -> ledger.Instance:
+    """The instance a restart leaves, idle."""
+    assert decided.step is plan.Step.RESTART
+    return ledger.Instance(
+        spec=decided.spec,
+        placement=decided.placement,
+        state=ledger.State.READY,
+        reserved_mb=decided.grant_mb,
+        last_used=_WARM,
+    )
+
+
+def test_a_model_moved_to_the_cpu_for_references_comes_back() -> None:
+    text, two = _klein(cpu=True)
+    qwen = _instance(
+        "qwen", 8821, spec=_qwen(_WARM).spec, last_used=_WARM, pinned=True
+    )
+    klein = _instance("klein", 2568, spec=text, last_used=_WARM)
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
+
+    # Beside a pinned chat model, two references fit only on the CPU: slow
+    # beats refused, as for a first load.
+    moved = _plan(two, [qwen, klein], readings)
+
+    assert moved.placement.device == "cpu"
+    assert [n.code for n in moved.notes] == ["cpu", "restarted"]
+    assert moved.notes[0].message.startswith("Runs on the CPU, slowly: ")
+    assert moved.notes[1].message == (
+        "Restarting on the CPU, slowly, with the memory this request needs."
+    )
+    assert moved.reason == "this request needs at least 3.5 GB on cuda:0"
+
+    # Nothing changed: more of the same stays there.
+    on_cpu = _applied(moved, two)
+    assert _plan(two, [qwen, on_cpu], readings).step is plan.Step.REUSE
+
+    # A picture without references fits the GPU again: it goes back.
+    back = _plan(text, [qwen, on_cpu], readings)
+
+    assert back.placement.device == "cuda:0"
+    assert back.spec is text
+    on_gpu = _applied(back, text)
+    assert _plan(text, [qwen, on_gpu], readings).step is plan.Step.REUSE
 
 
 def test_a_request_that_can_never_fit_is_refused_before_it_waits() -> None:

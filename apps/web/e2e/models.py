@@ -9,7 +9,9 @@ Anything else gets a short answer at once.
 
 It also offers two downloaded image models, FLUX.2 klein 4B (the default)
 and SDXS 512, whose roles it binds and plans itself, and draws a picture
-of the size asked: a gradient the seed chooses, after a second. Every other
+of the size asked: a gradient the seed chooses, after a second. A prompt
+starting "Too many references" is refused as the manager refuses more
+reference pictures than fit. Every other
 request goes to the model manager at `BLOOM_E2E_UPSTREAM` (core's tests'
 `tests/fake_models.py`, or a real one).
 
@@ -337,6 +339,21 @@ _SAID = (
 @app.post("/v1/images/generations")
 async def images(body: dict[str, Any]) -> Any:
     """Draws one gradient of the size asked, as the model manager would."""
+    if body["prompt"].startswith("Too many references"):
+        return fastapi.responses.JSONResponse(
+            {
+                "type": "about:blank",
+                "title": "Not enough memory",
+                "status": 503,
+                "code": "insufficient_memory",
+                "detail": "FLUX.2 klein 4B cannot take 3 reference pictures: "
+                "it needs at least 4.4 GB on the GPU, where pinned models "
+                "hold 8.6 GB, leaving 2.5 GB. Send at most 1 reference "
+                "picture, or unpin a model.",
+            },
+            status_code=503,
+            media_type="application/problem+json",
+        )
     variant = _bound.get(body["model"], _PAINTERS["flux.2-klein-4b"][3])
     image = _PAINTERS[_VARIANTS[variant]][4]
     native = image["size"]
