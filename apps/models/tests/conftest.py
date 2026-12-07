@@ -279,6 +279,8 @@ CATALOG = {
                 "strength": 0.75,
                 "mask": True,
                 "ref_images": 2,
+                "clip_skip": 12,
+                "model_sampling": "sd3",
             },
         ),
         _model(

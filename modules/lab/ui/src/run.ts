@@ -15,6 +15,7 @@ export interface NodeRun {
   progress?: number | null;
   text?: string | null;
   outputs?: Outputs | null;
+  notes?: string[] | null;
   error?: Failure | null;
 }
 
@@ -47,6 +48,11 @@ export function apply(view: RunView, entry: Entry): RunView {
         progress: event.progress ?? before?.progress,
         text: event.text ?? before?.text,
       }
-    : {state: event.state, outputs: event.outputs, error: event.error};
+    : {
+        state: event.state,
+        outputs: event.outputs,
+        notes: event.notes,
+        error: event.error,
+      };
   return {...view, seq, nodes: {...view.nodes, [event.node]: now}};
 }

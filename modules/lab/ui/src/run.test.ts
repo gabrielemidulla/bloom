@@ -42,8 +42,14 @@ void test('live progress stays until the node’s next saved event', () => {
   assert.equal(view.seq, 3);
 
   const outputs = {text: {type: 'text', value: 'Sure.'}};
-  view = apply(view, node(4, {node: 'ask', state: 'done', outputs}));
-  assert.deepEqual(view.nodes.ask, {state: 'done', outputs, error: undefined});
+  const notes = ['Drawn smaller.'];
+  view = apply(view, node(4, {node: 'ask', state: 'done', outputs, notes}));
+  assert.deepEqual(view.nodes.ask, {
+    state: 'done',
+    outputs,
+    notes,
+    error: undefined,
+  });
 });
 
 void test('a failure keeps its words', () => {

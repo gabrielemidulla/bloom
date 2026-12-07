@@ -44,6 +44,8 @@ class GeneratedImage:
         strength: How far it moved from `init_image`, when one was given.
         sampler: Sampling method used; None for the engine's default.
         scheduler: Sigma scheduler used; None for the engine's default.
+        notes: Sentences for people on what the model gave up or changed,
+            such as a hires fix drawn smaller than asked.
         media_type: Always `image/png`.
     """
 
@@ -59,6 +61,7 @@ class GeneratedImage:
     strength: float | None = None
     sampler: str | None = None
     scheduler: str | None = None
+    notes: tuple[str, ...] = ()
     media_type: str = "image/png"
 
 
@@ -551,6 +554,10 @@ class Models:
                             strength=event.get("strength"),
                             sampler=event["sampler"],
                             scheduler=event["scheduler"],
+                            notes=tuple(
+                                note["message"]
+                                for note in event.get("notes", ())
+                            ),
                         )
                     elif kind == "error":
                         raise core_lib.BloomError(

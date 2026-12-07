@@ -98,6 +98,8 @@ class NodeEvent(pydantic.BaseModel):
         progress: How far it is, from 0 to 1, when it says.
         text: The text it has written so far, while a model writes.
         outputs: What it made, once `done` or `cached`.
+        notes: What its model gave up or changed to make it, once `done`,
+            for people: a hires fix drawn smaller than asked, say.
         error: Why it failed.
     """
 
@@ -107,6 +109,7 @@ class NodeEvent(pydantic.BaseModel):
     progress: float | None = None
     text: str | None = None
     outputs: dict[str, Output] | None = None
+    notes: list[str] | None = None
     error: Failure | None = None
 
 

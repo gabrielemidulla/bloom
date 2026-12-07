@@ -354,15 +354,29 @@ async def images(body: dict[str, Any]) -> Any:
             status_code=503,
             media_type="application/problem+json",
         )
-    variant = _bound.get(body["model"], _PAINTERS["flux.2-klein-4b"][3])
-    image = _PAINTERS[_VARIANTS[variant]][4]
+    name, _, _, variant, image = _painter_of(body["model"])
     native = image["size"]
     width, height = (native, native)
     if body.get("size", "auto") != "auto":
         width, height = (int(side) for side in body["size"].split("x"))
-        scale = min(1.0, math.sqrt(native * native / (width * height)))
-        width = int(width * scale) // 16 * 16
-        height = int(height * scale) // 16 * 16
+    notes = []
+    # A hires fix draws its second pass; both are scaled alike.
+    first = (width, height)
+    if "hires" in body:
+        width, height = (int(side) for side in body["hires"]["size"].split("x"))
+    scale = min(1.0, math.sqrt(native * native / (width * height)))
+    width = int(width * scale) // 16 * 16
+    height = int(height * scale) // 16 * 16
+    if "hires" in body and scale < 1:
+        drawn = [int(side * scale) // 16 * 16 for side in first]
+        notes.append(
+            {
+                "code": "scaled",
+                "message": f"Drawn at {drawn[0]} × {drawn[1]}, then {width} × "
+                f"{height}: the second pass is kept within what {name} draws "
+                "well.",
+            }
+        )
     seed = body.get("seed")
     seed = random.randrange(2**31) if seed is None else seed
     # The picture follows all the request says, as a model's would: the
@@ -385,7 +399,7 @@ async def images(body: dict[str, Any]) -> Any:
         "scheduler": body.get("scheduler"),
         "model": _VARIANTS[variant],
         "variant": variant,
-        "notes": [],
+        "notes": notes,
     }
 
     async def stream() -> AsyncIterator[str]:
@@ -404,38 +418,62 @@ async def images(body: dict[str, Any]) -> Any:
 async def image_graph(body: dict[str, Any]) -> Any:
     """Draws a graph of classic nodes as the request it folds into.
 
-    Only what the e2e suite needs of the fold: the prompts, the KSampler's
-    settings, the Empty Latent Image's size, and the refusal of a KSampler
-    fed by another, on that node.
+    Only what the e2e suite needs of the fold: the prompts, the first
+    KSampler's settings, the Empty Latent Image's size, a second KSampler
+    as `hires`, and two refusals, on their nodes: a third KSampler, and a
+    Model Sampling node, since the stand-in's models are not shifted.
     """
     nodes = body["nodes"]
+
+    def source(node: dict[str, Any], name: str) -> str:
+        return node["inputs"][name]["from"]
+
     [decode] = [n for n in nodes.values() if n["type"] == "sd.vae_decode"]
-    sampler = decode["inputs"]["samples"]["from"]
-    given = nodes[sampler]["inputs"]
-    latent = nodes[given["latent_image"]["from"]]
-    if latent["type"] == "sd.sampler":
-        return fastapi.responses.JSONResponse(
-            {
-                "type": "about:blank",
-                "title": "Not expressible",
-                "status": 400,
-                "code": "not_expressible",
-                "node": sampler,
-                "detail": "This KSampler starts from a latent another "
-                "KSampler made, which one picture request cannot say. "
-                "Start it from an Empty Latent Image or a VAE Encode.",
-            },
-            status_code=400,
-            media_type="application/problem+json",
+    samplers = []
+    at = source(decode, "samples")
+    while at:
+        node = nodes[at]
+        if node["type"] == "sd.sampler":
+            samplers.append(at)
+            at = source(node, "latent_image")
+        elif "samples" in node["inputs"]:
+            # Between two KSamplers: an upscale or a mask.
+            at = source(node, "samples")
+        else:
+            break
+    if len(samplers) > _PASSES:
+        return _not_expressible(
+            samplers[0],
+            f"KSampler “{samplers[0]}” samples a third time what other "
+            "KSamplers made, and Bloom’s engine samples a picture at most "
+            "twice. Remove a KSampler, or put a VAE Decode and a VAE "
+            "Encode between two of them.",
+        )
+    first = samplers[-1]
+    given = nodes[first]["inputs"]
+    model = source(nodes[first], "model")
+    if nodes[model]["type"] != "sd.load_checkpoint":
+        return _not_expressible(
+            model,
+            f"Model Sampling “{model}” shifts the schedule its way, and "
+            f"Bloom’s engine runs {_painter_of(body['model'])[0]}’s schedule "
+            "as it is, unshifted. Remove the node.",
         )
     request: dict[str, Any] = {"model": body["model"]}
+    latent = nodes[source(nodes[first], "latent_image")]
     width = latent["inputs"].get("width")
     height = latent["inputs"].get("height")
     if latent["type"] == "sd.empty_latent" and (width or height):
         request["size"] = f"{width or height}x{height or width}"
-    request["prompt"] = nodes[given["positive"]["from"]]["inputs"]["text"]
-    negative = nodes[given["negative"]["from"]]["inputs"].get("text")
-    if negative:
+
+    def text(side: str) -> str | None:
+        at = nodes[source(nodes[first], side)]
+        while at["type"] != "sd.encode_prompt":
+            at = nodes[source(at, "conditioning")]
+        return at["inputs"].get("text")
+
+    request["prompt"] = text("positive")
+    if negative := text("negative"):
         request["negative_prompt"] = negative
     named = {
         "seed": "seed",
@@ -447,7 +485,57 @@ async def image_graph(body: dict[str, Any]) -> Any:
     for name, to in named.items():
         if given.get(name) is not None:
             request[to] = given[name]
+    if len(samplers) == _PASSES:
+        request["hires"] = _hires(nodes, samplers, request)
     return await images(request)
+
+
+def _hires(
+    nodes: dict[str, Any], samplers: list[str], request: dict[str, Any]
+) -> dict[str, Any]:
+    """The second KSampler as `hires`; it has the first's seed."""
+    second, first = (nodes[each]["inputs"] for each in samplers)
+    if second.get("seed") != first.get("seed"):
+        message = "The Lab sends both passes one seed."
+        raise AssertionError(message)
+    native = _painter_of(request["model"])[4]["size"]
+    width, height = native, native
+    if "size" in request:
+        width, height = (int(side) for side in request["size"].split("x"))
+    upscale = nodes[second["latent_image"]["from"]]["inputs"]
+    if "scale_by" in upscale:
+        scale = upscale["scale_by"]
+        width = round(width / 8 * scale) * 8
+        height = round(height / 8 * scale) * 8
+    else:
+        width = upscale.get("width", width)
+        height = upscale.get("height", height)
+    return {"size": f"{width}x{height}", "denoise": second.get("denoise", 1)}
+
+
+def _painter_of(role: str) -> tuple[Any, ...]:
+    """The catalog entry of the model drawing for a role."""
+    variant = _bound.get(role, _PAINTERS["flux.2-klein-4b"][3])
+    return _PAINTERS[_VARIANTS[variant]]
+
+
+# Bloom's engine samples a picture at most twice.
+_PASSES = 2
+
+
+def _not_expressible(node: str, detail: str) -> fastapi.responses.JSONResponse:
+    return fastapi.responses.JSONResponse(
+        {
+            "type": "about:blank",
+            "title": "Not expressible",
+            "status": 400,
+            "code": "not_expressible",
+            "node": node,
+            "detail": detail,
+        },
+        status_code=400,
+        media_type="application/problem+json",
+    )
 
 
 @app.api_route(

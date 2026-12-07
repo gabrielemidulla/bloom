@@ -221,7 +221,7 @@ export type InputSpec = {
     /**
      * Type
      */
-    type?: 'text' | 'number' | 'image' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | null;
+    type?: 'text' | 'number' | 'image' | 'mask' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | null;
     field?: Field | null;
     /**
      * Required
@@ -334,6 +334,8 @@ export type Node = {
  * progress: How far it is, from 0 to 1, when it says.
  * text: The text it has written so far, while a model writes.
  * outputs: What it made, once `done` or `cached`.
+ * notes: What its model gave up or changed to make it, once `done`,
+ * for people: a hires fix drawn smaller than asked, say.
  * error: Why it failed.
  */
 export type NodeEvent = {
@@ -369,6 +371,10 @@ export type NodeEvent = {
             type: 'image';
         } & ImageOutput);
     } | null;
+    /**
+     * Notes
+     */
+    notes?: Array<string> | null;
     error?: Failure | null;
 };
 
@@ -410,7 +416,7 @@ export type NodeType = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Models' | 'Sampling';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Sampling';
     /**
      * Description
      */
@@ -484,7 +490,7 @@ export type OutputSpec = {
     /**
      * Type
      */
-    type: 'text' | 'number' | 'image' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent';
+    type: 'text' | 'number' | 'image' | 'mask' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent';
 };
 
 /**
@@ -999,7 +1005,7 @@ export type NodeTypeWritable = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Models' | 'Sampling';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Sampling';
     /**
      * Description
      */

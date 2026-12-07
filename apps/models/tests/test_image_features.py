@@ -5,6 +5,7 @@ endpoint refuses what the bound model cannot do, before anything loads,
 and sends `sd-server` what it can.
 """
 
+import array
 import base64
 import io
 import json
@@ -64,6 +65,8 @@ _FULL = _image(
     strength=0.75,
     mask=True,
     ref_images=2,
+    clip_skip=12,
+    model_sampling="sd3",
 )
 
 
@@ -142,6 +145,13 @@ def test_a_model_that_declares_nothing_takes_its_defaults() -> None:
         ({"scheduler": "karras"}, "feature_unsupported", "scheduler"),
         ({"init_image": _PNG}, "feature_unsupported", "a starting picture"),
         ({"ref_images": [_PNG]}, "feature_unsupported", "reference"),
+        ({"clip_skip": 2}, "feature_unsupported", "a CLIP layer"),
+        ({"flow_shift": 3}, "feature_unsupported", "a flow shift"),
+        (
+            {"hires": {"size": "768x768", "steps": 8}},
+            "parameter_out_of_range",
+            "a second pass of 8 is too many",
+        ),
     ],
 )
 def test_a_setting_the_model_does_not_declare_is_refused(
@@ -161,6 +171,12 @@ def test_a_setting_the_model_does_not_declare_is_refused(
         ({"cfg_scale": 6}, "takes CFG scale up to 5"),
         ({"guidance": 11}, "takes guidance up to 10"),
         ({"ref_images": [_PNG] * 3}, "at most 2 reference"),
+        ({"clip_skip": 13}, "text encoder has 12 layers; choose a clip_skip"),
+        ({"hires": {"size": "768x768", "steps": 9}}, "of 9 is too many"),
+        (
+            {"steps": 8, "hires": {"size": "768x768", "denoise": 0.0008}},
+            "a schedule of 10000 steps",
+        ),
     ],
 )
 def test_a_setting_beyond_its_declared_range_is_refused(
@@ -312,6 +328,9 @@ def test_what_a_model_declares_is_taken_and_completed() -> None:
             mask_image=_PNG,
             ref_images=[_WEBP, _PNG],
             n=2,
+            clip_skip=2,
+            flow_shift=3,
+            hires={"size": "1024x1024", "steps": 6, "denoise": 0.5},
         ),
         "Painter",
         _FULL,
@@ -328,7 +347,65 @@ def test_what_a_model_declares_is_taken_and_completed() -> None:
         strength=0.4,
         mask_image=_PNG,
         ref_images=(_WEBP, _PNG),
+        clip_skip=2,
+        flow_shift=3,
+        # Scaled down to the native area, as `size` would be.
+        hires=sdcpp.Hires(512, 512, 6, 6 / 12.5, "latent"),
     )
+
+
+def test_a_second_pass_runs_the_steps_comfyui_runs_of_its_schedule() -> None:
+    # Every schedule a second pass can ask: sd-server reads the strength
+    # as a float32 and makes a schedule of `int(steps / strength)`, one
+    # longer if that is `steps` below a strength of 1, then runs its last
+    # `steps` steps, as ComfyUI's KSampler runs the last `steps` of
+    # `int(steps / denoise)`.
+    for steps in range(1, 101):
+        schedules = range(1, sdcpp.HIRES_SCHEDULE + 1)
+        sent = array.array(
+            "f", [sdcpp.hires_strength(steps, s) for s in schedules]
+        )
+        for schedule, strength in zip(schedules, sent, strict=True):
+            made = max(1, int(steps / strength))
+            if strength < 1 and made == steps:
+                made += 1
+            assert 0.0001 <= strength <= 1
+            assert made == max(schedule, steps), (steps, schedule)
+
+
+@pytest.mark.parametrize("denoise", [0.01, 0.07, 0.3, 0.5, 0.75, 0.99, 1.0])
+@pytest.mark.parametrize("steps", [1, 2, 4, 7, 8])
+def test_a_second_pass_asks_the_schedule_of_its_denoise(
+    steps: int, denoise: float
+) -> None:
+    hires = inference.image_inputs(
+        _request(hires={"size": "512x512", "steps": steps, "denoise": denoise}),
+        "Painter",
+        _FULL,
+    ).hires
+
+    assert hires is not None
+    made = int(steps / array.array("f", [hires.strength])[0])
+    assert max(made, steps) == max(int(steps / denoise), steps)
+
+
+@pytest.mark.parametrize(
+    ("size", "hires", "first", "second"),
+    [
+        ("512x512", "512x512", (512, 512), (512, 512)),
+        ("256x256", "512x512", (256, 256), (512, 512)),
+        ("512x512", "1024x1024", (256, 256), (512, 512)),
+        ("auto", "1024x512", (352, 352), (720, 352)),
+        ("512x256", "2048x1024", (176, 80), (720, 352)),
+    ],
+)
+def test_a_second_pass_scales_both_passes_alike(
+    size: str,
+    hires: str,
+    first: tuple[int, int],
+    second: tuple[int, int],
+) -> None:
+    assert sdcpp.fit_hires(size, hires, 512) == (first, second)
 
 
 def test_job_body_names_sd_server_fields() -> None:
@@ -350,6 +427,9 @@ def test_job_body_names_sd_server_fields() -> None:
             strength=0.4,
             mask_image="m",
             ref_images=("r",),
+            clip_skip=2,
+            flow_shift=3.1,
+            hires=sdcpp.Hires(768, 512, 6, 0.25, "latent_bicubic"),
         ),
     )
 
@@ -363,6 +443,7 @@ def test_job_body_names_sd_server_fields() -> None:
         "output_format": "png",
         "sample_params": {
             "sample_steps": 4,
+            "flow_shift": 3.1,
             "sample_method": "euler",
             "scheduler": "karras",
             "guidance": {"txt_cfg": 3, "distilled_guidance": 3.5},
@@ -371,7 +452,16 @@ def test_job_body_names_sd_server_fields() -> None:
         "init_image": "i",
         "strength": 0.4,
         "mask_image": "m",
+        "clip_skip": 2,
         "ref_images": ["r"],
+        "hires": {
+            "enabled": True,
+            "upscaler": "latent_bicubic",
+            "target_width": 768,
+            "target_height": 512,
+            "steps": 6,
+            "denoising_strength": 0.25,
+        },
     }
 
 
@@ -718,6 +808,79 @@ def test_endpoint_sends_settings_and_says_what_made_the_pictures(
         "model": "painter",
         "variant": "painter-q4",
     }
+
+
+def test_endpoint_draws_a_second_pass_and_answers_its_size(
+    client: testclient.TestClient, engine: conftest.FakeEngine
+) -> None:
+    _bind(client)
+
+    body = client.post(
+        "/v1/images/generations",
+        json={
+            "model": "image.default",
+            "prompt": "a fox",
+            "size": "256x384",
+            "steps": 6,
+            "hires": {"size": "512x768", "denoise": 0.5},
+        },
+    ).json()
+
+    sent = engine.generations[0]
+    assert (sent["width"], sent["height"], sent["steps"]) == (208, 304, 6)
+    assert sent["inputs"].hires == sdcpp.Hires(416, 624, 6, 6 / 12.5, "latent")
+    assert (body["size"], body["steps"]) == ("416x624", 6)
+    # Over the native area: both passes drawn smaller, which a note says.
+    assert body["notes"] == [
+        {
+            "code": "scaled",
+            "message": "Drawn at 208 × 304, then 416 × 624: the second pass "
+            "is kept within what Painter draws well.",
+        }
+    ]
+
+
+def test_a_second_pass_within_the_native_area_has_no_note(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client)
+
+    body = client.post(
+        "/v1/images/generations",
+        json={
+            "model": "image.default",
+            "prompt": "a fox",
+            "size": "256x256",
+            "hires": {"size": "512x512", "denoise": 0.5},
+        },
+    ).json()
+
+    assert body["notes"] == []
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"size": "00x512"},
+        {"size": "512x00"},
+        {"size": "00x00"},
+        {"hires": {"size": "00x512"}},
+        {"hires": {"size": "512x0000"}},
+    ],
+)
+def test_a_side_of_0_pixels_is_refused(
+    client: testclient.TestClient, fields: dict[str, Any]
+) -> None:
+    _bind(client)
+
+    response = client.post(
+        "/v1/images/generations",
+        json={"model": "image.default", "prompt": "a fox", **fields},
+    )
+
+    # Refused as invalid, never drawn: it was a division by 0.
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == "validation_failed"
 
 
 def test_catalog_api_tells_what_an_image_model_can_do(
