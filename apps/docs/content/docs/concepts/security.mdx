@@ -114,6 +114,12 @@ Because an opaque origin is `null`, three kinds of path answer with `Access-Cont
 
 The sandbox does not restrict where a UI may fetch from. See [Module UI and the bridge](/build/module-ui).
 
+## Files from Civitai and Hugging Face
+
+Admins add LoRAs from Civitai and Hugging Face in Models › Find. What a file depicts is the admin's call: the defaults are safe (nothing rated past PG-13, no models of real people, pictures past PG blurred until clicked), and an admin may raise the ceiling up to XXX or allow real people, and is then responsible for what they add. Hugging Face rates nothing and marks no real people, so Bloom says it cannot check those. Some things are refused whatever the settings: a minor in anything past PG-13; a pickle, or a file whose scans failed, as those can run code; a version taken down at the source.
+
+Every file is checked before an engine sees it: its size is capped while it downloads, its SHA-256 must match the source's, and its header must be a well-formed SafeTensors or GGUF table, read without running anything. A request names a LoRA by its library id, and the model manager links the file in for that request, so nothing a person types becomes a path. The Civitai key and Hugging Face token are write-only and stored encrypted; they go only to their own host over https, never along a redirect, and Bloom follows no redirect to plain http, to this machine or to a private network.
+
 ## Accounts and sessions
 
 - Passwords use argon2id.
