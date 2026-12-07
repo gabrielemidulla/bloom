@@ -16,7 +16,9 @@ import {
   Progress,
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
   StatusDot,
@@ -514,11 +516,15 @@ function LoraField({
               {missing} (missing)
             </SelectItem>
           )}
-          {offer.loras.map(each => (
-            <SelectItem key={each.id} value={each.id}>
-              {each.name}
-            </SelectItem>
-          ))}
+          <SelectGroup>
+            {/* Only these fit the painter's model: say which family. */}
+            <SelectLabel>{family}LoRAs in the library</SelectLabel>
+            {offer.loras.map(each => (
+              <SelectItem key={each.id} value={each.id}>
+                {each.name}
+              </SelectItem>
+            ))}
+          </SelectGroup>
         </SelectContent>
       </Select>
       {missing && (
@@ -736,12 +742,15 @@ function InputRow({
   input,
   invalid,
   sockets,
+  stacked,
 }: {
   node: string;
   data: Node;
   input: InputSpec;
   invalid: boolean;
   sockets: boolean;
+  /** Its control under its label, as in a node that picks a LoRA. */
+  stacked: boolean;
 }) {
   const {painter, change} = useLab();
   const id = useId();
@@ -749,7 +758,8 @@ function InputRow({
   const link = isLink(value) ? value : null;
   const wide =
     !link &&
-    (input.field?.kind === 'long_text' ||
+    (stacked ||
+      input.field?.kind === 'long_text' ||
       input.field?.kind === 'picture' ||
       input.field?.kind === 'lora');
   let end: ReactNode = null;
@@ -774,14 +784,27 @@ function InputRow({
     end = (
       <>
         {input.type && <ConnectMenu node={node} input={input} quiet />}
-        <Field
-          node={node}
-          input={input}
-          value={value}
-          invalid={invalid}
-          painter={painter}
-          id={id}
-        />
+        {stacked ? (
+          <div className="flex basis-full flex-wrap gap-y-1.5">
+            <Field
+              node={node}
+              input={input}
+              value={value}
+              invalid={invalid}
+              painter={painter}
+              id={id}
+            />
+          </div>
+        ) : (
+          <Field
+            node={node}
+            input={input}
+            value={value}
+            invalid={invalid}
+            painter={painter}
+            id={id}
+          />
+        )}
       </>
     );
   } else if (input.type) {
@@ -810,8 +833,8 @@ function InputRow({
         htmlFor={input.field && !link ? id : undefined}
         className={cn(
           'min-w-0 flex-1 text-caption',
-          // Beside a control, a long label such as "Model strength" takes
-          // a second line rather than losing its end.
+          // Beside a control, a long label takes a second line rather than
+          // losing its end.
           link
             ? 'truncate text-foreground'
             : 'line-clamp-2 text-muted-foreground',
@@ -1003,6 +1026,10 @@ export function NodeCard({
   let beside = 0;
   while (sockets && beside < shown.length && !shown[beside].field) beside++;
   const rest = shown.length > beside || folding;
+  // A LoRA's strengths, "Model strength" and "CLIP strength", are too
+  // long to sit beside their controls: like its picker, each goes under
+  // its label, and the node reads as one column.
+  const stacked = all.some(input => input.field?.kind === 'lora');
   const inputRow = (input: InputSpec) => (
     <InputRow
       key={input.name}
@@ -1011,6 +1038,7 @@ export function NodeCard({
       input={input}
       invalid={problems.some(problem => problem.input === input.name)}
       sockets={sockets}
+      stacked={stacked && Boolean(input.field)}
     />
   );
   const convertible = type.type === 'model.generate_image';

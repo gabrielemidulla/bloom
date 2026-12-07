@@ -383,9 +383,11 @@ test('a wire is moved and removed by dragging its end', async ({
 });
 
 test.describe('LoRAs', () => {
-  // The stand-in's SDXL model takes the library's LoRAs (Paper Cut, from
-  // core's fake model manager); its default painter takes none. Bound for
-  // the Lab alone, and chosen again after each test, failed or not.
+  // The stand-in's SDXL model takes the library's SDXL LoRA (Paper Cut,
+  // from core's fake model manager, beside a FLUX.1 one); its default
+  // painter, FLUX.2 klein 4B, takes LoRAs but the library has none for it;
+  // SDXS takes none. Bound for the Lab alone, and chosen again after each
+  // test, failed or not.
   test.afterEach(async ({page}) => {
     await page.request.delete('/api/v1/models/roles/lab.painter');
   });
@@ -424,6 +426,10 @@ test.describe('LoRAs', () => {
     const second = lab.getByRole('group', {name: 'Load LoRA “load_lora_2”'});
 
     await first.getByRole('combobox', {name: 'LoRA'}).click();
+    // SDXL's alone: the library's FLUX.1 one is not offered.
+    const list = lab.getByRole('listbox');
+    await expect(list.getByText('SDXL LoRAs in the library')).toBeVisible();
+    await expect(list.getByRole('option')).toHaveText(['Paper Cut']);
     await lab.getByRole('option', {name: 'Paper Cut'}).click();
     await expect(first.getByRole('combobox', {name: 'LoRA'})).toHaveText(
       'Paper Cut',
@@ -522,14 +528,37 @@ test.describe('LoRAs', () => {
     );
   });
 
+  test('a model whose family has no LoRAs yet is offered none', async ({
+    page,
+    mode,
+  }) => {
+    test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+    // The default painter, FLUX.2 klein 4B: the library's are SDXL and
+    // FLUX.1.
+    const lab = await openLab(page);
+    await lab.getByRole('button', {name: 'New workflow'}).click();
+    await addNodes(lab, page, ['Load LoRA']);
+
+    const node = lab.getByRole('group', {name: 'Load LoRA “load_lora”'});
+    await expect(node).toContainText(
+      'The library has no FLUX.2 klein 4B LoRAs yet.',
+    );
+    await expect(node.getByRole('combobox', {name: 'LoRA'})).toHaveCount(0);
+  });
+
   test('a model that takes no LoRAs says so', async ({page, mode}) => {
     test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+    const bound = await page.request.put('/api/v1/models/roles/lab.painter', {
+      data: {variant: 'sdxs-512'},
+    });
+    expect(bound.ok()).toBe(true);
     const lab = await openLab(page);
     await lab.getByRole('button', {name: 'New workflow'}).click();
     await addNodes(lab, page, ['Load LoRA']);
 
     const node = lab.getByRole('group', {name: 'Load LoRA “load_lora”'});
     await expect(node).toContainText('The Lab’s image model takes no LoRAs.');
+    await expect(node).toContainText('SDXS is a pruned SD 1.5');
     await expect(node.getByRole('combobox', {name: 'LoRA'})).toHaveCount(0);
   });
 });
