@@ -406,6 +406,11 @@ function Note({children, alert}: {children: ReactNode; alert?: boolean}) {
 function TriggerWord({word}: {word: string}) {
   const bloom = useBloom();
   const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
   return (
     <button
       type="button"
@@ -414,10 +419,7 @@ function TriggerWord({word}: {word: string}) {
       className="nodrag inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background px-2.5 font-mono text-caption transition-colors duration-(--duration-fast) ease-out hover:bg-accent [&_svg]:size-3 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
       onClick={() =>
         navigator.clipboard.writeText(word).then(
-          () => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          },
+          () => setCopied(true),
           () =>
             bloom.toast(
               'The page may not copy here. Select the word and copy it.',
