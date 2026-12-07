@@ -132,15 +132,24 @@ test('nodes are added, wired and undone from the keyboard', async ({
   await chat.getByRole('button', {name: 'Connect Prompt'}).click();
   const menu = lab.getByRole('menu');
   await expect(menu.getByRole('menuitem')).toHaveCount(1);
-  await menu.getByRole('menuitem', {name: /Text of “text”/}).click();
-  await expect(chat.getByText('from “text”')).toBeVisible();
+  await menu.getByRole('menuitem', {name: /Text · Text/}).click();
+  const disconnect = chat.getByRole('button', {name: 'Disconnect Prompt'});
+  await expect(disconnect).toBeAttached();
+  // The wire and its sockets carry the type they connect, as colour does.
+  await expect(lab.locator('.react-flow__edge[data-socket="text"]')).toHaveCount(
+    1,
+  );
+  await expect(
+    chat.getByRole('button', {name: 'Prompt in'}),
+  ).toHaveAttribute('data-socket', 'text');
 
-  await chat.getByRole('button', {name: 'Disconnect Prompt'}).click();
-  await expect(chat.getByText('from “text”')).toHaveCount(0);
+  await disconnect.focus();
+  await page.keyboard.press('Enter');
+  await expect(disconnect).toHaveCount(0);
   await lab.getByRole('button', {name: 'Undo'}).click();
-  await expect(chat.getByText('from “text”')).toBeVisible();
+  await expect(disconnect).toBeAttached();
   await lab.getByRole('button', {name: 'Redo'}).click();
-  await expect(chat.getByText('from “text”')).toHaveCount(0);
+  await expect(disconnect).toHaveCount(0);
 
   // A run says what is missing, on the node.
   await lab.getByRole('button', {name: 'Run', exact: true}).click();
@@ -214,6 +223,24 @@ test('Generate image converts to classic nodes that draw the same', async ({
     name: 'KSampler “generate_image_sampler”',
   });
   await expect(sampler).toBeVisible();
+  // A KSampler's settings show whole, its sockets typed; its prompts say
+  // which side they feed.
+  await expect(sampler.getByRole('textbox', {name: 'Seed'})).toBeVisible();
+  await expect(sampler.getByRole('spinbutton', {name: 'Denoise'})).toBeVisible();
+  await expect(sampler.getByRole('button', {name: /^More settings/})).toHaveCount(
+    0,
+  );
+  await expect(
+    sampler.getByRole('button', {name: 'Latent in'}),
+  ).toHaveAttribute('data-socket', 'latent');
+  await expect(
+    lab.locator('.react-flow__edge[data-socket="conditioning"]'),
+  ).toHaveCount(2);
+  await expect(
+    lab.getByRole('group', {
+      name: 'CLIP Text Encode “generate_image_negative”',
+    }),
+  ).toContainText('Negative');
 
   await run.click();
   await expect(lab.getByRole('button', {name: 'Stop'})).toBeVisible();

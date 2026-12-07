@@ -4,12 +4,14 @@ import {test} from 'node:test';
 import type {NodeType, Painter, WorkflowIn} from './api/index.ts';
 import {
   addNode,
+  arrange,
   connect,
   duplicate,
   folded,
   inputsOf,
   limits,
   order,
+  promptRole,
   refusal,
   removeNodes,
   setInput,
@@ -193,12 +195,70 @@ void test('steps are listed in the order a run takes them', () => {
       ask: {
         type: 'model.chat',
         inputs: {prompt: {from: 'idea', output: 'text'}},
+        ui: {x: 300, y: 0},
       },
-      idea: {type: 'lab.text'},
-      seed: {type: 'lab.seed'},
+      idea: {type: 'lab.text', ui: {x: 0, y: 0}},
+      seed: {type: 'lab.seed', ui: {x: 0, y: 200}},
     },
   };
-  assert.deepEqual(order(later), ['idea', 'ask', 'seed', 'draw']);
+  assert.deepEqual(order(later), ['idea', 'seed', 'ask', 'draw']);
+});
+
+void test('classic steps read as ComfyUI’s, whatever they are called', () => {
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      a: {type: 'sd.vae_decode', inputs: {samples: {from: 'b', output: 'l'}}},
+      b: {
+        type: 'sd.sampler',
+        inputs: {
+          model: {from: 'z', output: 'model'},
+          positive: {from: 'y', output: 'c'},
+          negative: {from: 'x', output: 'c'},
+          latent_image: {from: 'c', output: 'l'},
+        },
+      },
+      c: {type: 'sd.empty_latent', ui: {x: 0, y: 0}},
+      x: {
+        type: 'sd.encode_prompt',
+        inputs: {clip: {from: 'z', output: 'clip'}},
+        ui: {x: 300, y: 300},
+      },
+      y: {
+        type: 'sd.encode_prompt',
+        inputs: {clip: {from: 'z', output: 'clip'}},
+        ui: {x: 300, y: 0},
+      },
+      z: {type: 'sd.load_checkpoint', ui: {x: 900, y: 0}},
+    },
+  };
+  assert.deepEqual(order(doc), ['z', 'y', 'x', 'c', 'b', 'a']);
+});
+
+void test('nodes in a column stack as measured, a gap apart', () => {
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      low: {type: 'lab.text', ui: {x: 0, y: 300}},
+      top: {type: 'lab.text', ui: {x: 0, y: 10}},
+      beside: {type: 'lab.text', ui: {x: 340, y: 10}},
+      other: {type: 'lab.text', ui: {x: 0, y: 40}},
+    },
+  };
+  const next = arrange(
+    doc,
+    new Map([
+      ['low', 100],
+      ['top', 420],
+      ['beside', 50],
+    ]),
+    24,
+  );
+  assert.deepEqual(next.nodes!.top.ui, {x: 0, y: 10});
+  assert.deepEqual(next.nodes!.low.ui, {x: 0, y: 454});
+  assert.deepEqual(next.nodes!.beside.ui, {x: 340, y: 10});
+  // Only the nodes measured move.
+  assert.deepEqual(next.nodes!.other.ui, {x: 0, y: 40});
 });
 
 void test('model settings take the painter’s ranges', () => {
@@ -278,6 +338,24 @@ void test('Generate image becomes the classic nodes that draw it', () => {
   assert.deepEqual(nodes.keep.inputs, doc.nodes!.keep.inputs);
   assert.ok(nodes.keep.ui!.x! > nodes.draw.ui!.x!);
   assert.deepEqual(nodes.draw_checkpoint.ui, {x: 100, y: 50});
+});
+
+void test('a prompt is named for the side of the KSampler it feeds', () => {
+  const doc = toClassic(
+    {name: 'Test', nodes: {draw: {type: 'model.generate_image'}}},
+    'draw',
+    TYPES,
+  );
+  assert.equal(promptRole(doc, 'draw_positive'), 'positive');
+  assert.equal(promptRole(doc, 'draw_negative'), 'negative');
+  assert.equal(promptRole(doc, 'draw_sampler'), null);
+  const both = connect(doc, {
+    from: 'draw_positive',
+    output: 'conditioning',
+    to: 'draw_sampler',
+    input: 'negative',
+  });
+  assert.equal(promptRole(both, 'draw_positive'), null);
 });
 
 void test('what classic nodes cannot say is not converted', () => {

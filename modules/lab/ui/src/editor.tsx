@@ -12,6 +12,9 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Segmented,
   StatusDot,
   Tooltip,
@@ -23,6 +26,7 @@ import {
   type Edge,
   getViewportForBounds,
   type IsValidConnection,
+  type Rect,
   type Node as FlowNode,
   type OnNodesChange,
   Panel,
@@ -30,8 +34,10 @@ import {
   ReactFlowProvider,
   useNodesInitialized,
   useReactFlow,
+  type Viewport,
 } from '@xyflow/react';
 import {
+  CircleHelpIcon,
   LayoutListIcon,
   ListIcon,
   MaximizeIcon,
@@ -69,6 +75,7 @@ import {
 } from './api';
 import {
   addNode,
+  arrange,
   connect,
   duplicate,
   move,
@@ -76,10 +83,12 @@ import {
   refusal,
   removeNodes,
   setInput,
+  type Socket,
+  toClassic,
   wires,
 } from './graph';
 import {type Change, type Lab, LabContext} from './lab';
-import {NodeCard} from './node';
+import {NodeCard, socketColour, SocketMark} from './node';
 import {dataUrlOf, Picture} from './picture';
 import {codeOf, say} from './problems';
 import {ACTIVE, apply, type RunView, started} from './run';
@@ -94,6 +103,8 @@ const STAGGER = 24;
 const MARGIN = 32;
 /** Smaller than this, a node's text is hard to read: the graph opens at 1. */
 const LEAST_FITTED_ZOOM = 0.9;
+/** The gap between nodes a conversion stacks in a column. */
+const GAP = 32;
 const MIN_ZOOM = 0.2;
 const MAX_ZOOM = 1.5;
 const SAVE_AFTER_MS = 600;
@@ -395,26 +406,73 @@ function Placement({box}: {box: RefObject<HTMLDivElement | null>}) {
     placed.current = true;
     const nodes = flow.getNodes();
     if (!nodes.length) return;
-    const {width, height} = box.current.getBoundingClientRect();
-    const bounds = flow.getNodesBounds(nodes);
-    const fitted = getViewportForBounds(
-      bounds,
-      width,
-      height,
-      MIN_ZOOM,
-      1,
-      `${MARGIN}px`,
-    );
-    void flow.setViewport(
-      fitted.zoom >= LEAST_FITTED_ZOOM
-        ? fitted
-        : {x: MARGIN - bounds.x, y: MARGIN - bounds.y, zoom: 1},
-    );
+    void flow.setViewport(viewOf(flow.getNodesBounds(nodes), box.current));
   }, [box, flow, measured]);
   return null;
 }
 
-/** Zoom in, out and to fit: the canvas's own controls, in a pill. */
+/**
+ * A view of an area of the graph: fitted when it fits at a readable size,
+ * else at full size from its top-left corner, to be panned.
+ */
+function viewOf(bounds: Rect, box: HTMLElement): Viewport {
+  const {width, height} = box.getBoundingClientRect();
+  const fitted = getViewportForBounds(
+    bounds,
+    width,
+    height,
+    MIN_ZOOM,
+    1,
+    `${MARGIN}px`,
+  );
+  return fitted.zoom >= LEAST_FITTED_ZOOM
+    ? fitted
+    : {x: MARGIN - bounds.x, y: MARGIN - bounds.y, zoom: 1};
+}
+
+/** What each socket's colour means, as ComfyUI colours them. */
+const LEGEND: [Socket, string][] = [
+  ['model', 'Model'],
+  ['clip', 'CLIP'],
+  ['conditioning', 'Conditioning'],
+  ['latent', 'Latent'],
+  ['vae', 'VAE'],
+  ['image', 'Picture'],
+  ['text', 'Text'],
+  ['number', 'Number'],
+];
+
+function Legend() {
+  return (
+    <Popover>
+      <Tooltip label="Socket colours">
+        <PopoverTrigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="Socket colours">
+            <CircleHelpIcon />
+          </Button>
+        </PopoverTrigger>
+      </Tooltip>
+      <PopoverContent side="top" align="start" className="w-auto p-3">
+        <ul
+          aria-label="Socket colours"
+          className="grid grid-cols-2 gap-x-5 gap-y-2"
+        >
+          {LEGEND.map(([type, label]) => (
+            <li key={type} className="flex items-center gap-2 text-caption">
+              <SocketMark type={type} />
+              {label}
+            </li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
+ * Zoom in, out and to fit, and what the sockets' colours mean: the canvas's
+ * own controls, in a pill.
+ */
 function Zoom() {
   const flow = useReactFlow();
   const buttons = [
@@ -423,7 +481,13 @@ function Zoom() {
     {
       label: 'Fit to screen',
       Icon: MaximizeIcon,
-      act: () => flow.fitView({padding: `${MARGIN}px`, maxZoom: 1}),
+      // Never smaller than can be read: the rest is a pan away.
+      act: () =>
+        flow.fitView({
+          padding: `${MARGIN}px`,
+          minZoom: LEAST_FITTED_ZOOM,
+          maxZoom: 1,
+        }),
     },
   ];
   return (
@@ -445,6 +509,7 @@ function Zoom() {
           </Button>
         </Tooltip>
       ))}
+      <Legend />
     </Panel>
   );
 }
@@ -501,6 +566,8 @@ function Canvas({
   const [viewing, setViewing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [results, setResults] = useState(false);
+  // Nodes a conversion made, to stack once the canvas has measured them.
+  const [arranging, setArranging] = useState<string[]>([]);
   const running = view !== null && ACTIVE.has(view.state);
   const made = madeBy(doc, view);
 
@@ -655,6 +722,14 @@ function Canvas({
     runTo: node => void start(node),
     duplicate: node => change(now => duplicate(now, node)[0]),
     remove: node => change(now => removeNodes(now, [node])),
+    convert: node => {
+      const next = toClassic(doc, node, byType);
+      change(() => next, `convert ${node}`);
+      setArranging([
+        node,
+        ...Object.keys(next.nodes ?? {}).filter(each => !doc.nodes?.[each]),
+      ]);
+    },
     upload: (node, input, file) =>
       void (async () => {
         try {
@@ -674,17 +749,61 @@ function Canvas({
 
   const edges: Edge[] = wires(doc).map(wire => {
     const edgeId = `${wire.to}.${wire.input}`;
+    const type =
+      byType
+        .get(doc.nodes?.[wire.from]?.type ?? '')
+        ?.outputs?.find(output => output.name === wire.output)?.type ?? 'text';
+    const selected = selectedEdges.has(edgeId);
     return {
       id: edgeId,
+      // A wire is its source socket's colour, and says its type to tests.
+      style: {
+        ...socketColour(type),
+        stroke: 'var(--socket)',
+        strokeWidth: selected ? 3 : 2,
+      },
+      domAttributes: {'data-socket': type} as Edge['domAttributes'],
       source: wire.from,
       sourceHandle: wire.output,
       target: wire.to,
       targetHandle: wire.input,
-      selected: selectedEdges.has(edgeId),
+      selected,
       animated: view?.nodes[wire.from]?.state === 'running',
       ariaLabel: `From “${wire.from}” to ${wire.input} of “${wire.to}”`,
     };
   });
+
+  // Once measured, a conversion's nodes are stacked a gap apart, in the
+  // same undo as the conversion, and brought into view.
+  useEffect(() => {
+    if (!arranging.length) return;
+    const heights = new Map<string, number>();
+    for (const node of nodes) {
+      const height = node.measured?.height;
+      if (height && arranging.includes(node.id)) heights.set(node.id, height);
+    }
+    if (heights.size < arranging.length) return;
+    setArranging([]);
+    const next = arrange(doc, heights, GAP);
+    change(() => next, `convert ${arranging[0]}`);
+    const placed = arranging.map(each => next.nodes![each].ui!);
+    const left = Math.min(...placed.map(at => at.x ?? 0));
+    const top = Math.min(...placed.map(at => at.y ?? 0));
+    const right = Math.max(...placed.map(at => (at.x ?? 0) + NODE_WIDTH));
+    const bottom = Math.max(
+      ...arranging.map(
+        each => (next.nodes![each].ui!.y ?? 0) + heights.get(each)!,
+      ),
+    );
+    if (box.current) {
+      void flow.setViewport(
+        viewOf(
+          {x: left, y: top, width: right - left, height: bottom - top},
+          box.current,
+        ),
+      );
+    }
+  }, [arranging, nodes, doc, change, flow]);
 
   const onNodesChange: OnNodesChange = useCallback(changes => {
     setNodes(before => changes.applyTo(before));
@@ -876,6 +995,35 @@ function Canvas({
                     ),
                   )
                 }
+                onReconnect={(old, connection) =>
+                  change(now =>
+                    connect(
+                      setInput(
+                        now,
+                        old.target,
+                        old.targetHandle ?? '',
+                        undefined,
+                      ),
+                      {
+                        from: connection.source,
+                        output: connection.sourceHandle ?? '',
+                        to: connection.target,
+                        input: connection.targetHandle ?? '',
+                      },
+                    ),
+                  )
+                }
+                onReconnectEnd={(_, edge, __, state) => {
+                  if (state.isValid) return;
+                  change(now =>
+                    setInput(
+                      now,
+                      edge.target,
+                      edge.targetHandle ?? '',
+                      undefined,
+                    ),
+                  );
+                }}
                 isValidConnection={isValidConnection}
                 deleteKeyCode={['Backspace', 'Delete']}
                 minZoom={MIN_ZOOM}

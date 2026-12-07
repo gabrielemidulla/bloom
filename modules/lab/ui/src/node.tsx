@@ -25,28 +25,39 @@ import {
 import {Handle, type NodeProps, Position} from '@xyflow/react';
 import {
   CopyIcon,
+  DicesIcon,
   EllipsisIcon,
+  MinusIcon,
   PlayIcon,
   PlugIcon,
+  PlusIcon,
   Trash2Icon,
+  UnplugIcon,
   UploadIcon,
   WorkflowIcon,
-  XIcon,
 } from 'lucide-react';
-import {useEffect, useId, useRef, useState} from 'react';
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 
-import type {InputSpec, Node, NodeType, Painter} from './api';
+import type {InputSpec, Link, Node, NodeType, Painter} from './api';
 import {
   connect,
   folded,
   inputsOf,
   isLink,
   limits,
+  promptRole,
   refusal,
   setInput,
   type Socket,
   supported,
-  toClassic,
   unconvertible,
   type Value,
 } from './graph';
@@ -60,10 +71,15 @@ function given<T>(value: T | null | undefined): value is T {
 }
 
 /** Optional settings past this many fold under "More settings". */
-const FOLD = 3;
+const FOLD = 6;
 
-// Monochrome, so a socket's shape says what it carries. Handles, which
-// never leave one model call, are capsules; their labels tell them apart.
+/** A socket type's colour, as a `--socket` its marks and wires read. */
+export function socketColour(type: Socket): CSSProperties {
+  return {'--socket': `var(--socket-${type})`} as CSSProperties;
+}
+
+// A socket's colour says what it carries, its shape says it again without
+// colour: handles, which never leave one model call, are capsules.
 const HANDLE = 'w-4! rounded-full';
 const SHAPE: Record<Socket, string> = {
   text: 'rounded-full',
@@ -75,6 +91,21 @@ const SHAPE: Record<Socket, string> = {
   conditioning: HANDLE,
   latent: HANDLE,
 };
+
+/** A socket's mark off the canvas: in the legend and a step's from-line. */
+export function SocketMark({type}: {type: Socket}) {
+  return (
+    <span
+      aria-hidden
+      data-socket={type}
+      style={socketColour(type)}
+      className={cn(
+        'inline-block size-2.5 shrink-0 bg-(--socket)',
+        SHAPE[type],
+      )}
+    />
+  );
+}
 
 function Socket({
   kind,
@@ -95,14 +126,20 @@ function Socket({
       id={name}
       position={kind === 'target' ? Position.Left : Position.Right}
       aria-label={label}
+      data-socket={type}
+      style={socketColour(type)}
       className={cn(
-        'size-3! border-2! border-muted-foreground! transition-colors duration-(--duration-fast)',
-        connected ? 'bg-foreground! border-foreground!' : 'bg-background!',
+        'size-3! border-2! border-(--socket)! transition-colors duration-(--duration-fast)',
+        connected ? 'bg-(--socket)!' : 'bg-card!',
         SHAPE[type],
       )}
     />
   );
 }
+
+// Shown on hover and focus where a pointer can hover; always on touch.
+const QUIET =
+  'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100 aria-expanded:opacity-100';
 
 /**
  * The keyboard's and the finger's way to connect an input: the outputs
@@ -111,11 +148,11 @@ function Socket({
 function ConnectMenu({
   node,
   input,
-  compact,
+  quiet,
 }: {
   node: string;
   input: InputSpec;
-  compact: boolean;
+  quiet: boolean;
 }) {
   const {doc, types, change} = useLab();
   const choices = Object.entries(doc.nodes ?? {}).flatMap(([id, other]) =>
@@ -136,12 +173,11 @@ function ConnectMenu({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size={compact ? 'icon-sm' : 'sm'}
+          size="icon-sm"
           aria-label={`Connect ${input.label}`}
-          className="nodrag -my-1"
+          className={cn('nodrag -my-1 shrink-0', quiet && QUIET)}
         >
           <PlugIcon />
-          {!compact && 'Connect'}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
@@ -163,11 +199,12 @@ function ConnectMenu({
                 )
               }
             >
+              <SocketMark type={output.type} />
               <span className="truncate">
-                {output.label} of “{id}”
+                {title} · {output.label}
               </span>
-              <span className="ml-auto pl-4 text-caption text-muted-foreground">
-                {title}
+              <span className="ml-auto pl-4 font-mono text-caption text-muted-foreground">
+                {id}
               </span>
             </DropdownMenuItem>
           ))
@@ -217,7 +254,11 @@ function Field({
         value={chosen}
         onValueChange={next => set(next === DEFAULT ? undefined : next)}
       >
-        <SelectTrigger id={id} className="nodrag h-9" aria-invalid={invalid}>
+        <SelectTrigger
+          id={id}
+          className="nodrag h-8 w-36 shrink-0 rounded-md px-2.5 text-label"
+          aria-invalid={invalid}
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -239,7 +280,7 @@ function Field({
   }
   if (field.kind === 'picture') {
     return (
-      <div className="flex flex-col gap-2">
+      <div className="flex basis-full flex-col gap-2">
         {typeof value === 'string' && (
           <Picture
             id={value}
@@ -276,6 +317,7 @@ function Field({
     return (
       <NumberField
         id={id}
+        node={node}
         input={input}
         painter={painter}
         value={typeof value === 'number' ? value : undefined}
@@ -285,7 +327,8 @@ function Field({
     );
   }
   const text = typeof value === 'string' ? value : '';
-  const Control = field.kind === 'long_text' ? Textarea : Input;
+  const long = field.kind === 'long_text';
+  const Control = long ? Textarea : Input;
   return (
     <Control
       id={id}
@@ -295,20 +338,28 @@ function Field({
       aria-invalid={invalid}
       className={cn(
         'nodrag nowheel',
-        field.kind === 'long_text' && 'min-h-16 resize-y py-2',
+        long ? 'min-h-16 basis-full resize-y py-2' : 'h-8 w-36 px-2.5',
       )}
       onChange={event => set(event.target.value)}
     />
   );
 }
 
+/** How far a stepper's − and + move a number. */
+function stepOf(integer: boolean, maximum: number | undefined): number {
+  if (integer) return 1;
+  return given(maximum) && maximum <= 1 ? 0.05 : 0.5;
+}
+
 /**
  * A number, kept as typed while it is not one yet (`-`, `1.`, out of
  * range): only a number in range is saved. A model's setting takes the
- * range its model declares.
+ * range its model declares. Most step with − and + or the arrow keys; a
+ * seed instead is new at each run until one is kept.
  */
 function NumberField({
   id,
+  node,
   input,
   painter,
   value,
@@ -316,13 +367,16 @@ function NumberField({
   onChange,
 }: {
   id: string;
+  node: string;
   input: InputSpec;
   painter: Painter | null;
   value: number | undefined;
   invalid: boolean;
   onChange: (value: number | undefined) => void;
 }) {
+  const lab = useLab();
   const field = input.field!;
+  const integer = field.integer ?? false;
   const {minimum, maximum} = limits(input, painter);
   const [text, setText] = useState(value === undefined ? '' : String(value));
   useEffect(() => {
@@ -332,41 +386,117 @@ function NumberField({
   }, [value]);
   const fits = (number: number) =>
     Number.isFinite(number) &&
-    (!field.integer || Number.isInteger(number)) &&
+    (!integer || Number.isInteger(number)) &&
     !(given(minimum) && number < minimum) &&
     !(given(maximum) && number > maximum);
   const wrong = text !== '' && !fits(Number(text));
-  const whole = field.integer ? ', whole' : '';
+  const whole = integer ? ', whole' : '';
   const range =
     given(minimum) && given(maximum)
       ? `From ${minimum} to ${maximum}${whole}.`
       : given(minimum)
         ? `At least ${minimum}${whole}.`
-        : field.integer
+        : integer
           ? 'A whole number.'
           : 'A number.';
+
+  const seed = input.name === 'seed';
+  const step = stepOf(integer, maximum);
+  const by = (times: number) => {
+    const start = typeof field.default === 'number' ? field.default : null;
+    const from = value ?? start ?? minimum ?? 0;
+    // Rounded to the step, so 0.1 + 0.05 is not 0.15000000000000002.
+    let next = Number((from + times * step).toFixed(2));
+    if (given(minimum)) next = Math.max(minimum, next);
+    if (given(maximum)) next = Math.min(maximum, next);
+    onChange(next);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (seed || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+    event.preventDefault();
+    by(event.key === 'ArrowUp' ? 1 : -1);
+  };
+  const last = lab.run?.nodes[node]?.outputs?.seed;
+  const fresh = value === undefined;
+  const stepper = (label: string, times: number, Icon: typeof PlusIcon) => (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label={`${label} ${input.label}`}
+      className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground [&_svg]:size-3.5"
+      onClick={() => by(times)}
+    >
+      <Icon />
+    </button>
+  );
   return (
     <>
-      <Input
-        id={id}
-        inputMode={field.integer ? 'numeric' : 'decimal'}
-        value={text}
-        placeholder={
-          field.placeholder ??
-          (given(field.default) ? String(field.default) : undefined)
-        }
-        aria-invalid={invalid || wrong}
-        aria-describedby={wrong ? `${id}-range` : undefined}
-        className="nodrag h-9"
-        onChange={event => {
-          const next = event.target.value.trim();
-          setText(next);
-          if (next === '') onChange(undefined);
-          else if (fits(Number(next))) onChange(Number(next));
-        }}
-      />
+      <div
+        className={cn(
+          'flex h-8 w-36 shrink-0 items-center rounded-md border border-input bg-background px-0.5 shadow-xs transition-colors focus-within:border-foreground hover:border-foreground/30',
+          (invalid || wrong) && 'border-destructive',
+        )}
+      >
+        {!seed && stepper('Less', -1, MinusIcon)}
+        <input
+          id={id}
+          role={seed ? undefined : 'spinbutton'}
+          aria-valuenow={seed ? undefined : value}
+          aria-valuemin={seed ? undefined : minimum}
+          aria-valuemax={seed ? undefined : maximum}
+          inputMode={integer ? 'numeric' : 'decimal'}
+          value={text}
+          placeholder={
+            field.placeholder ??
+            (given(field.default) ? String(field.default) : undefined)
+          }
+          aria-invalid={invalid || wrong}
+          aria-describedby={wrong ? `${id}-range` : undefined}
+          className={cn(
+            'nodrag h-full min-w-0 flex-1 bg-transparent text-label tabular-nums outline-none placeholder:text-muted-foreground',
+            seed ? 'pl-2' : 'text-center',
+          )}
+          onKeyDown={onKeyDown}
+          onChange={event => {
+            const next = event.target.value.trim();
+            setText(next);
+            if (next === '') onChange(undefined);
+            else if (fits(Number(next))) onChange(Number(next));
+          }}
+        />
+        {seed ? (
+          <button
+            type="button"
+            aria-pressed={fresh}
+            aria-label="New seed each run"
+            title={
+              fresh ? 'New each run' : 'Kept: press for a new one each run'
+            }
+            className={cn(
+              'nodrag flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent [&_svg]:size-3.5',
+              fresh ? 'text-foreground' : 'text-muted-foreground',
+            )}
+            onClick={() =>
+              onChange(
+                fresh
+                  ? last?.type === 'number'
+                    ? last.value
+                    : Math.floor(Math.random() * ((maximum ?? 0) + 1))
+                  : undefined,
+              )
+            }
+          >
+            <DicesIcon />
+          </button>
+        ) : (
+          stepper('More', 1, PlusIcon)
+        )}
+      </div>
       {wrong && (
-        <p id={`${id}-range`} className="text-caption text-destructive">
+        <p
+          id={`${id}-range`}
+          className="basis-full text-right text-caption text-destructive"
+        >
           {range}
         </p>
       )}
@@ -374,6 +504,26 @@ function NumberField({
   );
 }
 
+/** Where a wired input on a step of the list takes its value from. */
+function From({link}: {link: Link}) {
+  const {doc, types} = useLab();
+  const source = types.get(doc.nodes?.[link.from]?.type ?? '');
+  const output = source?.outputs?.find(each => each.name === link.output);
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+      {output && <SocketMark type={output.type} />}
+      <span className="truncate">
+        {source?.title ?? 'A missing node'}
+        {output && ` · ${output.label}`}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * One input: wired, a row with its socket and label; else its control
+ * beside its label, or under it for long text and pictures.
+ */
 function InputRow({
   node,
   data,
@@ -391,8 +541,52 @@ function InputRow({
   const id = useId();
   const value = data.inputs?.[input.name];
   const link = isLink(value) ? value : null;
+  const wide =
+    !link &&
+    (input.field?.kind === 'long_text' || input.field?.kind === 'picture');
+  let end: ReactNode = null;
+  if (link) {
+    end = (
+      <>
+        {!sockets && <From link={link} />}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={cn('nodrag -my-1 shrink-0', sockets && QUIET)}
+          aria-label={`Disconnect ${input.label}`}
+          onClick={() =>
+            change(doc => setInput(doc, node, input.name, undefined))
+          }
+        >
+          <UnplugIcon />
+        </Button>
+      </>
+    );
+  } else if (input.field) {
+    end = (
+      <>
+        {input.type && <ConnectMenu node={node} input={input} quiet />}
+        <Field
+          node={node}
+          input={input}
+          value={value}
+          invalid={invalid}
+          painter={painter}
+          id={id}
+        />
+      </>
+    );
+  } else if (input.type) {
+    end = <ConnectMenu node={node} input={input} quiet={sockets} />;
+  }
   return (
-    <div className="relative px-4 py-1.5">
+    <div
+      data-wired={link ? '' : undefined}
+      className={cn(
+        'group/row relative flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1.5 px-4 py-0.5',
+        wide && 'py-1.5',
+      )}
+    >
       {sockets && input.type && (
         <Socket
           kind="target"
@@ -402,48 +596,18 @@ function InputRow({
           connected={link !== null}
         />
       )}
-      <div className="flex min-h-7 items-center justify-between gap-2">
-        <label
-          htmlFor={input.field && !link ? id : undefined}
-          className={cn(
-            'text-caption text-muted-foreground',
-            invalid && 'text-destructive',
-          )}
-        >
-          {input.label}
-          {input.required && <span className="sr-only"> (needed)</span>}
-        </label>
-        {input.type && !link && (
-          <ConnectMenu node={node} input={input} compact={!!input.field} />
+      <label
+        htmlFor={input.field && !link ? id : undefined}
+        className={cn(
+          'min-w-0 flex-1 truncate text-caption',
+          link ? 'text-foreground' : 'text-muted-foreground',
+          invalid && 'text-destructive',
         )}
-      </div>
-      {link ? (
-        <div className="flex items-center gap-1 rounded-(--radius-chip) bg-muted py-1 pr-1 pl-2.5 text-caption">
-          <span className="min-w-0 flex-1 truncate">from “{link.from}”</span>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="nodrag"
-            aria-label={`Disconnect ${input.label}`}
-            onClick={() =>
-              change(doc => setInput(doc, node, input.name, undefined))
-            }
-          >
-            <XIcon />
-          </Button>
-        </div>
-      ) : (
-        input.field && (
-          <Field
-            node={node}
-            input={input}
-            value={value}
-            invalid={invalid}
-            painter={painter}
-            id={id}
-          />
-        )
-      )}
+      >
+        {input.label}
+        {input.required && <span className="sr-only"> (needed)</span>}
+      </label>
+      {end}
     </div>
   );
 }
@@ -503,10 +667,13 @@ function Made({
   const pictures = Object.values(outputs).flatMap(output =>
     output.type === 'image' ? [output] : [],
   );
+  // Generate image and KSampler alike say the seed they drew.
   const seed =
-    type.type === 'model.generate_image' && outputs.seed?.type === 'number'
+    (type.type === 'model.generate_image' || type.type === 'sd.sampler') &&
+    outputs.seed?.type === 'number'
       ? outputs.seed.value
       : null;
+  const kept = data.inputs?.seed === seed;
   return (
     <div className="flex flex-col gap-2 border-t px-4 py-3 empty:hidden">
       {run.state === 'running' && given(run.progress) && (
@@ -534,8 +701,23 @@ function Made({
         </button>
       ))}
       {seed !== null && (
-        <p className="text-caption text-muted-foreground">
-          Seed <span className="font-mono">{seed}</span>
+        <p className="flex min-h-7 items-center gap-2 text-caption text-muted-foreground">
+          <span>
+            Seed <span className="font-mono">{seed}</span>
+          </span>
+          {!kept && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="nodrag -my-1 h-7 px-2"
+              aria-label={`Keep seed ${seed}`}
+              onClick={() =>
+                lab.change(doc => setInput(doc, node, 'seed', seed))
+              }
+            >
+              Keep
+            </Button>
+          )}
         </p>
       )}
       {run.state === 'failed' && run.error && (
@@ -554,9 +736,15 @@ function Made({
   );
 }
 
+// A prompt's header says which side of a KSampler it is on.
+const ROLE = {
+  positive: {label: 'Positive', tint: 'bg-success/10'},
+  negative: {label: 'Negative', tint: 'bg-destructive/10'},
+};
+
 /**
  * A node: on the canvas with its sockets, or as a step of the phone's list
- * without them, where the "from" chips and Connect are its connections.
+ * without them, where each wired input says where it takes from.
  */
 export function NodeCard({
   id,
@@ -603,6 +791,8 @@ export function NodeCard({
       ),
     ),
   );
+  const side = promptRole(lab.doc, id);
+  const role = side ? ROLE[side] : null;
 
   return (
     <div
@@ -615,13 +805,21 @@ export function NodeCard({
           'border-destructive',
       )}
     >
-      <header className="flex items-center gap-2 py-2 pr-2 pl-4">
-        <div className="min-w-0 flex-1">
-          <h3 className="truncate font-medium">{type.title}</h3>
-          <p className="truncate font-mono text-caption text-muted-foreground">
-            {id}
-          </p>
-        </div>
+      {/* Inside the card's border, so its corners are the border's less. */}
+      <header
+        className={cn(
+          'flex items-center gap-2 rounded-t-[calc(var(--radius-card)-1px)] border-b py-1.5 pr-1.5 pl-4',
+          role?.tint ?? 'bg-muted',
+        )}
+      >
+        <h3 className="min-w-0 flex-1 truncate font-medium">
+          {type.title}
+          {role && (
+            <span className="ml-2 text-caption font-normal text-muted-foreground">
+              {role.label}
+            </span>
+          )}
+        </h3>
         <Status run={run} />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -635,6 +833,11 @@ export function NodeCard({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            {/* Its id, which links and the run's log name it by. */}
+            <DropdownMenuLabel className="font-mono text-caption font-normal text-muted-foreground">
+              {id}
+            </DropdownMenuLabel>
+            <DropdownMenuSeparator />
             {/* It runs in the call of the VAE Decode it feeds. */}
             {!folded(type) && (
               <DropdownMenuItem onSelect={() => lab.runTo(id)}>
@@ -645,9 +848,7 @@ export function NodeCard({
             {convertible && (
               <DropdownMenuItem
                 disabled={why !== null}
-                onSelect={() =>
-                  lab.change(doc => toClassic(doc, id, lab.types))
-                }
+                onSelect={() => lab.convert(id)}
               >
                 <WorkflowIcon />
                 <span className="flex flex-col">
@@ -676,14 +877,33 @@ export function NodeCard({
         </DropdownMenu>
       </header>
       {type.type === 'sd.load_checkpoint' && (
-        <p className="border-t px-4 py-3 text-caption text-muted-foreground">
+        <p className="px-4 pt-2.5 pb-1 text-caption text-muted-foreground">
           {lab.painter
             ? (lab.painter.model_name ?? lab.painter.model)
             : 'No image model serves the Lab yet.'}
         </p>
       )}
+      {sockets && (type.outputs ?? []).length > 0 && (
+        <div className="flex flex-col pt-1.5">
+          {type.outputs!.map(output => (
+            <div
+              key={output.name}
+              className="relative flex min-h-7 items-center justify-end px-4 text-caption"
+            >
+              {output.label}
+              <Socket
+                kind="source"
+                name={output.name}
+                type={output.type}
+                label={`${output.label} out`}
+                connected={linked.has(output.name)}
+              />
+            </div>
+          ))}
+        </div>
+      )}
       {shown.length > 0 && (
-        <div className="flex flex-col border-t py-1.5">
+        <div className="flex flex-col py-1.5">
           {shown.map(input => (
             <InputRow
               key={input.name}
@@ -704,25 +924,6 @@ export function NodeCard({
               {more ? 'Fewer settings' : `More settings (${hidden})`}
             </button>
           )}
-        </div>
-      )}
-      {sockets && (type.outputs ?? []).length > 0 && (
-        <div className="flex flex-col border-t py-1.5">
-          {type.outputs!.map(output => (
-            <div
-              key={output.name}
-              className="relative flex min-h-7 items-center justify-end px-4 text-caption text-muted-foreground"
-            >
-              {output.label}
-              <Socket
-                kind="source"
-                name={output.name}
-                type={output.type}
-                label={`${output.label} out`}
-                connected={linked.has(output.name)}
-              />
-            </div>
-          ))}
         </div>
       )}
       {problems.length > 0 && (

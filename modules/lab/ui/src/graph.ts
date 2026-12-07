@@ -255,25 +255,111 @@ export function move(
   return {...doc, nodes};
 }
 
+/** Where a classic node is read in a text to image chain, as ComfyUI's. */
+const READING: Record<string, number> = {
+  'sd.load_checkpoint': 0,
+  'sd.encode_prompt': 1,
+  'sd.empty_latent': 2,
+  'sd.vae_encode': 2,
+  'sd.sampler': 3,
+  'sd.vae_decode': 4,
+};
+
 /**
- * The nodes in the order a run takes them, each after those feeding it:
- * the module's order, so the phone's list of steps reads as a run goes.
+ * The nodes in an order a run can take them, each after those feeding it,
+ * for the phone's list of steps. Of the nodes ready at each step comes the
+ * one read first: loader, prompts, latent, sampler, decode; then the one
+ * leftmost on the canvas, then the highest.
  */
 export function order(doc: WorkflowIn): string[] {
   const nodes = doc.nodes ?? {};
-  const done: string[] = [];
-  const seen = new Set<string>();
-  const visit = (id: string) => {
-    if (seen.has(id) || !nodes[id]) return;
-    seen.add(id);
-    const fed = Object.entries(nodes[id].inputs ?? {}).sort(([a], [b]) =>
-      a < b ? -1 : a > b ? 1 : 0,
+  const waiting = new Map<string, number>();
+  const feeds = new Map<string, string[]>();
+  for (const [id, node] of Object.entries(nodes)) {
+    const from = new Set(
+      Object.values(node.inputs ?? {}).flatMap(value =>
+        isLink(value) && nodes[value.from] && value.from !== id
+          ? [value.from]
+          : [],
+      ),
     );
-    for (const [, value] of fed) if (isLink(value)) visit(value.from);
-    done.push(id);
+    waiting.set(id, from.size);
+    for (const each of from) feeds.set(each, [...(feeds.get(each) ?? []), id]);
+  }
+  const rank = (id: string) => {
+    const node = nodes[id];
+    return [READING[node.type] ?? 0, node.ui?.x ?? 0, node.ui?.y ?? 0];
   };
-  for (const id of Object.keys(nodes)) visit(id);
-  return done;
+  const before = (a: string, b: string) => {
+    const [left, right] = [rank(a), rank(b)];
+    const at = left.findIndex((each, index) => each !== right[index]);
+    return at === -1 ? false : left[at] < right[at];
+  };
+  const ready = [...waiting].flatMap(([id, count]) => (count ? [] : [id]));
+  const done: string[] = [];
+  while (ready.length) {
+    const next = ready.reduce((best, each) =>
+      before(each, best) ? each : best,
+    );
+    ready.splice(ready.indexOf(next), 1);
+    done.push(next);
+    for (const fed of feeds.get(next) ?? []) {
+      const left = waiting.get(fed)! - 1;
+      waiting.set(fed, left);
+      if (left === 0) ready.push(fed);
+    }
+  }
+  // A loop cannot be saved; were one there, its nodes still show.
+  return [...done, ...Object.keys(nodes).filter(id => !done.includes(id))];
+}
+
+/**
+ * Stacks nodes that share a column with a gap between them, top to bottom
+ * as they are, by the heights they were measured at on the canvas.
+ */
+export function arrange(
+  doc: WorkflowIn,
+  heights: ReadonlyMap<string, number>,
+  gap: number,
+): WorkflowIn {
+  const columns = new Map<number, [string, {x: number; y: number}][]>();
+  for (const id of heights.keys()) {
+    const ui = doc.nodes?.[id]?.ui;
+    if (!ui) continue;
+    const at = {x: ui.x ?? 0, y: ui.y ?? 0};
+    columns.set(at.x, [...(columns.get(at.x) ?? []), [id, at]]);
+  }
+  const places: [string, {x: number; y: number}][] = [];
+  for (const column of columns.values()) {
+    column.sort(([, a], [, b]) => a.y - b.y);
+    let y = column[0][1].y;
+    for (const [id, at] of column) {
+      places.push([id, {x: at.x, y}]);
+      y += heights.get(id)! + gap;
+    }
+  }
+  return move(doc, places);
+}
+
+/**
+ * Which side of a KSampler a CLIP Text Encode feeds: null for another
+ * node, one that feeds neither or both.
+ */
+export function promptRole(
+  doc: WorkflowIn,
+  id: string,
+): 'positive' | 'negative' | null {
+  if (doc.nodes?.[id]?.type !== 'sd.encode_prompt') return null;
+  const sides = new Set(
+    wires(doc).flatMap(({from, to, input}): ('positive' | 'negative')[] =>
+      from === id &&
+      doc.nodes?.[to]?.type === 'sd.sampler' &&
+      (input === 'positive' || input === 'negative')
+        ? [input]
+        : [],
+    ),
+  );
+  return sides.size === 1 ? [...sides][0] : null;
 }
 
 /** Generate image's settings, as the classic nodes' inputs name them. */
@@ -299,7 +385,10 @@ const BEYOND = [
   'reference_3',
   'reference_4',
 ];
-/** The distance between columns of nodes a conversion lays out. */
+/**
+ * The distance between columns of nodes a conversion lays out, and its
+ * guess at a row's height: the canvas then stacks them as measured.
+ */
 const COLUMN = 340;
 const ROW = 300;
 
