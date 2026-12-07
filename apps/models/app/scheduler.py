@@ -568,18 +568,28 @@ class Scheduler:
             return None
         if decided.step is plan.Step.RESTART:
             _LOG.info("Restarting %s: %s", instance.key, decided.reason)
-            # With the spec the restart was planned with: its own, or this
-            # request's where it needs more than the instance was granted.
-            own = decided.placement in instance.spec.placements
-            restarted = await self._place(
-                instance.spec if own else spec, decided
-            )
+            restarted = await self._place(decided.spec, decided)
             if restarted is None:
                 return None
+            restarted.pinned = instance.pinned
             restarted.keep_alive = max(
                 restarted.keep_alive, instance.keep_alive, spec.keep_alive
             )
+            if (
+                decided.spec is not instance.spec
+                and restarted.spec is instance.spec
+            ):
+                # Restarted for this request, it failed and started again
+                # as it was, short of what the request needs.
+                self.release(restarted)
+                raise LoadFailedError(
+                    f"{instance.key!r} failed to start with the memory this "
+                    "request needs, and runs again as it was"
+                )
             return restarted
+        if decided.spec is not None:
+            # It holds more in place for this request.
+            instance.spec, instance.placement = decided.spec, decided.placement
         self._start(instance)
         instance.keep_alive = max(instance.keep_alive, spec.keep_alive)
         return instance
@@ -596,7 +606,7 @@ class Scheduler:
         # Shielded: a caller that disconnects mid-load must not leave a
         # half-loaded instance behind, nor one busy for ever.
         load = asyncio.ensure_future(
-            self._load(placed, decided.victims, decided.fallback_mb)
+            self._load(placed, decided.victims, decided.fallback)
         )
         load.add_done_callback(_retrieve)
         try:
@@ -685,14 +695,14 @@ class Scheduler:
         self,
         instance: ledger.Instance,
         victims: Sequence[ledger.Instance],
-        fallback_mb: int = 0,
+        fallback: ledger.Instance | None = None,
     ) -> ledger.Instance | None:
         """Evicts the victims, spawns the engine and waits for its health.
 
-        If the engine fails, a restart in place starts again in the grant
-        it had (`fallback_mb`), and anything else on the next candidate
-        device; when none is left, the instance is dropped and every
-        waiter gets the error.
+        If the engine fails, a restart in place starts again as it was
+        (`fallback`), and anything else on the next candidate device; when
+        none is left, the instance is dropped and every waiter gets the
+        error.
 
         Returns:
             The ready instance, busy with one request: `instance`, or its
@@ -706,7 +716,7 @@ class Scheduler:
         try:
             spawned = await self._spawn_in_room(instance)
         except Exception as error:  # Engines fail in many ways.
-            return await self._load_instead(instance, error, fallback_mb)
+            return await self._load_instead(instance, error, fallback)
         if not spawned:
             self._drop(instance)
             instance.settled.set()
@@ -725,9 +735,12 @@ class Scheduler:
         return instance
 
     async def _load_instead(
-        self, instance: ledger.Instance, error: Exception, fallback_mb: int
+        self,
+        instance: ledger.Instance,
+        error: Exception,
+        fallback: ledger.Instance | None,
     ) -> ledger.Instance | None:
-        """Loads a failed instance in its old grant, or on a later device.
+        """Loads a failed instance as it was, or on a later device.
 
         Returns:
             As `_load`.
@@ -739,11 +752,12 @@ class Scheduler:
         spec, device = instance.spec, instance.placement.device
         message = f"{instance.key!r} failed to start on {device}: {error}"
         self._drop(instance)
-        if fallback_mb:
-            # It ran in that grant a moment ago: likelier to start again
-            # there than anywhere else.
+        if fallback is not None:
+            # It ran so a moment ago: likelier to start again so than
+            # anywhere else.
+            spec = fallback.spec
             decided = plan.Plan(
-                plan.Step.SHRINK, instance.placement, fallback_mb
+                plan.Step.SHRINK, fallback.placement, fallback.reserved_mb
             )
         else:
             devices = [placement.device for placement in spec.placements]

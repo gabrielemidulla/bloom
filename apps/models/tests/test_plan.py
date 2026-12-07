@@ -5,6 +5,7 @@ clock or event loop is involved.
 """
 
 import copy
+import dataclasses
 import random
 
 import pytest
@@ -570,12 +571,16 @@ def test_a_request_needing_more_than_the_grant_restarts_it_larger() -> None:
     a = _instance("a", 5000, last_used=_WARM)
 
     # Reference pictures raise this request's least to 4 GB.
-    decided = _plan(_spec("b", 6000, 4000), [b, a], _readings(gpu=9000))
+    pictures = _spec("b", 6000, 4000)
+    decided = _plan(pictures, [b, a], _readings(gpu=9000))
 
     assert decided.step is plan.Step.RESTART
     assert decided.grant_mb == 4000
     assert decided.victims == (b,)
-    assert decided.placement.need.min_mb == 4000
+    assert decided.spec is pictures
+    assert decided.placement is pictures.placements[0]
+    # If it fails to start so, it starts again as it was.
+    assert decided.fallback is b
 
 
 def test_a_request_needing_more_than_the_grant_waits_while_it_is_busy() -> None:
@@ -593,6 +598,64 @@ def test_a_request_within_the_grant_reuses_it() -> None:
     decided = _plan(_spec("b", 6000, 4000), [b, a], _readings(gpu=9000))
 
     assert decided.step is plan.Step.REUSE
+
+
+def _with_ram(least: int) -> ledger.LoadSpec:
+    """A spec that holds 5 GB of RAM at its least, 1 GB at its want."""
+    need = ledger.Need(6000, least, 1000, 5000)
+    return ledger.LoadSpec(
+        "b", "fake", (ledger.Placement("cuda:0", need),), 300
+    )
+
+
+def test_a_request_within_the_grant_holds_the_ram_it_needs_in_place() -> None:
+    b = _instance("b", 4000, spec=_with_ram(2000), last_used=_WARM)
+    assert ledger.held(b, "cpu") == 3000
+    pictures = _with_ram(4000)
+
+    decided = _plan(pictures, [b])
+
+    # At its own least it holds 5 GB of RAM, not 3: no restart needed.
+    assert decided.step is plan.Step.REUSE
+    assert decided.spec is pictures
+    assert ledger.needs(decided.placement, decided.grant_mb)["cpu"] == 5000
+
+
+def test_without_ram_for_it_in_place_the_instance_restarts_larger() -> None:
+    b = _instance("b", 4000, spec=_with_ram(2000))
+
+    decided = _plan(_with_ram(4000), [b], _readings(gpu=10_000, cpu=4000))
+
+    assert decided.step is plan.Step.RESTART
+    assert decided.grant_mb == 6000
+
+
+def test_a_request_needing_more_never_unloads_a_neighbour() -> None:
+    b = _instance("b", 2000, spec=_spec("b", 6000, 2000))
+    a = _instance("a", 5000, spec=_spec("a", 5000))
+    a.spec = dataclasses.replace(a.spec, name="Qwen4")
+
+    decided = _plan(_spec("b", 6000, 5000), [b, a], _readings(gpu=9000))
+
+    # Even one long idle would take its memory back at its next request,
+    # and both would load again for nothing.
+    assert decided.step is plan.Step.REFUSE
+    assert decided.reason == (
+        "it needs at least 4.9 GB on the GPU for this request, and can have "
+        "3.9 GB there next to Qwen4"
+    )
+    assert decided.causes == {"models"}
+
+
+def test_a_pinned_instance_needing_more_is_not_in_its_own_way() -> None:
+    b = _instance("b", 2000, spec=_spec("b", 6000, 2000), pinned=True)
+    a = _instance("a", 2500, busy=1)
+
+    decided = _plan(_spec("b", 6000, 4000), [b, a], _readings(gpu=5000))
+
+    assert decided.step is plan.Step.REFUSE
+    assert "pinned" not in decided.reason
+    assert decided.causes == {"models"}
 
 
 def test_a_regrown_instance_is_not_restarted_again_as_things_stand() -> None:

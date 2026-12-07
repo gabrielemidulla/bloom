@@ -201,7 +201,9 @@ def for_references(
     """Returns `spec` with the least a request's reference pictures need.
 
     Each past the first adds `memory.ref_mb` to the least on a GPU, up to
-    the want; an instance granted less restarts for the request. What the
+    the want; an instance granted less restarts for the request (`plan`).
+    Measured on CUDA, it is applied to Metal as it is: there a grant and
+    RAM are one memory, both reserved in full. What the
     extra grant holds goes to sampling, not to weights: the RAM it keeps
     there is the RAM it keeps at its own least (measured with references).
     """

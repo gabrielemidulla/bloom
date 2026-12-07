@@ -100,7 +100,8 @@ class Note:
         code: Stable identifier: `shared` (less memory than it wants, next
             to other models or programs) or `cpu` (on the CPU, slowly);
             while it loads, `reloaded` (unloaded earlier for another model
-            or other programs) or `restarted` (to run faster).
+            or other programs) or `restarted` (to run faster, or with the
+            memory a request needs).
         message: A sentence saying what and why.
     """
 

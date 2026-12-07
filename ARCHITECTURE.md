@@ -807,8 +807,10 @@ engines** — never another model manager, or two things would own the VRAM.
   GPU; `memory.one_piece` says an image variant's want was measured
   decoding in one piece (without it, it always decodes in tiles);
   `memory.ref_mb` is what each reference picture past the first adds to
-  that least, for the request that sends them: an instance granted less
-  restarts for it once idle, as a new load would be planned. A
+  that least, for the request that sends them: an instance granted enough
+  has the RAM that least needs reserved in place, if free; one granted
+  less restarts for it once idle, grown as any restart to grow, only into
+  free memory; else the request is refused, saying how many would fit. A
   `llamacpp` variant may be split in shards, carry a vision projector
   (`component: mmproj`, run on the CPU), and declare what Bloom computes
   its placement from: a fixed `context` (never shrunk; refused with a
@@ -889,7 +891,8 @@ engines** — never another model manager, or two things would own the VRAM.
   keeps it from flapping. What an instance gave up is a **note** in
   `GET /loaded` and its events; while it loads, a note also says why it
   loads again (`reloaded`: unloaded for another model, by name, or for
-  other programs; `restarted`), and a streamed chat completion that waits
+  other programs; `restarted`: to run faster, or with the memory a request
+  needs), and a streamed chat completion that waits
   for the load starts with a `loading` chunk carrying them, which the SDK
   agent hands on as a `loading` event. The rules are in
   [the scheduler](apps/docs/content/docs/concepts/models-and-roles.mdx).

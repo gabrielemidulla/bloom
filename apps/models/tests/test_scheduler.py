@@ -444,11 +444,12 @@ async def test_too_large_for_every_device_is_refused() -> None:
 
 async def test_a_request_needing_more_restarts_its_instance_once_idle() -> None:
     engine = FakeEngine()
-    scheduler = _scheduler(engine, FakeClock())
-    first = await scheduler.acquire(_spec("a", 6000))
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 6000
     small = await scheduler.acquire(_spec("b", 8000, min_mb=2000))
     assert small.reserved_mb == 4000
-    scheduler.release(first)
+    devices.foreign["cuda:0"] = 0
 
     # Its next request (more reference pictures) needs at least 5 GB.
     larger = asyncio.create_task(
@@ -459,10 +460,97 @@ async def test_a_request_needing_more_restarts_its_instance_once_idle() -> None:
     scheduler.release(small)
     grown = await larger
 
-    assert grown.reserved_mb >= 5000
+    assert grown.reserved_mb == 8000
     assert engine.spawned[-1] == ("b", "cuda:0")
     assert "b" in engine.stopped
     scheduler.release(grown)
+
+
+async def test_a_request_needing_more_never_unloads_a_neighbour() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    async with scheduler.use(_spec("a", 6000)):
+        pass
+    async with scheduler.use(_spec("b", 8000, min_mb=2000)) as small:
+        assert small.reserved_mb == 4000
+
+    with pytest.raises(sched.InsufficientMemoryError, match="next to a"):
+        await scheduler.acquire(_spec("b", 8000, min_mb=5000))
+
+    # Neither was unloaded: "a" would take its memory back at its next
+    # request.
+    assert engine.stopped == []
+    assert scheduler.get("b").reserved_mb == 4000
+
+
+async def test_a_pinned_instance_restarted_for_a_request_stays_pinned() -> None:
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 6000
+    async with scheduler.use(_spec("b", 8000, min_mb=2000)):
+        pass
+    scheduler.pin("b", True)
+    devices.foreign["cuda:0"] = 0
+
+    async with scheduler.use(_spec("b", 8000, min_mb=5000)) as grown:
+        assert grown.reserved_mb == 8000
+
+    assert grown.pinned
+
+
+async def test_a_restart_for_a_request_that_fails_starts_again_as_it_was() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 6000
+    async with scheduler.use(_spec("b", 8000, min_mb=2000)):
+        pass
+    devices.foreign["cuda:0"] = 0
+    failures = iter([True])
+    spawn = engine.spawn
+
+    async def flaky(
+        spec: ledger.LoadSpec, device: str, grant_mb: int
+    ) -> FakeHandle:
+        if next(failures, False):
+            raise RuntimeError("out of memory")
+        return await spawn(spec, device, grant_mb)
+
+    engine.spawn = flaky
+
+    with pytest.raises(sched.LoadFailedError, match="runs again as it was"):
+        await scheduler.acquire(_spec("b", 8000, min_mb=5000))
+
+    again = scheduler.get("b")
+    assert again.reserved_mb == 4000
+    assert again.placement.need.min_mb == 2000
+    assert again.busy == 0
+
+
+async def test_a_request_needing_more_ram_holds_it_in_place() -> None:
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 4000
+    text = _spec("b", 8000, min_mb=2000, ram_mb=1000)
+    async with scheduler.use(text) as instance:
+        assert instance.reserved_mb == 6000
+        assert scheduler.used_mb("cpu") == 3000
+    # Its grant holds the request's least, not the RAM it needs there.
+    pictures = dataclasses.replace(
+        text,
+        placements=(
+            ledger.Placement("cuda:0", ledger.Need(8000, 5000, 1000, 6000)),
+        ),
+    )
+
+    async with scheduler.use(pictures) as same:
+        assert same is instance
+        assert scheduler.used_mb("cpu") == 5000
+    assert engine.spawned == [("b", "cuda:0")]
 
 
 async def test_unload_refuses_busy_instance() -> None:
