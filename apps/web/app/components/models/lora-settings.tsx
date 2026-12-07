@@ -15,6 +15,7 @@ import {
   PasswordInput,
   Segmented,
   Spinner,
+  Switch,
 } from '@bloom/ui';
 import {useLibrarySettings, useUpdateLibrarySettings} from '~/data/queries';
 import type {LibrarySettings, LibrarySettingsIn} from '~/data/types';
@@ -26,6 +27,7 @@ const LEVELS: Array<{value: Level; label: string}> = [
   {value: 'pg13', label: 'PG-13'},
   {value: 'r', label: 'R'},
   {value: 'x', label: 'X'},
+  {value: 'xxx', label: 'XXX'},
 ];
 
 const KEYS: Array<{key: Key; label: string; hint: string}> = [
@@ -101,11 +103,15 @@ function SettingsForm({
 }) {
   const update = useUpdateLibrarySettings();
   const [level, setLevel] = useState<Level>(settings.max_level ?? 'pg13');
+  const [people, setPeople] = useState(settings.allow_real_people ?? false);
 
   function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const change: LibrarySettingsIn = {max_level: level};
+    const change: LibrarySettingsIn = {
+      max_level: level,
+      allow_real_people: people,
+    };
     for (const {key} of KEYS) {
       const given = String(form.get(key) ?? '').trim();
       // Left empty, a key stays as it is: Remove is how it goes.
@@ -136,7 +142,8 @@ function SettingsForm({
       <DialogHeader>
         <DialogTitle>Library settings</DialogTitle>
         <DialogDescription>
-          What Find lists and adds, for everyone on this Bloom.
+          What Find lists and adds, for everyone on this Bloom. As the admin,
+          you are responsible for what you add.
         </DialogDescription>
       </DialogHeader>
       <div className="flex flex-col gap-2">
@@ -151,9 +158,28 @@ function SettingsForm({
           className="sm:w-full"
         />
         <p className="text-caption text-muted-foreground">
-          Anything rated above this is never listed or added. Pictures above PG
-          come blurred.
+          Find hides anything rated above this, and Bloom won’t add it. Pictures
+          rated above PG come blurred until someone clicks them.
         </p>
+      </div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <label htmlFor="library-people" className="block text-sm font-medium">
+            Allow models of real people
+          </label>
+          <p
+            id="library-people-hint"
+            className="text-caption text-muted-foreground"
+          >
+            While off, Bloom refuses LoRAs made to draw a real person.
+          </p>
+        </div>
+        <Switch
+          id="library-people"
+          aria-describedby="library-people-hint"
+          checked={people}
+          onCheckedChange={setPeople}
+        />
       </div>
       {KEYS.map(({key, label, hint}) => (
         <KeyField
