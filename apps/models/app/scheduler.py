@@ -375,10 +375,12 @@ class Scheduler:
         """
         deadline = self._clock() + self._queue_timeout
         ticket = object()
+        waited = False
         try:
             while True:
                 instance = await self._live(spec.key)
                 if instance is not None:
+                    waited = True
                     # Waiting on its instance, it must not hold up loads of
                     # other models, nor count twice against the bound.
                     if ticket in self._queue:
@@ -403,15 +405,27 @@ class Scheduler:
                             return placed
                         # Its memory did not come back: planned again.
                         continue
-                if ticket not in self._queue:
-                    self._check_room_to_wait()
-                    self._queue.append(ticket)
+                self._join_queue(ticket, waited)
+                waited = True
                 await self._wait_for_change(deadline)
         finally:
             self._leave_line(spec.key, ticket)
             if ticket in self._queue:
                 self._queue.remove(ticket)
                 await self._notify()
+
+    def _join_queue(self, ticket: object, waited: bool) -> None:
+        """Queues a request, if not yet queued.
+
+        Raises:
+            QueueFullError: The queue is full, and it has not `waited` yet:
+                let in once, it is never turned away for those after it.
+        """
+        if ticket in self._queue:
+            return
+        if not waited:
+            self._check_room_to_wait()
+        self._queue.append(ticket)
 
     def _check_room_to_wait(self) -> None:
         """Raises `QueueFullError` if no other request may wait."""

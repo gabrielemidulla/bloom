@@ -532,6 +532,67 @@ async def test_a_request_waiting_on_its_instance_holds_up_no_other_load() -> (
     scheduler.release(await larger)
 
 
+async def test_a_request_behind_one_awaiting_its_loading_instance_plans() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 5000
+    d = await scheduler.acquire(_spec("d", 3000))
+    c = await scheduler.acquire(_spec("c", 1000))
+    first = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=2000))
+    )
+    await _turns()
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=4500))
+    )
+    await _turns()
+    engine.gate = asyncio.Event()
+    scheduler.release(d)
+    await scheduler.unload("d")
+    await _turns()
+    assert scheduler.get("b").state is ledger.State.LOADING
+
+    # "larger" waits for "b", still loading, out of the queue: "e" plans.
+    scheduler.release(c)
+    e = asyncio.create_task(scheduler.acquire(_spec("e", 1000)))
+    await _turns()
+
+    assert scheduler.get("e") is not None
+    engine.gate.set()
+    for task in (first, e, larger):
+        scheduler.release(await task)
+
+
+async def test_a_request_that_waited_for_its_instance_is_not_turned_away() -> (
+    None
+):
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock(), queue_max=1)
+    async with scheduler.use(_spec("a", 9000)):
+        pass
+    engine.stop_gate = asyncio.Event()
+    # "c" unloads "a"; a request for "a" waits for it to stop...
+    c = asyncio.create_task(scheduler.acquire(_spec("c", 9000)))
+    await _turns()
+    again = asyncio.create_task(scheduler.acquire(_spec("a", 9000)))
+    await _turns()
+    # ...while another fills the queue.
+    other = asyncio.create_task(scheduler.acquire(_spec("z", 5000)))
+    await _turns()
+
+    engine.stop_gate.set()
+    await _turns()
+
+    # Gone, "a" loads afresh: the request waits for it in the queue.
+    assert not again.done()
+    for task in (c, again, other):
+        task.cancel()
+    await asyncio.gather(c, again, other, return_exceptions=True)
+
+
 async def test_a_request_needing_more_unloads_an_idle_neighbour() -> None:
     engine = FakeEngine()
     scheduler = _scheduler(engine, FakeClock())
