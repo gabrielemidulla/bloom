@@ -253,7 +253,7 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 
 The manager folds the graph into the one [picture request](#images) it amounts to, and draws and answers it exactly as `POST /v1/images/generations` would, stream and checks included: the positive text is the `prompt`, the negative the `negative_prompt`, Empty Latent Image the `size`, VAE Encode the `init_image` at that picture's own size, and KSampler's settings the request's `seed`, `steps`, `cfg_scale`, `sampler` and `scheduler`. Nodes the VAE Decode does not take from are ignored. A graph and the request it folds into draw the same picture.
 
-`denoise` is ComfyUI's: below 1, a KSampler runs `steps` steps of a schedule of `steps / denoise`, the last ones, from the picture VAE Encode made. The manager asks the engine for that schedule and the `strength` that keeps exactly those steps, so `steps` must fit within the model's `max_steps` once divided (`parameter_out_of_range`, on the KSampler). A `denoise` below 1 from an Empty Latent Image has no picture to keep.
+`denoise` is ComfyUI's: below 1, a KSampler runs the last `steps` steps of a schedule of `int(steps / denoise)` steps, from the picture VAE Encode made. The manager asks the engine for that schedule and the `strength` that keeps exactly those steps (the engine keeps `min(floor(total × strength) + 1, total)` of them), so `steps` must fit within the model's `max_steps` once divided (`parameter_out_of_range`, on the KSampler). A `denoise` below 1 from an Empty Latent Image has no picture to keep.
 
 Each refusal of the graph names the node it is about in `node`, before anything loads:
 

@@ -195,6 +195,20 @@ def _float32(number: float) -> float:
     return struct.unpack("f", struct.pack("f", number))[0]
 
 
+def _comfyui_schedule(steps: int, denoise: float) -> int:
+    """ComfyUI's KSampler at denoise below 1: `int(steps / denoise)`."""
+    return int(steps / denoise)
+
+
+def _sd_server_keeps(total: int, strength: float) -> int:
+    """The steps sd-server's image templates run of `total`.
+
+    As the DGL at the pin says, `min(floor(steps * strength) + 1, steps)`,
+    the strength a float32.
+    """
+    return min(math.floor(total * _float32(strength)) + 1, total)
+
+
 @hypothesis.given(
     steps=strategies.integers(1, 20),
     denoise=strategies.floats(0.05, 1),
@@ -204,7 +218,7 @@ def _float32(number: float) -> float:
 def test_denoise_runs_its_steps_of_a_longer_schedule_as_in_comfyui(
     steps: int, denoise: float, width: int, height: int
 ) -> None:
-    total = math.floor(steps / denoise + 1e-9)
+    total = _comfyui_schedule(steps, denoise)
     hypothesis.assume(total <= _IMAGE.max_steps)
     settings = {
         "prompt": "a fox",
@@ -217,12 +231,34 @@ def test_denoise_runs_its_steps_of_a_longer_schedule_as_in_comfyui(
 
     assert request.steps == total
     assert request.strength is not None
-    # sd-server runs the last floor(steps × strength) steps, in float32.
-    assert math.floor(total * _float32(request.strength)) == steps
+    assert _sd_server_keeps(total, request.strength) == steps
     assert request.init_image == settings["pixels"]
     assert request.size == "x".join(
         map(str, sdcpp.fit_size(f"{width}x{height}", _IMAGE.size))
     )
+
+
+@pytest.mark.parametrize(
+    ("steps", "denoise", "total"),
+    [(20, 0.5, 40), (1, 0.2, 5), (10, 0.3, 33), (7, 0.28, 24), (3, 1, 3)],
+)
+def test_denoise_keeps_the_steps_comfyui_runs(
+    steps: int, denoise: float, total: int
+) -> None:
+    request = _compile(
+        _chain(
+            {
+                "prompt": "a fox",
+                "steps": steps,
+                "denoise": denoise,
+                "pixels": _picture(64, 64),
+            }
+        )
+    )
+
+    assert request.steps == total
+    assert request.strength is not None
+    assert _sd_server_keeps(total, request.strength) == steps
 
 
 def test_a_picture_at_denoise_one_is_drawn_anew_at_its_own_size() -> None:

@@ -19,7 +19,6 @@ import base64
 from collections.abc import Callable
 import dataclasses
 import io
-import math
 from typing import Annotated, Any, ClassVar, Literal, override
 
 from PIL import Image
@@ -509,10 +508,10 @@ def fold(
 
     CLIP Text Encode is the prompt or the negative prompt, Empty Latent
     Image the size, VAE Encode the picture to start from at its own size,
-    and KSampler the rest. A KSampler at `denoise` below 1 runs `steps`
-    steps of a schedule of `steps / denoise` (ComfyUI's meaning): the
-    request asks for that schedule, with a strength that keeps exactly
-    `steps` of it.
+    and KSampler the rest. A KSampler at `denoise` below 1 runs the last
+    `steps` steps of a schedule of `int(steps / denoise)` (ComfyUI's
+    meaning): the request asks for that schedule, with a strength that
+    keeps exactly `steps` of it.
 
     Args:
         picture: What the graph's VAE Decode draws.
@@ -597,7 +596,8 @@ def _schedule(
 ) -> tuple[int, float]:
     """The steps and strength that run a KSampler's part of a schedule."""
     steps = sampled.steps or image.steps
-    total = math.floor(steps / sampled.denoise + 1e-9)
+    # ComfyUI's KSampler: `int(steps / denoise)`, truncated as Python does.
+    total = int(steps / sampled.denoise)
     most = min(image.max_steps or image.steps, 100)
     if total > most:
         raise problems.ProblemError(
@@ -609,9 +609,13 @@ def _schedule(
             f"most {most}. Lower its steps, or raise its denoise.",
             node=sampled.node,
         )
-    # sd-server runs the last floor(total × strength) steps: a quarter step
-    # more than `steps` keeps exactly `steps`, however it rounds.
-    return total, min(1.0, (steps + 0.25) / total)
+    if steps >= total:
+        return total, 1.0
+    # sd-server's templates (image_helpers.dgl at the pin) keep the last
+    # min(floor(total × strength) + 1, total) steps, in float32. Three
+    # quarters of a step less than `steps` floors to `steps - 1` however
+    # float32 rounds it, so exactly `steps` are kept.
+    return total, (steps - 0.75) / total
 
 
 def _size_of(start: EncodedLatent) -> tuple[int, int]:

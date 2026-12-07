@@ -32,6 +32,10 @@ KEPT = datetime.timedelta(days=1)
 WAIT_FIRST = 2.0
 WAIT_LONGEST = 30.0
 WAIT_MOST = 600.0
+# How the model manager folds a segment into one picture request. Raised
+# when that changes what a segment draws, so no picture drawn the old way
+# is reused: 2 keeps the steps of a partial denoise as ComfyUI does.
+_FOLD = 2
 # Nodes asked again only with a seed: without one, each run should differ.
 _SEEDED = frozenset({"model.chat", "model.generate_image", "sd.sampler"})
 
@@ -127,7 +131,7 @@ def _segment(
         graph[member] = {"type": node.type, "inputs": inputs}
         version = workflow.TYPES[node.type].version
         signature.append([node.type, version, signed])
-    return graph, signature, drawn
+    return graph, [_FOLD, *signature], drawn
 
 
 def _key(

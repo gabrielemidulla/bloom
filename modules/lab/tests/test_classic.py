@@ -12,6 +12,7 @@ import httpx
 from PIL import Image
 import pytest
 
+import executor
 import nodes
 from tests import test_runs
 import workflow
@@ -149,6 +150,20 @@ def test_a_segment_is_cached_whatever_its_nodes_are_called(
     assert ("decode", "cached") in test_runs._nodes(again)
     assert ("k", "cached") in test_runs._nodes(again)
     assert len(test_runs._calls(core, _GRAPH)) == 1
+
+
+def test_a_new_way_of_folding_draws_again(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    core.on("POST", _GRAPH, _painter)
+    with core.client() as client:
+        workflow_id = test_runs._save(client, _chain())
+        test_runs._run(client, workflow_id)
+        monkeypatch.setattr(executor, "_FOLD", executor._FOLD + 1)
+        _, again = test_runs._run(client, workflow_id)
+
+    assert ("decode", "done") in test_runs._nodes(again)
+    assert [len(test_runs._calls(core, _GRAPH))] == [2]
 
 
 def test_a_changed_setting_draws_again(core: testing.FakeCore) -> None:

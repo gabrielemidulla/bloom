@@ -991,9 +991,10 @@ the stream are that endpoint's: CLIP Text Encode is the prompt or the
 negative prompt (empty is none), Empty Latent Image the size, VAE Encode
 the starting picture at its own size, KSampler the seed, steps, CFG,
 sampler and scheduler. `denoise` means what it means in ComfyUI: the
-sampler runs `steps` steps of a schedule of `steps / denoise`, which B
-asks of `sd-server` as that many steps and a strength that keeps exactly
-`steps` of them. What B cannot say (a sampler fed by another sampler,
+sampler runs the last `steps` steps of a schedule of `int(steps /
+denoise)`, which B asks of `sd-server` as that many steps and a strength
+its templates turn back into exactly `steps` (they keep
+`min(floor(total × strength) + 1, total)`). What B cannot say (a sampler fed by another sampler,
 denoise below 1 without a starting picture, a VAE Decode straight from
 a latent it did not sample) is refused with `not_expressible`, and every
 refusal of a graph names its `node`. The handles never leave the request;
