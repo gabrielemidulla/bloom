@@ -23,7 +23,7 @@ Claude goes through Anthropic's OpenAI compatibility layer for now. Anthropic it
 
 Bloom saves a provider only once it answers. **Connect** asks it for its model list (`GET /models`) with the key; OpenRouter's list is public, so its key is checked at `GET /key` first. If either fails, nothing is saved and Bloom says why.
 
-Only `openai_compatible` takes a base URL; the other kinds have their own. It must use `https://`, except for an address on this machine or a private network, such as an Ollama on your LAN, where plain `http://` is allowed. Such a provider is marked `private`, and the dashboard warns that its traffic is not encrypted. Link-local, cloud metadata, multicast and reserved addresses are never allowed. Bloom resolves the name and checks the address again at every request, and never follows a provider's redirect: point the base URL at the final address.
+Only `openai_compatible` and `bloom`, a [GPU worker](/run/cloud/bloom-worker), take a base URL; the other kinds have their own. It must use `https://`, except for an address on this machine or a private network, such as an Ollama on your LAN, where plain `http://` is allowed. Such a provider is marked `private`, and the dashboard warns that its traffic is not encrypted. Link-local, cloud metadata, multicast and reserved addresses are never allowed. Bloom resolves the name and checks the address again at every request, and never follows a provider's redirect: point the base URL at the final address.
 
 Changing a provider's base URL needs its key again in the same change ([`provider_key_required`](/reference/errors#provider_key_required)): a saved key is only ever sent to the address it was entered for.
 
@@ -42,7 +42,7 @@ A provider offers no model until an admin **exposes** some: Bloom lists everythi
 
 Bloom cannot ask most providers what a model can do, so it starts with conservative defaults you can change: `tools` for OpenAI, Gemini and Claude, nothing for your own server, and OpenRouter's own list for OpenRouter. Switch a feature on only when the model really has it: Bloom does not check what you set, and a request that uses a feature the model lacks fails at the provider.
 
-A cloud model is the variant `<provider>:<model>`, such as `openai:gpt-5-mini`. It is chat only, has no engine, takes no memory on this machine and never shows as loaded.
+A cloud model is the variant `<provider>:<model>`, such as `openai:gpt-5-mini`. It is chat only (a GPU worker's is image only), has no engine, takes no memory on this machine and never shows as loaded.
 
 ## Binding a role
 

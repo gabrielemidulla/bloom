@@ -111,7 +111,7 @@ Model manager, passed through by core unchanged.
 | <span id="role_not_bound" />`role_not_bound` | 404 | No model is bound to the role. Bind one with `PUT /roles/{role}`; `POST /plan` suggests one. |
 | <span id="role_not_found" />`role_not_found` | 404 | Unbinding a role that is not bound. |
 | <span id="model_not_found" />`model_not_found` | 404 | The catalog has no such model. |
-| <span id="variant_not_found" />`variant_not_found` | 404 | The catalog has no such variant, or no provider offers that [cloud model](/concepts/cloud-models). |
+| <span id="variant_not_found" />`variant_not_found` | 404 | The catalog has no such variant, or no provider offers that [cloud model](/concepts/cloud-models). From a [worker](/run/cloud/bloom-worker): its catalog has no image variant by the name it was sent; test the provider, and bind the role to a model it offers. |
 | <span id="download_not_found" />`download_not_found` | 404 | No such download. |
 | <span id="instance_not_found" />`instance_not_found` | 404 | No loaded instance has this id. |
 | <span id="instance_busy" />`instance_busy` | 409 | The instance is serving requests, so it cannot be unloaded now. Try again when it is idle. |
@@ -150,7 +150,9 @@ Model manager, passed through by core unchanged; core also answers `slot_local_o
 | <span id="provider_error" />`provider_error` | 502 | The provider failed to answer (a 5xx): try again later. Or it answered with a redirect, which Bloom never follows: use the final address as the base URL. |
 | <span id="provider_unexpected" />`provider_unexpected` | 502 | The base URL answered `GET /models` with something other than an OpenAI model list. Check that it ends with the API version, such as `/v1`. |
 | <span id="provider_url_invalid" />`provider_url_invalid` | 400 | The base URL is malformed, holds a user, password, query or fragment, uses plain `http://` to a host on the internet, or points to a link-local, cloud metadata, multicast or reserved address (checked again at every request). Use `https://`; `http://` is allowed only on this machine or a private network. |
-| <span id="base_url_required" />`base_url_required` | 400 | A provider of kind `openai_compatible` needs a `base_url`, up to and including `/v1`. |
+| <span id="base_url_required" />`base_url_required` | 400 | A provider of kind `openai_compatible` needs a `base_url`, up to and including `/v1`; one of kind `bloom`, the worker's address without it. |
+| <span id="not_a_worker" />`not_a_worker` | 502 | The address of a provider of kind `bloom` did not answer `GET /catalog` as a Bloom model manager: give the worker's address without `/v1`. Also `400` when a library is asked of a provider that is not a worker. See [Run a GPU worker](/run/cloud/bloom-worker). |
+| <span id="worker_incompatible" />`worker_incompatible` | 409 | The worker speaks another version of the model manager's API, and `detail` says which side to update: the worker, or this Bloom. Run the same release on both. |
 | <span id="base_url_fixed" />`base_url_fixed` | 400 | Only an `openai_compatible` provider takes a base URL; the other kinds have their own. Add a provider of that kind for another address. |
 | <span id="provider_key_required" />`provider_key_required` | 400 | A provider's base URL changed without its key: a saved key is only sent to the address it was entered for. Send `api_key` with the new `base_url`. |
 | <span id="provider_not_found" />`provider_not_found` | 404 | No such provider. See `GET /providers`. |
@@ -159,7 +161,7 @@ Model manager, passed through by core unchanged; core also answers `slot_local_o
 | <span id="remote_model_gone" />`remote_model_gone` | 409 | The role is bound to a cloud model its provider no longer offers. Bind the role again. |
 | <span id="secret_key_missing" />`secret_key_missing` | 409 | The model manager has no `BLOOM_MODELS_SECRET_KEY` to encrypt the key with. Set it to core's `BLOOM_SECRET_KEY` (Compose does) and restart it. |
 | <span id="provider_key_unreadable" />`provider_key_unreadable` | 409 | The provider's key was saved under another `BLOOM_SECRET_KEY`, or for another address. Enter the key again on the provider's page. |
-| <span id="slot_local_only" />`slot_local_only` | 409 | The module's slot is `local_only`, so it is never bound to a cloud model, and its requests are never sent to one. Choose a downloaded model. |
+| <span id="slot_local_only" />`slot_local_only` | 409 | The module's slot is `local_only`, so it is never bound to a cloud model, and its requests are never sent to one, nor to a Bloom worker. Choose a downloaded model. |
 | <span id="stream_incomplete" />`stream_incomplete` | 502 | Raised by the Python SDK: a streamed answer ended without `[DONE]`, so it is incomplete. Try again. A provider that broke off midway gives its own code instead, such as `provider_unreachable`. |
 
 ## LoRAs and the library [#library]

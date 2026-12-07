@@ -759,8 +759,8 @@ engines** — never another model manager, or two things would own the VRAM.
   kinds `openai`, `gemini`, `openrouter`, `anthropic` (its OpenAI SDK
   compatibility for now; a native adapter with prompt caching later) and
   `openai_compatible` (vLLM, llama.cpp, Ollama: on Runpod, Modal or one's
-  own box). Only `openai_compatible` takes a base URL (`base_url_fixed`
-  otherwise). The key is AES-GCM encrypted under a key derived from
+  own box), and `bloom`, a worker (below). Only `openai_compatible` and
+  `bloom` take a base URL (`base_url_fixed` otherwise). The key is AES-GCM encrypted under a key derived from
   `BLOOM_MODELS_SECRET_KEY` (core's `BLOOM_SECRET_KEY`), bound to the
   provider's id and base URL (associated data), never returned (`has_key`)
   nor logged; it protects backups, not a compromised host. Changing the base
@@ -776,7 +776,7 @@ engines** — never another model manager, or two things would own the VRAM.
   roles may use, with their features (`tools`, `reasoning`, `vision`,
   `json_schema`; the kind's conservative defaults, OpenRouter's own list).
   Such a model is the variant `<provider>:<model>` (catalog ids hold no
-  colon), with no engine, chat only. It is not an engine of the
+  colon), with no engine, chat only (a worker's, image only). It is not an engine of the
   scheduler: a request goes straight to the provider, takes no memory in
   the ledger and never shows as loaded. Each kind forwards an allow-list of
   request fields (so nothing turns on a provider's own web tools or
@@ -799,6 +799,32 @@ engines** — never another model manager, or two things would own the VRAM.
   downloaded, an enabled module's slots as on enable. Every signed-in
   person whose request reaches a role bound to a cloud model spends that
   provider account: there is no per-person quota.
+- **Bloom workers** (pictures on another GPU): kind `bloom` is another
+  Bloom's model manager run alone with its own `BLOOM_MODELS_TOKEN`, as the
+  key; no other image or service. It takes a base URL and is stored and
+  checked as `openai_compatible` is. It is saved only once its `GET
+  /catalog` answers with the key and the API version this manager speaks
+  (`api`; else `worker_incompatible`, saying which side to update, or
+  `not_a_worker`). It offers its downloaded image variants as
+  `<provider>:<variant>`, capability `image`, with the family and `image`
+  settings its catalog declares, kept on the provider's model and carried in
+  a plan's `remote`, where core and the Lab read them as a local model's.
+  An admin chooses which roles may use them; a role's capability must match.
+  A role bound to one forwards `/v1/images/generations` and
+  `/v1/images/graph`, validated here by the same schemas, with
+  `X-Bloom-Variant` naming the variant; a worker takes that header only
+  for an image variant of its own catalog, so workers never chain, and core
+  strips every caller's `X-Bloom-*` header. Answers and events are relayed
+  one for one, `variant` renamed; the worker's problems keep its code and
+  words; a worker unreachable or refusing the token is
+  `provider_unreachable` or `provider_key_rejected`. Nothing is loaded
+  here and the ledger counts nothing for it. Its LoRAs are the worker's
+  library (`GET /providers/{id}/library/entries`) for its model's family,
+  under the worker's content limits. `X-Bloom-Local-Only` roles are never
+  sent (`slot_local_only`). `BLOOM_MODELS_PULL` (variant ids, by commas)
+  downloads what is missing at start; an unknown id stops the start. Chat
+  on another GPU stays `openai_compatible` (vLLM, Ollama, llama.cpp, or a
+  worker's own `/v1`).
 - **Why stable-diffusion.cpp for images**: like `llama-server`, it is one
   small native process per model on ggml, with quantized GGUF weights, CPU
   backends for every x86 level (picked at run time), CUDA, Vulkan and
@@ -1014,7 +1040,7 @@ API (reached by clients through core at `/api/v1/models/*` and
 | Catalog, hardware | `GET /catalog`, `GET /hardware` |
 | Plan, install | `POST /plan`, `POST /downloads`, `GET /downloads`, `DELETE /downloads/{id}`, `GET /events` (SSE) |
 | Roles | `GET /roles`, `PUT /roles/{role}`, `DELETE /roles/{role}` |
-| Providers | `GET /providers`, `POST /providers`, `GET`, `PATCH`, `DELETE /providers/{id}`, `POST /providers/{id}/test`, `PUT /providers/{id}/models` |
+| Providers | `GET /providers`, `POST /providers`, `GET`, `PATCH`, `DELETE /providers/{id}`, `POST /providers/{id}/test`, `PUT /providers/{id}/models`, `GET /providers/{id}/library/entries` (a worker's) |
 | Runtime | `GET /loaded`, `POST /loaded/{id}/unload`, `POST /loaded/{id}/pin` |
 | Storage | `GET /storage`, `POST /storage/reclaim`, `DELETE /storage/{variant}` |
 | Library | `GET /library/search`, `GET /library/sources/{source}/versions/{id}`, `GET`, `POST /library/imports`, `GET /library/entries`, `DELETE /library/entries/{id}`, `GET`, `PATCH /library/settings`, `GET /library/thumbnails/{id}` |
@@ -1253,3 +1279,7 @@ the page cache an engine reads (mapped weights, Qwen4's 19 GB) as used,
 but the engine's own RAM leaves file pages out, so they would read as
 other programs' while it is loaded and not be freed when it unloads;
 the engine's file pages would have to count as its own there first.
+For Bloom workers: managing a worker's models and library from this
+Bloom's dashboard (its downloads and LoRAs are its own, through its API),
+a worker's loaded state in Models, scale-to-zero of a worker, and speech
+or embeddings through kind `bloom` (chat goes through `openai_compatible`).
