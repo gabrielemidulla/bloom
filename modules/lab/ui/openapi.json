@@ -1508,7 +1508,14 @@
       "Painter": {
         "properties": {
           "model": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Model"
           },
           "model_name": {
@@ -1657,7 +1664,7 @@
           "steps"
         ],
         "title": "Painter",
-        "description": "What the Lab's image model can do: the settings worth showing.\n\nA setting without a range or a list is fixed for this model. This\nmirrors the catalog's `image` features, as Images' painter does.\n\nAttributes:\n    model: Its catalog id.\n    model_name: Its name.\n    variant: The catalog id of its variant.\n    size: The side of its native square, in pixels.\n    steps: Its default steps; `max_steps` the most.\n    cfg_scale: Its default CFG scale; `max_cfg_scale` the most.\n    guidance: Its default guidance, if it takes one; `max_guidance`\n        the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods to choose from; `sampler` the default.\n    schedulers: Sigma schedulers to choose from; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture; `strength` how far\n        it moves from it by default.\n    ref_images: How many reference pictures it takes; 0 for none."
+        "description": "What the Lab's image model can do: the settings worth showing.\n\nA setting without a range or a list is fixed for this model. This\nmirrors the catalog's `image` features, as Images' painter does.\n\nAttributes:\n    model: Its catalog id; none for a Bloom worker's model.\n    model_name: Its name.\n    variant: The catalog id of its variant, or `<provider>:<variant>`\n        for a Bloom worker's.\n    size: The side of its native square, in pixels.\n    steps: Its default steps; `max_steps` the most.\n    cfg_scale: Its default CFG scale; `max_cfg_scale` the most.\n    guidance: Its default guidance, if it takes one; `max_guidance`\n        the most.\n    negative_prompt: Whether a negative prompt does something.\n    samplers: Sampling methods to choose from; `sampler` the default.\n    schedulers: Sigma schedulers to choose from; `scheduler` the\n        default.\n    init_image: Whether it starts from a picture; `strength` how far\n        it moves from it by default.\n    ref_images: How many reference pictures it takes; 0 for none."
       },
       "Picture": {
         "properties": {

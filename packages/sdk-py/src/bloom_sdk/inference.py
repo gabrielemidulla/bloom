@@ -131,7 +131,9 @@ class Models:
             `max_guidance`, `negative_prompt`, `samplers` and `sampler`,
             `schedulers` and `scheduler`, `init_image` and `strength`,
             `mask`, `ref_images`) with the slot's `model`, `model_name`
-            and `variant`; None when no image model serves the slot.
+            and `variant`; None when no image model serves the slot. A
+            Bloom worker's model declares these itself; its `model` is
+            None and its `variant` `<provider>:<variant>`.
 
         Raises:
             bloom_sdk.BloomError: The call failed, e.g. the module lacks

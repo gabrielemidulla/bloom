@@ -37,10 +37,13 @@ class CatalogOut(pydantic.BaseModel):
     """The catalog; each variant says whether it is downloaded.
 
     Attributes:
+        api: The version of this API, which another Bloom checks before
+            it draws through this one as its worker.
         models: Every catalog model.
         roles: How each system role picks a model when unbound.
     """
 
+    api: int = providers.API_VERSION
     models: list[ModelOut]
     roles: dict[str, catalog.RoleDefault]
 
@@ -547,11 +550,13 @@ class ProviderIn(pydantic.BaseModel):
         kind: What kind of API it is.
         name: Its name for people; the kind's name when unset.
         base_url: Up to and including the API version, e.g.
-            `https://host/v1`; for `openai_compatible` only, which
-            needs one (the other kinds have their provider's). `https`,
-            except on this machine or a private network; never link-local,
-            multicast or reserved.
-        api_key: Sent as a bearer token; never returned.
+            `https://host/v1`, for `openai_compatible`; the address of its
+            models service, e.g. `https://gpu.example.com:4101`, for a
+            `bloom` worker. Only these two take one (the other kinds have
+            their provider's). `https`, except on this machine or a
+            private network; never link-local, multicast or reserved.
+        api_key: Sent as a bearer token; never returned. A worker's
+            `BLOOM_MODELS_TOKEN`.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -569,9 +574,9 @@ class ProviderUpdate(pydantic.BaseModel):
 
     Attributes:
         name: Its name for people.
-        base_url: A new base URL (`openai_compatible` only). A provider
-            with a key needs `api_key` in the same request: a key is only
-            sent where it was entered for.
+        base_url: A new base URL (`openai_compatible` and `bloom` only).
+            A provider with a key needs `api_key` in the same request: a
+            key is only sent where it was entered for.
         api_key: A new key; an empty one removes it.
     """
 
@@ -590,10 +595,14 @@ class RemoteModelOut(pydantic.BaseModel):
 
     Attributes:
         variant: What roles are bound to: `<provider>:<model>`.
-        model: The provider's id for it.
+        model: The provider's id for it; a worker's catalog variant id.
         name: Its name for people.
+        capability: What it does: `chat`, or `image` for a worker's model.
         features: Declared abilities.
         context: Longest context, in tokens, if known.
+        family: A worker's image model: the family whose LoRAs it takes.
+        image: A worker's image model: what it can do, as its catalog
+            declares it.
         exposed: Whether roles may be bound to it.
         roles: Roles bound to it.
     """
@@ -601,8 +610,11 @@ class RemoteModelOut(pydantic.BaseModel):
     variant: str
     model: str
     name: str
+    capability: catalog.Capability
     features: list[str]
     context: int | None
+    family: str | None
+    image: catalog.ImageDefaults | None
     exposed: bool
     roles: list[str]
 

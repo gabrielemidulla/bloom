@@ -123,6 +123,8 @@ def _slot_plan(
     bound: dict[str, list[str]],
 ) -> schemas.ModuleSlotPlan:
     model = models.get(found.model or "")
+    # A worker's model is described by the worker, as it was offered.
+    remote = found.remote
     if found.status != "ok":
         status = "unsatisfied"
     elif not found.downloaded:
@@ -137,7 +139,7 @@ def _slot_plan(
         status=status,
         source=found.source,
         model=found.model,
-        model_name=model.name if model else None,
+        model_name=model.name if model else remote.name if remote else None,
         variant=found.variant,
         remote=found.remote,
         device=found.device,
@@ -150,7 +152,7 @@ def _slot_plan(
             for other in bound.get(found.variant or "", [])
             if other != found.role
         ],
-        image=model.image if model else None,
+        image=model.image if model else remote.image if remote else None,
         reason=found.reason,
     )
 
