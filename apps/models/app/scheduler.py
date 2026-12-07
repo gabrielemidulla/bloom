@@ -781,6 +781,9 @@ class Scheduler:
     def _evict(self, victim: ledger.Instance, by: str | None) -> None:
         """Remembers that `victim` goes for `by` (None: other programs)."""
         self._evicted[victim.key] = (by, victim.last_used + victim.keep_alive)
+        # It leaves room for no one now; kept, the models it left room for
+        # would chain every instance unloaded since start, one per swap.
+        victim.room_for = ()
 
     async def _load(
         self,

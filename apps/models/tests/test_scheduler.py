@@ -1889,6 +1889,21 @@ async def test_an_instance_leaves_room_only_while_the_model_may_come_back() -> (
     )
 
 
+async def test_an_unloaded_instance_leaves_room_for_no_one() -> None:
+    scheduler = _scheduler(FakeEngine(), FakeClock())
+    scheduler.release(await scheduler.acquire(_spec("c", 8000, min_mb=4000)))
+    a = await scheduler.acquire(_spec("a", 8000, min_mb=4000))
+    scheduler.release(a)
+    assert [i.key for i in a.room_for] == ["c"]
+
+    scheduler.release(await scheduler.acquire(_spec("b", 7000, min_mb=6500)))
+
+    # Unloaded, or unloaded instances would hold each other, more at every
+    # swap.
+    assert a not in scheduler.instances()
+    assert a.room_for == ()
+
+
 async def test_a_shrunk_instance_names_an_admin_cap() -> None:
     engine = FakeEngine()
     scheduler = _scheduler(
