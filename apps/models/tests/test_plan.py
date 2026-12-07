@@ -8,11 +8,14 @@ import copy
 import dataclasses
 import pathlib
 import random
+import types
 
+import psutil
 import pytest
 
 from app import catalog
 from app import config
+from app import hardware
 from app import ledger
 from app import plan
 from app.engines import sdcpp
@@ -831,45 +834,99 @@ def test_the_room_left_for_a_model_is_not_taken_back_while_it_is_warm() -> None:
     assert _plan(text, [klein], readings).step is plan.Step.RESTART
 
 
-def test_the_default_pair_swaps_where_ram_reads_less_beside_klein() -> None:
-    """The swap the GPU run of the default pair showed, restated.
+class _Engine:
+    """An engine's process, without children."""
 
-    The two RAM readings are chosen by hand to restate the hypothesis
-    that klein's plan, with Qwen4 loaded, read room for both at their
-    least and Qwen4's, with klein loaded, read less; they were not
-    measured, and why they would differ is not modelled. Each plan is
-    right for its reading; together they swap the pair at every turn.
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+
+    def children(self, recursive: bool) -> list:
+        del recursive  # Unused.
+        return []
+
+
+def _ram(
+    proc: pathlib.Path,
+    others: int,
+    engines: dict[ledger.Instance, tuple[int, int, int]],
+) -> ledger.Reading:
+    """RAM of the GPU run's machine, read as the scheduler reads it.
+
+    Args:
+        proc: Where to write each engine's `/proc/<pid>/status`.
+        others: What other programs use.
+        engines: Each instance's RSS: anonymous, file-backed, shared.
     """
+    held = {}
+    for pid, (instance, (anon, files, shmem)) in enumerate(engines.items()):
+        instance.handle = types.SimpleNamespace(pid=pid, exited=False)
+        (proc / str(pid)).mkdir(parents=True)
+        (proc / str(pid) / "status").write_text(
+            f"RssAnon:\t{anon * 1024} kB\nRssFile:\t{files * 1024} kB\n"
+            f"RssShmem:\t{shmem * 1024} kB\n"
+        )
+        held[pid] = hardware._own_ram_mb(pid, proc)
+    # File-backed pages are available: only the rest is used.
+    used = others + sum(a + s for a, _, s in engines.values())
+    usage = hardware.Usage(total_mb=31_988, used_mb=used, held_mb=held)
+    return ledger.reading("cpu", usage, list(engines), reserve_mb=1024)
+
+
+# RSS as measured on the GPU run: Qwen4's weights are its model file, in
+# the page cache; klein q8 at its least keeps 6 GB in shared memory.
+_QWEN4_RSS = (2000, 19_000, 68)
+_KLEIN_RSS = (850, 200, 6010)
+
+
+def test_the_default_pair_reads_the_same_ram_from_either_side(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(psutil, "Process", _Engine)
     text, _ = _klein_q8()
+    gpu = _reading(11_389)
     qwen = _qwen4(11_389, last_used=_WARM)
+    beside = _ram(tmp_path / "1", 6000, {qwen: _QWEN4_RSS})
+    loaded = _instance("klein", 2582, spec=text, last_used=_WARM)
+    behind = _ram(tmp_path / "2", 6000, {loaded: _KLEIN_RSS})
 
-    klein = _plan(
-        text, [qwen], {"cuda:0": _reading(11_389), "cpu": _reading(25_300)}
-    )
+    # klein's shared memory is its own, not other programs'.
+    assert (beside.others_mb, behind.others_mb) == (6000, 6000)
+    klein = _plan(text, [qwen], {"cuda:0": gpu, "cpu": beside})
+    back = _plan(qwen.spec, [loaded], {"cuda:0": gpu, "cpu": behind})
 
-    # The GPU is what Qwen4 is unloaded for: it holds all of it.
-    assert (klein.step, klein.grant_mb, klein.victims) == (
+    # Each leaves the other room: the pair shares after one reload.
+    assert (klein.step, klein.grant_mb, klein.room_for) == (
         plan.Step.EVICT_WARM,
         2582,
         (qwen,),
     )
-    loaded = _instance("klein", 2582, spec=text, last_used=_WARM)
-
-    back = _plan(
-        qwen.spec,
-        [loaded],
-        {"cuda:0": _reading(11_389), "cpu": _reading(23_000)},
+    assert (back.step, back.grant_mb, back.victims) == (
+        plan.Step.SHRINK,
+        8807,
+        (),
     )
 
-    # 8,807 fits the GPU beside klein, but not 15,618 in RAM beside its
-    # 7,796: RAM is what klein is unloaded for, on the warm rung, and
-    # Qwen4 takes the whole GPU, as both no longer fit RAM at their least.
-    assert (back.step, back.grant_mb, back.victims) == (
+
+def test_unloading_an_engine_frees_its_shared_memory(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    monkeypatch.setattr(psutil, "Process", _Engine)
+    text, _ = _klein_q8()
+    klein = _instance("klein", 2582, spec=text, last_used=_WARM)
+    # Other programs leave too little RAM for both at their least.
+    ram = _ram(tmp_path, 14_000, {klein: _KLEIN_RSS})
+
+    decided = _plan(
+        _qwen4(0).spec, [klein], {"cuda:0": _reading(11_389), "cpu": ram}
+    )
+
+    # What klein frees, shared memory and all, holds Qwen4's 13,028 of
+    # RAM at 11,389 on the GPU.
+    assert (decided.step, decided.grant_mb, decided.victims) == (
         plan.Step.EVICT_WARM,
         11_389,
-        (loaded,),
+        (klein,),
     )
-    assert back.room_for == ()
 
 
 def _applied(decided: plan.Plan, spec: ledger.LoadSpec) -> ledger.Instance:

@@ -912,8 +912,12 @@ engines** — never another model manager, or two things would own the VRAM.
   started, ended or stopped meanwhile; that gives two bounds: busy and
   loading engines at that figure for what is free now, at their whole
   reservation for the reaper and, unpinned, for whether a model could ever
-  fit (a pinned one counts as it does for what is free now). RAM is
-  private RSS per engine; a cgroup's inactive page cache is not use.
+  fit (a pinned one counts as it does for what is free now). In RAM, an
+  engine holds what the kernel does not count as available: its
+  anonymous and shared
+  memory, RSS less file-backed pages (sd-server keeps its weights in
+  shared memory, which would otherwise read as other programs'); a
+  cgroup's inactive page cache is not use.
   Engines see their GPU with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, NVML's order.
   Resolution sizes models by each GPU's size less the reserve (what other
   programs hold at start must not fix a smaller model or the CPU for good),

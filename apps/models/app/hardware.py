@@ -367,7 +367,7 @@ def usage(device: str, pids: Collection[int] = ()) -> Usage | None:
     return Usage(
         total_mb=total - metal_share,
         used_mb=total - available,
-        held_mb={pid: _private_rss_mb(pid) for pid in pids},
+        held_mb={pid: _own_ram_mb(pid) for pid in pids},
     )
 
 
@@ -378,18 +378,30 @@ def _has_metal() -> bool:
     )
 
 
-def _private_rss_mb(pid: int) -> int:
+def _own_ram_mb(pid: int, proc: pathlib.Path = pathlib.Path("/proc")) -> int:
     """Returns the RAM a process and its children hold themselves.
 
-    Shared pages (a model file mapped from the page cache) are left out:
-    the kernel counts them as available, so they are nobody's to reserve.
+    What the kernel does not count as available: anonymous and shared
+    memory, RSS less file-backed pages. A model file mapped from the page
+    cache is available, so nobody's to reserve. Shared memory is not, and
+    is the engine's: sd-server was measured to keep its weights in shared
+    anonymous mappings (6 GB for FLUX.2 klein 4B q8), which, left out,
+    read as other programs' memory.
     """
     total = 0
     try:
         parent = psutil.Process(pid)
         for each in [parent, *parent.children(recursive=True)]:
-            info = each.memory_info()
-            total += info.rss - getattr(info, "shared", 0)
+            try:
+                status = (proc / str(each.pid) / "status").read_text()
+            except OSError:
+                # No procfs (macOS): nothing tells file-backed pages apart.
+                total += each.memory_info().rss
+                continue
+            for line in status.splitlines():
+                name, _, value = line.partition(":")
+                if name in ("RssAnon", "RssShmem"):
+                    total += int(value.split()[0]) * 1024
     except psutil.Error:
         pass
     return total // _MIB
