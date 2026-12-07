@@ -291,7 +291,7 @@ async def plan(request: fastapi.Request) -> Any:
     return planned
 
 
-def _png(width: int, height: int, seed: int) -> bytes:
+def _png(width: int, height: int, seed: int | str) -> bytes:
     """A gradient between two colours the seed picks, as PNG."""
     pick = random.Random(seed)
     top, bottom = (
@@ -324,6 +324,16 @@ def _png(width: int, height: int, seed: int) -> bytes:
     )
 
 
+_SAID = (
+    "prompt",
+    "negative_prompt",
+    "sampler",
+    "scheduler",
+    "steps",
+    "cfg_scale",
+)
+
+
 @app.post("/v1/images/generations")
 async def images(body: dict[str, Any]) -> Any:
     """Draws one gradient of the size asked, as the model manager would."""
@@ -338,9 +348,14 @@ async def images(body: dict[str, Any]) -> Any:
         height = int(height * scale) // 16 * 16
     seed = body.get("seed")
     seed = random.randrange(2**31) if seed is None else seed
+    # The picture follows all the request says, as a model's would: the
+    # same picture is the same request.
+    said = json.dumps(
+        [body.get(name) for name in _SAID] + [width, height, seed]
+    )
     done = {
         "type": "image_generation.completed",
-        "b64_json": base64.b64encode(_png(width, height, seed)).decode(),
+        "b64_json": base64.b64encode(_png(width, height, said)).decode(),
         "seed": seed,
         "size": f"{width}x{height}",
         "steps": body.get("steps") or image["steps"],
@@ -372,9 +387,9 @@ async def images(body: dict[str, Any]) -> Any:
 async def image_graph(body: dict[str, Any]) -> Any:
     """Draws a graph of classic nodes as the request it folds into.
 
-    Only what the e2e suite needs of the fold: the KSampler's seed, the
-    Empty Latent Image's size, and the refusal of a KSampler fed by
-    another, on that node.
+    Only what the e2e suite needs of the fold: the prompts, the KSampler's
+    settings, the Empty Latent Image's size, and the refusal of a KSampler
+    fed by another, on that node.
     """
     nodes = body["nodes"]
     [decode] = [n for n in nodes.values() if n["type"] == "sd.vae_decode"]
@@ -401,7 +416,17 @@ async def image_graph(body: dict[str, Any]) -> Any:
     height = latent["inputs"].get("height")
     if latent["type"] == "sd.empty_latent" and (width or height):
         request["size"] = f"{width or height}x{height or width}"
-    named = {"seed": "seed", "steps": "steps", "cfg": "cfg_scale"}
+    request["prompt"] = nodes[given["positive"]["from"]]["inputs"]["text"]
+    negative = nodes[given["negative"]["from"]]["inputs"].get("text")
+    if negative:
+        request["negative_prompt"] = negative
+    named = {
+        "seed": "seed",
+        "steps": "steps",
+        "cfg": "cfg_scale",
+        "sampler_name": "sampler",
+        "scheduler": "scheduler",
+    }
     for name, to in named.items():
         if given.get(name) is not None:
             request[to] = given[name]
