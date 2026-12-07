@@ -620,7 +620,6 @@ class Scheduler:
             restarted = await self._place(decided.spec, decided)
             if restarted is None:
                 return None
-            restarted.pinned = instance.pinned
             restarted.keep_alive = max(
                 restarted.keep_alive, instance.keep_alive, spec.keep_alive
             )
@@ -632,8 +631,9 @@ class Scheduler:
                 # as it was, short of what the request needs.
                 self.release(restarted)
                 raise LoadFailedError(
-                    f"{instance.key!r} failed to start with the memory this "
-                    "request needs, and runs again as it was"
+                    f"{spec.name or spec.key} failed to start "
+                    "with the memory this request needs, and runs again as "
+                    "it was. Send fewer reference pictures, or try again"
                 )
             return restarted
         if decided.spec is not None:
@@ -716,10 +716,15 @@ class Scheduler:
         Runs without awaiting, right after `plan()`, so decisions and
         reservations are atomic.
         """
+        pinned = False
         for victim in decided.victims:
             victim.state = ledger.State.STOPPING
             if victim.key != spec.key:
                 self._evict(victim, spec.name or spec.key)
+            else:
+                # A restart stays pinned, and an admin may pin or unpin it
+                # while it loads.
+                pinned = victim.pinned
         notes = decided.notes
         by, until = self._evicted.pop(spec.key, (None, 0))
         if self._clock() < until:
@@ -731,6 +736,7 @@ class Scheduler:
             notes=notes,
             keep_alive=spec.keep_alive,
             last_used=self._clock(),
+            pinned=pinned,
         )
         self._instances[spec.key] = instance
         self._on_event("loading", instance)
@@ -834,6 +840,7 @@ class Scheduler:
                 decided, notes=(*notes, *decided.notes)
             )
             placed = self._reserve(spec, decided)
+            placed.pinned = instance.pinned
             _LOG.warning("%s; trying %s", message, placed.placement.device)
             try:
                 return await self._load(placed, decided.victims)

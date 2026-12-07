@@ -566,6 +566,30 @@ async def test_a_pinned_instance_restarted_for_a_request_stays_pinned() -> None:
     assert grown.pinned
 
 
+async def test_a_pin_changed_while_a_restart_loads_holds() -> None:
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    devices.foreign["cuda:0"] = 6000
+    async with scheduler.use(_spec("b", 8000, min_mb=2000)):
+        pass
+    scheduler.pin("b", True)
+    devices.foreign["cuda:0"] = 0
+    engine.gate = asyncio.Event()
+    larger = asyncio.create_task(
+        scheduler.acquire(_spec("b", 8000, min_mb=5000))
+    )
+    await _turns()
+    assert scheduler.get("b").pinned
+
+    scheduler.pin("b", False)
+    engine.gate.set()
+    grown = await larger
+
+    assert not grown.pinned
+    scheduler.release(grown)
+
+
 async def test_a_restart_whose_memory_does_not_come_back_starts_as_it_was(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -619,14 +643,19 @@ async def test_a_restart_for_a_request_that_fails_starts_again_as_it_was() -> (
         return await spawn(spec, device, grant_mb)
 
     engine.spawn = flaky
+    larger = dataclasses.replace(_spec("b", 8000, min_mb=5000), name="Klein")
 
-    with pytest.raises(sched.LoadFailedError, match="runs again as it was"):
-        await scheduler.acquire(_spec("b", 8000, min_mb=5000))
+    with pytest.raises(sched.LoadFailedError) as failed:
+        await scheduler.acquire(larger)
 
     again = scheduler.get("b")
     assert again.reserved_mb == 4000
     assert again.placement.need.min_mb == 2000
     assert again.busy == 0
+    assert str(failed.value) == (
+        "Klein failed to start with the memory this request needs, and runs "
+        "again as it was. Send fewer reference pictures, or try again"
+    )
 
 
 async def test_a_request_needing_more_ram_holds_it_in_place() -> None:
