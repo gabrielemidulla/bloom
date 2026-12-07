@@ -6,7 +6,7 @@ servers are an `httpx.MockTransport`, and engines spawn nothing.
 
 import asyncio
 import base64
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 import dataclasses
 import hashlib
 import json
@@ -480,8 +480,14 @@ class FakeNetwork:
         self.gate: asyncio.Event | None = None
         self.requests: list[httpx.Request] = []
         self.cloud = FakeCloud()
+        # The library's sources, where a test serves them.
+        self.sources: Callable[[httpx.Request], httpx.Response | None] = (
+            lambda request: None
+        )
 
     async def __call__(self, request: httpx.Request) -> httpx.Response:
+        if (answer := self.sources(request)) is not None:
+            return answer
         if request.url.host == "huggingface.test":
             return await self._hf(request)
         self.requests.append(request)

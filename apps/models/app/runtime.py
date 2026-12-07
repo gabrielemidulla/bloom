@@ -14,6 +14,7 @@ from app import config
 from app import events
 from app import hardware
 from app import ledger
+from app import library
 from app import problems
 from app import providers
 from app import resolve
@@ -85,6 +86,17 @@ class Runtime:
                 f"download.{kind}", download
             ),
         )
+        secret_key = settings.secret_key
+        self.library = library.Library(
+            settings.data_dir,
+            catalog,
+            self.store,
+            self.state,
+            self.client,
+            secret_key.get_secret_value() if secret_key else None,
+            settings.hf_endpoint,
+            hf_token.get_secret_value() if hf_token else None,
+        )
         ports = process.Ports(settings.engine_port)
         logs = settings.data_dir / "logs"
         self.engines: dict[str, ledger.Engine] = {
@@ -133,6 +145,7 @@ class Runtime:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._reaper
         await self.downloader.close()
+        await self.library.close()
         await self.scheduler.shutdown()
         await self.client.aclose()
 

@@ -1,0 +1,702 @@
+"""Tests of the library: searching sources, offers, imports and entries.
+
+Civitai and Hugging Face are recorded answers (`fixtures/sources`), served
+by `Sources`; the files are LoRAs rebuilt from recorded tensor tables.
+"""
+
+import collections
+import copy
+import hashlib
+import io
+import json
+import pathlib
+import time
+
+from fastapi import testclient
+import httpx
+from PIL import Image
+import pytest
+
+from app import library
+from tests import conftest
+from tests import loras
+
+_FIXTURES = pathlib.Path(__file__).parent / "fixtures" / "sources"
+_CIVITAI_KEY = "civitai-key-0123"
+_HF_TOKEN = "hf_token_0123"
+
+
+def _fixture(name: str) -> dict | list:
+    return json.loads((_FIXTURES / name).read_text())
+
+
+def _picture() -> bytes:
+    out = io.BytesIO()
+    # Black on the left, white on the right: blurring greys the edge.
+    picture = Image.new("RGB", (64, 32), (0, 0, 0))
+    picture.paste((255, 255, 255), (32, 0, 64, 32))
+    picture.save(out, format="PNG")
+    return out.getvalue()
+
+
+class Sources:
+    """Civitai at `civitai.com`, its files and pictures, and Hugging Face.
+
+    Attributes:
+        models: Civitai models by id, as `/models/{id}` answers.
+        versions: Civitai versions by id.
+        files: Each file's bytes, by Civitai version id or HF repo.
+        hf_models: Hugging Face repositories' `/api/models/{repo}`.
+        busy: Whether every source answers 429.
+        requests: Every request, with the headers it carried.
+    """
+
+    def __init__(self) -> None:
+        search = _fixture("civitai-search.json")
+        self.search = search
+        self.models = {m["id"]: copy.deepcopy(m) for m in search["items"]}
+        self.versions: dict[int, dict] = {}
+        self.files: dict[str, bytes] = {}
+        self.hf_search = _fixture("hf-search.json")
+        self.hf_models: dict[str, dict] = {}
+        self.busy = False
+        self.requests: list[httpx.Request] = []
+
+    def add_civitai(
+        self, content: bytes, *, model: dict | None = None, **version: object
+    ) -> str:
+        """Serves a file as the recorded version, changed as given."""
+        found = copy.deepcopy(_fixture("civitai-version.json"))
+        found.update(version)
+        record = copy.deepcopy(self.models[found["modelId"]])
+        record["nsfwLevel"] = 1
+        record.update(model or {})
+        self.models[record["id"]] = record
+        main = found["files"][0]
+        main["sizeKB"] = len(content) / 1024
+        main["hashes"]["SHA256"] = hashlib.sha256(content).hexdigest().upper()
+        self.versions[found["id"]] = found
+        self.files[str(found["id"])] = content
+        return str(found["id"])
+
+    def add_hf(self, content: bytes, **change: object) -> str:
+        """Serves a file as the recorded Hugging Face LoRA."""
+        found = copy.deepcopy(_fixture("hf-model.json"))
+        found.update(change)
+        sibling = found["siblings"][-1]
+        sibling["lfs"]["size"] = sibling["size"] = len(content)
+        sibling["lfs"]["sha256"] = hashlib.sha256(content).hexdigest()
+        self.hf_models[found["id"]] = found
+        self.files[found["id"]] = content
+        return found["id"].replace("/", "--")
+
+    def __call__(  # noqa: PLR0911 (one answer per endpoint)
+        self, request: httpx.Request
+    ) -> httpx.Response | None:
+        host, path = request.url.host, request.url.path
+        if host not in (
+            "civitai.com",
+            "files.test",
+            "image.civitai.com",
+            "cdn.test",
+        ) and not (host == "huggingface.test" and "/api/" in path):
+            if not (host == "huggingface.test" and "/resolve/" in path):
+                return None
+            if path.split("/resolve/")[0].strip("/") not in self.hf_models:
+                return None
+        self.requests.append(request)
+        if self.busy:
+            return httpx.Response(429, headers={"Retry-After": "30"})
+        if host == "civitai.com":
+            return self._civitai(path)
+        if host == "image.civitai.com":
+            return httpx.Response(200, content=_picture())
+        if host in ("files.test", "cdn.test"):
+            content = self.files[path.strip("/")]
+            start = int(
+                request.headers.get("range", "bytes=0-")[6:].rstrip("-")
+            )
+            return httpx.Response(
+                206 if start else 200, content=content[start:]
+            )
+        if "/resolve/" in path:
+            repo = path.split("/resolve/")[0].strip("/")
+            return httpx.Response(
+                302, headers={"location": f"https://cdn.test/{repo}"}
+            )
+        if path == "/api/models":
+            return httpx.Response(
+                200,
+                json=self.hf_search,
+                headers={
+                    "link": "<https://huggingface.test/api/models?cursor=abc>; "
+                    'rel="next"'
+                },
+            )
+        repo = path.removeprefix("/api/models/")
+        if repo not in self.hf_models:
+            return httpx.Response(404)
+        return httpx.Response(200, json=self.hf_models[repo])
+
+    def _civitai(self, path: str) -> httpx.Response:
+        if path == "/api/v1/models":
+            return httpx.Response(200, json=self.search)
+        if path.startswith("/api/v1/models/"):
+            found = self.models.get(int(path.rsplit("/", 1)[1]))
+            return httpx.Response(200 if found else 404, json=found or {})
+        if path.startswith("/api/v1/model-versions/"):
+            found = self.versions.get(int(path.rsplit("/", 1)[1]))
+            return httpx.Response(200 if found else 404, json=found or {})
+        if path.startswith("/api/download/models/"):
+            version = path.rsplit("/", 1)[1]
+            return httpx.Response(
+                307, headers={"location": f"https://files.test/{version}"}
+            )
+        return httpx.Response(404)
+
+
+@pytest.fixture
+def sources(network: conftest.FakeNetwork) -> Sources:
+    found = Sources()
+    network.sources = found
+    return found
+
+
+@pytest.fixture
+def catalog_dir(
+    catalog_dir: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> pathlib.Path:
+    """The test catalog, its painter an SDXL model, with two more.
+
+    `painter-xl` is SDXL's own layers; `painter-small` claims SDXL but has
+    a pruned SD 1.5's, so SDXL LoRAs miss half of it.
+    """
+    found = json.loads((catalog_dir / "test.yaml").read_text())
+    painter = next(m for m in found["models"] if m["id"] == "painter")
+    painter["family"] = "sdxl"
+    for model_id, base in (
+        ("painter-xl", "base-sdxl"),
+        ("painter-small", "base-sdxs"),
+    ):
+        repo = f"org/{model_id}"
+        monkeypatch.setitem(
+            conftest.FILES, repo, {"unet.safetensors": loras.base(base)}
+        )
+        extra = copy.deepcopy(painter)
+        extra["id"] = model_id
+        extra["name"] = model_id.replace("-", " ").title()
+        variant = extra["variants"][0]
+        variant["id"] = f"{model_id}-f16"
+        variant["source"]["hf_repo"] = repo
+        content = conftest.FILES[repo]["unet.safetensors"]
+        variant["source"]["files"][0] = {
+            "path": "unet.safetensors",
+            "bytes": len(content),
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "component": "diffusion_model",
+        }
+        found["models"].append(extra)
+    (catalog_dir / "test.yaml").write_text(json.dumps(found))
+    return catalog_dir
+
+
+def _settings(client: testclient.TestClient, **change: object) -> dict:
+    reply = client.patch("/library/settings", json=change)
+    assert reply.status_code == 200, reply.text
+    return reply.json()
+
+
+def _wait(client: testclient.TestClient, import_id: str) -> dict:
+    for _ in range(500):
+        found = next(
+            i
+            for i in client.get("/library/imports").json()
+            if i["id"] == import_id
+        )
+        if found["status"] != "running":
+            return found
+        time.sleep(0.01)
+    raise AssertionError("import did not finish")
+
+
+def _add(client: testclient.TestClient, source: str, version: str) -> dict:
+    reply = client.post(
+        "/library/imports", json={"source": source, "id": version}
+    )
+    assert reply.status_code == 202, reply.text
+    return _wait(client, reply.json()["id"])
+
+
+def test_search_lists_civitai_loras_up_to_pg13_by_default(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    page = client.get("/library/search", params={"q": "detail"}).json()
+
+    # The recorded page: nsfwLevel 5, 7, 3 and 31.
+    assert [card["name"] for card in page["items"]] == [
+        "xl_more_art-full / xl_real / Enhancer"
+    ]
+    card = page["items"][0]
+    assert card["family"] == "sdxl"
+    assert card["url"].startswith("https://civitai.com/models/124347")
+    # Its first picture is rated PG.
+    assert card["thumbnail"] and card["blurred"] is False
+    assert page["next"] == "102572|10660|229213"
+    sent = sources.requests[0]
+    assert sent.url.params["query"] == "detail"
+    assert sent.url.params["nsfw"] == "false"
+    assert "SDXL 1.0" in sent.url.params.get_list("baseModels")
+    # Nothing is sent with a key to search.
+    assert "authorization" not in sent.headers
+
+
+def test_search_shows_more_up_to_the_admins_ceiling_but_never_xxx(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, max_level="x")
+
+    page = client.get("/library/search").json()
+
+    names = [card["name"] for card in page["items"]]
+    assert "Detail Tweaker XL" in names
+    assert not any(name.startswith("Hands XL") for name in names)  # XXX
+    assert "nsfw" not in sources.requests[0].url.params
+
+
+def test_search_refuses_a_family_bloom_takes_no_loras_for(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    reply = client.get("/library/search", params={"family": "sd3"})
+
+    assert reply.status_code == 400
+    assert reply.json()["code"] == "family_unsupported"
+    assert not sources.requests
+
+
+def test_search_passes_on_a_sources_rate_limit(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    sources.busy = True
+
+    reply = client.get("/library/search")
+
+    assert reply.status_code == 429
+    assert reply.json()["code"] == "source_rate_limited"
+    assert reply.headers["retry-after"] == "30"
+    assert "30 seconds" in reply.json()["detail"]
+
+
+def test_search_says_when_a_source_is_unreachable(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route to host")
+
+    network.sources = down
+
+    reply = client.get("/library/search")
+
+    assert reply.status_code == 502
+    assert reply.json()["code"] == "source_unreachable"
+
+
+def test_offer_says_what_a_file_is_before_it_downloads(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    content = loras.lora("lora-sdxl")
+    version = sources.add_civitai(content, trainedWords=["detailed"])
+
+    offer = client.get(f"/library/sources/civitai/versions/{version}").json()
+
+    assert offer["name"] == "Detail Tweaker XL"
+    assert offer["creator"] == "w4r10ck"
+    assert offer["family"] == "sdxl" and offer["family_name"] == "SDXL"
+    assert offer["bytes"] == len(content)
+    assert offer["disk_free_after_bytes"] == (
+        offer["disk_free_bytes"] - len(content)
+    )
+    assert offer["trained_words"] == ["detailed"]
+    assert offer["license"]["terms"] == [
+        "Credit its creator when you share what you make with it.",
+        "You may sell pictures you make with it.",
+        "You may share changed versions of it, under these same terms.",
+    ]
+    assert offer["license"]["base"] == [
+        "Painter: Apache-2.0, commercial use allowed",
+        "Painter Xl: Apache-2.0, commercial use allowed",
+        "Painter Small: Apache-2.0, commercial use allowed",
+    ]
+    assert offer["refusal"] is None
+    assert not any(r.url.host == "files.test" for r in sources.requests)
+
+
+@pytest.mark.parametrize(
+    ("model", "version", "file", "code"),
+    [
+        ({"type": "Checkpoint"}, {}, {}, "not_a_lora"),
+        ({"mode": "Archived"}, {}, {}, "unavailable"),
+        ({"poi": True}, {}, {}, "real_person"),
+        ({"nsfwLevel": 4}, {}, {}, "too_mature"),
+        ({"nsfwLevel": 16}, {}, {}, "too_mature"),
+        ({"minor": True, "nsfwLevel": 4}, {}, {}, "minor_mature"),
+        ({}, {"baseModel": "SD 3.5 Medium"}, {}, "family_unsupported"),
+        ({}, {"baseModel": "Wan Video"}, {}, "family_unsupported"),
+        ({}, {}, {"metadata": {"format": "PickleTensor"}}, "unsafe_format"),
+        ({}, {}, {"pickleScanResult": "Pending"}, "scan_failed"),
+        ({}, {"usageControl": "Generation"}, {}, "not_downloadable"),
+    ],
+)
+def test_offer_refuses_what_bloom_will_not_add(
+    client: testclient.TestClient,
+    sources: Sources,
+    model: dict,
+    version: dict,
+    file: dict,
+    code: str,
+) -> None:
+    found = sources.add_civitai(b"x", model=model, **version)
+    sources.versions[int(found)]["files"][0].update(file)
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+    reply = client.post(
+        "/library/imports", json={"source": "civitai", "id": found}
+    )
+
+    assert offer["refusal"]["code"] == code
+    assert reply.status_code == 409
+    assert reply.json()["code"] == code
+    assert reply.json()["detail"] == offer["refusal"]["detail"]
+
+
+def test_a_minor_is_refused_past_pg13_at_every_ceiling(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, max_level="x", allow_real_people=True)
+    found = sources.add_civitai(b"x", model={"minor": True, "nsfwLevel": 8})
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+
+    assert offer["refusal"]["code"] == "minor_mature"
+
+
+def test_an_admin_may_allow_real_people(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, allow_real_people=True)
+    found = sources.add_civitai(b"x", model={"poi": True})
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+
+    assert offer["refusal"] is None
+
+
+def test_offer_refuses_what_would_leave_the_disk_too_full(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    usage = collections.namedtuple("usage", "total used free")
+    rt = client.app.state.runtime
+    rt.library.disk_usage = lambda path: usage(
+        100 * 2**30, 0, 10 * 2**30 + 2**20
+    )
+    found = sources.add_civitai(b"x" * (2 * 2**20))
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+
+    assert offer["refusal"]["code"] == "disk_full"
+    assert "10.7 GB" in offer["refusal"]["detail"]
+
+
+def test_offer_of_an_unknown_version_is_not_found(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    del sources
+    for version in ("999", "not-a-number"):
+        reply = client.get(f"/library/sources/civitai/versions/{version}")
+
+        assert reply.status_code == 404
+        assert reply.json()["code"] == "not_found"
+
+
+def test_an_import_downloads_checks_and_adds_a_lora(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    content = loras.lora("lora-sdxl")
+    version = sources.add_civitai(content, trainedWords=["detailed"])
+
+    done = _add(client, "civitai", version)
+
+    assert done["status"] == "completed", done
+    assert done["bytes_done"] == done["bytes_total"] == len(content)
+    entries = client.get("/library/entries").json()
+    assert [e["id"] for e in entries] == [f"civitai-{version}"]
+    entry = entries[0]
+    assert entry["family"] == "sdxl"
+    assert entry["covers"] == ["model", "text_encoder"]
+    assert entry["trained_words"] == ["detailed"]
+    assert entry["in_use"] is False
+    sha256 = hashlib.sha256(content).hexdigest()
+    assert entry["sha256"] == sha256
+    assert (data_dir / "blobs" / "sha256" / sha256).read_bytes() == content
+    written = data_dir / "catalog" / "added" / f"civitai-{version}.yaml"
+    assert "origin:" in written.read_text()
+    # It is offered as added, and cannot be added twice.
+    offer = client.get(f"/library/sources/civitai/versions/{version}").json()
+    assert offer["added"] == f"civitai-{version}"
+    again = client.post(
+        "/library/imports", json={"source": "civitai", "id": version}
+    )
+    assert again.json()["code"] == "already_added"
+
+
+def test_entries_outlive_a_restart(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+    _add(client, "civitai", version)
+    rt = client.app.state.runtime
+
+    again = library.Library(
+        data_dir, rt.catalog, rt.store, rt.state, rt.client, None, conftest.HF
+    )
+
+    assert list(again.entries) == [f"civitai-{version}"]
+
+
+def test_an_import_stops_at_the_size_the_source_gave(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    version = sources.add_civitai(b"x" * 4096)
+    sources.files[version] = b"x" * (4096 + 2048)
+
+    done = _add(client, "civitai", version)
+
+    assert done["status"] == "failed"
+    assert done["error"]["code"] == "too_large"
+    assert not list((data_dir / "blobs" / "sha256").iterdir())
+
+
+def test_an_import_throws_away_a_file_whose_hash_differs(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    content = loras.lora("lora-sdxl")
+    version = sources.add_civitai(content)
+    sources.files[version] = bytes(len(content))
+
+    done = _add(client, "civitai", version)
+
+    assert done["error"]["code"] == "hash_mismatch"
+    assert not list((data_dir / "blobs" / "sha256").iterdir())
+
+
+def test_an_import_throws_away_a_file_that_is_not_safetensors(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    version = sources.add_civitai(b"\x80\x02}q\x00 pickle" * 10)
+
+    done = _add(client, "civitai", version)
+
+    assert done["error"]["code"] == "invalid_file"
+    assert not list((data_dir / "blobs" / "sha256").iterdir())
+    assert client.get("/library/entries").json() == []
+
+
+def test_an_import_trusts_the_layers_over_the_sources_family(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    # An SD 1.5 LoRA its page says is for SDXL.
+    version = sources.add_civitai(loras.lora("lora-sd1"))
+
+    done = _add(client, "civitai", version)
+
+    assert done["error"]["code"] == "lora_incompatible"
+    assert (
+        "made for SD 1.5, though its page says SDXL"
+        in (done["error"]["detail"])
+    )
+
+
+def test_an_import_refuses_a_lora_that_misses_an_installed_model(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    conftest.download(client, "painter-xl-f16")
+    conftest.download(client, "painter-small-f16")
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+
+    done = _add(client, "civitai", version)
+
+    assert done["error"]["code"] == "lora_incompatible"
+    assert "Painter Small" in done["error"]["detail"]
+
+
+def test_an_import_covering_installed_models_is_added(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    conftest.download(client, "painter-xl-f16")
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+
+    done = _add(client, "civitai", version)
+
+    assert done["status"] == "completed", done
+
+
+def test_a_key_goes_to_its_own_host_and_never_along_a_redirect(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, civitai_key=_CIVITAI_KEY, hf_token=_HF_TOKEN)
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+
+    _add(client, "civitai", version)
+
+    sent = {
+        (r.url.host, r.url.path): r.headers.get("authorization")
+        for r in sources.requests
+    }
+    assert sent[("civitai.com", f"/api/download/models/{version}")] == (
+        f"Bearer {_CIVITAI_KEY}"
+    )
+    assert sent[("files.test", f"/{version}")] is None
+    elsewhere = [r for r in sources.requests if r.url.host != "civitai.com"]
+    assert elsewhere
+    assert all("authorization" not in r.headers for r in elsewhere)
+
+
+def test_a_hugging_face_token_stays_off_its_cdn(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, civitai_key=_CIVITAI_KEY, hf_token=_HF_TOKEN)
+    version = sources.add_hf(loras.lora("lora-sdxl"))
+
+    _add(client, "hf", version)
+
+    resolve = next(r for r in sources.requests if "/resolve/" in r.url.path)
+    cdn = next(r for r in sources.requests if r.url.host == "cdn.test")
+    assert resolve.headers["authorization"] == f"Bearer {_HF_TOKEN}"
+    assert "authorization" not in cdn.headers
+
+
+def test_settings_keep_keys_secret(client: testclient.TestClient) -> None:
+    body = _settings(client, civitai_key=_CIVITAI_KEY, max_level="r")
+
+    assert body["civitai_key"] is True and body["hf_token"] is False
+    assert body["max_level"] == "r"
+    assert _CIVITAI_KEY not in json.dumps(
+        client.get("/library/settings").json()
+    )
+    assert _settings(client, civitai_key="")["civitai_key"] is False
+    families = {f["id"]: f for f in body["families"]}
+    assert families["sdxl"]["loras"] is True
+    assert families["sdxl"]["models"] == [
+        "Painter",
+        "Painter Xl",
+        "Painter Small",
+    ]
+    assert families["sd3"]["loras"] is False and families["sd3"]["why_not"]
+
+
+def test_settings_refuse_an_unknown_ceiling(
+    client: testclient.TestClient,
+) -> None:
+    reply = client.patch("/library/settings", json={"max_level": "xxx"})
+
+    assert reply.status_code == 422
+
+
+def test_hugging_face_search_and_import(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    version = sources.add_hf(loras.lora("lora-sdxl"))
+
+    page = client.get(
+        "/library/search", params={"source": "hf", "family": "sdxl"}
+    ).json()
+    offer = client.get(f"/library/sources/hf/versions/{version}").json()
+    done = _add(client, "hf", version)
+
+    assert page["items"][0]["id"] == "nerijs--pixel-art-xl"
+    assert page["next"] == "abc"
+    assert sources.requests[0].url.params.get_list("filter") == [
+        "lora",
+        "base_model:adapter:stabilityai/stable-diffusion-xl-base-1.0",
+    ]
+    assert offer["file"] == "pixel-art-xl.safetensors"
+    assert offer["trained_words"] == ["pixel art"]
+    assert offer["license"]["spdx"] == "creativeml-openrail-m"
+    assert done["status"] == "completed", done
+    assert done["entry"].startswith("hf-")
+
+
+def test_a_gated_repository_needs_a_token(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    version = sources.add_hf(b"x", gated="auto")
+
+    offer = client.get(f"/library/sources/hf/versions/{version}").json()
+
+    assert offer["refusal"]["code"] == "key_required"
+
+
+def test_thumbnails_are_reencoded_and_blurred_unless_pg(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    del sources
+    card = client.get("/library/search").json()["items"][0]
+
+    reply = client.get(f"/library/thumbnails/{card['thumbnail']}")
+
+    assert reply.status_code == 200
+    assert reply.headers["content-type"] == "image/webp"
+    sharp = Image.open(io.BytesIO(reply.content))
+    assert sharp.format == "WEBP"
+    assert sharp.convert("L").getpixel((4, 16)) < 32
+    assert client.get(f"/library/thumbnails/{'0' * 32}").status_code == 404
+
+
+def test_a_picture_past_pg_comes_blurred(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, max_level="r")
+    for model in sources.search["items"]:
+        model["modelVersions"][0]["images"][0]["nsfwLevel"] = 4
+
+    card = client.get("/library/search").json()["items"][0]
+    reply = client.get(f"/library/thumbnails/{card['thumbnail']}")
+
+    assert card["blurred"] is True
+    picture = Image.open(io.BytesIO(reply.content)).convert("L")
+    assert picture.getpixel((4, 16)) > 32
+
+
+def test_an_entry_in_use_is_not_deleted(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    content = loras.lora("lora-sdxl")
+    version = sources.add_civitai(content)
+    _add(client, "civitai", version)
+    entry = f"civitai-{version}"
+    instance = data_dir / "loras" / "instance-1"
+    instance.mkdir(parents=True)
+    (instance / f"{entry}.safetensors").write_bytes(b"")
+
+    busy = client.delete(f"/library/entries/{entry}")
+    (instance / f"{entry}.safetensors").unlink()
+    done = client.delete(f"/library/entries/{entry}")
+
+    assert busy.status_code == 409 and busy.json()["code"] == "in_use"
+    assert done.status_code == 204
+    assert client.get("/library/entries").json() == []
+    sha256 = hashlib.sha256(content).hexdigest()
+    assert not (data_dir / "blobs" / "sha256" / sha256).exists()
+    missing = client.delete(f"/library/entries/{entry}")
+    assert missing.json()["code"] == "entry_not_found"
+
+
+def test_reclaiming_storage_keeps_the_librarys_files(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    content = loras.lora("lora-sdxl")
+    _add(client, "civitai", sources.add_civitai(content))
+
+    client.post("/storage/reclaim")
+
+    sha256 = hashlib.sha256(content).hexdigest()
+    assert (data_dir / "blobs" / "sha256" / sha256).exists()

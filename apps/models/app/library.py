@@ -1,0 +1,1658 @@
+"""The library: LoRAs found on Civitai and Hugging Face, checked and added.
+
+A person searches a source, opens a result and is shown, before anything
+downloads, what it is: its name and creator, its licence in words, what it
+costs on disk and what the disk keeps free after, the family of models it
+was made for and its trigger words. Whatever Bloom cannot take is refused
+there, with the reason: a pickle or unscanned file, an archived model, a
+real person (unless an admin allows them), mature content past the admin's
+ceiling (`max_level`) and a minor in anything past PG-13, always.
+
+An import streams the file into the blob store, never past the size the
+source gave, checks its SHA-256 against the source's, reads its header
+(`tensors`) and decides its family from its own tensor names (`lora`): a
+source's claim is shown, never trusted. It is then an **entry**, a YAML
+file in `<data dir>/catalog/added/`, that requests name by id: no text a
+person types ever becomes a path. An entry is deleted unless a picture is
+being drawn with it.
+
+Mature content is a bitmask on Civitai (1 PG, 2 PG-13, 4 R, 8 X, 16 XXX):
+anything with a bit past the ceiling is left out of search and refused,
+XXX at every ceiling. Thumbnails are fetched here, from the source's image
+host only, re-encoded as WebP and blurred unless the picture is PG.
+
+Keys (a Civitai API key, a Hugging Face read token) are entered by an
+admin, never shown again, kept AES-GCM-encrypted, and sent only to the
+host they are for: a redirect to another host (Civitai's files live on a
+storage service) goes without them.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator
+import contextlib
+import dataclasses
+import datetime
+import enum
+import hashlib
+import io
+import logging
+import math
+import os
+import pathlib
+import re
+import shutil
+from typing import Annotated, Literal
+import urllib.parse
+import uuid
+
+from cryptography.hazmat.primitives.ciphers import aead
+import httpx
+from PIL import Image
+from PIL import ImageFilter
+import pydantic
+import yaml
+
+from app import catalog
+from app import lora
+from app import problems
+from app import state
+from app import store as store_lib
+from app import tensors
+
+_LOG = logging.getLogger(__name__)
+CIVITAI = "https://civitai.com"
+_CIVITAI_IMAGES = ("image.civitai.com",)
+_NAMES = {"civitai": "Civitai", "hf": "Hugging Face"}
+_PAGE = 20
+_REDIRECTS = 5
+_CHUNK = 1 << 20
+_NONCE_BYTES = 12
+# Mature-content bits a ceiling allows; XXX (16) never.
+LEVELS = {"pg13": 0b11, "r": 0b111, "x": 0b1111}
+_PG = 1
+_PG13 = 0b11
+# The least an import leaves free: 10 GiB, or a tenth of the disk.
+FLOOR_BYTES = 10 * 2**30
+FLOOR_SHARE = 0.1
+# Civitai's sizes are KiB, as floats; a file may be this much past them.
+_SLACK = 1024
+_THUMBNAIL_SIDE = 512
+_THUMBNAIL_BYTES = 20 * 2**20
+_THUMBNAILS_KEPT = 256
+_THUMBNAIL_PIXELS = 40_000_000
+_BLUR = 24
+# Seconds to wait when a source asks to slow down without saying, and the
+# most Bloom passes on.
+_DEFAULT_WAIT = 60
+_MAX_WAIT = 3600
+EntryId = Annotated[
+    str, pydantic.StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+]
+Source = Literal["civitai", "hf"]
+Kind = Literal["lora"]
+Level = Literal["pg13", "r", "x"]
+# Civitai's model types that are LoRAs, as its API names them.
+_LORA_TYPES = ("LORA", "LoCon", "DoRA")
+_FORMATS = {"SafeTensor": "safetensors", "GGUF": "gguf"}
+
+
+class Settings(pydantic.BaseModel):
+    """What an admin allows the library.
+
+    Attributes:
+        max_level: The most mature content shown or added: `pg13` (the
+            default), `r` or `x`. XXX never.
+        allow_real_people: Whether models of real people may be added.
+    """
+
+    max_level: Level = "pg13"
+    allow_real_people: bool = False
+
+
+class License(pydantic.BaseModel):
+    """A file's licence, in words.
+
+    Attributes:
+        terms: What its creator allows, one sentence each.
+        base: The licence of each model of its family it runs on.
+        spdx: The licence's id, where the source names one.
+    """
+
+    terms: list[str] = []
+    base: list[str] = []
+    spdx: str | None = None
+
+
+class Refusal(pydantic.BaseModel):
+    """Why Bloom cannot add a file.
+
+    Attributes:
+        code: Stable code, e.g. `unsafe_format`.
+        detail: What is wrong, and what to do.
+    """
+
+    code: str
+    detail: str
+
+
+class Card(pydantic.BaseModel):
+    """One search result.
+
+    Attributes:
+        source: Where it is.
+        id: Its version's id at the source: Civitai's version id, or a
+            Hugging Face repository as `owner--name`.
+        name: Its name.
+        creator: Who made it.
+        url: Its page at the source, for people.
+        family: The family it was made for, as the source says; checked
+            from the file itself when it is added.
+        family_name: That family's name for people.
+        bytes: Its size, where the source says it before opening.
+        nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).
+        thumbnail: A picture of it to fetch from `GET /library/thumbnails`.
+        blurred: Whether that picture comes blurred: it is not PG.
+        trained_words: Words that call it up in a prompt.
+        added: The entry it already is, if added.
+    """
+
+    source: Source
+    id: str
+    name: str
+    creator: str | None = None
+    url: str
+    family: str | None = None
+    family_name: str | None = None
+    bytes: int | None = None
+    nsfw_level: int = _PG
+    thumbnail: str | None = None
+    blurred: bool = False
+    trained_words: list[str] = []
+    added: str | None = None
+
+
+class Page(pydantic.BaseModel):
+    """A page of search results.
+
+    Attributes:
+        items: The results Bloom could add, in the source's order.
+        next: Pass as `cursor` for the next page; None on the last.
+    """
+
+    items: list[Card]
+    next: str | None = None
+
+
+class Offer(Card):
+    """What a person is shown before anything downloads.
+
+    Attributes:
+        version: Its version's name, where the source has versions.
+        file: The file that would be added.
+        license: Its licence, in words.
+        disk_free_bytes: What the disk has free now.
+        disk_free_after_bytes: What it would have free after.
+        refusal: Why Bloom cannot add it, if it cannot.
+    """
+
+    version: str | None = None
+    file: str | None = None
+    license: License = License()
+    disk_free_bytes: int | None = None
+    disk_free_after_bytes: int | None = None
+    refusal: Refusal | None = None
+
+
+class Origin(pydantic.BaseModel):
+    """Where an entry came from.
+
+    Attributes:
+        source: The source.
+        id: Its version's id there.
+        url: Its page, for people.
+        download: Where the file was fetched.
+    """
+
+    source: Source
+    id: str
+    url: str
+    download: str
+
+
+class Entry(pydantic.BaseModel):
+    """A LoRA added to the library, as its YAML file holds it.
+
+    Attributes:
+        id: Its id, which requests name (`civitai-<version>` or
+            `hf-<hash>`).
+        kind: `lora`.
+        name: Its name.
+        creator: Who made it.
+        origin: Where it came from.
+        sha256: Its file's hash, which names it in the store.
+        bytes: Its file's size.
+        format: `safetensors` or `gguf`.
+        family: The family its tensor names say it was made for.
+        license: Its licence, in words.
+        nsfw_level: Its mature-content bits at the source.
+        covers: The parts of a model it changes: `model`, `text_encoder`.
+        trained_words: Words that call it up in a prompt.
+        added_at: When it was added.
+    """
+
+    id: EntryId
+    kind: Literal["lora"] = "lora"
+    name: str
+    creator: str | None = None
+    origin: Origin
+    sha256: catalog.Sha256
+    bytes: pydantic.PositiveInt
+    format: Literal["safetensors", "gguf"] = "safetensors"
+    family: str
+    license: License = License()
+    nsfw_level: int = _PG
+    covers: list[lora.Part] = ["model"]
+    trained_words: list[str] = []
+    added_at: datetime.datetime
+
+
+class EntryOut(Entry):
+    """An entry, and what it is now.
+
+    Attributes:
+        family_name: Its family's name for people.
+        in_use: Whether a picture is being drawn with it now.
+    """
+
+    family_name: str
+    in_use: bool
+
+
+class ImportStatus(enum.StrEnum):
+    """Lifecycle of an import."""
+
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class Import(pydantic.BaseModel):
+    """An import of one file.
+
+    Attributes:
+        id: Its id.
+        source: Where the file comes from.
+        version: Its version's id there.
+        entry: The entry it makes.
+        name: What it is called.
+        status: Running, completed or failed.
+        stage: `downloading`, then `checking`.
+        bytes_total: Its size.
+        bytes_done: What has arrived.
+        error: Why it failed.
+        started_at: When it started.
+        finished_at: When it ended.
+    """
+
+    id: str
+    source: Source
+    version: str
+    entry: str
+    name: str
+    status: ImportStatus
+    stage: Literal["downloading", "checking"] = "downloading"
+    bytes_total: int
+    bytes_done: int = 0
+    error: Refusal | None = None
+    started_at: datetime.datetime
+    finished_at: datetime.datetime | None = None
+
+
+class ImportIn(pydantic.BaseModel):
+    """What to add.
+
+    Attributes:
+        source: Where it is.
+        id: Its version's id there, as search and offers give it.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    source: Source
+    id: Annotated[str, pydantic.StringConstraints(max_length=200)]
+
+
+class SettingsOut(Settings):
+    """The library's settings, and which keys are set (never the keys).
+
+    Attributes:
+        civitai_key: Whether a Civitai API key is set.
+        hf_token: Whether a Hugging Face read token is set.
+        families: The families Bloom offers LoRAs for, and those it does
+            not, with why.
+    """
+
+    civitai_key: bool
+    hf_token: bool
+    families: list["FamilyOut"]
+
+
+class FamilyOut(pydantic.BaseModel):
+    """A model family, and whether Bloom takes LoRAs for it.
+
+    Attributes:
+        id: Its id.
+        name: Its name for people.
+        loras: Whether Bloom offers LoRAs for it.
+        why_not: Why not, when it does not.
+        models: The catalog's models of the family.
+    """
+
+    id: str
+    name: str
+    loras: bool
+    why_not: str | None = None
+    models: list[str] = []
+
+
+class SettingsIn(pydantic.BaseModel):
+    """A change to the library's settings; what is left out stays.
+
+    Attributes:
+        max_level: The most mature content shown or added.
+        allow_real_people: Whether models of real people may be added.
+        civitai_key: A Civitai API key; empty removes it.
+        hf_token: A Hugging Face read token; empty removes it.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    max_level: Level | None = None
+    allow_real_people: bool | None = None
+    civitai_key: pydantic.SecretStr | None = None
+    hf_token: pydantic.SecretStr | None = None
+
+
+@dataclasses.dataclass
+class _Running:
+    record: Import
+    task: asyncio.Task | None = None
+
+
+class Library:
+    """Searching, adding and keeping LoRAs.
+
+    Args:
+        root: The data directory.
+        catalog: The catalog, for families and their models.
+        store: The blob store.
+        db: The state database, for settings and keys.
+        client: HTTP client (redirects are followed here, by hand).
+        secret_key: Encrypts the keys; without it none can be set.
+        hf_endpoint: Hugging Face's base URL.
+        hf_token: A Hugging Face token from the environment, used when no
+            admin set one.
+    """
+
+    def __init__(
+        self,
+        root: pathlib.Path,
+        catalog: catalog.Catalog,
+        store: store_lib.BlobStore,
+        db: state.Store,
+        client: httpx.AsyncClient,
+        secret_key: str | None,
+        hf_endpoint: str,
+        hf_token: str | None = None,
+    ) -> None:
+        self._catalog = catalog
+        self._store = store
+        self._db = db
+        self._client = client
+        self._secret_key = secret_key
+        self._hf = hf_endpoint.rstrip("/")
+        self._hf_env_token = hf_token
+        self.directory = root / "catalog" / "added"
+        self.directory.mkdir(parents=True, exist_ok=True)
+        # Each instance's links to the LoRAs of the picture it draws.
+        self.links = root / "loras"
+        self.links.mkdir(parents=True, exist_ok=True)
+        self.entries: dict[str, Entry] = {}
+        for path in sorted(self.directory.glob("*.yaml")):
+            try:
+                entry = Entry.model_validate(yaml.safe_load(path.read_text()))
+            except (yaml.YAMLError, pydantic.ValidationError) as error:
+                _LOG.warning("Skipping %s: %s", path, error)
+                continue
+            self.entries[entry.id] = entry
+        self._imports: dict[str, _Running] = {}
+        # Each running import's blob, kept from storage's reclaim.
+        self._importing: dict[str, str] = {}
+        self._thumbnails: dict[str, tuple[str, int]] = {}
+        self._encoded: dict[str, bytes] = {}
+        self._shapes: dict[str, lora.Shape] = {}
+        self._bases: dict[str, list[tensors.Header]] = {}
+        self._fits: dict[tuple[str, str], lora.Fit] = {}
+        self.disk_usage = shutil.disk_usage
+
+    # Settings and keys.
+
+    def settings(self) -> Settings:
+        """The admin's settings."""
+        raw = self._db.setting("library")
+        return Settings.model_validate_json(raw) if raw else Settings()
+
+    def settings_out(self) -> SettingsOut:
+        """The settings, which keys are set, and the families."""
+        return SettingsOut(
+            **self.settings().model_dump(),
+            civitai_key=self._db.secret("library.civitai") is not None,
+            hf_token=self._db.secret("library.hf") is not None,
+            families=[
+                FamilyOut(
+                    id=family.id,
+                    name=family.name,
+                    loras=family.loras,
+                    why_not=family.why_not or None,
+                    models=[m.name for m in self.family_models(family.id)],
+                )
+                for family in lora.FAMILIES.values()
+            ],
+        )
+
+    def update(self, change: SettingsIn) -> SettingsOut:
+        """Changes the settings; a key given empty is removed.
+
+        Raises:
+            problems.ProblemError: A key was given but no secret key is set
+                to encrypt it (`secret_key_missing`).
+        """
+        now = self.settings()
+        given = change.model_dump(
+            exclude_unset=True, exclude={"civitai_key", "hf_token"}
+        )
+        self._db.put_setting(
+            "library", now.model_copy(update=given).model_dump_json()
+        )
+        for name, secret in (
+            ("library.civitai", change.civitai_key),
+            ("library.hf", change.hf_token),
+        ):
+            if secret is None:
+                continue
+            value = secret.get_secret_value().strip()
+            self._db.put_secret(
+                name, self._seal(name, value) if value else None
+            )
+        return self.settings_out()
+
+    def _seal(self, name: str, value: str) -> bytes:
+        if not self._secret_key:
+            raise problems.ProblemError(
+                409,
+                "secret_key_missing",
+                "Keys cannot be kept",
+                "Bloom has no secret key to encrypt keys with. Set "
+                "BLOOM_SECRET_KEY and restart, then enter the key again.",
+            )
+        nonce = os.urandom(_NONCE_BYTES)
+        sealed = _cipher(self._secret_key).encrypt(
+            nonce, value.encode(), name.encode()
+        )
+        return nonce + sealed
+
+    def _key(self, name: str) -> str | None:
+        blob = self._db.secret(name)
+        if blob is None or not self._secret_key:
+            return None
+        try:
+            plain = _cipher(self._secret_key).decrypt(
+                blob[:_NONCE_BYTES], blob[_NONCE_BYTES:], name.encode()
+            )
+        except Exception:
+            _LOG.warning("The %s key cannot be read; enter it again.", name)
+            return None
+        return plain.decode()
+
+    def _keys(self) -> dict[str, str]:
+        """The keys to send, by the host they are for."""
+        keys = {}
+        if civitai := self._key("library.civitai"):
+            keys[urllib.parse.urlsplit(CIVITAI).hostname or ""] = civitai
+        if hf := self._key("library.hf") or self._hf_env_token:
+            keys[urllib.parse.urlsplit(self._hf).hostname or ""] = hf
+        return keys
+
+    # Families.
+
+    def family_models(self, family: str) -> list[catalog.Model]:
+        """The catalog's image models of a family."""
+        return [
+            model
+            for model in self._catalog.models.values()
+            if model.image is not None and model.family == family
+        ]
+
+    def _base_license(self, family: str | None) -> list[str]:
+        if family is None:
+            return []
+        return [
+            f"{model.name}: {_spdx_words(model.license)}"
+            for model in self.family_models(family)
+        ]
+
+    # Search and offers.
+
+    async def search(
+        self,
+        source: Source,
+        q: str | None,
+        family: str | None,
+        cursor: str | None,
+    ) -> Page:
+        """One page of LoRAs Bloom could add, from a source.
+
+        Args:
+            source: Where to search.
+            q: Words to look for.
+            family: Only LoRAs made for this family.
+            cursor: The `next` of the page before.
+
+        Raises:
+            problems.ProblemError: The family takes no LoRAs, or the source
+                failed or asks to slow down.
+        """
+        families = _offered(family)
+        if source == "civitai":
+            return await self._civitai_search(q, families, cursor)
+        return await self._hf_search(q, families, cursor)
+
+    async def offer(self, source: Source, version: str) -> Offer:
+        """What one file is, and whether Bloom can add it.
+
+        Raises:
+            problems.ProblemError: The source has no such version, or failed.
+        """
+        if source == "civitai":
+            if not version.isdigit():
+                raise _not_found(source, version)
+            offer = await self._civitai_offer(version)
+        else:
+            offer = await self._hf_offer(version)
+        entry_id = self._entry_id(source, offer)
+        offer.added = entry_id if entry_id in self.entries else None
+        if offer.bytes is not None:
+            disk = self.disk_usage(self._store.root)
+            offer.disk_free_bytes = disk.free
+            offer.disk_free_after_bytes = disk.free - offer.bytes
+            floor = max(FLOOR_BYTES, int(disk.total * FLOOR_SHARE))
+            if offer.refusal is None and offer.disk_free_after_bytes < floor:
+                offer.refusal = Refusal(
+                    code="disk_full",
+                    detail=f"Adding it would leave "
+                    f"{_gb(offer.disk_free_after_bytes)} free, and Bloom "
+                    f"keeps at least {_gb(floor)} free for models to run. "
+                    "Free some space (Models › Storage), then try again.",
+                )
+        return offer
+
+    async def _civitai_search(
+        self, q: str | None, families: list[lora.Family], cursor: str | None
+    ) -> Page:
+        mask = LEVELS[self.settings().max_level]
+        params: list[tuple[str, str | int]] = [
+            ("types", kind) for kind in _LORA_TYPES
+        ]
+        params += [("limit", _PAGE), ("sort", "Most Downloaded")]
+        params += [
+            ("baseModels", base) for each in families for base in each.civitai
+        ]
+        if mask == _PG13:
+            params.append(("nsfw", "false"))
+        if q:
+            params.append(("query", q[:100]))
+        if cursor:
+            params.append(("cursor", cursor[:200]))
+        data = await self._json("civitai", f"{CIVITAI}/api/v1/models", params)
+        items = []
+        for model in data.get("items") or []:
+            card = self._civitai_card(model, mask, families)
+            if card is not None:
+                items.append(card)
+        metadata = data.get("metadata") or {}
+        return Page(items=items, next=metadata.get("nextCursor") or None)
+
+    def _civitai_card(
+        self, model: dict, mask: int, families: list[lora.Family]
+    ) -> Card | None:
+        """A result, or None for one Bloom would never add."""
+        level = int(model.get("nsfwLevel") or _PG)
+        if level & ~mask or (model.get("minor") and level & ~_PG13):
+            return None
+        if model.get("mode") or model.get("availability") not in (
+            None,
+            "Public",
+        ):
+            return None
+        if model.get("poi") and not self.settings().allow_real_people:
+            return None
+        offered = {base: each for each in families for base in each.civitai}
+        for version in model.get("modelVersions") or []:
+            family = offered.get(version.get("baseModel"))
+            if family is None:
+                continue
+            files = version.get("files") or []
+            main = next((f for f in files if f.get("primary")), None) or (
+                files[0] if files else {}
+            )
+            card = Card(
+                source="civitai",
+                id=str(version.get("id")),
+                name=str(model.get("name") or "Untitled"),
+                creator=(model.get("creator") or {}).get("username"),
+                url=f"{CIVITAI}/models/{model.get('id')}"
+                f"?modelVersionId={version.get('id')}",
+                family=family.id,
+                family_name=family.name,
+                bytes=_kib(main.get("sizeKB")),
+                nsfw_level=level,
+                trained_words=_words(version.get("trainedWords")),
+            )
+            card.thumbnail, card.blurred = self._civitai_picture(
+                version.get("images"), mask
+            )
+            card.added = (
+                f"civitai-{card.id}"
+                if f"civitai-{card.id}" in self.entries
+                else None
+            )
+            return card
+        return None
+
+    def _civitai_picture(
+        self, images: list[dict] | None, mask: int
+    ) -> tuple[str | None, bool]:
+        for image in images or []:
+            level = int(image.get("nsfwLevel") or _PG)
+            url = image.get("url") or ""
+            host = urllib.parse.urlsplit(url).hostname
+            if image.get("type") != "image" or level & ~mask:
+                continue
+            if host not in _CIVITAI_IMAGES or image.get("minor"):
+                continue
+            # The source's own smaller rendition, rather than the original.
+            url = re.sub(r"/original=true/", "/width=450/", url)
+            key = hashlib.sha256(url.encode()).hexdigest()[:32]
+            self._thumbnails[key] = (url, level)
+            return key, level != _PG
+        return None, False
+
+    async def _civitai_offer(self, version_id: str) -> Offer:
+        version = await self._json(
+            "civitai", f"{CIVITAI}/api/v1/model-versions/{version_id}"
+        )
+        model = await self._json(
+            "civitai", f"{CIVITAI}/api/v1/models/{version.get('modelId')}"
+        )
+        settings = self.settings()
+        mask = LEVELS[settings.max_level]
+        family = next(
+            (
+                each
+                for each in lora.FAMILIES.values()
+                if version.get("baseModel") in each.civitai
+            ),
+            None,
+        )
+        files = version.get("files") or []
+        main = next((f for f in files if f.get("primary")), None) or (
+            files[0] if files else {}
+        )
+        level = int(model.get("nsfwLevel") or _PG) | int(
+            version.get("nsfwLevel") or 0
+        )
+        offer = Offer(
+            source="civitai",
+            id=str(version.get("id")),
+            name=str(model.get("name") or "Untitled"),
+            version=version.get("name"),
+            creator=(model.get("creator") or {}).get("username"),
+            url=f"{CIVITAI}/models/{model.get('id')}"
+            f"?modelVersionId={version.get('id')}",
+            family=family.id if family else None,
+            family_name=family.name if family else None,
+            bytes=_kib(main.get("sizeKB")),
+            file=main.get("name"),
+            nsfw_level=level,
+            trained_words=_words(version.get("trainedWords")),
+            license=License(
+                terms=_civitai_terms(model),
+                base=self._base_license(family.id if family else None),
+            ),
+        )
+        offer.thumbnail, offer.blurred = self._civitai_picture(
+            version.get("images"), mask
+        )
+        offer.refusal = _civitai_refusal(
+            model, version, main, family, level, settings
+        )
+        return offer
+
+    async def _hf_search(
+        self, q: str | None, families: list[lora.Family], cursor: str | None
+    ) -> Page:
+        params: list[tuple[str, str | int]] = [
+            ("filter", "lora"),
+            ("limit", _PAGE),
+            ("sort", "downloads"),
+            ("full", "false"),
+        ]
+        if len(families) == 1 and families[0].hf:
+            params.append(("filter", f"base_model:adapter:{families[0].hf[0]}"))
+        else:
+            params.append(("pipeline_tag", "text-to-image"))
+        if q:
+            params.append(("search", q[:100]))
+        if cursor:
+            params.append(("cursor", cursor[:400]))
+        reply = await self._get("hf", f"{self._hf}/api/models", params)
+        data = reply.json()
+        mask = LEVELS[self.settings().max_level]
+        items = []
+        for model in data if isinstance(data, list) else []:
+            card = self._hf_card(model, mask, families)
+            if card is not None:
+                items.append(card)
+        return Page(items=items, next=_next_cursor(reply))
+
+    def _hf_card(
+        self, model: dict, mask: int, families: list[lora.Family]
+    ) -> Card | None:
+        repo = str(model.get("id") or "")
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+            return None
+        tags = model.get("tags") or []
+        level = _hf_level(tags)
+        if level & ~mask:
+            return None
+        family = _hf_family(tags, families)
+        if family is None:
+            return None
+        card = Card(
+            source="hf",
+            id=repo.replace("/", "--"),
+            name=repo.partition("/")[2],
+            creator=repo.partition("/")[0],
+            url=f"{self._hf}/{repo}",
+            family=family.id,
+            family_name=family.name,
+            nsfw_level=level,
+        )
+        entry = self._entry_id("hf", card)
+        card.added = entry if entry in self.entries else None
+        return card
+
+    async def _hf_offer(self, version: str) -> Offer:
+        repo = version.replace("--", "/", 1)
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo) or "--" in repo:
+            raise _not_found("hf", version)
+        model = (
+            await self._get(
+                "hf",
+                f"{self._hf}/api/models/{repo}",
+                [("blobs", "true")],
+            )
+        ).json()
+        card = model.get("cardData") or {}
+        tags = model.get("tags") or []
+        level = _hf_level(tags)
+        family = _hf_family(tags, list(lora.FAMILIES.values()))
+        files = [
+            sibling
+            for sibling in model.get("siblings") or []
+            if str(sibling.get("rfilename", "")).endswith(
+                (".safetensors", ".gguf")
+            )
+            and "/" not in str(sibling.get("rfilename"))
+            and (sibling.get("lfs") or {}).get("sha256")
+        ]
+        # The file people mean: the only one, else one named a LoRA, else
+        # the largest.
+        files.sort(
+            key=lambda f: (
+                "lora" not in f["rfilename"].lower(),
+                -int(f["lfs"].get("size") or 0),
+            )
+        )
+        main = files[0] if files else None
+        spdx = card.get("license") or None
+        words = card.get("instance_prompt")
+        offer = Offer(
+            source="hf",
+            id=version,
+            name=repo.partition("/")[2],
+            creator=model.get("author") or repo.partition("/")[0],
+            url=f"{self._hf}/{repo}",
+            version=str(model.get("sha") or "")[:12] or None,
+            family=family.id if family else None,
+            family_name=family.name if family else None,
+            bytes=int(main["lfs"]["size"]) if main else None,
+            file=main["rfilename"] if main else None,
+            nsfw_level=level,
+            trained_words=_words([words] if isinstance(words, str) else words),
+            license=License(
+                terms=[
+                    f"Licence: {spdx}. Read it on the model's page before "
+                    "you use or share what you make."
+                    if spdx
+                    else "It names no licence: ask its creator before you "
+                    "share what you make."
+                ],
+                base=self._base_license(family.id if family else None),
+                spdx=spdx,
+            ),
+        )
+        offer.refusal = self._hf_refusal(model, main, family, level)
+        return offer
+
+    def _hf_refusal(
+        self,
+        model: dict,
+        main: dict | None,
+        family: lora.Family | None,
+        level: int,
+    ) -> Refusal | None:
+        if level & ~LEVELS[self.settings().max_level]:
+            return _too_mature()
+        if main is None:
+            return Refusal(
+                code="unsafe_format",
+                detail="It has no SafeTensors or GGUF file Bloom can check. "
+                "Bloom never adds pickle files (.ckpt, .pt), which can run "
+                "code.",
+            )
+        if model.get("gated") and not self._keys().get(
+            urllib.parse.urlsplit(self._hf).hostname or ""
+        ):
+            return Refusal(
+                code="key_required",
+                detail="It is gated: accept its licence on Hugging Face, "
+                "then an admin adds a Hugging Face read token in Models › "
+                "Find › Settings.",
+            )
+        return _family_refusal(family)
+
+    def _entry_id(self, source: Source, card: Card) -> str:
+        if source == "civitai":
+            return f"civitai-{card.id}"
+        return "hf-" + hashlib.sha256(card.id.encode()).hexdigest()[:16]
+
+    # Imports.
+
+    def imports(self) -> list[Import]:
+        """Every import of this run, newest first."""
+        return [job.record for job in reversed(self._imports.values())]
+
+    def active_files(self) -> set[str]:
+        """The blobs entries and running imports keep."""
+        return {entry.sha256 for entry in self.entries.values()} | set(
+            self._importing.values()
+        )
+
+    async def start(self, source: Source, version: str) -> Import:
+        """Starts adding a file, after checking it as `offer` does.
+
+        Raises:
+            problems.ProblemError: It cannot be added (the offer's
+                refusal, as a 409), or is already added.
+        """
+        offer = await self.offer(source, version)
+        if offer.refusal is not None:
+            raise problems.ProblemError(
+                409,
+                offer.refusal.code,
+                "Cannot be added",
+                offer.refusal.detail,
+            )
+        entry_id = self._entry_id(source, offer)
+        if entry_id in self.entries:
+            raise problems.ProblemError(
+                409,
+                "already_added",
+                "Already added",
+                f"{offer.name} is already in the library.",
+            )
+        for job in self._imports.values():
+            if job.record.entry == entry_id and (
+                job.record.status is ImportStatus.RUNNING
+            ):
+                return job.record
+        download, sha256 = await self._file(source, offer)
+        record = Import(
+            id=uuid.uuid4().hex,
+            source=source,
+            version=offer.id,
+            entry=entry_id,
+            name=offer.name,
+            status=ImportStatus.RUNNING,
+            bytes_total=offer.bytes or 0,
+            started_at=_now(),
+        )
+        job = _Running(record)
+        self._imports[record.id] = job
+        job.task = asyncio.create_task(self._run(job, offer, download, sha256))
+        return record
+
+    async def _file(self, source: Source, offer: Offer) -> tuple[str, str]:
+        """Where an offer's file downloads from, and its SHA-256."""
+        if source == "civitai":
+            version = await self._json(
+                "civitai", f"{CIVITAI}/api/v1/model-versions/{offer.id}"
+            )
+            files = version.get("files") or []
+            main = next((f for f in files if f.get("primary")), None) or (
+                files[0] if files else {}
+            )
+            sha256 = str((main.get("hashes") or {}).get("SHA256", "")).lower()
+            return f"{CIVITAI}/api/download/models/{offer.id}", sha256
+        repo = offer.id.replace("--", "/", 1)
+        model = (
+            await self._get(
+                "hf", f"{self._hf}/api/models/{repo}", [("blobs", "true")]
+            )
+        ).json()
+        sibling = next(
+            s
+            for s in model.get("siblings") or []
+            if s.get("rfilename") == offer.file
+        )
+        revision = str(model.get("sha") or "main")
+        path = urllib.parse.quote(str(offer.file))
+        return (
+            f"{self._hf}/{repo}/resolve/{revision}/{path}",
+            str(sibling["lfs"]["sha256"]).lower(),
+        )
+
+    async def close(self) -> None:
+        """Cancels every running import."""
+        tasks = [job.task for job in self._imports.values() if job.task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def _run(
+        self, job: _Running, offer: Offer, download: str, sha256: str
+    ) -> None:
+        record = job.record
+        try:
+            if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+                raise _FailedError(
+                    "no_hash",
+                    "The source gives no SHA-256 for this file, so Bloom "
+                    "cannot check what arrives. Choose another version.",
+                )
+            self._importing[record.id] = sha256
+            await self._download(record, download, sha256)
+            record.stage = "checking"
+            entry = await asyncio.to_thread(
+                self._check, record, offer, download, sha256
+            )
+        except _FailedError as failure:
+            self._discard(sha256)
+            self._finish(record, ImportStatus.FAILED, failure.refusal)
+            return
+        except (httpx.HTTPError, OSError) as error:
+            _LOG.warning("Import of %s failed: %s", record.name, error)
+            self._finish(
+                record,
+                ImportStatus.FAILED,
+                Refusal(
+                    code="download_failed",
+                    detail=f"The download stopped: {error}. Adding it again "
+                    "resumes where it stopped.",
+                ),
+            )
+            return
+        finally:
+            self._importing.pop(record.id, None)
+        self.entries[entry.id] = entry
+        record.bytes_done = record.bytes_total
+        self._finish(record, ImportStatus.COMPLETED, None)
+
+    def _finish(
+        self, record: Import, status: ImportStatus, error: Refusal | None
+    ) -> None:
+        record.status = status
+        record.error = error
+        record.finished_at = _now()
+
+    def _discard(self, sha256: str) -> None:
+        if sha256 in {e.sha256 for e in self.entries.values()}:
+            return
+        for path in (self._store.blob(sha256), self._store.partial(sha256)):
+            path.unlink(missing_ok=True)
+
+    async def _download(self, record: Import, url: str, sha256: str) -> None:
+        """Streams a file into the store, capped and checked."""
+        blob = self._store.blob(sha256)
+        if blob.exists():
+            return
+        cap = record.bytes_total + _SLACK
+        partial = self._store.partial(sha256)
+        digest = hashlib.sha256()
+        offset = partial.stat().st_size if partial.exists() else 0
+        if offset > cap:
+            partial.unlink()
+            offset = 0
+        if offset:
+            await asyncio.to_thread(_hash_into, digest, partial)
+        headers = {"Range": f"bytes={offset}-"} if offset else {}
+        source = record.source
+        async with self._stream(source, url, headers) as reply:
+            if offset and reply.status_code != httpx.codes.PARTIAL_CONTENT:
+                digest, offset = hashlib.sha256(), 0
+            with partial.open("ab" if offset else "wb") as output:
+                async for chunk in reply.aiter_bytes(_CHUNK):
+                    offset += len(chunk)
+                    if offset > cap:
+                        raise _FailedError(
+                            "too_large",
+                            f"{_NAMES[source]} sent more than the "
+                            f"{_gb(record.bytes_total)} it said the file "
+                            "is, so Bloom stopped and threw it away.",
+                        )
+                    output.write(chunk)
+                    digest.update(chunk)
+                    record.bytes_done = min(offset, record.bytes_total)
+        if digest.hexdigest() != sha256:
+            raise _FailedError(
+                "hash_mismatch",
+                f"What arrived is not the file {_NAMES[source]} describes "
+                "(its SHA-256 differs), so Bloom threw it away. Try again; "
+                "if it happens again, the source's file has changed.",
+            )
+        partial.rename(blob)
+
+    def _check(
+        self, record: Import, offer: Offer, download: str, sha256: str
+    ) -> Entry:
+        """Reads the file's header and decides its family; writes its entry."""
+        path = self._store.blob(sha256)
+        try:
+            header = tensors.read(path)
+        except tensors.InvalidFileError as error:
+            raise _FailedError(
+                "invalid_file",
+                f"The file is not a well-formed SafeTensors or GGUF file "
+                f"({error}), so Bloom threw it away.",
+            ) from error
+        shape = lora.shape(header)
+        family = lora.detect(shape, offer.family)
+        claimed = offer.family_name or "another model"
+        if family is None:
+            raise _FailedError(
+                "lora_unrecognized",
+                "Bloom cannot tell which model this LoRA was made for from "
+                f"its layers (its page says {claimed}), so it cannot check "
+                "it fits. Choose another.",
+            )
+        known = lora.FAMILIES.get(family)
+        if known is None or not known.loras:
+            name = known.name if known else family
+            raise _FailedError(
+                "lora_incompatible",
+                f"This LoRA was made for {name}"
+                + (
+                    f", though its page says {claimed}"
+                    if family != offer.family
+                    else ""
+                )
+                + f", and Bloom takes no LoRAs for {name}. "
+                + (known.why_not if known else ""),
+            )
+        for model in self.family_models(family):
+            for variant in model.variants:
+                found = self._fit_on(shape, variant)
+                if found is not None and found.coverage < lora.MIN_COVERAGE:
+                    raise _FailedError(
+                        "lora_incompatible",
+                        f"This LoRA changes {found.coverage:.0%} of layers "
+                        f"{model.name} has: it was made for another model "
+                        f"of the {known.name} family. Choose another.",
+                    )
+        entry = Entry(
+            id=record.entry,
+            name=offer.name,
+            creator=offer.creator,
+            origin=Origin(
+                source=record.source,
+                id=offer.id,
+                url=offer.url,
+                download=download,
+            ),
+            sha256=sha256,
+            bytes=path.stat().st_size,
+            format=header.format,
+            family=family,
+            license=offer.license,
+            nsfw_level=offer.nsfw_level,
+            covers=sorted(shape.covers),
+            trained_words=offer.trained_words,
+            added_at=_now(),
+        )
+        target = self.directory / f"{entry.id}.yaml"
+        temporary = target.with_suffix(".partial")
+        temporary.write_text(
+            yaml.safe_dump(entry.model_dump(mode="json"), sort_keys=False)
+        )
+        temporary.rename(target)
+        self._shapes[entry.id] = shape
+        return entry
+
+    # Entries.
+
+    def out(self, entry: Entry) -> EntryOut:
+        """An entry as the API shows it."""
+        family = lora.FAMILIES.get(entry.family)
+        return EntryOut(
+            **entry.model_dump(),
+            family_name=family.name if family else entry.family,
+            in_use=self.in_use(entry.id),
+        )
+
+    def in_use(self, entry_id: str) -> bool:
+        """Whether a picture is being drawn with an entry now."""
+        return any(self.links.glob(f"*/{entry_id}.*"))
+
+    def delete(self, entry_id: str, keep_files: set[str]) -> None:
+        """Deletes an entry and its file, unless something else uses it.
+
+        Args:
+            entry_id: The entry.
+            keep_files: Blobs that stay: catalog variants' files.
+
+        Raises:
+            problems.ProblemError: No such entry (404), or a picture is
+                being drawn with it (409 `in_use`).
+        """
+        entry = self.entries.get(entry_id)
+        if entry is None:
+            raise problems.ProblemError(
+                404,
+                "entry_not_found",
+                "Not in the library",
+                f"The library has nothing called {entry_id!r}.",
+            )
+        if self.in_use(entry_id):
+            raise problems.ProblemError(
+                409,
+                "in_use",
+                "In use",
+                f"A picture is being drawn with {entry.name}. Try again "
+                "when it is done.",
+            )
+        (self.directory / f"{entry_id}.yaml").unlink(missing_ok=True)
+        del self.entries[entry_id]
+        self._shapes.pop(entry_id, None)
+        others = {e.sha256 for e in self.entries.values()} | keep_files
+        if entry.sha256 not in others:
+            self._store.blob(entry.sha256).unlink(missing_ok=True)
+
+    # Fit.
+
+    def shape_of(self, entry: Entry) -> lora.Shape:
+        """What an entry's file changes, read once."""
+        if entry.id not in self._shapes:
+            header = tensors.read(self._store.blob(entry.sha256))
+            self._shapes[entry.id] = lora.shape(header)
+        return self._shapes[entry.id]
+
+    def fit(self, entry: Entry, variant: catalog.Variant) -> lora.Fit | None:
+        """How an entry fits a variant; None if the variant is not on disk."""
+        key = (entry.id, variant.id)
+        if key not in self._fits:
+            found = self._fit_on(self.shape_of(entry), variant)
+            if found is None:
+                return None
+            self._fits[key] = found
+        return self._fits[key]
+
+    def _fit_on(
+        self, shape: lora.Shape, variant: catalog.Variant
+    ) -> lora.Fit | None:
+        if variant.id not in self._bases:
+            files = [
+                file
+                for file in variant.source.files
+                if file.component in ("model", "diffusion_model")
+            ]
+            if not files or not all(self._store.has(f) for f in files):
+                return None
+            try:
+                self._bases[variant.id] = [
+                    tensors.read(self._store.blob(file.sha256))
+                    for file in files
+                ]
+            except tensors.InvalidFileError as error:
+                _LOG.warning("Cannot read %s: %s", variant.id, error)
+                return None
+        return lora.fit(shape, self._bases[variant.id])
+
+    # Thumbnails.
+
+    async def thumbnail(self, thumbnail_id: str) -> bytes:
+        """A result's picture, re-encoded here as WebP, blurred unless PG.
+
+        Raises:
+            problems.ProblemError: No result named it since the manager
+                started (404), or it cannot be read.
+        """
+        if thumbnail_id in self._encoded:
+            return self._encoded[thumbnail_id]
+        found = self._thumbnails.get(thumbnail_id)
+        if found is None:
+            raise problems.ProblemError(
+                404,
+                "thumbnail_not_found",
+                "No such picture",
+                "This picture is no longer known; search again.",
+            )
+        url, level = found
+        raw = bytearray()
+        async with self._stream("civitai", url, {}, keyless=True) as reply:
+            async for chunk in reply.aiter_bytes(_CHUNK):
+                raw += chunk
+                if len(raw) > _THUMBNAIL_BYTES:
+                    raise _picture_unreadable()
+        encoded = await asyncio.to_thread(_encode, bytes(raw), level != _PG)
+        if len(self._encoded) >= _THUMBNAILS_KEPT:
+            self._encoded.pop(next(iter(self._encoded)))
+        self._encoded[thumbnail_id] = encoded
+        return encoded
+
+    # HTTP.
+
+    async def _json(
+        self,
+        source: Source,
+        url: str,
+        params: list[tuple[str, str | int]] | None = None,
+    ) -> dict:
+        reply = await self._get(source, url, params)
+        try:
+            data = reply.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            raise _source_error(source, "answered with something unreadable")
+        return data
+
+    async def _get(
+        self,
+        source: Source,
+        url: str,
+        params: list[tuple[str, str | int]] | None = None,
+    ) -> httpx.Response:
+        async with self._stream(source, url, {}, params=params) as reply:
+            await reply.aread()
+        return reply
+
+    @contextlib.asynccontextmanager
+    async def _stream(
+        self,
+        source: Source,
+        url: str,
+        headers: dict[str, str],
+        *,
+        params: list[tuple[str, str | int]] | None = None,
+        keyless: bool = False,
+    ) -> AsyncIterator[httpx.Response]:
+        """A response, following redirects by hand.
+
+        A key goes only to the host it is for, never along a redirect to
+        another (Civitai's files live on a storage service's host).
+
+        Raises:
+            problems.ProblemError: The source cannot be reached, refuses,
+                asks to slow down, or has no such thing.
+        """
+        keys = {} if keyless else self._keys()
+        request = self._client.build_request(
+            "GET", url, params=params, headers=headers
+        )
+        for _ in range(_REDIRECTS + 1):
+            host = request.url.host
+            if host in keys:
+                request.headers["Authorization"] = f"Bearer {keys[host]}"
+            else:
+                request.headers.pop("Authorization", None)
+            try:
+                reply = await self._client.send(
+                    request, stream=True, follow_redirects=False
+                )
+            except httpx.HTTPError as error:
+                raise _unreachable(source, error) from error
+            if reply.is_redirect and "location" in reply.headers:
+                await reply.aclose()
+                location = request.url.join(reply.headers["location"])
+                if location.scheme != "https" and location.host != (
+                    request.url.host
+                ):
+                    raise _source_error(source, "redirected somewhere unsafe")
+                request = self._client.build_request(
+                    "GET",
+                    location,
+                    headers={
+                        k: v
+                        for k, v in request.headers.items()
+                        if k.lower() in ("range", "user-agent", "accept")
+                    },
+                )
+                continue
+            try:
+                if reply.is_error:
+                    await reply.aread()
+                    raise _source_problem(source, reply, url)
+                yield reply
+            finally:
+                await reply.aclose()
+            return
+        raise _source_error(source, "redirected too many times")
+
+
+class _FailedError(Exception):
+    def __init__(self, code: str, detail: str) -> None:
+        super().__init__(detail)
+        self.refusal = Refusal(code=code, detail=detail)
+
+
+def _cipher(secret_key: str) -> aead.AESGCM:
+    digest = hashlib.sha256(f"bloom-library:{secret_key}".encode())
+    return aead.AESGCM(digest.digest())
+
+
+def _offered(family: str | None) -> list[lora.Family]:
+    if family is None:
+        return [each for each in lora.FAMILIES.values() if each.loras]
+    found = lora.FAMILIES.get(family)
+    if found is None:
+        raise problems.ProblemError(
+            404,
+            "family_not_found",
+            "Unknown family",
+            f"Bloom knows no model family {family!r}.",
+        )
+    if not found.loras:
+        raise problems.ProblemError(
+            400,
+            "family_unsupported",
+            "No LoRAs for this family",
+            f"Bloom takes no LoRAs for {found.name}. {found.why_not}",
+        )
+    return [found]
+
+
+def _family_refusal(family: lora.Family | None) -> Refusal | None:
+    if family is None:
+        return Refusal(
+            code="family_unsupported",
+            detail="It was made for a model Bloom has no LoRAs for.",
+        )
+    if not family.loras:
+        return Refusal(
+            code="family_unsupported",
+            detail=f"It was made for {family.name}, and Bloom takes no "
+            f"LoRAs for {family.name}. {family.why_not}",
+        )
+    return None
+
+
+def _too_mature() -> Refusal:
+    return Refusal(
+        code="too_mature",
+        detail="It is more mature than this Bloom allows. An admin sets "
+        "the limit in Models › Find › Settings.",
+    )
+
+
+def _civitai_refusal(  # noqa: PLR0911 (one refusal per rule)
+    model: dict,
+    version: dict,
+    main: dict,
+    family: lora.Family | None,
+    level: int,
+    settings: Settings,
+) -> Refusal | None:
+    """Why Bloom cannot add a Civitai version, if it cannot."""
+    if model.get("type") not in _LORA_TYPES:
+        kind = str(model.get("type") or "this kind of file").lower()
+        return Refusal(
+            code="not_a_lora",
+            detail=f"It is a {kind}, not a LoRA. Bloom adds only LoRAs "
+            "for now.",
+        )
+    if model.get("mode") or version.get("status") not in (None, "Published"):
+        return Refusal(
+            code="unavailable",
+            detail="Its creator or Civitai has archived or taken it down.",
+        )
+    if version.get("usageControl") not in (None, "Download") or version.get(
+        "earlyAccessConfig"
+    ):
+        return Refusal(
+            code="not_downloadable",
+            detail="Civitai does not offer it for download yet.",
+        )
+    if model.get("minor") and level & ~_PG13:
+        return Refusal(
+            code="minor_mature",
+            detail="It depicts a minor and is rated past PG-13. Bloom "
+            "never adds it.",
+        )
+    if level & ~LEVELS[settings.max_level]:
+        return _too_mature()
+    if model.get("poi") and not settings.allow_real_people:
+        return Refusal(
+            code="real_person",
+            detail="It depicts a real person. An admin may allow models of "
+            "real people in Models › Find › Settings.",
+        )
+    if (main.get("metadata") or {}).get("format") not in _FORMATS:
+        return Refusal(
+            code="unsafe_format",
+            detail="Its file is not SafeTensors or GGUF. Bloom never adds "
+            "pickle files (.ckpt, .pt), which can run code.",
+        )
+    if (
+        main.get("pickleScanResult") != "Success"
+        or main.get("virusScanResult") != "Success"
+    ):
+        return Refusal(
+            code="scan_failed",
+            detail="Civitai's scans of its file did not pass, or have not "
+            "run yet.",
+        )
+    return _family_refusal(family)
+
+
+def _civitai_terms(model: dict) -> list[str]:
+    """Civitai's four licence flags, in words."""
+    selling = model.get("allowCommercialUse") or []
+    if isinstance(selling, str):
+        selling = [selling]
+    terms = [
+        "You need not credit its creator."
+        if model.get("allowNoCredit")
+        else "Credit its creator when you share what you make with it.",
+        "You may sell pictures you make with it."
+        if "Image" in selling
+        else "You may not sell pictures you make with it.",
+    ]
+    if model.get("allowDerivatives"):
+        terms.append(
+            "You may share changed versions of it"
+            + (
+                "."
+                if model.get("allowDifferentLicense")
+                else ", under these same terms."
+            )
+        )
+    else:
+        terms.append("You may not share changed versions of it.")
+    return terms
+
+
+def _spdx_words(terms: catalog.License) -> str:
+    name = terms.spdx.removeprefix("LicenseRef-")
+    if terms.commercial:
+        return f"{name}, commercial use allowed"
+    return f"{name}, not for commercial use"
+
+
+def _hf_level(tags: list[str]) -> int:
+    return 8 if "not-for-all-audiences" in tags else _PG
+
+
+def _hf_family(
+    tags: list[str], families: list[lora.Family]
+) -> lora.Family | None:
+    bases = {
+        tag.removeprefix("base_model:adapter:")
+        for tag in tags
+        if tag.startswith("base_model:adapter:")
+    }
+    return next((f for f in families if bases & set(f.hf)), None)
+
+
+def _next_cursor(reply: httpx.Response) -> str | None:
+    link = reply.links.get("next", {}).get("url")
+    if not link:
+        return None
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)
+    return (query.get("cursor") or [None])[0]
+
+
+def _kib(size: object) -> int | None:
+    if not isinstance(size, int | float) or size <= 0:
+        return None
+    return math.ceil(size * 1024)
+
+
+def _words(words: object) -> list[str]:
+    if not isinstance(words, list):
+        return []
+    found = [str(w).strip()[:200] for w in words if str(w).strip()]
+    return found[:20]
+
+
+def _gb(size: int) -> str:
+    return f"{max(size, 0) / 1e9:.1f} GB"
+
+
+def _encode(raw: bytes, blur: bool) -> bytes:
+    try:
+        with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP")) as it:
+            if it.width * it.height > _THUMBNAIL_PIXELS:
+                raise _picture_unreadable()
+            picture = it.convert("RGB")
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        raise _picture_unreadable() from error
+    picture.thumbnail((_THUMBNAIL_SIDE, _THUMBNAIL_SIDE))
+    if blur:
+        picture = picture.filter(ImageFilter.GaussianBlur(_BLUR))
+    out = io.BytesIO()
+    picture.save(out, format="WEBP", quality=80)
+    return out.getvalue()
+
+
+def _picture_unreadable() -> problems.ProblemError:
+    return problems.ProblemError(
+        502,
+        "thumbnail_unreadable",
+        "Picture unreadable",
+        "The source sent a picture Bloom cannot read.",
+    )
+
+
+def _not_found(source: Source, version: str) -> problems.ProblemError:
+    return problems.ProblemError(
+        404,
+        "not_found",
+        "Not found",
+        f"{_NAMES[source]} has nothing called {version!r}; it may have "
+        "been removed.",
+    )
+
+
+def _unreachable(source: Source, error: Exception) -> problems.ProblemError:
+    return problems.ProblemError(
+        502,
+        "source_unreachable",
+        "Source unreachable",
+        f"Bloom could not reach {_NAMES[source]} ({type(error).__name__}). "
+        "Check this machine's internet connection, then try again.",
+    )
+
+
+def _source_error(source: Source, what: str) -> problems.ProblemError:
+    return problems.ProblemError(
+        502,
+        "source_error",
+        "Source failed",
+        f"{_NAMES[source]} {what}. Try again later.",
+    )
+
+
+def _source_problem(
+    source: Source, reply: httpx.Response, url: str
+) -> problems.ProblemError:
+    """A source's error answer, as a problem for people."""
+    name = _NAMES[source]
+    if reply.status_code == httpx.codes.TOO_MANY_REQUESTS:
+        wait = _retry_after(reply)
+        return problems.ProblemError(
+            429,
+            "source_rate_limited",
+            "Source busy",
+            f"{name} asks Bloom to slow down. Try again in {wait} seconds.",
+            headers={"Retry-After": str(wait)},
+        )
+    if reply.status_code in (httpx.codes.UNAUTHORIZED, httpx.codes.FORBIDDEN):
+        return problems.ProblemError(
+            409,
+            "key_required",
+            "Key required",
+            f"{name} wants a key for this. An admin can add one in Models › "
+            "Find › Settings.",
+        )
+    if reply.status_code == httpx.codes.NOT_FOUND:
+        return problems.ProblemError(
+            404,
+            "not_found",
+            "Not found",
+            f"{name} has no such thing; it may have been removed.",
+        )
+    del url  # Never said: it may carry a signed address.
+    return _source_error(source, f"answered {reply.status_code}")
+
+
+def _retry_after(reply: httpx.Response) -> int:
+    """Seconds to wait: `Retry-After`, or Hugging Face's `RateLimit` `t`."""
+    window = re.search(r"\bt=(\d+)", reply.headers.get("ratelimit", ""))
+    for value in (
+        reply.headers.get("retry-after", "").strip(),
+        window.group(1) if window else "",
+    ):
+        if value.isdigit():
+            return max(1, min(int(value), _MAX_WAIT))
+    return _DEFAULT_WAIT
+
+
+def _hash_into(digest: "hashlib._Hash", path: pathlib.Path) -> None:
+    with path.open("rb") as source:
+        while chunk := source.read(_CHUNK):
+            digest.update(chunk)
+
+
+def _now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)

@@ -491,6 +491,8 @@ class Model(_Strict):
         context_max: Longest context it supports, in tokens.
         dimensions: Embedding size; required for `embed` models.
         image: Generation defaults; required for `image` models.
+        family: `image` only: the family of models whose LoRAs it takes,
+            one of `lora.FAMILIES`.
         sampling: Sampling a chat model's publisher recommends, used for
             what a request does not set.
         description: One clause for people choosing a model, at most 70
@@ -509,6 +511,7 @@ class Model(_Strict):
     context_max: pydantic.PositiveInt | None = None
     dimensions: pydantic.PositiveInt | None = None
     image: ImageDefaults | None = None
+    family: Id | None = None
     sampling: Sampling | None = None
     description: str
     details: str | None = None
@@ -532,6 +535,8 @@ class Model(_Strict):
         image = self.capability == Capability.IMAGE
         if image != (self.image is not None):
             raise ValueError("`image` is required for image models only")
+        if self.family is not None and not image:
+            raise ValueError("`family` is for image models only")
         if image != all(v.engine == "sdcpp" for v in self.variants):
             raise ValueError("image models, and only they, run on `sdcpp`")
         return self

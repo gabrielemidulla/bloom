@@ -1,0 +1,413 @@
+{
+ "items": [
+  {
+   "id": 122359,
+   "name": "Detail Tweaker XL",
+   "coverImageId": null,
+   "sfwCoverImageId": null,
+   "allowNoCredit": false,
+   "allowCommercialUse": [
+    "Image",
+    "RentCivit",
+    "Rent"
+   ],
+   "allowDerivatives": true,
+   "allowDifferentLicense": false,
+   "type": "LORA",
+   "minor": false,
+   "sfwOnly": false,
+   "poi": false,
+   "nsfw": false,
+   "nsfwLevel": 5,
+   "availability": "Public",
+   "userId": 1969604,
+   "hasActivePaidAccess": false,
+   "hasSfwFace": false,
+   "baseModels": [
+    "SDXL 1.0"
+   ],
+   "cosmetic": null,
+   "eventDecoration": null,
+   "supportsGeneration": true,
+   "creator": {
+    "username": "w4r10ck",
+    "image": null
+   },
+   "modelVersions": [
+    {
+     "id": 135867,
+     "index": 0,
+     "name": "v1.0",
+     "baseModel": "SDXL 1.0",
+     "baseModelType": "Standard",
+     "publishedAt": "2023-08-07T14:55:02.627Z",
+     "flags": 0,
+     "availability": "Public",
+     "nsfwLevel": 1,
+     "trainedWords": [],
+     "vaeId": null,
+     "coveredNext": true,
+     "paidAccess": null,
+     "supportsGeneration": true,
+     "downloadUrl": "https://civitai.com/api/download/models/135867",
+     "files": [
+      {
+       "id": 99264,
+       "sizeKB": 223097.9921875,
+       "name": "add-detail-xl.safetensors",
+       "type": "Model",
+       "pickleScanResult": "Success",
+       "virusScanResult": "Success",
+       "metadata": {
+        "format": "SafeTensor",
+        "size": null,
+        "fp": null
+       },
+       "hashes": {
+        "AutoV1": "29A40D2E",
+        "AutoV2": "0D9BD1B873",
+        "SHA256": "0D9BD1B873A7863E128B4672E3E245838858F71469A3CEC58123C16C06F83BD7",
+        "CRC32": "A94E124F",
+        "BLAKE3": "595854A2079ABB9AF0FD84830DDF1142ABFFAA70DEBF51C25C2E73A248CB11CA",
+        "AutoV3": "9C783C8CE46C",
+        "SHA256_12": "0D9BD1B873A7"
+       },
+       "primary": true,
+       "downloadUrl": "https://civitai.com/api/download/models/135867"
+      }
+     ],
+     "images": [
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/217179cb-87a0-4e96-8d77-e410f757aba0/original=true/1917130.jpeg",
+       "nsfwLevel": 1,
+       "width": 2698,
+       "height": 1158,
+       "type": "image",
+       "minor": false,
+       "poi": false
+      },
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/1132c8aa-053e-468b-9f80-32a071f73f57/original=true/1917133.jpeg",
+       "nsfwLevel": 1,
+       "width": 2698,
+       "height": 1158,
+       "type": "image",
+       "minor": false,
+       "poi": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 212532,
+   "name": "All Disney Princess XL LoRA Model from Ralph Breaks the Internet",
+   "coverImageId": null,
+   "sfwCoverImageId": null,
+   "allowNoCredit": true,
+   "allowCommercialUse": [
+    "Image",
+    "RentCivit",
+    "Rent",
+    "Sell",
+    "SellMerge"
+   ],
+   "allowDerivatives": true,
+   "allowDifferentLicense": true,
+   "type": "LORA",
+   "minor": false,
+   "sfwOnly": false,
+   "poi": false,
+   "nsfw": false,
+   "nsfwLevel": 7,
+   "availability": "Public",
+   "userId": 13068,
+   "hasActivePaidAccess": false,
+   "hasSfwFace": false,
+   "baseModels": [
+    "SDXL 1.0",
+    "Illustrious",
+    "Pony"
+   ],
+   "cosmetic": null,
+   "eventDecoration": null,
+   "supportsGeneration": true,
+   "creator": {
+    "username": "titansteng",
+    "image": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/ac6ad6dd-f1b4-4682-9c50-0b292d137fd3/width=96/titansteng.jpeg"
+   },
+   "modelVersions": [
+    {
+     "id": 244808,
+     "index": 0,
+     "name": "v2.0",
+     "baseModel": "SDXL 1.0",
+     "baseModelType": "Standard",
+     "publishedAt": "2023-11-30T16:48:56.230Z",
+     "flags": 0,
+     "availability": "Public",
+     "nsfwLevel": 3,
+     "trainedWords": [],
+     "vaeId": null,
+     "coveredNext": true,
+     "paidAccess": null,
+     "supportsGeneration": true,
+     "downloadUrl": "https://civitai.com/api/download/models/244808",
+     "files": [
+      {
+       "id": 189513,
+       "sizeKB": 223159.80859375,
+       "name": "princess_xl_v2.safetensors",
+       "type": "Model",
+       "pickleScanResult": "Success",
+       "virusScanResult": "Success",
+       "metadata": {
+        "format": "SafeTensor",
+        "size": null,
+        "fp": null
+       },
+       "hashes": {
+        "AutoV1": "B82E3316",
+        "AutoV2": "80AA67913A",
+        "SHA256": "80AA67913AEBC89A01BE1907E62122F339FDFEE70C171AB7BA967C5E5FCF27EA",
+        "CRC32": "16038C8B",
+        "BLAKE3": "12EFCF9E620D3E2D6C8F80CB2418D3480AB3D37B62EED51EDABBF2572AFA6B6D",
+        "AutoV3": "12A7BD822B5F",
+        "SHA256_12": "80AA67913AEB"
+       },
+       "primary": true,
+       "downloadUrl": "https://civitai.com/api/download/models/244808"
+      }
+     ],
+     "images": [
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/1fe78b11-cc7a-46d9-b5b8-92761b072ce3/original=true/4058459.jpeg",
+       "nsfwLevel": 1,
+       "width": 768,
+       "height": 1024,
+       "type": "image",
+       "minor": false,
+       "poi": false
+      },
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/e79402d6-4994-40e9-837a-c8501dbbed42/original=true/4058460.jpeg",
+       "nsfwLevel": 1,
+       "width": 1152,
+       "height": 1536,
+       "type": "image",
+       "minor": false,
+       "poi": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 124347,
+   "name": "xl_more_art-full / xl_real / Enhancer",
+   "coverImageId": null,
+   "sfwCoverImageId": null,
+   "allowNoCredit": true,
+   "allowCommercialUse": [
+    "Image",
+    "RentCivit",
+    "Rent"
+   ],
+   "allowDerivatives": false,
+   "allowDifferentLicense": true,
+   "type": "LORA",
+   "minor": false,
+   "sfwOnly": false,
+   "poi": false,
+   "nsfw": false,
+   "nsfwLevel": 3,
+   "availability": "Public",
+   "userId": 92043,
+   "hasActivePaidAccess": false,
+   "hasSfwFace": false,
+   "baseModels": [
+    "SDXL 1.0"
+   ],
+   "cosmetic": null,
+   "eventDecoration": null,
+   "supportsGeneration": true,
+   "creator": {
+    "username": "ledadu",
+    "image": null
+   },
+   "modelVersions": [
+    {
+     "id": 152309,
+     "index": 0,
+     "name": "xl_more_art-full-v1",
+     "baseModel": "SDXL 1.0",
+     "baseModelType": "Standard",
+     "publishedAt": "2023-08-31T06:54:44.399Z",
+     "flags": 0,
+     "availability": "Public",
+     "nsfwLevel": 3,
+     "trainedWords": [],
+     "vaeId": null,
+     "coveredNext": true,
+     "paidAccess": null,
+     "supportsGeneration": true,
+     "downloadUrl": "https://civitai.com/api/download/models/152309",
+     "files": [
+      {
+       "id": 113467,
+       "sizeKB": 702168.71875,
+       "name": "xl_more_art-full_v1.safetensors",
+       "type": "Model",
+       "pickleScanResult": "Success",
+       "virusScanResult": "Success",
+       "metadata": {
+        "format": "SafeTensor",
+        "size": null,
+        "fp": null
+       },
+       "hashes": {
+        "AutoV1": "C3149766",
+        "AutoV2": "15E31FE2B6",
+        "SHA256": "15E31FE2B6AE2E77EE47A3CCDF27BD14F7B54CE27C6A58502875FDAD26F34460",
+        "CRC32": "1B3B9470",
+        "BLAKE3": "3CA25696AB1B233B8DD613FAB04E9ED9026E50AE53D638191FD19BD538627EDF",
+        "AutoV3": "09DFEDDA537C",
+        "SHA256_12": "15E31FE2B6AE",
+        "SSHS_12": "fe3b4816be83"
+       },
+       "primary": true,
+       "downloadUrl": "https://civitai.com/api/download/models/152309"
+      }
+     ],
+     "images": [
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/321764d7-8265-4050-bbcd-d6c0a5da556c/original=true/2287991.jpeg",
+       "nsfwLevel": 1,
+       "width": 1536,
+       "height": 1152,
+       "type": "image",
+       "minor": false,
+       "poi": false
+      },
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/31bc873b-6fd5-4645-a72c-e61c3c91ae9f/original=true/2443509.jpeg",
+       "nsfwLevel": 1,
+       "width": 4800,
+       "height": 3709,
+       "type": "image",
+       "minor": false,
+       "poi": false
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 200255,
+   "name": "Hands XL + SD 1.5 + F1D + Pony + Illustrious + zit + ZIB",
+   "coverImageId": null,
+   "sfwCoverImageId": null,
+   "allowNoCredit": false,
+   "allowCommercialUse": [
+    "RentCivit"
+   ],
+   "allowDerivatives": false,
+   "allowDifferentLicense": true,
+   "type": "LORA",
+   "minor": false,
+   "sfwOnly": false,
+   "poi": false,
+   "nsfw": false,
+   "nsfwLevel": 31,
+   "availability": "Public",
+   "userId": 1269491,
+   "hasActivePaidAccess": false,
+   "hasSfwFace": false,
+   "baseModels": [
+    "ZImageBase",
+    "ZImageTurbo",
+    "Flux.1 D",
+    "Illustrious",
+    "Pony",
+    "SDXL 1.0",
+    "SD 1.5"
+   ],
+   "cosmetic": null,
+   "eventDecoration": null,
+   "supportsGeneration": true,
+   "creator": {
+    "username": "EauDeNoire",
+    "image": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/987fc36b-94ac-459a-a808-8bb8cf358f57/width=96/EauDeNoire.jpeg"
+   },
+   "modelVersions": [
+    {
+     "id": 997426,
+     "index": 6,
+     "name": "Hand XL v5.5",
+     "baseModel": "SDXL 1.0",
+     "baseModelType": "Standard",
+     "publishedAt": "2024-10-26T20:55:50.046Z",
+     "flags": 0,
+     "availability": "Public",
+     "nsfwLevel": 7,
+     "trainedWords": [],
+     "vaeId": null,
+     "coveredNext": true,
+     "paidAccess": null,
+     "supportsGeneration": true,
+     "downloadUrl": "https://civitai.com/api/download/models/997426",
+     "files": [
+      {
+       "id": 903007,
+       "sizeKB": 891164.69921875,
+       "name": "hand 5.5.safetensors",
+       "type": "Model",
+       "pickleScanResult": "Success",
+       "virusScanResult": "Success",
+       "metadata": {
+        "format": "SafeTensor",
+        "size": null,
+        "fp": null
+       },
+       "hashes": {
+        "AutoV1": "03EDFA12",
+        "AutoV2": "542C4AF624",
+        "SHA256": "542C4AF6249AA3A51FD5A516B30CA50E70B305FAE29F0BA2837454655A2ADCD8",
+        "CRC32": "A144C7BD",
+        "BLAKE3": "40E0BD4DF99B10AB486FFF800000EED88BAE928C06BBF80D732474102D112DD7",
+        "AutoV3": "EFCEDCCF663C",
+        "SHA256_12": "542C4AF6249A"
+       },
+       "primary": true,
+       "downloadUrl": "https://civitai.com/api/download/models/997426"
+      }
+     ],
+     "images": [
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/f6a2110c-6aee-48df-a425-98c85826c6dd/original=true/36721492.jpeg",
+       "nsfwLevel": 1,
+       "width": 1024,
+       "height": 1024,
+       "type": "image",
+       "minor": false,
+       "poi": false
+      },
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/27e4a69f-8042-4092-bd56-64f41f1a5d0a/original=true/36721491.jpeg",
+       "nsfwLevel": 1,
+       "width": 1024,
+       "height": 1024,
+       "type": "image",
+       "minor": false,
+       "poi": false
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "metadata": {
+  "nextCursor": "102572|10660|229213",
+  "nextPage": "https://civitai.com/api/v1/models?types=LORA&baseModels=SDXL%201.0&limit=5&nsfw=false&sort=Most%20Downloaded&cursor=102572%7C10660%7C229213"
+ }
+}

@@ -1,0 +1,71 @@
+[
+ {
+  "_id": "64cbfc5371a7bbb60c367aba",
+  "id": "nerijs/pixel-art-xl",
+  "likes": 671,
+  "private": false,
+  "downloads": 43970,
+  "tags": [
+   "diffusers",
+   "text-to-image",
+   "stable-diffusion",
+   "lora",
+   "base_model:stabilityai/stable-diffusion-xl-base-1.0",
+   "base_model:adapter:stabilityai/stable-diffusion-xl-base-1.0",
+   "license:creativeml-openrail-m",
+   "region:us"
+  ],
+  "pipeline_tag": "text-to-image",
+  "library_name": "diffusers",
+  "createdAt": "2023-08-03T19:13:23.000Z",
+  "modelId": "nerijs/pixel-art-xl"
+ },
+ {
+  "_id": "65015bb0a8e31c7722bb30cf",
+  "id": "artificialguybr/PixelArtRedmond",
+  "likes": 90,
+  "private": false,
+  "downloads": 1673,
+  "tags": [
+   "diffusers",
+   "text-to-image",
+   "stable-diffusion",
+   "lora",
+   "base_model:stabilityai/stable-diffusion-xl-base-1.0",
+   "base_model:adapter:stabilityai/stable-diffusion-xl-base-1.0",
+   "license:creativeml-openrail-m",
+   "region:us"
+  ],
+  "pipeline_tag": "text-to-image",
+  "library_name": "diffusers",
+  "createdAt": "2023-09-13T06:50:24.000Z",
+  "modelId": "artificialguybr/PixelArtRedmond"
+ },
+ {
+  "_id": "657a2faabbb9afe5fb53bf24",
+  "id": "ntc-ai/SDXL-LoRA-slider.pixel-art",
+  "likes": 16,
+  "private": false,
+  "downloads": 654,
+  "tags": [
+   "diffusers",
+   "text-to-image",
+   "stable-diffusion-xl",
+   "lora",
+   "template:sd-lora",
+   "template:sdxl-lora",
+   "sdxl-sliders",
+   "ntcai.xyz-sliders",
+   "concept",
+   "en",
+   "base_model:stabilityai/stable-diffusion-xl-base-1.0",
+   "base_model:adapter:stabilityai/stable-diffusion-xl-base-1.0",
+   "license:mit",
+   "region:us"
+  ],
+  "pipeline_tag": "text-to-image",
+  "library_name": "diffusers",
+  "createdAt": "2023-12-13T22:26:50.000Z",
+  "modelId": "ntc-ai/SDXL-LoRA-slider.pixel-art"
+ }
+]
