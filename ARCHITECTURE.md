@@ -838,8 +838,9 @@ engines** — never another model manager, or two things would own the VRAM.
   the engine can run in less (`sdcpp`), is the least it is granted on a
   GPU; `memory.one_piece` says an image variant's want was measured
   decoding in one piece (without it, it always decodes in tiles);
-  `memory.ref_mb` is what each reference picture past the first adds to
-  that least, for the request that sends them: an instance granted enough
+  `memory.ref_first_mb` and `memory.ref_mb` are what the first reference
+  picture and each past it add to that least, for the request that sends
+  them: an instance granted enough
   has the RAM that least needs reserved in place, if free; one granted
   less restarts for it once idle, planned as a first load with itself
   counted as gone, so idle neighbours are unloaded by the usual rules

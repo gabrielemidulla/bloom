@@ -160,6 +160,7 @@ def test_klein_4b_with_references_stays_within_its_grant(
         ("flux.2-klein-4b-q4_0", 4, 7500, 7144, 3315),
         ("flux.2-klein-4b-q4_0", 4, 7856, 7144, 3311),
         ("flux.2-klein-4b-q4_0", 0, 5000, 4420, 3281),
+        ("flux.2-klein-4b-q8_0", 0, 2560, 2246, 7137),
         ("flux.2-klein-4b-q8_0", 0, 3072, 2750, 6606),
         ("flux.2-klein-4b-q8_0", 1, 3072, 2824, 7314),
         ("flux.2-klein-4b-q8_0", 2, 4072, 3874, 7030),
@@ -194,6 +195,28 @@ def test_klein_4b_measured_at_its_budgets_stays_within_its_reserve(
     assert ledger.needs(placement, grant)["cpu"] >= rss
 
 
+def test_klein_4b_q8_never_takes_a_reference_where_one_failed() -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant("flux.2-klein-4b-q8_0")
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    spec = ledger.LoadSpec(
+        "klein",
+        "sdcpp",
+        (ledger.Placement("cuda:0", engine.need(variant, "cuda", 0)),),
+        60,
+    )
+
+    def least(references: int) -> int:
+        raised = sdcpp.for_references(spec, variant.memory, references)
+        return raised.placements[0].need.min_mb
+
+    # One reference failed at 2,560, where a picture without one ran
+    # (`.claude/notes/gpu/IMAGES-MEASURED-2.md`).
+    assert least(0) <= 2560 < least(1)
+
+
 @pytest.mark.parametrize(
     ("measured", "derived", "least_run", "ram_run"),
     [
@@ -220,6 +243,7 @@ def test_derived_image_variants_reserve_no_less_than_their_rule(
     )
 
     assert memory.overhead_mb >= sibling.overhead_mb
+    assert memory.ref_first_mb >= sibling.ref_first_mb
     assert memory.ref_mb >= sibling.ref_mb
     # A larger least was never run for it: 3,072, as for FLUX.1.
     assert memory.min_mb >= (sibling.min_mb if least_run else 3072)

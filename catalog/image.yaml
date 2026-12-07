@@ -17,8 +17,8 @@
 # `sd-server`: a picture to start from and a mask are cropped to the size
 # drawn, and reference pictures shrunk to 1 MP between them. A picture to
 # start from and its mask add about 66 MiB to a one-piece peak; reference
-# pictures always decode in tiles, each past the first adding `ref_mb` to
-# the least.
+# pictures always decode in tiles, the first adding `ref_first_mb` to the
+# least and each past it `ref_mb`.
 #
 # Memory is in MiB. weights = file sizes (less the text encoders where
 # `encoder_in_ram`); overhead = compute buffers for a picture at the native
@@ -48,13 +48,13 @@
 # - ram_mb = peak RSS at a full grant + 256; min_ram_mb = peak RSS at
 #   min_mb + 256, where most weights wait in RAM; both rounded up to 64.
 # - min_mb = 2,560 (a 2.0 GiB budget) where a picture completed there,
-#   3,072 for FLUX.1 (12B), and for FLUX.2 klein 9B and 4B q8 with a
-#   reference (one fails at 2,560: the first adds nothing to the least).
+#   3,072 for FLUX.1 (12B); ref_first_mb = 512 where one reference fails
+#   at 2,560 (klein 9B, klein 4B q8).
 # Each variant's comment gives its numbers. A variant "DERIVED, NOT
 # LOADED" takes its loaded sibling's overhead, `min_mb` (3,072 where the
-# sibling's least was never run for it) and `ref_mb`, and adds the
-# difference in file size to its weights and to the RAM it holds at its
-# least; where its want is more than the card's 11,397, to `ram_mb` too,
+# sibling's least was never run for it), `ref_first_mb` and `ref_mb`, and
+# adds the difference in file size to its weights and to the RAM it holds
+# at its least; where its want is more than the card's 11,397, to `ram_mb` too,
 # since on that card the difference waits in RAM. `ram_mb` is the RAM at
 # the want, though: on a card that grants the whole want (24 GB) that
 # difference sits on the GPU, so there it reserves that much RAM it
@@ -545,15 +545,16 @@ models:
         # Measured with the text encoder in RAM, through the manager: one
         # piece 7,676, 7,742 with a starting picture or a mask, 6.4 s (7.5);
         # four references at the want 8,904 (its budget, 706 under the
-        # grant), 55 s; RSS 3,331 at most. One reference does not run at a
-        # 2.0 GiB budget (a segment needs 2,017 MB of 1,709), so min_mb is
-        # 3,072: there one reference peaks 2,824 (23 s), text 2,750 (13 s),
-        # RSS 6,874; two at 4,072 peak 3,874, four at 6,072 peak 5,992 (59
-        # s), RSS 7,354, the most at a least.
+        # grant), 55 s; RSS 3,331 at most. At min_mb, text 2,246 (14 s),
+        # RSS 7,137; but one reference does not run at its 2.0 GiB budget
+        # (a segment needs 2,017 MB of 1,709), hence ref_first_mb: at 3,072
+        # one reference peaks 2,824 (23 s); two at 4,072 peak 3,874, four
+        # at 6,072 peak 5,992 (59 s), RSS 7,354, the most at a least.
         memory:
           weights_mb: 4261
           overhead_mb: 5349
-          min_mb: 3072
+          min_mb: 2560
+          ref_first_mb: 512
           ref_mb: 1000
           ram_mb: 3648
           min_ram_mb: 7616
@@ -614,15 +615,17 @@ models:
         # references, in tiles, 11,372, 92.5 s; RSS 6,066. On the GPU the
         # encoder would put one piece past the card. At a 2.0 GiB budget
         # 2,276, 21.0 s, RSS 10,034, but a reference picture needs a
-        # 2,321 MB segment there, hence min_mb 3,072; each further one
-        # about 900 more (858 MiB), NOT RUN at the least: ref_mb is that
-        # with klein 4B's margin (1,000 for its 690). The want is the
-        # card's whole grant, not the one-piece peak + 712 (10,280): four
-        # references peaked at 11,372 there, in tiles.
+        # 2,321 MB segment there: ref_first_mb is DERIVED, klein 4B q8's
+        # (one reference NOT RUN at 3,072); each further one about 900
+        # more (858 MiB), NOT RUN at the least: ref_mb is that with klein
+        # 4B's margin (1,000 for its 690). The want is the card's whole
+        # grant, not the one-piece peak + 712 (10,280): four references
+        # peaked at 11,372 there, in tiles.
         memory:
           weights_mb: 5517
           overhead_mb: 5880
-          min_mb: 3072
+          min_mb: 2560
+          ref_first_mb: 512
           ref_mb: 1250
           ram_mb: 6336
           min_ram_mb: 10304
@@ -652,12 +655,13 @@ models:
               component: vae
               hf_repo: black-forest-labs/FLUX.2-klein-4B
               revision: e7b7dc27f91deacad38e78976d1f2b499d76a294
-        # DERIVED, NOT LOADED: q4_0's overhead and RAM, plus 4,160 MiB of
-        # file.
+        # DERIVED, NOT LOADED: q4_0's overhead, references and RAM, plus
+        # 4,160 MiB of file.
         memory:
           weights_mb: 9677
           overhead_mb: 5880
           min_mb: 3072
+          ref_first_mb: 512
           ref_mb: 1250
           ram_mb: 10496
           min_ram_mb: 14464

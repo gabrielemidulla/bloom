@@ -315,8 +315,9 @@ async def create_image(
     Pictures sent with it are decoded here, at most 16 MP each, or refused
     (`invalid_image`); `sd-server` gets PNGs made here, a picture to start
     from and its mask cropped to the size drawn. A request with reference
-    pictures decodes in tiles, and needs more memory for each past the
-    first (`memory.ref_mb`): an instance loaded in less restarts for it,
+    pictures decodes in tiles, and may need more memory for the first
+    (`memory.ref_first_mb`) and for each past it (`memory.ref_mb`): an
+    instance loaded in less restarts for it,
     planned as a first load (idle models may be unloaded for it); where
     it could never fit, the request is refused (`insufficient_memory`)
     saying how many reference pictures would fit.

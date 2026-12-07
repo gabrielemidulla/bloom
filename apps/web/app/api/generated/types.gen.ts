@@ -1248,6 +1248,10 @@ export type Memory = {
      */
     one_piece?: boolean;
     /**
+     * Ref First Mb
+     */
+    ref_first_mb?: number;
+    /**
      * Ref Mb
      */
     ref_mb?: number;

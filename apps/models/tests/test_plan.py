@@ -717,6 +717,46 @@ def test_a_request_needing_more_is_planned_as_a_first_load(
         assert loaded.fallback is klein
 
 
+def test_klein_q8_shares_a_12_gb_card_with_qwen4_until_a_reference() -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant("flux.2-klein-4b-q8_0")
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    need = engine.need(variant, "cuda", 0)
+    text = ledger.LoadSpec(
+        "klein", "sdcpp", (ledger.Placement("cuda:0", need),), 300
+    )
+    one = sdcpp.for_references(text, variant.memory, 1)
+    # Qwen4 35B-A3B at 32k: its least on the GPU, with its experts in RAM.
+    qwen = _instance(
+        "qwen",
+        8807,
+        spec=ledger.LoadSpec(
+            "qwen",
+            "llamacpp",
+            (ledger.Placement("cuda:0", ledger.Need(19_763, 8807, 2000)),),
+            300,
+        ),
+        last_used=_WARM,
+    )
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(28_000)}
+
+    # Pictures without references fit beside it: no load either way.
+    beside = _plan(text, [qwen], readings)
+    assert beside.step is plan.Step.SHRINK
+    assert beside.victims == ()
+    klein = _instance("klein", beside.grant_mb, spec=text, last_used=_WARM)
+    assert _plan(text, [qwen, klein], readings).step is plan.Step.REUSE
+
+    # One reference needs 3,072: planned as a first load, Qwen4 unloaded.
+    assert one.placements[0].need.min_mb == 3072
+    decided = _plan(one, [qwen, klein], readings)
+    assert decided.step is plan.Step.RESTART
+    assert decided.victims == (klein, qwen)
+    assert decided.grant_mb == need.want_mb
+
+
 def _applied(decided: plan.Plan, spec: ledger.LoadSpec) -> ledger.Instance:
     """The instance a restart leaves, idle."""
     assert decided.step is plan.Step.RESTART

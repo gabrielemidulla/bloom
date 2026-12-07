@@ -160,6 +160,8 @@ class Memory(_Strict):
         one_piece: `sdcpp` only: whether `overhead_mb` was measured for a
             picture decoded in one piece. Only then is one granted its want
             decoded in one piece; otherwise always in tiles.
+        ref_first_mb: `sdcpp` only: what the first reference picture adds
+            to `min_mb`, where it needs more than a picture without one.
         ref_mb: `sdcpp` only: what each reference picture past the first
             adds to `min_mb`, for a request that sends them: each adds its
             own tokens to what the model attends to.
@@ -184,6 +186,7 @@ class Memory(_Strict):
     overhead_mb: pydantic.NonNegativeInt = 0
     min_mb: pydantic.PositiveInt | None = None
     one_piece: bool = False
+    ref_first_mb: pydantic.NonNegativeInt = 0
     ref_mb: pydantic.NonNegativeInt = 0
     experts: Experts | None = None
     ram_mb: pydantic.PositiveInt | None = None
@@ -238,15 +241,16 @@ class Variant(_Strict):
         if self.engine != "sdcpp" and (
             self.memory.min_mb is not None
             or self.memory.one_piece
+            or self.memory.ref_first_mb
             or self.memory.ref_mb
             or self.memory.min_ram_mb
             or self.memory.encoder_in_ram
         ):
             raise ValueError(
                 "only `sdcpp` takes `memory.min_mb`, `memory.one_piece`, "
-                "`memory.ref_mb`, `memory.min_ram_mb` and "
-                f"`memory.encoder_in_ram`: `{self.engine}` runs in nothing "
-                "less than its whole estimate"
+                "`memory.ref_first_mb`, `memory.ref_mb`, `memory.min_ram_mb` "
+                f"and `memory.encoder_in_ram`: `{self.engine}` runs in "
+                "nothing less than its whole estimate"
             )
         given = [
             name

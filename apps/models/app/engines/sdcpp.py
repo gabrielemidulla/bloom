@@ -91,7 +91,8 @@ class Config:
             piece (`Memory.one_piece`).
         encoder_in_ram: Whether the text encoders' weights stay in RAM on
             a GPU (`Memory.encoder_in_ram`).
-        references: Whether it takes reference pictures (`Memory.ref_mb`).
+        references: Whether reference pictures need more memory
+            (`Memory.ref_first_mb`, `Memory.ref_mb`).
     """
 
     model_dir: pathlib.Path
@@ -200,14 +201,19 @@ def for_references(
 ) -> ledger.LoadSpec:
     """Returns `spec` with the least a request's reference pictures need.
 
-    Each past the first adds `memory.ref_mb` to the least on a GPU, up to
-    the want; an instance granted less restarts for the request (`plan`).
+    The first adds `memory.ref_first_mb` to the least on a GPU and each
+    past it `memory.ref_mb`, up to the want; an instance granted less
+    restarts for the request (`plan`).
     Measured on CUDA, it is applied to Metal as it is: there a grant and
     RAM are one memory, both reserved in full. What the
     extra grant holds goes to sampling, not to weights: the RAM it keeps
     there is the RAM it keeps at its own least (measured with references).
     """
-    extra = memory.ref_mb * max(0, references - 1)
+    extra = (
+        memory.ref_first_mb + memory.ref_mb * (references - 1)
+        if references
+        else 0
+    )
     if not extra:
         return spec
     placements = []
@@ -325,7 +331,7 @@ class SdCpp:
         least = min(memory.min_mb or want, want)
         ram = memory.ram_mb or _RAM_MB
         min_ram = memory.min_ram_mb or max(ram, _SHORT_RAM_MB + want - least)
-        if memory.ref_mb:
+        if memory.ref_first_mb or memory.ref_mb:
             # Its budget is that much less at every grant past a little
             # above its least, its want included (`budget_mb`).
             ram += _REFERENCES_OUTSIDE_MB
