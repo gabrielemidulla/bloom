@@ -838,16 +838,17 @@ engines** — never another model manager, or two things would own the VRAM.
   the engine can run in less (`sdcpp`), is the least it is granted on a
   GPU; `memory.one_piece` says an image variant's want was measured
   decoding in one piece (without it, it always decodes in tiles);
-  `memory.ref_mb` is what each reference picture past the first adds to
-  that least, for the request that sends them: an instance granted enough
+  `memory.ref_first_mb` and `memory.ref_mb` are what the first reference
+  picture and each past it add to that least, for the request that sends
+  them: an instance granted enough
   has the RAM that least needs reserved in place, if free; one granted
   less restarts for it once idle, planned as a first load with itself
   counted as gone, so idle neighbours are unloaded by the usual rules
   (the request cannot run without that memory: it is a need, not growth
-  for speed), on the CPU if only it can hold the request; the next request
-  the GPU can hold brings it back, as a model put on a slower kind of
-  device for want of memory returns. It is refused only where it could never fit, before it
-  waits, saying how many reference pictures would. Grown either way, it
+  for speed), on its own kind of device: one on a GPU never moves to the
+  CPU for it, minutes a picture, when fewer reference pictures would do.
+  It is refused only where it could never fit there, before it waits,
+  saying how many reference pictures would. Grown either way, it
   keeps the larger least and RAM until it unloads (RAM after such a
   request was not measured to fall back), so a model asked for next
   shares with it at that least, or unloads it where they no longer fit. A
@@ -1006,8 +1007,9 @@ answer is server-sent events: `image_generation.progress` (`progress` from
 (`code`, `detail`). The instance is busy for the whole generation, which
 the manager drives through `sd-server`'s job API and cancels when its
 client goes away. `notes` (on the answer and on each `completed` event)
-say what the pictures gave up: the instance's notes, and `tiled` when it
-decoded in tiles to fit a grant below its want.
+say what the pictures gave up: the instance's notes, `restarted` when
+the request waited for its model to restart, and `tiled` when it decoded
+in tiles to fit a grant below its want.
 
 **Image graphs** (`POST /v1/images/graph`) take the same picture as a
 graph of ComfyUI's classic nodes (`app/graph.py`): `model`, `stream` and

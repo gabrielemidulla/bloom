@@ -482,6 +482,152 @@ def test_a_refusal_names_no_other_model_to_those_who_may_not_see_it(
     assert "Tiny" not in response.json()["detail"]
 
 
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=6000, cpu_budget_mb=20000)]
+)
+def test_more_references_never_move_a_loaded_picture_model_to_the_cpu(
+    client: testclient.TestClient,
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    client.post("/loaded/tiny-q8/pin", json={"pinned": True})
+    _bind(client)
+    picture = {"model": "image.default", "prompt": "a fox"}
+    assert client.post("/v1/images/generations", json=picture).is_success
+
+    response = client.post(
+        "/v1/images/generations",
+        json={**picture, "ref_images": [_PNG, _PNG]},
+    )
+
+    # The CPU could hold it, at minutes a picture: one fewer is the answer.
+    assert response.status_code == 503
+    assert response.json()["detail"].endswith(
+        " Send at most 1 reference picture, or unpin a model."
+    )
+    [painter] = [
+        m for m in client.get("/loaded").json() if m["variant"] == "painter-q4"
+    ]
+    assert painter["device"] == "cuda:0"
+
+
+@pytest.mark.parametrize(
+    ("references", "advice"),
+    [
+        (
+            2,
+            "needs more memory than it was given for 2 reference pictures. "
+            "Send at most 1 reference picture, or try again when other "
+            "models are idle.",
+        ),
+        (
+            1,
+            "needs more memory than it was given for a reference picture. "
+            "Send it without one, or try again when other models are idle.",
+        ),
+    ],
+)
+def test_a_segment_over_its_budget_is_memory_not_the_prompt(
+    client: testclient.TestClient,
+    engine: conftest.FakeEngine,
+    references: int,
+    advice: str,
+) -> None:
+    _bind(client)
+    # As sd-server said it for FLUX.2 klein 4B q8 at a 2.0 GiB budget.
+    engine.failure = (
+        "line 63, column 14: flux segment 3/27 (flux.double_blocks.1) "
+        "failed during weight preparation: device memory precheck on "
+        "CUDA0: need 2017.35 MB device / 1709.36 MB budget, available "
+        "10996.19 MB device / 1583.37 MB budget"
+    )
+    body = {
+        "model": "image.default",
+        "prompt": "a fox",
+        "ref_images": [_PNG] * references,
+    }
+
+    response = client.post("/v1/images/generations", json=body)
+    with client.stream(
+        "POST", "/v1/images/generations", json={**body, "stream": True}
+    ) as streamed:
+        last = [line for line in streamed.iter_lines() if line][-1]
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "insufficient_memory"
+    assert response.json()["detail"] == f"Painter {advice}"
+    assert json.loads(last.removeprefix("data: ")) == {
+        "type": "error",
+        "code": "insufficient_memory",
+        "detail": response.json()["detail"],
+    }
+
+
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=4800, cpu_budget_mb=20000)]
+)
+def test_on_the_cpu_a_picture_says_what_it_needs_itself(
+    client: testclient.TestClient,
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    client.post("/loaded/tiny-q8/pin", json={"pinned": True})
+    _bind(client)
+    picture = {"model": "image.default", "prompt": "a fox"}
+
+    notes = []
+    for references in (2, 0):
+        body = {**picture, "ref_images": [_PNG] * references}
+        response = client.post("/v1/images/generations", json=body)
+        assert response.status_code == 200, response.text
+        notes.append(response.json()["notes"])
+
+    # Loaded on the CPU for two references, then kept there for none.
+    assert [n["code"] for n in notes[0]] == ["cpu"]
+    assert "at least 3.4 GB" in notes[0][0]["message"]
+    assert [n["code"] for n in notes[1]] == ["cpu"]
+    assert "at least 2.0 GB" in notes[1][0]["message"]
+
+
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=6000, cpu_budget_mb=20000)]
+)
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_picture_that_restarted_its_model_says_so(
+    client: testclient.TestClient, stream: bool
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    _bind(client)
+    picture = {"model": "image.default", "prompt": "a fox"}
+    plain = client.post("/v1/images/generations", json=picture).json()
+    assert "restarted" not in [n["code"] for n in plain["notes"]]
+    body = {**picture, "ref_images": [_PNG, _PNG], "stream": stream}
+
+    with client.stream("POST", "/v1/images/generations", json=body) as sent:
+        lines = [line for line in sent.iter_lines() if line]
+    done = json.loads(lines[-1].removeprefix("data: ") if stream else lines[0])
+
+    assert done["notes"][0] == {
+        "code": "restarted",
+        "message": "Restarting with more memory, which this request needs.",
+    }
+    again = client.post("/v1/images/generations", json=body | {"stream": False})
+    assert "restarted" not in [n["code"] for n in again.json()["notes"]]
+
+
 def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:

@@ -656,6 +656,11 @@ class Scheduler:
         if decided.spec is not None:
             # It holds more in place for this request.
             instance.spec, instance.placement = decided.spec, decided.placement
+        if decided.notes:
+            instance.notes = (
+                *(n for n in instance.notes if n.code != "cpu"),
+                *decided.notes,
+            )
         self._start(instance)
         instance.keep_alive = max(instance.keep_alive, spec.keep_alive)
         return instance

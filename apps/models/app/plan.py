@@ -91,7 +91,8 @@ class Plan:
         victims: Idle instances to stop first.
         notes: What the instance gives up to run, besides memory on its
             device (`shared()` says that as things stand); for `RESTART`,
-            why it restarts.
+            why it restarts; for a `REUSE` on the CPU, why this request
+            cannot run on a faster device, in place of its load's.
         reason: Why: for the log (`RESTART`), for people (`REFUSE`).
         causes: `REFUSE` only, what stands in the way besides the devices'
             size: `pinned` instances, `others` (other programs), a `stray`
@@ -342,10 +343,12 @@ def _keep_or_restart(
     Only an idle, unpinned one is restarted, and only when that needs no
     wait: on a faster kind of device that can hold this request (`spec`),
     as a new load of it would be (another device of its own kind is no
-    faster), so that one moved to the CPU for a larger request comes back
+    faster), so that one loaded on the CPU for a larger request comes back
     with the next that fits; or where it is, with its own spec, when that
     grants it at least `_REGROW` times as much without unloading any other
-    instance, if its need `regrows`.
+    instance, if its need `regrows`. Kept on the CPU where a faster device
+    could never hold this request, it says why for this request: the one
+    it loaded for may have needed more.
 
     A restart to grow never undoes a share: a neighbour it unloaded, cold
     or warm, would at its next request leave it less again (`_beside`),
@@ -353,8 +356,7 @@ def _keep_or_restart(
     programs, or a neighbour whose keep-alive ended, gave back.
     """
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
-    if existing.busy or existing.pinned:
-        return keep
+    movable = not (existing.busy or existing.pinned)
     devices = [p.device for p in spec.placements]
     here = existing.placement.device
     # Not a device it failed on: its own spec leaves those out.
@@ -367,23 +369,28 @@ def _keep_or_restart(
         if p.device in tried
     ]
     kind = hardware.kind(here)
+    reasons = []
     for group in _by_kind(earlier):
         if hardware.kind(group[0].device) == kind:
             continue
-        found = [
-            rung
-            for placement in group
-            if all(
-                readings[d] is not None
+        found = []
+        for placement in group:
+            if any(
+                readings[d] is None
                 for d in ledger.needs(placement, placement.need.min_mb)
+            ):
+                continue
+            rung = _ladder(
+                placement, instances, readings, now, warm_for, gone=existing
             )
-            and (
-                rung := _ladder(
-                    placement, instances, readings, now, warm_for, gone=existing
-                )
-            )
-            is not None
-        ]
+            if rung is not None:
+                found.append(rung)
+                continue
+            shortfalls = _never_fits(placement, instances, readings, existing)
+            if shortfalls:
+                reasons.append(_refusal(shortfalls, called))
+        if found and not movable:
+            return keep
         if found:
             best = min(found, key=_rung)
             return _restart(
@@ -394,7 +401,13 @@ def _keep_or_restart(
                 f"Restarting on {called(best.placement.device)}, which has "
                 "room for it again, so that it runs faster.",
             )
-    if not (existing.short and existing.placement.need.regrows):
+    if reasons and here == "cpu":
+        # Why this request stays on the CPU: what it loaded for may have
+        # needed more (`Instance.notes` keeps that load's note).
+        why = "; ".join(reasons)
+        note = ledger.Note("cpu", f"Runs on the CPU, slowly: {why}.")
+        keep = dataclasses.replace(keep, notes=(note,))
+    if not (movable and existing.short and existing.placement.need.regrows):
         return keep
     found = _ladder(
         existing.placement,
@@ -454,7 +467,9 @@ def _grow(
     what the instance holds: its memory is a need, the same as a first
     load's. So the restart is planned as a load with the instance counted
     as gone, unloading idle neighbours by the same rules, and refused only
-    where it could never fit, before waiting for anything.
+    where it could never fit, before waiting for anything. Only on its own
+    kind of device: a model on a GPU is never moved to the CPU, minutes a
+    picture, for a request that could send fewer reference pictures.
     """
     if existing.reserved_mb >= asked.need.min_mb:
         # Its grant is enough, only its RAM is short: no budget its engine
@@ -468,24 +483,26 @@ def _grow(
             room = _room(more, instances, readings)
             if all(mb <= room[d] for d, mb in more.items()):
                 return Plan(Step.REUSE, asked, existing.reserved_mb, spec=spec)
-    found = _load(spec, instances, readings, now, warm_for, called, existing)
+    kind = hardware.kind(asked.device)
+    here = dataclasses.replace(
+        spec,
+        placements=tuple(
+            p for p in spec.placements if hardware.kind(p.device) == kind
+        ),
+    )
+    found = _load(here, instances, readings, now, warm_for, called, existing)
     if found.step is Step.REFUSE:
         return found
     if existing.busy or found.step is Step.WAIT:
         return Plan(Step.WAIT)
-    need = (
+    restart = _restart(
+        found,
+        existing,
+        spec,
         f"this request needs at least {_gb(asked.need.min_mb)} on "
-        f"{asked.device}"
+        f"{asked.device}",
+        "Restarting with more memory, which this request needs.",
     )
-    if hardware.kind(found.placement.device) != hardware.kind(asked.device):
-        # Only the CPU is slower. Slow beats refused; why is in its `cpu`
-        # note.
-        said = (
-            "Restarting on the CPU, slowly, with the memory this request needs."
-        )
-    else:
-        said = "Restarting with more memory, which this request needs."
-    restart = _restart(found, existing, spec, need, said)
     return dataclasses.replace(restart, fallback=existing)
 
 

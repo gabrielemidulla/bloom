@@ -291,7 +291,9 @@ class Runtime:
                 model_dir=directory,
                 one_piece=variant.memory.one_piece,
                 encoder_in_ram=variant.memory.encoder_in_ram,
-                references=bool(variant.memory.ref_mb),
+                references=bool(
+                    variant.memory.ref_first_mb or variant.memory.ref_mb
+                ),
                 files={
                     str(file.component): directory / file.path
                     for file in variant.source.files

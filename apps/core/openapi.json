@@ -6393,6 +6393,11 @@
             "title": "One Piece",
             "default": false
           },
+          "ref_first_mb": {
+            "type": "integer",
+            "title": "Ref First Mb",
+            "default": 0
+          },
           "ref_mb": {
             "type": "integer",
             "title": "Ref Mb",

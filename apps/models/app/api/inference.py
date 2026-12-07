@@ -24,6 +24,7 @@ import dataclasses
 import io
 import json
 import math
+import re
 import secrets
 import time
 from typing import Annotated, Any
@@ -53,6 +54,9 @@ _SAY_LOADING_AFTER = 1.0
 _LOADING_POLL = 0.25
 # What a caller who may not see the models is told of why one loads again.
 _RELOADED_UNNAMED = plan.reloaded("something else")
+# How sd-server says a segment of weights did not fit in its `--max-vram`:
+# a want of memory, not a fault of the prompt.
+_OVER_BUDGET = re.compile(r"MB device / [\d.]+ MB budget")
 
 _ERRORS = problems.responses(400, 404, 409, 429, 502, 503)
 _JSON_OR_STREAM = {
@@ -315,8 +319,9 @@ async def create_image(
     Pictures sent with it are decoded here, at most 16 MP each, or refused
     (`invalid_image`); `sd-server` gets PNGs made here, a picture to start
     from and its mask cropped to the size drawn. A request with reference
-    pictures decodes in tiles, and needs more memory for each past the
-    first (`memory.ref_mb`): an instance loaded in less restarts for it,
+    pictures decodes in tiles, and may need more memory for the first
+    (`memory.ref_first_mb`) and for each past it (`memory.ref_mb`): an
+    instance loaded in less restarts for it,
     planned as a first load (idle models may be unloaded for it); where
     it could never fit, the request is refused (`insufficient_memory`)
     saying how many reference pictures would fit.
@@ -402,6 +407,8 @@ async def _draw(
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
     stack = contextlib.AsyncExitStack()
+    before = rt.scheduler.get(spec.key)
+    ready = before is not None and before.state is ledger.State.READY
     instance = await stack.enter_async_context(rt.acquire(spec, fewer))
     tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
@@ -417,6 +424,13 @@ async def _draw(
     )
     stack.push_async_callback(events.aclose)
     notes = rt.notes(instance, unnamed=unnamed)
+    if instance is not before or not ready:
+        # It waited for a restart: why, as a chat stream's `loading` says.
+        notes[:0] = [
+            schemas.Note(code=n.code, message=n.message)
+            for n in instance.notes
+            if n.code == "restarted"
+        ]
     if tiled and instance.short:
         notes.append(
             schemas.Note(
@@ -439,7 +453,7 @@ async def _draw(
     }
     if body.stream:
         return responses.StreamingResponse(
-            _image_events(rt, instance, events, stack, seed, done),
+            _image_events(rt, instance, events, stack, seed, done, references),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
@@ -449,7 +463,7 @@ async def _draw(
                 images = event["images"]
     except (sdcpp.GenerationError, httpx.HTTPError) as error:
         await stack.aclose()
-        raise _image_error(instance, error) from None
+        raise _image_error(instance, error, references) from None
     finally:
         await stack.aclose()
     out = schemas.ImagesOut(
@@ -721,6 +735,7 @@ async def _image_events(
     stack: contextlib.AsyncExitStack,
     seed: int,
     done: dict[str, Any],
+    references: int,
 ) -> AsyncIterator[bytes]:
     """Relays a generation as server-sent events; closing cancels it."""
     try:
@@ -743,7 +758,7 @@ async def _image_events(
                 )
     except (sdcpp.GenerationError, httpx.HTTPError) as error:
         await stack.aclose()
-        problem = _image_error(instance, error)
+        problem = _image_error(instance, error, references)
         yield _sse(
             {
                 "type": "error",
@@ -760,18 +775,39 @@ def _sse(event: dict[str, Any]) -> bytes:
 
 
 def _image_error(
-    instance: ledger.Instance, error: Exception
+    instance: ledger.Instance, error: Exception, references: int
 ) -> problems.ProblemError:
+    name = instance.spec.name or instance.key
+    if isinstance(error, sdcpp.GenerationError) and _OVER_BUDGET.search(
+        str(error)
+    ):
+        if references > 1:
+            fewer = references - 1
+            pictures = "picture" if fewer == 1 else "pictures"
+            given = f"for {references} reference pictures"
+            instead = f"Send at most {fewer} reference {pictures}, or try"
+        elif references:
+            given = "for a reference picture"
+            instead = "Send it without one, or try"
+        else:
+            given = "for this picture"
+            instead = "Try"
+        return problems.ProblemError(
+            503,
+            "insufficient_memory",
+            "Not enough memory",
+            f"{name} needs more memory than it was given {given}. "
+            f"{instead} again when other models are idle.",
+        )
     if isinstance(error, sdcpp.GenerationError):
         return problems.ProblemError(
             502,
             "generation_failed",
             "Picture failed",
-            f"{instance.spec.name or instance.key} could not make the "
-            f"picture: {error}. Try "
-            "another prompt or size.",
+            f"{name} could not make the picture: {error}. Try another "
+            "prompt or size.",
         )
-    return _engine_error(instance.spec.name or instance.key, error)
+    return _engine_error(name, error)
 
 
 def _ensure_tools(

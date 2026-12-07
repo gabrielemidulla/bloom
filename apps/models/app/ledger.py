@@ -247,6 +247,12 @@ def needs(placement: Placement, grant: int) -> dict[str, int]:
         else:
             above = max(0, grant - need.min_mb)
             span = max(1, need.want_mb - need.min_mb)
+            # Measured RSS is a step, not a line: near the least's while
+            # the budget binds, then at once the want's once the budget
+            # covers the sampling peak (klein 4B with four references:
+            # 4.8 GB up to 7,000, 3.3 from 7,500). The line falls more
+            # slowly than the step, so it is safe, and over-reserves by up
+            # to about 2 GB mid-grant.
             line = need.min_ram_mb - (need.min_ram_mb - ram) * above / span
             ram = max(ram, math.ceil(line), need.min_ram_mb - above)
     if ram:

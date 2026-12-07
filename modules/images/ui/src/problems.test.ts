@@ -29,6 +29,18 @@ void test('how many reference pictures fit is told in every mode', () => {
   );
 });
 
+void test('a picture that ran out of memory while drawing gets the hint', () => {
+  const detail =
+    'FLUX.2 klein 4B needs more memory than it was given for 2 reference ' +
+    'pictures. Send at most 1 reference picture, or try again when other ' +
+    'models are idle.';
+
+  assert.deepEqual(explain({code: 'insufficient_memory', detail}), [
+    'These are more reference pictures than fit in memory.',
+    'Use at most 1 reference picture, or ask an admin to choose a smaller model.',
+  ]);
+});
+
 void test('an unknown problem says so', () => {
   assert.deepEqual(explain({code: 'nope'}), [
     'Something went wrong.',

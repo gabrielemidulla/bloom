@@ -93,12 +93,24 @@ def test_fit_size(size: str, native: int, expected: tuple[int, int]) -> None:
 
 
 @pytest.mark.parametrize(
-    ("references", "least"), [(0, 2560), (1, 2560), (2, 3560), (4, 5560)]
+    ("first", "references", "least"),
+    [
+        (0, 0, 2560),
+        (0, 1, 2560),
+        (0, 2, 3560),
+        (0, 4, 5560),
+        (512, 0, 2560),
+        (512, 1, 3072),
+        (512, 2, 4072),
+        (512, 4, 6072),
+    ],
 )
-def test_each_reference_past_the_first_raises_the_least_on_a_gpu(
-    references: int, least: int
+def test_each_reference_raises_the_least_on_a_gpu(
+    first: int, references: int, least: int
 ) -> None:
-    memory = catalog.Memory(weights_mb=4888, overhead_mb=3600, ref_mb=1000)
+    memory = catalog.Memory(
+        weights_mb=4888, overhead_mb=3600, ref_first_mb=first, ref_mb=1000
+    )
     spec = ledger.LoadSpec(
         key="klein",
         engine="sdcpp",
@@ -830,7 +842,7 @@ def test_sdcpp_spawn_failure_removes_the_directory(
         (conftest.make_hardware(), "flux.2-klein-4b-q4_0", "cuda:0"),
         # Capped below what either wants: in less on the GPU, never the CPU.
         (
-            conftest.make_hardware(gpu_budget_mb=3000),
+            conftest.make_hardware(gpu_budget_mb=3500),
             "flux.2-klein-4b-q8_0",
             "cuda:0",
         ),
