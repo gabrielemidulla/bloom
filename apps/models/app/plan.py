@@ -101,6 +101,8 @@ class Plan:
             instance runs as from now (`placement` is one of its own).
         fallback: A restart in place: the instance it replaces, to start
             again as it was if the restart fails.
+        room_for: `EVICT_WARM` only: victims it is granted less to leave
+            room for, to come back beside it (`_beside`).
     """
 
     step: Step
@@ -112,6 +114,7 @@ class Plan:
     causes: frozenset[str] = frozenset()
     spec: ledger.LoadSpec | None = None
     fallback: ledger.Instance | None = None
+    room_for: tuple[ledger.Instance, ...] = ()
 
 
 def plan(
@@ -247,6 +250,7 @@ def shared(
     neighbours: Sequence[str],
     reading: ledger.Reading | None,
     cap_mb: int | None,
+    room_for: Sequence[str] = (),
 ) -> ledger.Note:
     """Says what an instance granted less than its want shares its device with.
 
@@ -256,10 +260,13 @@ def shared(
         neighbours: The names of the other models on its device.
         reading: Its device's reading now, None if it cannot be read.
         cap_mb: An admin's cap on its device.
+        room_for: The names of the models its load unloaded and left room
+            for (`Plan.room_for`).
 
     Returns:
-        Other models, other programs, an admin's cap; or, if nothing is
-        there any more, that it was all the device had when it loaded.
+        Other models, other programs, an admin's cap; with none of those,
+        the models it left room for; or, if nothing is there any more,
+        that it was all the device had when it loaded.
     """
     need = instance.placement.need
     sharing = list(neighbours)
@@ -270,6 +277,8 @@ def shared(
     why = [f"next to {' and '.join(sharing)}"] if sharing else []
     if reading is not None and reading.capped:
         why.append(f"within the {_gb(cap_mb)} an admin allows models there")
+    if not why and room_for:
+        why.append(f"leaving room for {' and '.join(room_for)} to come back")
     if not why:
         why.append(f"which was all {device} had for it when it loaded")
     return ledger.Note(
@@ -615,8 +624,18 @@ def _ladder(
             warm = [i for i in victims if now - i.last_used < warm_for]
             if not warm:
                 return Plan(Step.SHRINK, placement, grant, tuple(victims))
-            grant = _beside(placement, grant, room, warm)
-            return Plan(Step.EVICT_WARM, placement, grant, tuple(victims))
+            back = _beside(placement, grant, room, warm)
+            if back:
+                grant = room[device] - sum(
+                    i.placement.need.min_mb for i in back
+                )
+            return Plan(
+                Step.EVICT_WARM,
+                placement,
+                grant,
+                tuple(victims),
+                room_for=back,
+            )
         victim = next(
             (i for i in left if any(ledger.held(i, d) for d in short)), None
         )
@@ -631,7 +650,7 @@ def _beside(
     grant: int,
     room: Mapping[str, int],
     warm: Sequence[ledger.Instance],
-) -> int:
+) -> tuple[ledger.Instance, ...]:
     """Leaves room for warm instances a load evicts to come back beside it.
 
     They are likely asked for again soon: taking all they held would evict
@@ -640,20 +659,22 @@ def _beside(
     back shrunk next to it.
 
     Returns:
-        The grant: `grant`, or less down to the placement's least.
+        The instances it leaves room for: the load is granted what they
+        leave on the device at their least, less than `grant`. None where
+        they would not all fit beside it at the placement's least.
     """
     need, device = placement.need, placement.device
-    back = [i for i in warm if i.placement.device == device]
+    back = tuple(i for i in warm if i.placement.device == device)
     smaller = room[device] - sum(i.placement.need.min_mb for i in back)
     if smaller < need.min_mb or smaller >= grant:
-        return grant
+        return ()
     held = ledger.needs(placement, smaller)
     for i in back:
         for d, mb in ledger.needs(i.placement, i.placement.need.min_mb).items():
             held[d] = held.get(d, 0) + mb
     if any(mb > room.get(d, 0) for d, mb in held.items()):
-        return grant
-    return smaller
+        return ()
+    return back
 
 
 @dataclasses.dataclass(frozen=True)

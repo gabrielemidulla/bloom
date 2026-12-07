@@ -1796,6 +1796,33 @@ async def test_a_shrunk_instance_says_what_it_shares_its_device_with() -> None:
     scheduler.release(b)
 
 
+async def test_an_instance_says_it_left_room_for_a_model_it_unloaded() -> None:
+    clock = FakeClock()
+    scheduler = _scheduler(FakeEngine(), clock)
+    scheduler.release(await scheduler.acquire(_spec("a", 8000, min_mb=4000)))
+
+    # `a` holds the GPU: `b` unloads it, and leaves it room to come back.
+    b = await scheduler.acquire(_spec("b", 7000, min_mb=3000))
+
+    assert b.reserved_mb == 6000
+    assert [note.message for note in scheduler.notes(b)] == [
+        "Runs in 5.9 GB of the 6.8 GB it wants on the GPU, leaving room for "
+        "a to come back, so it is slower."
+    ]
+    assert [note.message for note in scheduler.notes(b, unnamed=True)] == [
+        "Runs in 5.9 GB of the 6.8 GB it wants on the GPU, leaving room for "
+        "other models to come back, so it is slower."
+    ]
+    scheduler.release(b)
+    a = await scheduler.acquire(_spec("a", 8000, min_mb=4000))
+    assert a.reserved_mb == 4000
+    assert [note.message for note in scheduler.notes(b)] == [
+        "Runs in 5.9 GB of the 6.8 GB it wants on the GPU, next to a, so it "
+        "is slower."
+    ]
+    scheduler.release(a)
+
+
 async def test_a_shrunk_instance_names_an_admin_cap() -> None:
     engine = FakeEngine()
     scheduler = _scheduler(

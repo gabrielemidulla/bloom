@@ -259,14 +259,17 @@ class Scheduler:
             and other.state is not ledger.State.STOPPING
             and ledger.held(other, device)
         ]
-        if unnamed and neighbours:
-            neighbours = ["other models"]
+        room_for = list(instance.room_for)
+        if unnamed:
+            neighbours = ["other models"] if neighbours else []
+            room_for = ["other models"] if room_for else []
         note = plan.shared(
             instance,
             self._called(device),
             neighbours,
             self._read(device),
             self._cap_mb.get(device),
+            room_for,
         )
         return (*notes, note)
 
@@ -757,6 +760,7 @@ class Scheduler:
             placement=decided.placement,
             reserved_mb=decided.grant_mb,
             notes=notes,
+            room_for=tuple(i.spec.name or i.key for i in decided.room_for),
             keep_alive=spec.keep_alive,
             last_used=self._clock(),
             pinned=pinned,

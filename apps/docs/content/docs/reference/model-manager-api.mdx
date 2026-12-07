@@ -155,7 +155,7 @@ A slot has `role` and `capability`, and optionally `features`, `required` and `t
 
 | `code` | Meaning |
 | --- | --- |
-| `shared` | It runs in less memory than it wants, so it is slower. The message says what it shares the device with as things are when asked: other models, other programs, a model Bloom could not stop, an admin's cap; or, with none of those, that it was all the device had when it loaded. It is started again with more at a later request once it could have 15 % more. |
+| `shared` | It runs in less memory than it wants, so it is slower. The message says what it shares the device with as things are when asked: other models, other programs, a model Bloom could not stop, an admin's cap; with none of those, the models it unloaded and left room to come back beside it; or that it was all the device had when it loaded. It is started again with more at a later request once it could have 15 % more. |
 | `cpu` | It runs on the CPU, slowly: the GPU can never hold it next to pinned models and other programs, cannot be read, or its engine failed there (then it stays on the CPU until it is unloaded). The message says what the latest request needs on the GPU, which may be less than what it loaded for (a picture without the reference pictures it loaded for). |
 
 ```json

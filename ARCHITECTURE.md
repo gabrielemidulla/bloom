@@ -930,7 +930,8 @@ engines** — never another model manager, or two things would own the VRAM.
   speed, and restarts it as a first load would load it), else
   the highest rung of a ladder (free, evict cold, grant less, evict
   warm, leaving the warm room to come back at their least where all
-  fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded
+  fit, on the device and in RAM, which its `shared` note then says) that
+  any device of the fastest kind offers, else wait in a bounded
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
   A request waiting for its instance to be idle, to restart it with more
   memory, keeps its place in a line of that instance's own, in the
