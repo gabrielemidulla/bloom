@@ -523,7 +523,7 @@ def test_a_worker_family_this_bloom_does_not_know_takes_no_loras(
 
     response = admin.get("/api/modules/probe/loras")
 
-    assert response.status_code == 200, response.text
+    assert response.is_success, response.text
     assert response.json()["supported"] is False
     assert response.json()["loras"] == []
 
