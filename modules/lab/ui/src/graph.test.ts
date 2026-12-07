@@ -11,6 +11,7 @@ import {
   inputsOf,
   LEGEND,
   limits,
+  makeRoom,
   order,
   promptRole,
   refusal,
@@ -271,6 +272,41 @@ void test('nodes in a column stack as measured, a gap apart', () => {
   assert.deepEqual(next.nodes!.other.ui, {x: 0, y: 40});
 });
 
+void test('the nodes below a failed node make room for what it says', () => {
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      failed: {type: 'lab.text', ui: {x: 0, y: 0}},
+      under: {type: 'lab.text', ui: {x: 20, y: 150}},
+      under_that: {type: 'lab.text', ui: {x: 0, y: 300}},
+      far: {type: 'lab.text', ui: {x: 0, y: 900}},
+      beside: {type: 'lab.text', ui: {x: 300, y: 100}},
+      above: {type: 'lab.text', ui: {x: 0, y: -400}},
+    },
+  };
+  const heights = new Map([
+    ['failed', 260],
+    ['under', 200],
+    ['under_that', 100],
+    ['far', 100],
+    ['beside', 100],
+    ['above', 380],
+  ]);
+
+  const places = makeRoom(doc, heights, new Set(['failed']), 288, 32);
+
+  assert.deepEqual(places.get('failed'), {x: 0, y: 0});
+  assert.deepEqual(places.get('under'), {x: 20, y: 292});
+  // Pushed by the node pushed above it.
+  assert.deepEqual(places.get('under_that'), {x: 0, y: 524});
+  assert.deepEqual(places.get('far'), {x: 0, y: 900});
+  assert.deepEqual(places.get('beside'), {x: 300, y: 100});
+  assert.deepEqual(places.get('above'), {x: 0, y: -400});
+  // Nothing failed, nothing moves.
+  const still = makeRoom(doc, heights, new Set(), 288, 32);
+  assert.deepEqual(still.get('under'), {x: 20, y: 150});
+});
+
 void test('model settings take the painter’s ranges', () => {
   const steps = {name: 'steps', label: 'Steps', feature: 'steps'};
   const painter = {max_steps: 8, max_cfg_scale: 4} as Painter;
@@ -356,6 +392,42 @@ void test('Generate image becomes the classic nodes that draw it', () => {
   assert.deepEqual(nodes.keep.inputs, doc.nodes!.keep.inputs);
   assert.ok(nodes.keep.ui!.x! > nodes.draw.ui!.x!);
   assert.deepEqual(nodes.draw_checkpoint.ui, {x: 100, y: 50});
+});
+
+void test('guidance converts to a Flux Guidance on each prompt', () => {
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      draw: {
+        type: 'model.generate_image',
+        inputs: {prompt: 'a fox', guidance: 3.5},
+        ui: {x: 0, y: 0},
+      },
+    },
+  };
+  assert.equal(unconvertible(doc, 'draw'), null);
+
+  const nodes = toClassic(doc, 'draw', SERVED).nodes!;
+
+  assert.deepEqual(nodes.draw_guidance.inputs, {
+    conditioning: {from: 'draw_positive', output: 'conditioning'},
+    guidance: 3.5,
+  });
+  assert.deepEqual(nodes.draw_negative_guidance.inputs, {
+    conditioning: {from: 'draw_negative', output: 'conditioning'},
+    guidance: 3.5,
+  });
+  assert.deepEqual(nodes.draw_sampler.inputs?.positive, {
+    from: 'draw_guidance',
+    output: 'conditioning',
+  });
+  assert.deepEqual(nodes.draw_sampler.inputs?.negative, {
+    from: 'draw_negative_guidance',
+    output: 'conditioning',
+  });
+  // A column wider than without guidance.
+  assert.ok(nodes.draw.ui!.x! > nodes.draw_sampler.ui!.x!);
+  assert.ok(nodes.draw_sampler.ui!.x! > nodes.draw_guidance.ui!.x!);
 });
 
 void test('a prompt is named for the side of the KSampler it feeds', () => {
@@ -467,5 +539,6 @@ void test('the docs’ socket colours are the legend’s, row for row', () => {
   );
   const table = docs.slice(docs.indexOf('| Socket | Colour | Shape |'));
   const rows = [...table.matchAll(/^\| `([a-z]+)`/gm)].map(match => match[1]);
-  assert.deepEqual(rows.slice(0, 8), Object.keys(LEGEND));
+  const legend = Object.keys(LEGEND);
+  assert.deepEqual(rows.slice(0, legend.length), legend);
 });

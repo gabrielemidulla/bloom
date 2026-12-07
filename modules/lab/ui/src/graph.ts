@@ -131,6 +131,7 @@ export const LEGEND: Record<Socket, string> = {
   latent: 'Latent',
   vae: 'VAE',
   image: 'Picture',
+  mask: 'Mask',
   text: 'Text',
   number: 'Number',
 };
@@ -139,6 +140,7 @@ const NOUNS: Record<Socket, string> = {
   text: 'text',
   number: 'a number',
   image: 'a picture',
+  mask: 'a mask',
   model: 'a model',
   clip: 'a CLIP',
   vae: 'a VAE',
@@ -330,6 +332,45 @@ export function arrange(
 }
 
 /**
+ * Where the canvas shows each node, so a node that grew (a failed one,
+ * whose error it says) covers none below it: those under it in its
+ * column, and those under them, move down to a gap below it. Only the
+ * canvas moves them; the workflow keeps where they were put.
+ */
+export function makeRoom(
+  doc: WorkflowIn,
+  heights: ReadonlyMap<string, number>,
+  grown: ReadonlySet<string>,
+  width: number,
+  gap: number,
+): Map<string, {x: number; y: number}> {
+  const places = new Map(
+    Object.entries(doc.nodes ?? {}).map(([id, node]) => [
+      id,
+      {x: node.ui?.x ?? 0, y: node.ui?.y ?? 0},
+    ]),
+  );
+  const pushing = new Set(grown);
+  const top = [...places].sort(([, a], [, b]) => a.y - b.y);
+  for (const [id, at] of top) {
+    for (const other of pushing) {
+      const above = places.get(other);
+      const saved = doc.nodes?.[other]?.ui?.y ?? 0;
+      if (!above || other === id || saved > (doc.nodes?.[id]?.ui?.y ?? 0)) {
+        continue;
+      }
+      if (Math.abs(above.x - at.x) >= width) continue;
+      const bottom = above.y + (heights.get(other) ?? 0) + gap;
+      if (at.y < bottom) {
+        at.y = bottom;
+        pushing.add(id);
+      }
+    }
+  }
+  return places;
+}
+
+/**
  * Which side of a KSampler a CLIP Text Encode feeds: null for another
  * node, one that feeds neither or both.
  */
@@ -355,6 +396,7 @@ const CLASSIC = {
   positive: {text: 'prompt'},
   negative: {text: 'negative_prompt'},
   latent: {width: 'width', height: 'height'},
+  guide: {guidance: 'guidance'},
   sampler: {
     seed: 'seed',
     steps: 'steps',
@@ -386,7 +428,7 @@ export function unconvertible(doc: WorkflowIn, id: string): string | null {
       !SAID.has(name) && value !== null && value !== undefined && value !== '',
   );
   if (set.length) {
-    return 'Classic nodes do not take a starting picture, references or guidance yet.';
+    return 'Classic nodes do not take a starting picture or references yet.';
   }
   const seeded = wires(doc).some(
     wire => wire.from === id && wire.output === 'seed',
@@ -451,6 +493,9 @@ export function toClassic(
     output,
   });
 
+  // Guidance is a Flux Guidance on each prompt, in a column of its own.
+  const guided = given.guidance !== undefined && given.guidance !== null;
+  const wide = guided ? 1 : 0;
   // Whatever took from the node, through any number of links, moves right.
   const after = Object.keys(doc.nodes ?? {}).filter(
     other => other !== id && takesFrom(doc, other, id),
@@ -459,7 +504,7 @@ export function toClassic(
     next,
     after.map(other => {
       const ui = doc.nodes![other].ui;
-      return [other, {x: (ui?.x ?? 0) + 3 * COLUMN, y: ui?.y ?? 0}];
+      return [other, {x: (ui?.x ?? 0) + (3 + wide) * COLUMN, y: ui?.y ?? 0}];
     }),
   );
   place('checkpoint', 'sd.load_checkpoint', 0, 0, {});
@@ -473,14 +518,29 @@ export function toClassic(
     ...settings('negative'),
   });
   place('latent', 'sd.empty_latent', 1, 2, settings('latent'));
-  place('sampler', 'sd.sampler', 2, 0, {
+  let positive = link('positive', 'conditioning');
+  let negative = link('negative', 'conditioning');
+  if (guided) {
+    // On both, so they agree whatever the CFG scale.
+    place('guidance', 'sd.flux_guidance', 2, 0, {
+      conditioning: positive,
+      ...settings('guide'),
+    });
+    place('negative_guidance', 'sd.flux_guidance', 2, 1, {
+      conditioning: negative,
+      ...settings('guide'),
+    });
+    positive = link('guidance', 'conditioning');
+    negative = link('negative_guidance', 'conditioning');
+  }
+  place('sampler', 'sd.sampler', 2 + wide, 0, {
     model: link('checkpoint', 'model'),
-    positive: link('positive', 'conditioning'),
-    negative: link('negative', 'conditioning'),
+    positive,
+    negative,
     latent_image: link('latent', 'latent'),
     ...settings('sampler'),
   });
-  place('decode', 'sd.vae_decode', 3, 0, {
+  place('decode', 'sd.vae_decode', 3 + wide, 0, {
     samples: link('sampler', 'latent'),
     vae: link('checkpoint', 'vae'),
   });

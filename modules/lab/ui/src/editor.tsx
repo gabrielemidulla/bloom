@@ -79,6 +79,7 @@ import {
   connect,
   duplicate,
   LEGEND,
+  makeRoom,
   move,
   order,
   refusal,
@@ -586,6 +587,35 @@ function Canvas({
     setNodes(before => flowNodes(doc, byType, before));
     // Only where nodes are matters here; their values are read by each.
   }, [layout, byType]);
+
+  // A failed node grows by what it says; the nodes below it make room.
+  const failed = Object.entries(view?.nodes ?? {})
+    .filter(([, run]) => run.state === 'failed' && run.error)
+    .map(([id]) => id)
+    .join(' ');
+  const sizes = nodes
+    .map(node => `${node.id}:${node.measured?.height ?? 0}`)
+    .join(' ');
+  useEffect(() => {
+    setNodes(before => {
+      const heights = new Map(
+        before.map(node => [node.id, node.measured?.height ?? 0]),
+      );
+      const grown = new Set(failed ? failed.split(' ') : []);
+      const places = makeRoom(doc, heights, grown, NODE_WIDTH, GAP);
+      let moved = false;
+      const next = before.map(node => {
+        const at = places.get(node.id);
+        if (!at || (at.x === node.position.x && at.y === node.position.y)) {
+          return node;
+        }
+        moved = true;
+        return {...node, position: at};
+      });
+      return moved ? next : before;
+    });
+    // The workflow's places are read through `layout`.
+  }, [layout, failed, sizes]);
 
   // What stopped the last run from starting is said until the next change.
   useEffect(() => setProblems({}), [doc]);

@@ -84,6 +84,8 @@ const SHAPE: Record<Socket, string> = {
   text: 'rounded-full',
   number: 'rotate-45',
   image: '',
+  // An arch: a picture's square, rounded where it is cut out.
+  mask: 'rounded-t-full',
   model: HANDLE,
   clip: HANDLE,
   vae: HANDLE,
