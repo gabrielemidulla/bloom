@@ -832,11 +832,13 @@ def test_the_room_left_for_a_model_is_not_taken_back_while_it_is_warm() -> None:
 
 
 def test_the_default_pair_swaps_where_ram_reads_less_beside_klein() -> None:
-    """What the GPU run of the default pair showed, every turn.
+    """The swap the GPU run of the default pair showed, restated.
 
-    klein's plan, with Qwen4 loaded, read room in RAM for both at their
-    least; Qwen4's, with klein loaded, read less. Each plan is right for
-    its reading; together they swap the pair at every turn.
+    The two RAM readings are chosen by hand to restate the hypothesis
+    that klein's plan, with Qwen4 loaded, read room for both at their
+    least and Qwen4's, with klein loaded, read less; they were not
+    measured, and why they would differ is not modelled. Each plan is
+    right for its reading; together they swap the pair at every turn.
     """
     text, _ = _klein_q8()
     qwen = _qwen4(11_389, last_used=_WARM)
