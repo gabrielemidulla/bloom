@@ -233,7 +233,9 @@ class EncodePromptNode(_Node):
 
     @override
     def lower(self, node: str, follow: Follow) -> dict[str, Value]:
-        text = self.inputs.text.strip()
+        # As typed, as Generate image sends it: spaces can matter to a
+        # T5 or Qwen text encoder.
+        text = self.inputs.text
         return {"conditioning": Conditioning(node, follow("clip"), text)}
 
 
@@ -547,7 +549,7 @@ def fold(
             "VAE Decode and a VAE Encode between them.",
         )
     positive, negative = sampled.positive, sampled.negative
-    if not positive.text:
+    if not positive.text.strip():
         raise _invalid(
             positive.node,
             f"CLIP Text Encode “{positive.node}” is the prompt of KSampler "

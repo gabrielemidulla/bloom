@@ -159,9 +159,9 @@ _words = strategies.text(
     max_size=40,
 )
 _settings = strategies.fixed_dictionaries(
-    {"prompt": _words.filter(str.strip).map(str.strip)},
+    {"prompt": _words.filter(str.strip)},
     optional={
-        "negative_prompt": _words.map(str.strip),
+        "negative_prompt": _words,
         "width": strategies.integers(16, 4096),
         "height": strategies.integers(16, 4096),
         "seed": strategies.integers(0, 2**31 - 1),

@@ -245,7 +245,7 @@ A picture is one request on the same ledger as chat: it loads the model when nee
 | Type | Inputs | Outputs |
 | --- | --- | --- |
 | `sd.load_checkpoint` (Load Checkpoint) | none: the checkpoint is the role's model | `model`, `clip`, `vae` |
-| `sd.encode_prompt` (CLIP Text Encode) | `clip`, `text` (empty is none) | `conditioning` |
+| `sd.encode_prompt` (CLIP Text Encode) | `clip`, `text` (sent as typed; empty is none) | `conditioning` |
 | `sd.empty_latent` (Empty Latent Image) | `width`, `height` (16 to 4,096; one alone makes a square, neither the model's native size) | `latent` |
 | `sd.vae_encode` (VAE Encode) | `pixels` (a picture, as `init_image` takes it), `vae` | `latent` |
 | `sd.sampler` (KSampler) | `model`, `positive`, `negative`, `latent_image`, and `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` (above 0, up to 1; default 1) | `latent` |
