@@ -152,8 +152,9 @@ class Models:
     async def loras(self, slot: str) -> dict[str, Any]:
         """Returns the library's LoRAs that an image slot's model can take.
 
-        An admin adds LoRAs in Models › Find; offer people these by name,
-        and pass their ids as `loras` to `generate_image`.
+        An admin adds LoRAs in Models › Find; a slot a Bloom worker serves
+        takes the worker's own instead. Offer people these by name, and
+        pass their ids as `loras` to `generate_image`.
 
         Args:
             slot: The slot name, e.g. `"painter"`.

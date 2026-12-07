@@ -109,6 +109,8 @@ A worker's model is `<provider>:<variant>`, and its pictures name it so.
 | [`worker_incompatible`](/reference/errors#worker_incompatible) | The worker runs another Bloom release. Update the side the message names. |
 | [`provider_key_rejected`](/reference/errors#provider_key_rejected) | The worker refused the token. Give its `BLOOM_MODELS_TOKEN`. |
 | [`provider_unreachable`](/reference/errors#provider_unreachable) | The worker did not answer: check that it runs and that its address is reachable from this machine. |
+| [`worker_model_missing`](/reference/errors#worker_model_missing) | The worker no longer has the model the role is bound to. Download it there again, or bind the role to another model. |
+| [`provider_error`](/reference/errors#provider_error) | The worker answered something Bloom does not use, such as a picture that is no PNG. Check that it runs this Bloom's release. |
 | [`slot_local_only`](/reference/errors#slot_local_only) | The slot keeps what it is sent on this machine. Bind it to a downloaded model. |
 
 Anything the worker refuses, such as a setting its model does not take or a LoRA past its content limits, comes back with the worker's own code and words.
