@@ -66,7 +66,7 @@ Chat with a `seed` gives the same answer to the same question; without one, each
 
 ### Classic nodes [#classic-nodes]
 
-The `sd.*` nodes are ComfyUI's classic image pipeline, under its names, inputs and outputs: Load Checkpoint, CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode. The menu finds them by ComfyUI's ids too, such as `KSampler` or `CLIPTextEncode`. Load Checkpoint is the Lab's image model (the `painter` slot); it takes no file.
+The `sd.*` nodes are ComfyUI's classic image pipeline, under its names, inputs and outputs: Load Checkpoint, CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode. The menu finds them by ComfyUI's ids too, such as `KSampler` or `CLIPTextEncode`. Load Checkpoint is the Lab's image model (the `painter` slot); it takes no file. The starter **Text to image (nodes)** is ComfyUI's text to image chain, ready to run.
 
 Their `model`, `clip`, `vae`, `conditioning` and `latent` sockets are handles: they name something inside one call to the model manager and carry no data a run keeps. A VAE Decode and every node that feeds it through handles are one *segment*: the run sends it whole to the model manager's [image graphs](/reference/model-manager-api#image-graphs), which draws it as one picture request. The nodes of a segment share its events (`running`, then `done`, `cached` or `skipped`), and only the VAE Decode has outputs and progress. A node with handle outputs only does not run on its own, and cannot be the `to` of a run (`not_runnable`). Text, numbers and pictures from other nodes, such as a Text into CLIP Text Encode or a Picture into VAE Encode, are given to the segment as values.
 

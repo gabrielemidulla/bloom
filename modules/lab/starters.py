@@ -109,4 +109,50 @@ STARTERS = [
             },
         ),
     ),
+    Starter(
+        id="classic_nodes",
+        description=(
+            "Text to image as ComfyUI draws it: a checkpoint, two prompts, "
+            "an empty latent, a KSampler and a VAE Decode."
+        ),
+        workflow=workflow.WorkflowIn(
+            name="Text to image (nodes)",
+            nodes={
+                "checkpoint": _node("sd.load_checkpoint", 0, 0),
+                "positive": _node(
+                    "sd.encode_prompt",
+                    340,
+                    0,
+                    clip=_link("checkpoint", "clip"),
+                    text="a lighthouse on a quiet winter sea, soft light",
+                ),
+                "negative": _node(
+                    "sd.encode_prompt",
+                    340,
+                    300,
+                    clip=_link("checkpoint", "clip"),
+                ),
+                "latent": _node("sd.empty_latent", 340, 600),
+                "sampler": _node(
+                    "sd.sampler",
+                    680,
+                    0,
+                    model=_link("checkpoint", "model"),
+                    positive=_link("positive", "conditioning"),
+                    negative=_link("negative", "conditioning"),
+                    latent_image=_link("latent", "latent"),
+                ),
+                "decode": _node(
+                    "sd.vae_decode",
+                    1020,
+                    0,
+                    samples=_link("sampler", "latent"),
+                    vae=_link("checkpoint", "vae"),
+                ),
+                "keep": _node(
+                    "lab.save_image", 1360, 0, images=_link("decode", "image")
+                ),
+            },
+        ),
+    ),
 ]

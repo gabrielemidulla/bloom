@@ -98,7 +98,11 @@ def test_starters_are_offered(core: testing.FakeCore) -> None:
     with core.client() as client:
         offered = client.get("/starters").json()
 
-    assert [s["id"] for s in offered] == ["prompt_writer", "variation"]
+    assert [s["id"] for s in offered] == [
+        "prompt_writer",
+        "variation",
+        "classic_nodes",
+    ]
     assert offered[0]["workflow"]["nodes"]["draw"]["inputs"]["prompt"] == {
         "from": "writer",
         "output": "text",
