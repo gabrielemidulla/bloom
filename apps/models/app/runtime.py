@@ -1,7 +1,7 @@
 """Wires catalog, store, state, scheduler and engines into one service."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 import contextlib
 import datetime
 import logging
@@ -37,6 +37,7 @@ _ACTIONS = {
     "others": "close programs using that memory",
     "stray": "restart the model manager",
     "unreadable": "check the GPU driver with `nvidia-smi`, then try again",
+    "models": "unload a model it shares the memory with",
 }
 
 
@@ -313,9 +314,18 @@ class Runtime:
 
     @contextlib.asynccontextmanager
     async def acquire(
-        self, spec: ledger.LoadSpec
+        self,
+        spec: ledger.LoadSpec,
+        fewer_references: Sequence[ledger.LoadSpec] = (),
     ) -> AsyncIterator[ledger.Instance]:
         """Holds an instance busy, turning scheduler errors into problems.
+
+        Args:
+            spec: What to load.
+            fewer_references: For a request with reference pictures past
+                the first, which need more memory: `spec` with one fewer,
+                two fewer and so on, down to one. Where it does not fit,
+                the refusal says how many would.
 
         Yields:
             The ready instance.
@@ -336,8 +346,33 @@ class Runtime:
                 headers={"Retry-After": str(error.retry_after)},
             ) from None
         except sched.InsufficientMemoryError as error:
-            found = self.catalog.variant(spec.key)
             name = self.name(spec.key)
+            most = next(
+                (
+                    len(fewer_references) - index
+                    for index, fewer in enumerate(fewer_references)
+                    if not self.scheduler.refuses(fewer)
+                ),
+                None,
+            )
+            if most is not None:
+                actions = [
+                    action
+                    for cause, action in _ACTIONS.items()
+                    if cause in error.causes
+                ]
+                pictures = "picture" if most == 1 else "pictures"
+                raise problems.ProblemError(
+                    503,
+                    "insufficient_memory",
+                    "Not enough memory",
+                    f"{name} cannot take {len(fewer_references) + 1} "
+                    f"reference pictures: {error}. Send at most {most} "
+                    f"reference {pictures}"
+                    + "".join(f", or {action}" for action in actions)
+                    + ".",
+                ) from None
+            found = self.catalog.variant(spec.key)
             window = resolve.window(found[1]) if found else ""
             instead = (
                 resolve.instead(self.facts(), *found)

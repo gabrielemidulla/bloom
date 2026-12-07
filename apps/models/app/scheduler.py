@@ -309,6 +309,10 @@ class Scheduler:
             return None
         return usage
 
+    def refuses(self, spec: ledger.LoadSpec) -> bool:
+        """Whether a request for `spec` would be refused as things are now."""
+        return self._plan(spec).step is plan.Step.REFUSE
+
     def _plan(self, spec: ledger.LoadSpec) -> plan.Plan:
         return plan.plan(
             spec,

@@ -299,20 +299,27 @@ async def create_image(
     (`invalid_image`); `sd-server` gets PNGs made here, a picture to start
     from and its mask cropped to the size drawn. A request with reference
     pictures decodes in tiles, and needs more memory for each past the
-    first (`memory.ref_mb`): an instance loaded in less restarts for it.
+    first (`memory.ref_mb`): an instance loaded in less restarts for it,
+    only into free memory, or the request is refused
+    (`insufficient_memory`) saying how many reference pictures would fit.
     """
     binding = rt.binding(body.model, catalog.Capability.IMAGE)
     spec = rt.spec(binding)
     model, variant = rt.catalog.variant(spec.key) or (None, None)
     assert model is not None and variant is not None and model.image is not None
     inputs = image_inputs(body, model.name, model.image)
-    spec = sdcpp.for_references(spec, variant.memory, len(inputs.ref_images))
+    references = len(inputs.ref_images)
+    fewer = [
+        sdcpp.for_references(spec, variant.memory, count)
+        for count in range(references - 1, 0, -1)
+    ]
+    spec = sdcpp.for_references(spec, variant.memory, references)
     width, height = sdcpp.fit_size(body.size, model.image.size)
     inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
     stack = contextlib.AsyncExitStack()
-    instance = await stack.enter_async_context(rt.acquire(spec))
+    instance = await stack.enter_async_context(rt.acquire(spec, fewer))
     tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
         instance.handle,
