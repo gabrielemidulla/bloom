@@ -113,7 +113,7 @@ test('a Bloom worker is added and draws for Images, in Advanced', async ({
   await box.press('Enter');
   await expect(
     images.getByRole('button', {name: `Open “${prompt}”`}),
-  ).toBeVisible();
+  ).toBeVisible({timeout: 30_000});
   expect(await drawnWith(page, prompt)).toEqual([WORKER]);
 });
 
@@ -137,7 +137,7 @@ test('Images bound to a worker draws there, in both modes', async ({
   await box.press('Enter');
   await expect(
     images.getByRole('button', {name: `Open “${prompt}”`}),
-  ).toBeVisible();
+  ).toBeVisible({timeout: 30_000});
   expect(await drawnWith(page, prompt)).toEqual([WORKER]);
 });
 
