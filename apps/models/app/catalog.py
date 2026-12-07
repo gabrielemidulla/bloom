@@ -175,7 +175,8 @@ class Memory(_Strict):
             want (`ledger.Need.min_ram_mb`).
         encoder_in_ram: `sdcpp` only: its text encoders' weights stay in
             RAM, copied to the GPU only to encode a prompt. `weights_mb`
-            then leaves them out and `ram_mb` holds them.
+            then leaves them out and `ram_mb` holds them; on the CPU their
+            files' size is added back.
     """
 
     weights_mb: pydantic.NonNegativeInt

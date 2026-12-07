@@ -57,6 +57,8 @@ _SHORT_RAM_MB = 600
 # sampling, then decoding and encoding the picture.
 _SAMPLING_STARTS = 0.1
 _SAMPLING_ENDS = 0.9
+# The components that are text encoders.
+_ENCODERS = ("llm", "clip_l", "clip_g", "t5xxl")
 # The flag that loads each component: the text encoders' keep their
 # underscores (`sd-server --help` at f036d77).
 _FLAGS = {
@@ -279,10 +281,19 @@ class SdCpp:
         RAM is the catalog's measured `ram_mb` and `min_ram_mb` where given.
         """
         del context, learned_mb  # No context; it never learns.
-        want = variant.memory.estimate_mb(0)
-        if kind == "cpu":
-            return ledger.Need(want, want)
         memory = variant.memory
+        want = memory.estimate_mb(0)
+        if kind == "cpu":
+            if memory.encoder_in_ram:
+                # `weights_mb` leaves out the encoders a GPU keeps in RAM;
+                # on the CPU they are held with the rest.
+                encoders = sum(
+                    file.bytes
+                    for file in variant.source.files
+                    if file.component in _ENCODERS
+                )
+                want += math.ceil(encoders / 2**20)
+            return ledger.Need(want, want)
         least = min(memory.min_mb or want, want)
         ram = memory.ram_mb or _RAM_MB
         min_ram = memory.min_ram_mb or max(ram, _SHORT_RAM_MB + want - least)

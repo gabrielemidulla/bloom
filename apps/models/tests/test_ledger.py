@@ -12,9 +12,7 @@ def test_below_its_want_ram_falls_on_a_line_from_the_least() -> None:
     assert ledger.needs(gpu, 2560) == {"cuda:0": 2560, "cpu": 8040}
 
 
-def test_without_a_measured_least_what_the_grant_leaves_out_is_in_ram() -> (
-    None
-):
+def test_without_a_measured_least_what_the_grant_leaves_out_is_in_ram() -> None:
     gpu = ledger.Placement("cuda:0", ledger.Need(10_000, 4000, 1000))
 
     assert ledger.needs(gpu, 10_000) == {"cuda:0": 10_000, "cpu": 1000}

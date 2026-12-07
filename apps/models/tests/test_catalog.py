@@ -103,6 +103,19 @@ def test_shipped_image_needs_cover_what_was_measured(
     assert ledger.needs(gpu, need.min_mb)["cpu"] >= rss_least
 
 
+def test_on_the_cpu_an_image_model_holds_its_encoders_too() -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant("flux.2-klein-4b-q4_0")
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+
+    need = engine.need(variant, "cpu", 0)
+
+    # Qwen3 4B, kept in RAM beside a GPU and left out of `weights_mb`.
+    assert need.want_mb == variant.memory.estimate_mb(0) + 2382
+
+
 def test_only_measured_image_models_decode_in_one_piece() -> None:
     shipped = catalog.load(
         [config.Settings.model_fields["catalog_dir"].default]
