@@ -450,15 +450,19 @@ def budget_mb(spec: ledger.LoadSpec, device: str, grant_mb: int) -> int:
     what they add to the want (`for_loras`).
     """
     budget = grant_mb - _OUTSIDE_BUDGET_MB
+    past = 0
     if spec.merged:
         wants = [
             next(p.need.want_mb for p in s.placements if p.device == device)
             for s in (spec, spec.plain)
         ]
-        budget -= wants[0] - wants[1]
+        past = wants[0] - wants[1]
+        budget -= past
     if spec.config.references:
-        least = next(
-            p.need.min_mb for p in spec.placements if p.device == device
+        # The least the model alone would have, for the same budget.
+        least = (
+            next(p.need.min_mb for p in spec.placements if p.device == device)
+            - past
         )
         budget = max(
             budget - _REFERENCES_OUTSIDE_MB,

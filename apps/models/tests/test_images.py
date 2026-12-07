@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from collections.abc import AsyncIterator, Callable
+import dataclasses
 import json
 import pathlib
 import threading
@@ -957,6 +958,22 @@ def test_merged_loras_leave_their_engine_the_budget_of_the_model_alone() -> (
     assert sdcpp.budget_mb(merged, "cuda:0", 6900) == 6000 - 512
     assert sdcpp.budget_mb(merged, "cuda:0", 4000) == 4000 - 900 - 512
     assert sdcpp.budget_mb(applied, "cuda:0", 6000) == 6000 - 512
+
+
+@pytest.mark.parametrize("extra", [0, 100, 192, 300, 800])
+def test_merged_loras_leave_a_model_with_references_its_budget_alone(
+    extra: int,
+) -> None:
+    spec = dataclasses.replace(
+        _painter_spec(),
+        config=sdcpp.Config(pathlib.Path("m"), {}, 4, 1.0, references=True),
+    )
+    merged = sdcpp.for_loras(spec, _loras(merged=True), 200, 900)
+
+    # Past its least by `extra`, with and without what the LoRAs take.
+    assert sdcpp.budget_mb(merged, "cuda:0", 2900 + extra) == sdcpp.budget_mb(
+        spec, "cuda:0", 2000 + extra
+    )
 
 
 def test_sdcpp_spawn_failure_removes_the_directory(

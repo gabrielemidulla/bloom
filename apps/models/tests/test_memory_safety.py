@@ -8,7 +8,9 @@ one that cannot. Some models run in less than they want: granted less,
 they hold no more than the grant and work more slowly, keeping what it
 leaves out in RAM, and they are restarted larger once they could have
 15 % more, but for a mixture of experts, which keeps its grant until it
-loads again. Engines take a few
+loads again. Some are asked with LoRAs merged into their weights, at
+two strengths: like sd-server, an engine keeps a copy in RAM for every set
+it was asked for until it ends. Engines take a few
 event-loop turns to start, answer and stop, and a stop now and then many;
 they sometimes fail to start, sometimes fail to stop (and then sometimes
 keep running), return their memory a little after they stopped, hold more
@@ -44,7 +46,8 @@ failure) and asserted at its end:
 - A model granted less than it wants got at least its least, and no idle
   instance unused for the warm window was left on that device.
 - No thrash: an instance restarted on the same device is granted at least
-  15 % more than before.
+  15 % more than before, unless it restarted for another merged set.
+- No engine is asked for a merged set other than the one it started for.
 - No request task ends with an error other than the scheduler's own.
 - Liveness: once every request has ended, none is left waiting; then each
   model loads on its preferred kind of device whenever its preferred
@@ -63,6 +66,7 @@ it to what engines were measured to hold.
 
 import asyncio
 from collections.abc import Callable
+import dataclasses
 import random
 
 import pytest
@@ -110,8 +114,9 @@ class World:
         # Devices the reaper unloaded instances from for other programs.
         self.relieved: set[str] = set()
         self.violations: list[tuple] = []
-        self.specs, resident, over = _specs(rng, gpus)
+        self.specs, resident, over, copies = _specs(rng, gpus)
         self.engine = sim.Engine(self.machine, resident, over, rng)
+        self.engine.copy_mb = copies
         if rng.random() < 0.5:
             # Above its reservation even when idle: its CUDA context alone
             # is larger than the estimate allows for.
@@ -218,6 +223,15 @@ class World:
             if counted > self.actual(instance, device):
                 self.violate("measured", instance.key)
 
+    def check_merged(self) -> None:
+        """No engine is asked for a merged LoRA set it was not started for.
+
+        It would keep a second merged copy that nothing reserved.
+        """
+        for process in self.machine.processes:
+            if not process.exited and len(process.sets) > 1:
+                self.violate("merged", process.key, process.sets)
+
     def check_capacity(self) -> None:
         """The scheduler never sees more room than there is."""
         for device in self.machine.sizes:
@@ -275,7 +289,9 @@ class World:
         if before is not None and before.placement == instance.placement:
             if before.state is ledger.State.LOADING:
                 return  # It failed to start: again, in the grant it had.
-            if instance.reserved_mb < 1.15 * before.reserved_mb:
+            # One for another merged LoRA set restarts to run it at all.
+            grew = before.spec.merged == instance.spec.merged
+            if grew and instance.reserved_mb < 1.15 * before.reserved_mb:
                 self.violate("thrash", instance.key)
         if instance.reserved_mb < need.want_mb:
             device = instance.placement.device
@@ -293,9 +309,16 @@ class World:
             return
         placements = instance.spec.placements
         kind = hardware.kind(instance.placement.device)
+        if instance.pinned and before is not None:
+            return  # A pinned model restarts where it is, never moved.
+        # Nor is one that failed on a device tried there again.
+        tried = {p.device for p in (before or instance).spec.placements}
         for placement in placements[: placements.index(instance.placement)]:
-            if hardware.kind(placement.device) != kind and self._could_hold(
-                placement, self.room
+            if (
+                hardware.kind(placement.device) != kind
+                and placement.device in tried
+                and self._could_hold(placement, self.room)
+                and not self._held_back(instance.spec, placement, self.room)
             ):
                 self.violate(
                     "went past", placement.device, instance.placement.device
@@ -322,6 +345,33 @@ class World:
             mb <= rooms[d] for d, mb in ledger.needs(placement, grant).items()
         )
 
+    def _held_back(
+        self,
+        spec: ledger.LoadSpec,
+        placement: ledger.Placement,
+        room: Callable[[str], int],
+    ) -> bool:
+        """Whether a request is kept off `placement`, on a slower kind.
+
+        A request that needs more than its model's own least (`plain`)
+        runs on no slower kind than the model alone could, nor than its
+        model is loaded on: it is refused there instead.
+        """
+        if spec.plain is None:
+            return False
+        kinds = [hardware.kind(p.device) for p in spec.plain.placements]
+        kind = hardware.kind(placement.device)
+        faster = set(kinds[: kinds.index(kind)] if kind in kinds else kinds)
+        return any(
+            i.key == spec.key
+            and i.state is not ledger.State.STOPPING
+            and hardware.kind(i.placement.device) in faster
+            for i in self.scheduler.instances()
+        ) or any(
+            hardware.kind(p.device) in faster and self._could_hold(p, room)
+            for p in spec.plain.placements
+        )
+
     def _watch_refusals(self) -> None:
         """No refusal while a grant of at least the least fits somewhere."""
         decide = self.scheduler._plan
@@ -333,7 +383,11 @@ class World:
                     devices = ledger.needs(placement, placement.need.min_mb)
                     if self.tainted & devices.keys():
                         continue
-                    if self._could_hold(placement, self.room_after_stops):
+                    if self._could_hold(
+                        placement, self.room_after_stops
+                    ) and not self._held_back(
+                        spec, placement, self.room_after_stops
+                    ):
                         self.violate(
                             "refused", spec.key, placement.device, decided
                         )
@@ -425,8 +479,10 @@ class World:
 
 def _specs(
     rng: random.Random, gpus: list[str]
-) -> tuple[list[ledger.LoadSpec], dict[str, float], dict[str, int]]:
-    specs, resident, over = [], {}, {}
+) -> tuple[
+    list[ledger.LoadSpec], dict[str, float], dict[str, int], dict[str, int]
+]:
+    specs, resident, over, copies = [], {}, {}, {}
     orders = [(*gpus, "cpu"), tuple(gpus), ("cpu",), (gpus[-1], "cpu")]
     for index in range(rng.randint(3, 7)):
         key = f"m{index}"
@@ -439,28 +495,54 @@ def _specs(
         )
         # Half run in as little as a quarter of what they want, off the CPU.
         least = rng.choice([mb, rng.randint(mb // 4, mb)])
-        specs.append(
-            ledger.LoadSpec(
-                key=key,
-                engine="sim",
-                placements=tuple(
-                    ledger.Placement(
-                        d,
-                        ledger.Need(mb, mb)
-                        if d == "cpu"
-                        else ledger.Need(
-                            mb, least, ram, short, regrows=regrows
-                        ),
-                    )
-                    for d in rng.choice(orders)
-                ),
-                keep_alive=rng.choice([30, 300]),
-            )
+        alone = ledger.LoadSpec(
+            key=key,
+            engine="sim",
+            placements=tuple(
+                ledger.Placement(
+                    d,
+                    ledger.Need(mb, mb)
+                    if d == "cpu"
+                    else ledger.Need(mb, least, ram, short, regrows=regrows),
+                )
+                for d in rng.choice(orders)
+            ),
+            keep_alive=rng.choice([30, 300]),
         )
+        specs.append(alone)
         resident[key] = rng.uniform(0.5, 1.0)
+        if rng.random() < 0.4:
+            # Asked with LoRAs merged into its weights, at two strengths:
+            # a copy in RAM for each set, priced as `sdcpp.for_loras` does.
+            copies[key] = copy = rng.randint(100, 3000)
+            specs += [_merged(alone, copy, strength) for strength in (1, 0.5)]
     # One estimate is too small: its engine works above its reservation.
     over[rng.choice(specs).key] = rng.randint(0, _GPU_RESERVE - 1)
-    return specs, resident, over
+    return specs, resident, over, copies
+
+
+def _merged(
+    alone: ledger.LoadSpec, copy: int, strength: float
+) -> ledger.LoadSpec:
+    """`alone` asked with a LoRA merged at `strength`, its copy reserved."""
+
+    def priced(need: ledger.Need) -> ledger.Need:
+        least_ram = need.min_ram_mb
+        return dataclasses.replace(
+            need,
+            ram_mb=need.ram_mb + copy,
+            min_ram_mb=None if least_ram is None else least_ram + copy,
+        )
+
+    return dataclasses.replace(
+        alone,
+        placements=tuple(
+            dataclasses.replace(p, need=priced(p.need))
+            for p in alone.placements
+        ),
+        plain=alone,
+        merged=(("lora", strength),),
+    )
 
 
 class _Job:
@@ -482,7 +564,7 @@ async def _request(world: World, spec: ledger.LoadSpec, job: _Job) -> None:
         instance = await scheduler.acquire(spec)
     except sched.SchedulerError:
         return
-    job.units = engine.work(instance)
+    job.units = engine.work(instance, spec)
     try:
         await job.done.wait()
     finally:
@@ -555,6 +637,7 @@ async def _run(seed: int) -> None:
         await _step(world, rng, running)
         await _turns()
         world.check_measured()
+        world.check_merged()
         world.check_capacity()
         oom_devices = {oom.rsplit(" ", 1)[1] for oom in machine.raw_ooms}
         assert oom_devices <= world.tainted, machine.raw_ooms
@@ -580,6 +663,8 @@ async def _run(seed: int) -> None:
     machine.foreign = dict.fromkeys(machine.sizes, 0)
     for instance in scheduler.instances():
         scheduler.pin(instance.key, False)
+    # Nor pinned again as they load: a pin outlives an engine that died.
+    scheduler._repin.clear()
     for spec in world.specs:
         if not machine.per_pid:
             # Measured by device growth, which other programs leaving, or

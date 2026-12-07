@@ -695,16 +695,24 @@ class Scheduler:
                 # Restarted for this request, it failed and started again
                 # as it was, short of what the request needs.
                 self.release(restarted)
+                name = spec.name or spec.key
+                if decided.spec.merged != instance.spec.merged:
+                    raise LoadFailedError(
+                        f"{name} failed to start with these LoRAs merged "
+                        "into its weights, and runs again as it was, without "
+                        "them. Try again; if it fails again, draw without "
+                        "these LoRAs"
+                    )
                 raise LoadFailedError(
-                    f"{spec.name or spec.key} failed to start "
-                    "with the memory this request needs, and runs again as "
-                    "it was. Send fewer reference pictures or LoRAs, or try "
-                    "again"
+                    f"{name} failed to start with the memory this request "
+                    "needs, and runs again as it was. Send fewer reference "
+                    "pictures or LoRAs, or try again"
                 )
             return restarted
         if decided.spec is not None:
             # It holds more in place for this request.
             instance.spec, instance.placement = decided.spec, decided.placement
+            instance.reserved_mb = decided.grant_mb
         if decided.notes:
             instance.notes = (
                 *(n for n in instance.notes if n.code != "cpu"),
@@ -797,6 +805,9 @@ class Scheduler:
                 # A restart stays pinned, and an admin may pin or unpin it
                 # while it loads.
                 pinned = victim.pinned
+                # Out of the ledger from now, its engine still holds its
+                # memory: not other programs', until it has stopped.
+                self._leaving.append(victim)
         notes = decided.notes
         by, until = self._evicted.pop(spec.key, (None, 0))
         if self._clock() < until:
@@ -1051,7 +1062,7 @@ class Scheduler:
         instance.state = ledger.State.STOPPING
         devices = ledger.needs(instance.placement, instance.reserved_mb)
         self._stopping.update(devices.keys())
-        if replaced:
+        if replaced and instance not in self._leaving:
             self._leaving.append(instance)
         try:
             if instance.handle is not None:
