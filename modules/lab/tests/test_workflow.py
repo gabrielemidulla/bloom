@@ -1,10 +1,19 @@
 """Tests of the workflow format, the validator and the order of a run."""
 
+import pathlib
+import re
+
 import pydantic
 import pytest
 
 import starters
 import workflow
+
+# The node types' reference, which says what `NODE_TYPES` says.
+_DOCS = (
+    pathlib.Path(__file__).parents[3]
+    / "apps/docs/content/docs/reference/lab-workflows.mdx"
+)
 
 
 def _workflow(**nodes: dict) -> workflow.WorkflowIn:
@@ -368,6 +377,27 @@ def test_save_image_version_one_is_migrated() -> None:
         "images": workflow.Link(from_="photo", output="image")
     }
     assert _codes(migrated, complete=False) == []
+
+
+def test_the_reference_lists_every_node_type_as_it_is() -> None:
+    page = _DOCS.read_text()
+    rows = {
+        found[1]: found[0]
+        for found in re.finditer(r"^\| `([a-z]+\.[a-z_]+)` \|.*$", page, re.M)
+    }
+
+    assert set(rows) == set(workflow.TYPES)
+    for spec in workflow.NODE_TYPES:
+        _, inputs, outputs = rows[spec.type].split("|")[1:4]
+        named = set(re.findall(r"`([a-z_0-9]+)`", inputs))
+        # `reference_1` to `reference_4` names the two between.
+        assert {i.name for i in spec.inputs} - named <= {
+            "reference_2",
+            "reference_3",
+        }, spec.type
+        assert set(re.findall(r"`([a-z_]+)`", outputs)) == {
+            o.name for o in spec.outputs
+        }, spec.type
 
 
 def test_every_older_version_has_a_migration() -> None:

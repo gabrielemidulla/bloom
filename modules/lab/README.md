@@ -2,7 +2,8 @@
 
 Wire models and small steps into workflows, and run them. A workflow is a
 graph of nodes: each node's outputs feed other nodes' inputs, through typed
-sockets (`text`, `number`, `image`). Runs go on in the background when the
+sockets (`text`, `number`, `image`, and the classic nodes' handles
+`model`, `clip`, `vae`, `conditioning`, `latent`). Runs go on in the background when the
 page closes, and any page follows them live. Advanced mode only; each
 person sees only their own workflows, runs and pictures.
 
@@ -11,7 +12,7 @@ person sees only their own workflows, runs and pictures.
 | Slot      | Capability | Notes |
 | --------- | ---------- | ----- |
 | `writer`  | `chat`     | No tiers: uses `chat.default`. The Chat node, without thinking. |
-| `painter` | `image`    | No tiers: uses `image.default`. The Generate image node. |
+| `painter` | `image`    | No tiers: uses `image.default`. The Generate image node and the classic nodes. |
 
 ## Nodes
 
@@ -23,9 +24,16 @@ person sees only their own workflows, runs and pictures.
 | `lab.seed` | Seed | `seed`; empty draws a new one each run | `seed` |
 | `lab.picture` | Picture | `picture`, the id of an upload | `image` |
 | `lab.resize` | Resize | `image`, `width`, `height`, `mode` (`fill`, `fit`, `stretch`) | `image` |
-| `lab.save_image` | Save to gallery | `image` | |
+| `lab.save_image` | Save to gallery | `images` (`image` in version 1) | |
+| `lab.preview_image` | Preview | `images` | |
 | `model.chat` | Chat | `prompt`, `instructions`, `seed` | `text` |
 | `model.generate_image` | Generate image | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1`–`reference_4` | `image`, `seed` |
+| `sd.load_checkpoint` | Load Checkpoint | | `model`, `clip`, `vae` |
+| `sd.encode_prompt` | CLIP Text Encode | `clip`, `text` | `conditioning` |
+| `sd.empty_latent` | Empty Latent Image | `width`, `height` | `latent` |
+| `sd.sampler` | KSampler | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
+| `sd.vae_encode` | VAE Encode | `pixels`, `vae` | `latent` |
+| `sd.vae_decode` | VAE Decode | `samples`, `vae` | `image` |
 
 `GET /node-types` gives each with its labels, sockets and fields. A
 `number` output also feeds a `text` input. Generate image's settings
@@ -33,6 +41,15 @@ other than the prompt, size and seed work where the painter's model
 declares them (`GET /painter`, as in Images); otherwise the node fails with
 the model manager's `feature_unsupported` or `parameter_out_of_range`. One
 side of the size alone makes a square; neither is the model's own size.
+
+The `sd.*` nodes are ComfyUI's classic pipeline under its names. A VAE
+Decode and the nodes feeding it through handles are one segment, which a
+run sends whole to the model manager's `POST /v1/images/graph` as one
+picture request: they share its events, and a refusal (`not_expressible`,
+`invalid_graph`) shows on the node the model manager names. A segment is
+cached by its structure and settings, not its node ids. A node type's
+`version` moves on when its inputs change; `workflow.MIGRATIONS` brings a
+saved node up to date when it is read or saved.
 
 ## Endpoints
 
@@ -50,7 +67,7 @@ only.
 | `PUT` | `/workflows/{id}` | `update_workflow` | Saves it whole, with the `revision` it was made from, as the next. `409 workflow_changed` when one was saved since. |
 | `POST` | `/workflows/{id}/duplicate` | `duplicate_workflow` | A copy, named "… (copy)". `201`. |
 | `DELETE` | `/workflows/{id}` | `delete_workflow` | Deletes it and its runs, stopping one at work. `204`. |
-| `POST` | `/workflows/{id}/runs` | `start_run` | `{"revision", "to"?: node}`. `202` with the run. `409 workflow_changed` when a newer revision is saved; `422 invalid_workflow` when an input it needs is missing; `422 too_large` past 16 model nodes; `429 too_many_waiting` with three waiting. |
+| `POST` | `/workflows/{id}/runs` | `start_run` | `{"revision", "to"?: node}`. `202` with the run. `409 workflow_changed` when a newer revision is saved; `422 invalid_workflow` when an input it needs is missing; `422 too_large` past 16 model nodes; `422 not_runnable` when `to` is a node that runs only inside a VAE Decode's call; `429 too_many_waiting` with three waiting. |
 | `GET` | `/runs/{id}` | `get_run` | A run and its `state`. |
 | `GET` | `/runs/{id}/events` | `stream_run_events` | Server-sent events after `after` or `Last-Event-ID`, then live; ends with the run. |
 | `POST` | `/runs/{id}/cancel` | `cancel_run` | Stops it, waiting or working. |

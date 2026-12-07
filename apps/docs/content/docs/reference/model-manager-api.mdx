@@ -31,7 +31,7 @@ Errors are problem documents like core's, with `application/problem+json`, `titl
 }
 ```
 
-A rejected body answers `422` with `validation_failed`, and `errors` as a list of `{loc, message}`, exactly as core does. Core passes the manager's problems on unchanged. See [Errors](/reference/errors) for every code.
+A rejected body answers `422` with `validation_failed`, and `errors` as a list of `{loc, message}`, exactly as core does. A refusal of an [image graph](#image-graphs) also has `node`, the id of the node it is about. Core passes the manager's problems on unchanged. See [Errors](/reference/errors) for every code.
 
 ## Routes
 
@@ -105,6 +105,7 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 | `POST` | `/v1/audio/transcriptions` | Bearer token | Transcribes audio with the role's model. |
 | `POST` | `/v1/audio/speech` | Bearer token | Speaks text with the role's model. |
 | `POST` | `/v1/images/generations` | Bearer token | Draws pictures with the role's model. |
+| `POST` | `/v1/images/graph` | Bearer token | Draws the picture a graph of ComfyUI's classic nodes makes. |
 
 {/* reference:end */}
 
@@ -186,6 +187,7 @@ The `/v1` routes follow the OpenAI API. `model` is a **role name**, such as `cha
 | `POST /v1/audio/transcriptions` | stt | A multipart form: `file`, `model`, optional `language`, `prompt`, `response_format` (default `json`), `temperature`. A `file` that cannot be decoded as audio, or holds none, fails with `400` and `unreadable_audio`. |
 | `POST /v1/audio/speech` | tts | `model`, `input`, optional `voice` (default `af_heart`), `response_format` (`wav` or `pcm`), `speed`. |
 | `POST /v1/images/generations` | image | `model`, `prompt`, optional `size` (`WIDTHxHEIGHT` or `auto`), `n` (1 to 4), `seed`, `steps`, `cfg_scale`, `guidance`, `negative_prompt`, `sampler`, `scheduler`, `init_image`, `strength`, `mask_image`, `ref_images` and `stream`. See [Images](#images). |
+| `POST /v1/images/graph` | image | `model`, `nodes` and optional `stream`: a graph of ComfyUI's classic nodes. See [Image graphs](#image-graphs). |
 | `GET /v1/models` | any | The bound roles, in the OpenAI list shape. |
 
 ```json
@@ -211,6 +213,56 @@ A model draws best near its native size, so `size` is a wish: `auto` is the nati
 With `"stream": true`, the answer is Server-Sent Events: `image_generation.progress` with `progress` (0 to 1, over all `n` pictures) and `stage` (`preparing`, `sampling` or `vae_decode`), then one `image_generation.completed` per picture, carrying what an item of `data` carries and the `notes`. A failure after the stream began arrives as an `error` event with `code` and `detail`.
 
 A picture is one request on the same ledger as chat: it loads the model when needed, may unload idle models to make room, and waits in the same queue (`queue_full` when it is long). Next to a chat model in use, an image model runs in less memory rather than unload it. A prompt the engine refuses fails with `generation_failed`.
+
+### Image graphs [#image-graphs]
+
+`POST /v1/images/graph` draws the picture a graph of ComfyUI's classic nodes makes. `nodes` are by id, each `{"type", "inputs"}`, with inputs by name: a value, or a link `{"from": <node id>, "output": <output name>}`. It takes at most 50 nodes.
+
+```json
+{
+  "model": "image.default",
+  "stream": true,
+  "nodes": {
+    "ckpt": {"type": "sd.load_checkpoint", "inputs": {}},
+    "pos": {"type": "sd.encode_prompt",
+            "inputs": {"clip": {"from": "ckpt", "output": "clip"}, "text": "a heron at dawn"}},
+    "neg": {"type": "sd.encode_prompt",
+            "inputs": {"clip": {"from": "ckpt", "output": "clip"}, "text": ""}},
+    "empty": {"type": "sd.empty_latent", "inputs": {"width": 768}},
+    "k": {"type": "sd.sampler",
+          "inputs": {"model": {"from": "ckpt", "output": "model"},
+                     "positive": {"from": "pos", "output": "conditioning"},
+                     "negative": {"from": "neg", "output": "conditioning"},
+                     "latent_image": {"from": "empty", "output": "latent"},
+                     "seed": 7, "steps": 4, "denoise": 1}},
+    "out": {"type": "sd.vae_decode",
+            "inputs": {"samples": {"from": "k", "output": "latent"},
+                       "vae": {"from": "ckpt", "output": "vae"}}}
+  }
+}
+```
+
+| Type | Inputs | Outputs |
+| --- | --- | --- |
+| `sd.load_checkpoint` (Load Checkpoint) | none: the checkpoint is the role's model | `model`, `clip`, `vae` |
+| `sd.encode_prompt` (CLIP Text Encode) | `clip`, `text` (empty is none) | `conditioning` |
+| `sd.empty_latent` (Empty Latent Image) | `width`, `height` (16 to 4,096; one alone makes a square, neither the model's native size) | `latent` |
+| `sd.vae_encode` (VAE Encode) | `pixels` (a picture, as `init_image` takes it), `vae` | `latent` |
+| `sd.sampler` (KSampler) | `model`, `positive`, `negative`, `latent_image`, and `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` (above 0, up to 1; default 1) | `latent` |
+| `sd.vae_decode` (VAE Decode) | `samples`, `vae` | the picture |
+
+The manager folds the graph into the one [picture request](#images) it amounts to, and draws and answers it exactly as `POST /v1/images/generations` would, stream and checks included: the positive text is the `prompt`, the negative the `negative_prompt`, Empty Latent Image the `size`, VAE Encode the `init_image` at that picture's own size, and KSampler's settings the request's `seed`, `steps`, `cfg_scale`, `sampler` and `scheduler`. Nodes the VAE Decode does not take from are ignored. A graph and the request it folds into draw the same picture.
+
+`denoise` is ComfyUI's: below 1, a KSampler runs `steps` steps of a schedule of `steps / denoise`, the last ones, from the picture VAE Encode made. The manager asks the engine for that schedule and the `strength` that keeps exactly those steps, so `steps` must fit within the model's `max_steps` once divided (`parameter_out_of_range`, on the KSampler). A `denoise` below 1 from an Empty Latent Image has no picture to keep.
+
+Each refusal of the graph names the node it is about in `node`, before anything loads:
+
+| Code | When |
+| --- | --- |
+| `invalid_graph` | Not exactly one VAE Decode; a link to a node or output that is not there, or of the wrong kind; links in a loop; no positive text; a negative over 2,000 characters. |
+| `not_expressible` | What one picture request cannot say: a VAE Decode not fed by a KSampler, a KSampler that starts from another KSampler's latent, or a `denoise` below 1 from an Empty Latent Image. `detail` says what to change. |
+
+A problem of the request it folds into, such as `feature_unsupported` or `invalid_image`, is answered as `images/generations` answers it.
 
 ### Thinking [#thinking]
 

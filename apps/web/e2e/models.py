@@ -386,14 +386,14 @@ async def image_graph(body: dict[str, Any]) -> Any:
             {
                 "type": "about:blank",
                 "title": "Not expressible",
-                "status": 422,
+                "status": 400,
                 "code": "not_expressible",
                 "node": sampler,
                 "detail": "This KSampler starts from a latent another "
                 "KSampler made, which one picture request cannot say. "
                 "Start it from an Empty Latent Image or a VAE Encode.",
             },
-            status_code=422,
+            status_code=400,
             media_type="application/problem+json",
         )
     request: dict[str, Any] = {"model": body["model"]}
