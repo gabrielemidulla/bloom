@@ -82,6 +82,9 @@ class LoadSpec:
         keep_alive: Seconds the instance stays loaded when idle.
         config: Engine-specific settings (files, context size, ...).
         name: What people call it; its key if empty.
+        plain: For a request that needs more than the model's own least
+            (reference pictures), the spec without that: the request runs
+            on no slower kind of device than it would (`plan`).
     """
 
     key: str
@@ -90,6 +93,7 @@ class LoadSpec:
     keep_alive: float
     config: Any = None
     name: str = ""
+    plain: "LoadSpec | None" = None
 
 
 @dataclasses.dataclass(frozen=True)

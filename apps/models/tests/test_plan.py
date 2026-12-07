@@ -868,14 +868,35 @@ def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_references() -> None:
     assert decided.causes == {"pinned"}
 
 
-def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
+def test_a_first_load_for_references_stays_where_it_would_run_without() -> None:
     text, two = _klein(cpu=True)
     qwen = _instance(
         "qwen", 8821, spec=_qwen(_WARM).spec, last_used=_WARM, pinned=True
     )
     readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
 
-    # A first load goes to the CPU where only it can hold the request.
+    # Without references it would share the GPU with the pinned model, so
+    # with two it is refused, as it is when loaded: never the CPU.
+    assert _plan(text, [qwen], readings).placement.device == "cuda:0"
+    decided = _plan(two, [qwen], readings)
+
+    assert decided.step is plan.Step.REFUSE
+    assert decided.causes == {"pinned"}
+
+
+def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
+    text, two = _klein(cpu=True)
+    qwen = _instance(
+        "qwen",
+        11_000,
+        spec=_spec("qwen", 11_000, devices=("cuda:0",)),
+        last_used=_WARM,
+        pinned=True,
+    )
+    readings = {"cuda:0": _reading(11_397), "cpu": _reading(22_000)}
+
+    # Where not even a picture without references fits the GPU, slow beats
+    # refused, with references or without.
     loaded = _plan(two, [qwen], readings)
     assert loaded.step is plan.Step.SLOWER
     assert loaded.placement.device == "cpu"
@@ -890,13 +911,13 @@ def test_a_model_loaded_on_the_cpu_for_references_comes_back() -> None:
     # Nothing changed: more of the same stays there.
     assert _plan(two, [qwen, on_cpu], readings).step is plan.Step.REUSE
 
-    # A picture without references fits the GPU: it goes back.
-    back = _plan(text, [qwen, on_cpu], readings)
+    # Once the GPU has room, the next picture that fits there goes back.
+    back = _plan(text, [on_cpu], readings)
 
     assert back.placement.device == "cuda:0"
     assert back.spec is text
     on_gpu = _applied(back, text)
-    assert _plan(text, [qwen, on_gpu], readings).step is plan.Step.REUSE
+    assert _plan(text, [on_gpu], readings).step is plan.Step.REUSE
 
 
 def test_kept_on_the_cpu_it_says_what_this_request_needs() -> None:

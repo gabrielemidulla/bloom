@@ -172,6 +172,8 @@ def _load(
     gone: ledger.Instance | None = None,
 ) -> Plan:
     """Plans a load of `spec` (`plan()`), with `gone` counted as stopped."""
+    if spec.plain is not None:
+        spec = _as_plain(spec, instances, readings, gone)
     reasons = []
     causes = set()
     wait = False
@@ -215,6 +217,38 @@ def _load(
     return Plan(
         Step.REFUSE, reason="; ".join(reasons), causes=frozenset(causes)
     )
+
+
+def _as_plain(
+    spec: ledger.LoadSpec,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    gone: ledger.Instance | None,
+) -> ledger.LoadSpec:
+    """Leaves out kinds of device slower than `spec.plain` could run on.
+
+    A request that needs more than its model's own least runs where the
+    model would run without it, whether or not it is loaded: where that
+    could never hold the request, it is refused at once, saying how much
+    less would fit, rather than run minutes a picture on the CPU.
+    """
+    groups = _by_kind(spec.plain.placements)
+    for index, group in enumerate(groups):
+        if any(
+            all(readings[d] is not None for d in ledger.needs(p, p.need.min_mb))
+            and not _never_fits(p, instances, readings, gone)
+            for p in group
+        ):
+            kinds = {hardware.kind(g[0].device) for g in groups[: index + 1]}
+            return dataclasses.replace(
+                spec,
+                placements=tuple(
+                    p
+                    for p in spec.placements
+                    if hardware.kind(p.device) in kinds
+                ),
+            )
+    return spec
 
 
 def failed_on(device: str) -> ledger.Note:

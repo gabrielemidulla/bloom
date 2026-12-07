@@ -224,7 +224,9 @@ def for_references(
                 need, min_mb=min(need.want_mb, need.min_mb + extra)
             )
         placements.append(dataclasses.replace(placement, need=need))
-    return dataclasses.replace(spec, placements=tuple(placements))
+    return dataclasses.replace(
+        spec, placements=tuple(placements), plain=spec.plain or spec
+    )
 
 
 def budget_mb(spec: ledger.LoadSpec, device: str, grant_mb: int) -> int:
