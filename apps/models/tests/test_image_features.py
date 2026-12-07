@@ -452,6 +452,36 @@ def test_too_many_references_are_refused_saying_how_many_fit(
     assert engine.spawned == []
 
 
+@pytest.mark.parametrize(
+    "machine", [conftest.make_hardware(gpu_budget_mb=4000, cpu_budget_mb=5000)]
+)
+def test_a_refusal_names_no_other_model_to_those_who_may_not_see_it(
+    client: testclient.TestClient,
+) -> None:
+    assert conftest.download(client, "tiny-q8")["status"] == "completed"
+    client.put("/roles/chat.default", json={"variant": "tiny-q8"})
+    hi = [{"role": "user", "content": "Hi"}]
+    client.post(
+        "/v1/chat/completions", json={"model": "chat.default", "messages": hi}
+    )
+    client.post("/loaded/tiny-q8/pin", json={"pinned": True})
+    _bind(client)
+
+    response = client.post(
+        "/v1/images/generations",
+        json={
+            "model": "image.default",
+            "prompt": "a fox",
+            "ref_images": [_PNG, _PNG],
+        },
+        headers={"X-Bloom-Unnamed": "true"},
+    )
+
+    assert response.status_code == 503
+    assert "pinned models hold" in response.json()["detail"]
+    assert "Tiny" not in response.json()["detail"]
+
+
 def test_endpoint_refuses_a_picture_too_large_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:

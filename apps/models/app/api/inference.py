@@ -280,7 +280,17 @@ async def create_speech(
     },
 )
 async def create_image(
-    body: schemas.ImagesIn, rt: deps.Runtime
+    body: schemas.ImagesIn,
+    rt: deps.Runtime,
+    unnamed: Annotated[
+        bool,
+        fastapi.Header(
+            alias="X-Bloom-Unnamed",
+            description='Say "other models" for the models a `shared` '
+            "note names: core sets it for callers who may not see the "
+            "models.",
+        ),
+    ] = False,
 ) -> responses.Response:
     """Draws pictures with the role's model.
 
@@ -334,7 +344,7 @@ async def create_image(
         inputs=inputs,
     )
     stack.push_async_callback(events.aclose)
-    notes = rt.notes(instance)
+    notes = rt.notes(instance, unnamed=unnamed)
     if tiled and instance.short:
         notes.append(
             schemas.Note(

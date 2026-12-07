@@ -408,6 +408,25 @@ def test_image_model_runs_in_less_next_to_a_chat_model_in_use(
     assert loaded["tiny-q8"]["notes"] == []
 
 
+def test_a_shared_picture_names_no_model_to_those_who_may_not_see_it(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client, "chat.default", "tiny-q8")
+    _bind(client, "image.default", "painter-q4")
+    client.post("/v1/chat/completions", json=_CHAT)
+
+    response = client.post(
+        "/v1/images/generations",
+        json=_IMAGE,
+        headers={"X-Bloom-Unnamed": "true"},
+    )
+
+    assert response.json()["notes"][0]["message"] == (
+        "Runs in 5.9 GB of the 6.3 GB it wants on the GPU, next to other "
+        "models, so it is slower."
+    )
+
+
 @pytest.mark.parametrize(
     "machine", [conftest.make_hardware(cpu_budget_mb=2000)]
 )

@@ -484,11 +484,16 @@ class Runtime:
             notes=self.notes(instance),
         )
 
-    def notes(self, instance: ledger.Instance) -> list[schemas.Note]:
-        """Says what an instance gives up to run, as things are now."""
+    def notes(
+        self, instance: ledger.Instance, *, unnamed: bool = False
+    ) -> list[schemas.Note]:
+        """Says what an instance gives up to run, as things are now.
+
+        `unnamed` says "other models" for the models next to it.
+        """
         return [
             schemas.Note.model_validate(note, from_attributes=True)
-            for note in self.scheduler.notes(instance)
+            for note in self.scheduler.notes(instance, unnamed=unnamed)
         ]
 
 

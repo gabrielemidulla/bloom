@@ -2481,15 +2481,34 @@
         "summary": "Create Image",
         "description": "Draws pictures with the role's model.\n\nThe role's instance stays busy until the last picture is done. A\nstreamed request that goes away cancels its job. A model granted less\nmemory than it wants decodes in tiles, as does one whose catalog entry\nhas no measured one-piece decode; `notes` say what was given up.\n\nA setting the bound model does not declare in its catalog `image` is\nrefused (`feature_unsupported`), as is one outside its declared range\n(`parameter_out_of_range`) and a negative prompt at a CFG scale of 1,\nwhere it does nothing (`negative_prompt_unused`), before anything\nloads: a request is never drawn with a setting silently dropped.\n\nPictures sent with it are decoded here, at most 16 MP each, or refused\n(`invalid_image`); `sd-server` gets PNGs made here, a picture to start\nfrom and its mask cropped to the size drawn. A request with reference\npictures decodes in tiles, and needs more memory for each past the\nfirst (`memory.ref_mb`): an instance loaded in less restarts for it,\nplanned as a first load (idle models may be unloaded for it); where\nit could never fit, the request is refused (`insufficient_memory`)\nsaying how many reference pictures would fit.",
         "operationId": "create_image",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Bloom-Unnamed",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Say \"other models\" for the models a `shared` note names: core sets it for callers who may not see the models.",
+              "default": false,
+              "title": "X-Bloom-Unnamed"
+            },
+            "description": "Say \"other models\" for the models a `shared` note names: core sets it for callers who may not see the models."
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ImagesIn"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -2508,7 +2527,6 @@
             }
           },
           "401": {
-            "description": "Unauthorized",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2520,10 +2538,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Unauthorized"
           },
           "400": {
-            "description": "Bad Request",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2535,10 +2553,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Bad Request"
           },
           "404": {
-            "description": "Not Found",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2550,10 +2568,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Not Found"
           },
           "409": {
-            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2565,10 +2583,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Conflict"
           },
           "429": {
-            "description": "Too Many Requests",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2580,10 +2598,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Too Many Requests"
           },
           "502": {
-            "description": "Bad Gateway",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2595,10 +2613,10 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Bad Gateway"
           },
           "503": {
-            "description": "Service Unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2610,7 +2628,8 @@
                   "$ref": "#/components/schemas/Problem"
                 }
               }
-            }
+            },
+            "description": "Service Unavailable"
           },
           "422": {
             "description": "Validation Error",
@@ -2622,12 +2641,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     }
   },

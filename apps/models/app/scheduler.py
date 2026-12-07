@@ -232,14 +232,16 @@ class Scheduler:
         reading = self._read(device)
         return None if reading is None else reading.sure_mb
 
-    def notes(self, instance: ledger.Instance) -> tuple[ledger.Note, ...]:
+    def notes(
+        self, instance: ledger.Instance, *, unnamed: bool = False
+    ) -> tuple[ledger.Note, ...]:
         """Returns what an instance gives up to run, as things are now.
 
         Its notes from the load (why it loads, only while it does), and,
         if it was granted less than it wants, what it shares its device
-        with now: other models, other programs, an admin's cap; or, if
-        nothing is there any more, that it was all the device had when it
-        loaded.
+        with now: other models (by name unless `unnamed`), other programs,
+        an admin's cap; or, if nothing is there any more, that it was all
+        the device had when it loaded.
         """
         notes = instance.notes
         if instance.state is not ledger.State.LOADING:
@@ -254,6 +256,8 @@ class Scheduler:
             and other.state is not ledger.State.STOPPING
             and ledger.held(other, device)
         ]
+        if unnamed and neighbours:
+            neighbours = ["other models"]
         note = plan.shared(
             instance,
             self._called(device),
