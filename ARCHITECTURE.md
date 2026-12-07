@@ -847,8 +847,14 @@ engines** — never another model manager, or two things would own the VRAM.
   (the request cannot run without that memory: it is a need, not growth
   for speed), on its own kind of device: one on a GPU never moves to the
   CPU for it, minutes a picture, when fewer reference pictures would do.
-  It is refused only where it could never fit there, before it waits,
-  saying how many reference pictures would. Grown either way, it
+  Unloaded, or loaded unpinned on a slower kind, it answers the same:
+  such a request runs on no slower kind
+  of device than the model would without its reference pictures
+  (`LoadSpec.plain`); moved so to a GPU whose engine then fails, it
+  stays on the CPU, as any engine that fails on a GPU does (a pinned
+  model is never moved). It is refused only where it could never fit there,
+  before it waits, saying how many reference pictures would, down to
+  none. Grown either way, it
   keeps the larger least and RAM until it unloads (RAM after such a
   request was not measured to fall back), so a model asked for next
   shares with it at that least, or unloads it where they no longer fit. A
@@ -908,8 +914,13 @@ engines** — never another model manager, or two things would own the VRAM.
   started, ended or stopped meanwhile; that gives two bounds: busy and
   loading engines at that figure for what is free now, at their whole
   reservation for the reaper and, unpinned, for whether a model could ever
-  fit (a pinned one counts as it does for what is free now). RAM is
-  private RSS per engine; a cgroup's inactive page cache is not use.
+  fit (a pinned one counts as it does for what is free now). In RAM, an
+  engine holds what the kernel does not count as available: its
+  anonymous and shared
+  memory, RSS less file-backed pages, which are available without a
+  memory limit (sd-server keeps its weights in shared memory, which
+  would otherwise read as other programs'); a
+  cgroup's inactive page cache is not use.
   Engines see their GPU with `CUDA_DEVICE_ORDER=PCI_BUS_ID`, NVML's order.
   Resolution sizes models by each GPU's size less the reserve (what other
   programs hold at start must not fix a smaller model or the CPU for good),
@@ -925,12 +936,16 @@ engines** — never another model manager, or two things would own the VRAM.
   (restarting an idle instance granted less to grow it only where its
   need `regrows`: llama-server only with a fixed window, whose KV cache
   is saved across the restart; and only into free memory: a restart to
-  grow never unloads another instance, so it never undoes a share; a
+  grow never unloads another instance, nor takes the room it left for a
+  warm one it unloaded while that one is not loaded again (`awaited`),
+  so it never undoes a share; a
   request that cannot run in what its instance holds is no growth for
   speed, and restarts it as a first load would load it), else
   the highest rung of a ladder (free, evict cold, grant less, evict
   warm, leaving the warm room to come back at their least where all
-  fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded
+  fit, on the device and in RAM, which its `shared` note then says
+  while they are warm and not loaded again) that
+  any device of the fastest kind offers, else wait in a bounded
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
   A request waiting for its instance to be idle, to restart it with more
   memory, keeps its place in a line of that instance's own, in the
@@ -1120,3 +1135,8 @@ connectors, OAuth and elicitation for Bloom's own MCP server, runs
 without a person (schedules, triggers, run grants), sub-agents, memory, embedding-based tool retrieval, per-tool "always
 allow". A typed query layer (ORM) for module databases: isolation comes from
 each module's own database, and SQL with Pydantic models is enough for now.
+A memory limit on the models container: under one, the cgroup counts
+the page cache an engine reads (mapped weights, Qwen4's 19 GB) as used,
+but the engine's own RAM leaves file pages out, so they would read as
+other programs' while it is loaded and not be freed when it unloads;
+the engine's file pages would have to count as its own there first.

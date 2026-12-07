@@ -399,7 +399,7 @@ async def _draw(
     references = len(inputs.ref_images)
     fewer = [
         sdcpp.for_references(painter.spec, variant.memory, count)
-        for count in range(references - 1, 0, -1)
+        for count in range(references - 1, -1, -1)
     ]
     spec = sdcpp.for_references(painter.spec, variant.memory, references)
     width, height = sdcpp.fit_size(body.size, model.image.size)
