@@ -481,9 +481,12 @@ export const useUpdateLibrarySettings = () =>
     [LIBRARY],
     {inlineError: true},
   );
-/** Where a search result's picture is served, for an `<img>`. */
-export const libraryThumbnail = (id: string) =>
-  `/api/v1/models/library/thumbnails/${id}`;
+/**
+ * Where a search result's picture is served, for an `<img>`; past PG it
+ * comes blurred unless `reveal`.
+ */
+export const libraryThumbnail = (id: string, reveal = false) =>
+  `/api/v1/models/library/thumbnails/${id}${reveal ? '?reveal=true' : ''}`;
 
 /**
  * The catalog, roles and modules for code outside a render (the bridge),
