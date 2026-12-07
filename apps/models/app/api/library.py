@@ -121,14 +121,15 @@ def update_library_settings(
     },
 )
 async def get_library_thumbnail(
-    thumbnail_id: _Thumbnail, rt: deps.Runtime
+    thumbnail_id: _Thumbnail, rt: deps.Runtime, reveal: bool = False
 ) -> fastapi.Response:
     """A search result's picture, fetched and re-encoded here as WebP.
 
-    Blurred unless it is rated PG. Only pictures a search or offer named
-    since the manager started are known.
+    Past PG it is blurred unless `reveal` is set, as when a person clicks
+    to see it; past the admin's ceiling it is not served at all. Only
+    pictures a search or offer named since the manager started are known.
     """
-    data = await rt.library.thumbnail(thumbnail_id)
+    data = await rt.library.thumbnail(thumbnail_id, reveal)
     return fastapi.Response(
         data,
         media_type="image/webp",

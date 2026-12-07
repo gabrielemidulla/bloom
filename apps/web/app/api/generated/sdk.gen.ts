@@ -1440,11 +1440,15 @@ export const modelsUpdateLibrarySettings = <ThrowOnError extends boolean = true>
  * Models Get Library Thumbnail
  *
  * A search result's picture, re-encoded by the model manager.
+ *
+ * Past PG it comes blurred unless `reveal` is set, as when a person
+ * clicks to see it.
  */
 export const modelsGetLibraryThumbnail = <ThrowOnError extends boolean = true>(parameters: {
     thumbnail_id: string;
+    reveal?: boolean;
 }, options?: Options<never, ThrowOnError>): RequestResult<ModelsGetLibraryThumbnailResponses, ModelsGetLibraryThumbnailErrors, ThrowOnError, 'data'> => {
-    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'thumbnail_id' }] }]);
+    const params = buildClientParams([parameters], [{ args: [{ in: 'path', key: 'thumbnail_id' }, { in: 'query', key: 'reveal' }] }]);
     return (options?.client ?? client).get<ModelsGetLibraryThumbnailResponses, ModelsGetLibraryThumbnailErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
         url: '/api/v1/models/library/thumbnails/{thumbnail_id}',

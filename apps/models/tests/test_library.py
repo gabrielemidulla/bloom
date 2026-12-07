@@ -253,16 +253,18 @@ def test_search_lists_civitai_loras_up_to_pg13_by_default(
     assert "authorization" not in sent.headers
 
 
-def test_search_shows_more_up_to_the_admins_ceiling_but_never_xxx(
+def test_search_shows_more_up_to_the_admins_ceiling(
     client: testclient.TestClient, sources: Sources
 ) -> None:
     _settings(client, max_level="x")
+    x_only = client.get("/library/search").json()
+    _settings(client, max_level="xxx")
+    xxx = client.get("/library/search").json()
 
-    page = client.get("/library/search").json()
-
-    names = [card["name"] for card in page["items"]]
+    names = [card["name"] for card in x_only["items"]]
     assert "Detail Tweaker XL" in names
     assert not any(name.startswith("Hands XL") for name in names)  # XXX
+    assert any(c["name"].startswith("Hands XL") for c in xxx["items"])
     assert "nsfw" not in sources.requests[0].url.params
 
 
@@ -337,6 +339,7 @@ def test_offer_says_what_a_file_is_before_it_downloads(
     [
         ({"type": "Checkpoint"}, {}, {}, "not_a_lora"),
         ({"mode": "Archived"}, {}, {}, "unavailable"),
+        ({"mode": "TakenDown"}, {}, {}, "unavailable"),
         ({"poi": True}, {}, {}, "real_person"),
         ({"nsfwLevel": 4}, {}, {}, "too_mature"),
         ({"nsfwLevel": 16}, {}, {}, "too_mature"),
@@ -370,15 +373,62 @@ def test_offer_refuses_what_bloom_will_not_add(
     assert reply.json()["detail"] == offer["refusal"]["detail"]
 
 
+@pytest.mark.parametrize("level", [4, 8, 16])
 def test_a_minor_is_refused_past_pg13_at_every_ceiling(
-    client: testclient.TestClient, sources: Sources
+    client: testclient.TestClient, sources: Sources, level: int
 ) -> None:
-    _settings(client, max_level="x")
-    found = sources.add_civitai(b"x", model={"minor": True, "nsfwLevel": 8})
+    _settings(client, max_level="xxx", allow_real_people=True)
+    found = sources.add_civitai(b"x", model={"minor": True, "nsfwLevel": level})
 
     offer = client.get(f"/library/sources/civitai/versions/{found}").json()
 
     assert offer["refusal"]["code"] == "minor_mature"
+
+
+@pytest.mark.parametrize(
+    ("file", "code"),
+    [
+        ({"metadata": {"format": "PickleTensor"}}, "unsafe_format"),
+        ({"virusScanResult": "Danger"}, "scan_failed"),
+    ],
+)
+def test_unsafe_files_are_refused_whatever_the_settings(
+    client: testclient.TestClient, sources: Sources, file: dict, code: str
+) -> None:
+    _settings(client, max_level="xxx", allow_real_people=True)
+    found = sources.add_civitai(b"x")
+    sources.versions[int(found)]["files"][0].update(file)
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+
+    assert offer["refusal"]["code"] == code
+
+
+def test_an_admin_may_allow_real_people(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    found = sources.add_civitai(b"x", model={"poi": True})
+    refused = client.get(f"/library/sources/civitai/versions/{found}").json()
+    _settings(client, allow_real_people=True)
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+
+    assert "Models › Find › Settings" in refused["refusal"]["detail"]
+    assert offer["refusal"] is None
+
+
+def test_xxx_is_offered_only_when_the_admin_allows_it(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    found = sources.add_civitai(b"x", model={"nsfwLevel": 16})
+    _settings(client, max_level="x")
+    refused = client.get(f"/library/sources/civitai/versions/{found}").json()
+    _settings(client, max_level="xxx")
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+
+    assert refused["refusal"]["code"] == "too_mature"
+    assert offer["refusal"] is None
 
 
 def test_offer_refuses_what_would_leave_the_disk_too_full(
@@ -586,7 +636,7 @@ def test_settings_keep_keys_secret(client: testclient.TestClient) -> None:
 def test_settings_refuse_an_unknown_ceiling(
     client: testclient.TestClient,
 ) -> None:
-    reply = client.patch("/library/settings", json={"max_level": "xxx"})
+    reply = client.patch("/library/settings", json={"max_level": "xxxx"})
 
     assert reply.status_code == 422
 
@@ -641,7 +691,7 @@ def test_thumbnails_are_reencoded_and_blurred_unless_pg(
     assert client.get(f"/library/thumbnails/{'0' * 32}").status_code == 404
 
 
-def test_a_picture_past_pg_comes_blurred(
+def test_a_picture_past_pg_comes_blurred_until_revealed(
     client: testclient.TestClient, sources: Sources
 ) -> None:
     _settings(client, max_level="r")
@@ -649,11 +699,18 @@ def test_a_picture_past_pg_comes_blurred(
         model["modelVersions"][0]["images"][0]["nsfwLevel"] = 4
 
     card = client.get("/library/search").json()["items"][0]
-    reply = client.get(f"/library/thumbnails/{card['thumbnail']}")
+    path = f"/library/thumbnails/{card['thumbnail']}"
+    reply = client.get(path)
+    revealed = client.get(path, params={"reveal": True})
+    _settings(client, max_level="pg13")
+    lowered = client.get(path, params={"reveal": True})
 
     assert card["blurred"] is True
     picture = Image.open(io.BytesIO(reply.content)).convert("L")
     assert picture.getpixel((4, 16)) > 32
+    sharp = Image.open(io.BytesIO(revealed.content)).convert("L")
+    assert sharp.getpixel((4, 16)) < 32
+    assert lowered.status_code == 404
 
 
 def test_an_entry_in_use_is_not_deleted(

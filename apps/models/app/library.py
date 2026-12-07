@@ -5,8 +5,10 @@ downloads, what it is: its name and creator, its licence in words, what it
 costs on disk and what the disk keeps free after, the family of models it
 was made for and its trigger words. Whatever Bloom cannot take is refused
 there, with the reason: a pickle or unscanned file, an archived model, a
-real person, mature content past the admin's
-ceiling (`max_level`) and a minor in anything past PG-13, always.
+real person unless an admin allows them, mature content past the
+admin's ceiling (`max_level`); and, whatever the settings, a minor in
+anything past PG-13, a file that can run code or failed its scans, and
+an archived or taken-down version.
 
 An import streams the file into the blob store, never past the size the
 source gave, checks its SHA-256 against the source's, reads its header
@@ -17,9 +19,10 @@ person types ever becomes a path. An entry is deleted unless a picture is
 being drawn with it.
 
 Mature content is a bitmask on Civitai (1 PG, 2 PG-13, 4 R, 8 X, 16 XXX):
-anything with a bit past the ceiling is left out of search and refused,
-XXX at every ceiling. Thumbnails are fetched here, from the source's image
-host only, re-encoded as WebP and blurred unless the picture is PG.
+anything with a bit past the ceiling (PG-13 by default, up to XXX) is left
+out of search, offers, imports and thumbnails. Thumbnails are fetched
+here, from the source's image host only, and re-encoded as WebP; one
+past PG is blurred unless a person asks to see it.
 
 Keys (a Civitai API key, a Hugging Face read token) are entered by an
 admin, never shown again, kept AES-GCM-encrypted, and sent only to the
@@ -67,8 +70,8 @@ _PAGE = 20
 _REDIRECTS = 5
 _CHUNK = 1 << 20
 _NONCE_BYTES = 12
-# Mature-content bits a ceiling allows; XXX (16) never.
-LEVELS = {"pg13": 0b11, "r": 0b111, "x": 0b1111}
+# Mature-content bits a ceiling allows.
+LEVELS = {"pg13": 0b11, "r": 0b111, "x": 0b1111, "xxx": 0b11111}
 _PG = 1
 _PG13 = 0b11
 # The least an import leaves free: 10 GiB, or a tenth of the disk.
@@ -90,7 +93,7 @@ EntryId = Annotated[
 ]
 Source = Literal["civitai", "hf"]
 Kind = Literal["lora"]
-Level = Literal["pg13", "r", "x"]
+Level = Literal["pg13", "r", "x", "xxx"]
 # Civitai's model types that are LoRAs, as its API names them.
 _LORA_TYPES = ("LORA", "LoCon", "DoRA")
 _FORMATS = {"SafeTensor": "safetensors", "GGUF": "gguf"}
@@ -101,10 +104,13 @@ class LibrarySettings(pydantic.BaseModel):
 
     Attributes:
         max_level: The most mature content shown or added: `pg13` (the
-            default), `r` or `x`. XXX never.
+            default), `r`, `x` or `xxx`.
+        allow_real_people: Whether models of real people are shown and
+            may be added; off by default.
     """
 
     max_level: Level = "pg13"
+    allow_real_people: bool = False
 
 
 class LibraryLicense(pydantic.BaseModel):
@@ -358,6 +364,7 @@ class LibrarySettingsIn(pydantic.BaseModel):
 
     Attributes:
         max_level: The most mature content shown or added.
+        allow_real_people: Whether models of real people may be added.
         civitai_key: A Civitai API key; empty removes it.
         hf_token: A Hugging Face read token; empty removes it.
     """
@@ -365,6 +372,7 @@ class LibrarySettingsIn(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(extra="forbid")
 
     max_level: Level | None = None
+    allow_real_people: bool | None = None
     civitai_key: pydantic.SecretStr | None = None
     hf_token: pydantic.SecretStr | None = None
 
@@ -427,7 +435,7 @@ class Library:
         # Each running import's blob, kept from storage's reclaim.
         self._importing: dict[str, str] = {}
         self._thumbnails: dict[str, tuple[str, int]] = {}
-        self._encoded: dict[str, bytes] = {}
+        self._encoded: dict[tuple[str, bool], bytes] = {}
         self._shapes: dict[str, lora.Shape] = {}
         self._bases: dict[str, list[tensors.Header]] = {}
         self._fits: dict[tuple[str, str], lora.Fit] = {}
@@ -636,7 +644,7 @@ class Library:
             "Public",
         ):
             return None
-        if model.get("poi"):
+        if model.get("poi") and not self.settings().allow_real_people:
             return None
         offered = {base: each for each in families for base in each.civitai}
         for version in model.get("modelVersions") or []:
@@ -1255,17 +1263,22 @@ class Library:
 
     # Thumbnails.
 
-    async def thumbnail(self, thumbnail_id: str) -> bytes:
-        """A result's picture, re-encoded here as WebP, blurred unless PG.
+    async def thumbnail(self, thumbnail_id: str, reveal: bool = False) -> bytes:
+        """A result's picture, re-encoded here as WebP.
+
+        Args:
+            thumbnail_id: The id a search or offer gave.
+            reveal: Whether a picture past PG comes unblurred, because a
+                person asked to see it; it is blurred otherwise.
 
         Raises:
             problems.ProblemError: No result named it since the manager
-                started (404), or it cannot be read.
+                started, or it is past the ceiling now (404), or it cannot
+                be read.
         """
-        if thumbnail_id in self._encoded:
-            return self._encoded[thumbnail_id]
         found = self._thumbnails.get(thumbnail_id)
-        if found is None:
+        # Checked on every call: the ceiling may have been lowered since.
+        if found is None or found[1] & ~LEVELS[self.settings().max_level]:
             raise problems.ProblemError(
                 404,
                 "thumbnail_not_found",
@@ -1273,16 +1286,19 @@ class Library:
                 "This picture is no longer known; search again.",
             )
         url, level = found
+        blur = level != _PG and not reveal
+        if (thumbnail_id, blur) in self._encoded:
+            return self._encoded[thumbnail_id, blur]
         raw = bytearray()
         async with self._stream("civitai", url, {}, keyless=True) as reply:
             async for chunk in reply.aiter_bytes(_CHUNK):
                 raw += chunk
                 if len(raw) > _THUMBNAIL_BYTES:
                     raise _picture_unreadable()
-        encoded = await asyncio.to_thread(_encode, bytes(raw), level != _PG)
+        encoded = await asyncio.to_thread(_encode, bytes(raw), blur)
         if len(self._encoded) >= _THUMBNAILS_KEPT:
             self._encoded.pop(next(iter(self._encoded)))
-        self._encoded[thumbnail_id] = encoded
+        self._encoded[thumbnail_id, blur] = encoded
         return encoded
 
     # HTTP.
@@ -1466,11 +1482,11 @@ def _civitai_refusal(  # noqa: PLR0911 (one refusal per rule)
         )
     if level & ~LEVELS[settings.max_level]:
         return _too_mature()
-    if model.get("poi"):
+    if model.get("poi") and not settings.allow_real_people:
         return LibraryRefusal(
             code="real_person",
-            detail="It depicts a real person. Bloom does not add models of "
-            "real people.",
+            detail="It depicts a real person. An admin can allow models of "
+            "real people in Models › Find › Settings.",
         )
     if (main.get("metadata") or {}).get("format") not in _FORMATS:
         return LibraryRefusal(

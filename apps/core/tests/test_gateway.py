@@ -269,6 +269,9 @@ def test_library_thumbnails_pass_through_as_webp(member: httpx.Client) -> None:
     bad = member.get(f"{_LIBRARY}/thumbnails/..%2Fsecrets")
 
     assert response.content == b"RIFF-webp"
+    assert member.get(
+        f"{_LIBRARY}/thumbnails/{'0' * 32}", params={"reveal": True}
+    ).content == (b"RIFF-webp-revealed")
     assert response.headers["content-type"] == "image/webp"
     assert bad.status_code in (
         httpx.codes.NOT_FOUND,
