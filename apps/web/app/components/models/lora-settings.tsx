@@ -158,8 +158,10 @@ function SettingsForm({
           className="sm:w-full"
         />
         <p className="text-caption text-muted-foreground">
-          Find hides anything rated above this, and Bloom won’t add it. Pictures
-          rated above PG come blurred until someone clicks them.
+          Find hides anything rated above this, and Bloom won’t add it. Civitai
+          content not rated yet counts as R. Pictures rated above PG come
+          blurred until someone clicks them, and so do all of Hugging Face’s,
+          which are not rated.
         </p>
       </div>
       <div className="flex items-start justify-between gap-4">
@@ -171,7 +173,9 @@ function SettingsForm({
             id="library-people-hint"
             className="text-caption text-muted-foreground"
           >
-            While off, Bloom refuses LoRAs made to draw a real person.
+            While off, Bloom refuses LoRAs made to draw a real person. This
+            works on Civitai, which marks them. Hugging Face marks nothing, so
+            check a LoRA’s page there before adding it.
           </p>
         </div>
         <Switch
