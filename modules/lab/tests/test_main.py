@@ -3,6 +3,9 @@
 import base64
 import http
 import io
+import json
+import os
+import pathlib
 
 import bloom_sdk
 from bloom_sdk import testing
@@ -39,6 +42,28 @@ def test_every_node_that_runs_on_its_own_has_its_run() -> None:
     assert set(nodes.RUNS) == {
         spec.type for spec in workflow.NODE_TYPES if not spec.folded
     }
+
+
+# The UI's tests convert nodes against this copy of `/node-types`, so a
+# renamed input fails them. BLOOM_UPDATE_NODE_TYPES=1 writes it anew.
+_NODE_TYPES = (
+    pathlib.Path(__file__).parents[1] / "ui/src/testdata/node-types.json"
+)
+
+
+def test_the_ui_tests_hold_the_node_types_served(
+    core: testing.FakeCore,
+) -> None:
+    with core.client() as client:
+        served = client.get("/node-types").json()
+
+    if os.environ.get("BLOOM_UPDATE_NODE_TYPES"):
+        _NODE_TYPES.write_text(json.dumps(served, indent=2) + "\n")
+    held = json.loads(_NODE_TYPES.read_text())
+    assert held == served, (
+        "The UI's copy of /node-types is stale: run "
+        "BLOOM_UPDATE_NODE_TYPES=1 uv run pytest -k node_types_served."
+    )
 
 
 def test_node_types_list_every_node(core: testing.FakeCore) -> None:

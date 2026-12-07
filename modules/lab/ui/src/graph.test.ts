@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
 import type {NodeType, Painter, WorkflowIn} from './api/index.ts';
@@ -385,4 +386,78 @@ void test('converted ids never collide and stay short', () => {
   assert.ok(ids.includes(`${long.slice(0, 27)}_checkpoint_2`));
   assert.ok(ids.every(id => id.length <= 40));
   assert.equal(new Set(ids).size, ids.length);
+});
+
+// The Lab's own node types, as `/node-types` serves them: a Python test
+// holds this copy to the server's.
+const SERVED = new Map<string, NodeType>(
+  (
+    JSON.parse(
+      readFileSync(
+        new URL('testdata/node-types.json', import.meta.url),
+        'utf8',
+      ),
+    ) as NodeType[]
+  ).map(type => [type.type, type]),
+);
+
+void test('a conversion says every setting, on inputs its nodes have', () => {
+  const draw = SERVED.get('model.generate_image')!;
+  const settings = Object.fromEntries(
+    draw.inputs!.flatMap(input =>
+      input.field?.kind === 'number'
+        ? [[input.name, 3]]
+        : input.field && input.name !== 'init_image'
+          ? [[input.name, `${input.name} given`]]
+          : [],
+    ),
+  );
+  const before: WorkflowIn = {
+    name: 'Test',
+    nodes: {draw: {type: 'model.generate_image', inputs: settings}},
+  };
+  const said = Object.keys(settings).filter(
+    name =>
+      !unconvertible(
+        {
+          ...before,
+          nodes: {
+            draw: {
+              type: 'model.generate_image',
+              inputs: {[name]: settings[name]},
+            },
+          },
+        },
+        'draw',
+      ),
+  );
+  const doc = toClassic(
+    {
+      ...before,
+      nodes: {
+        draw: {
+          type: 'model.generate_image',
+          inputs: Object.fromEntries(said.map(name => [name, settings[name]])),
+        },
+      },
+    },
+    'draw',
+    SERVED,
+  );
+
+  const given = Object.entries(doc.nodes!).flatMap(([id, node]) => {
+    const type = SERVED.get(node.type)!;
+    assert.ok(type, `${id} is a ${node.type}, which the Lab has not`);
+    return Object.entries(node.inputs ?? {}).map(([name, value]) => {
+      assert.ok(
+        type.inputs?.some(input => input.name === name),
+        `${node.type} has no input ${name}`,
+      );
+      return value;
+    });
+  });
+  for (const name of said) {
+    assert.ok(given.includes(settings[name]), `${name} was not carried over`);
+  }
+  assert.ok(said.length >= 8, `only ${said.join(', ')} convert`);
 });

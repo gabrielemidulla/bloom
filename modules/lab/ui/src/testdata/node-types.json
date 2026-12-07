@@ -1,0 +1,1027 @@
+[
+  {
+    "type": "lab.text",
+    "version": 1,
+    "title": "Text",
+    "category": "Text",
+    "description": "A piece of text you write.",
+    "inputs": [
+      {
+        "name": "text",
+        "label": "Text",
+        "type": null,
+        "field": {
+          "kind": "long_text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "Write something"
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "text",
+        "label": "Text",
+        "type": "text"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [],
+    "cached": false,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.template",
+    "version": 1,
+    "title": "Template",
+    "category": "Text",
+    "description": "Text with fields: each {name} in it becomes an input, filled in when it runs.",
+    "inputs": [
+      {
+        "name": "template",
+        "label": "Template",
+        "type": null,
+        "field": {
+          "kind": "long_text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "A {subject} in the style of {style}"
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "text",
+        "label": "Text",
+        "type": "text"
+      }
+    ],
+    "slot": null,
+    "template_fields": true,
+    "aliases": [],
+    "cached": false,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.number",
+    "version": 1,
+    "title": "Number",
+    "category": "Numbers",
+    "description": "A number you choose.",
+    "inputs": [
+      {
+        "name": "value",
+        "label": "Number",
+        "type": null,
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "number",
+        "label": "Number",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [],
+    "cached": false,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.seed",
+    "version": 1,
+    "title": "Seed",
+    "category": "Numbers",
+    "description": "A seed for pictures: the one you set, or a new one at each run when left empty.",
+    "inputs": [
+      {
+        "name": "seed",
+        "label": "Seed",
+        "type": null,
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": 0.0,
+          "maximum": 2147483647.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": "New each run"
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "seed",
+        "label": "Seed",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [],
+    "cached": false,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.picture",
+    "version": 1,
+    "title": "Picture",
+    "category": "Pictures",
+    "description": "A picture you upload.",
+    "inputs": [
+      {
+        "name": "picture",
+        "label": "Picture",
+        "type": null,
+        "field": {
+          "kind": "picture",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Load Image",
+      "LoadImage"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.resize",
+    "version": 1,
+    "title": "Resize",
+    "category": "Pictures",
+    "description": "Makes a picture a given size: fits it inside, fills it and crops the rest, or stretches it.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1024.0,
+          "minimum": 16.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1024.0,
+          "minimum": 16.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "mode",
+        "label": "How",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "fill",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "fill",
+              "label": "Fill and crop"
+            },
+            {
+              "value": "fit",
+              "label": "Fit inside"
+            },
+            {
+              "value": "stretch",
+              "label": "Stretch"
+            }
+          ],
+          "placeholder": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Upscale Image",
+      "ImageScale"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.save_image",
+    "version": 2,
+    "title": "Save to gallery",
+    "category": "Pictures",
+    "description": "Keeps a picture in the Lab\u2019s gallery.",
+    "inputs": [
+      {
+        "name": "images",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Save Image",
+      "SaveImage"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.preview_image",
+    "version": 1,
+    "title": "Preview",
+    "category": "Pictures",
+    "description": "Shows a picture here, without keeping it.",
+    "inputs": [
+      {
+        "name": "images",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Preview Image",
+      "PreviewImage"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "model.chat",
+    "version": 1,
+    "title": "Chat",
+    "category": "Models",
+    "description": "Asks the Lab\u2019s chat model and gives its answer, without thinking first. With a seed, the same question gets the same answer.",
+    "inputs": [
+      {
+        "name": "prompt",
+        "label": "Prompt",
+        "type": "text",
+        "field": {
+          "kind": "long_text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "What to ask"
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "instructions",
+        "label": "Instructions",
+        "type": "text",
+        "field": {
+          "kind": "long_text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "How to answer, e.g. in one short paragraph"
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "seed",
+        "label": "Seed",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": 0.0,
+          "maximum": 2147483647.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Random"
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "text",
+        "label": "Answer",
+        "type": "text"
+      }
+    ],
+    "slot": "writer",
+    "template_fields": false,
+    "aliases": [],
+    "cached": true,
+    "seeded": true,
+    "folded": false
+  },
+  {
+    "type": "model.generate_image",
+    "version": 1,
+    "title": "Generate image",
+    "category": "Models",
+    "description": "Draws a picture with the Lab\u2019s image model, with the settings that model takes.",
+    "inputs": [
+      {
+        "name": "prompt",
+        "label": "Prompt",
+        "type": "text",
+        "field": {
+          "kind": "long_text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "What to draw"
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "negative_prompt",
+        "label": "Avoid",
+        "type": "text",
+        "field": {
+          "kind": "long_text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "What to keep out"
+        },
+        "required": false,
+        "feature": "negative_prompt"
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "seed",
+        "label": "Seed",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": 0.0,
+          "maximum": 2147483647.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Random"
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "steps",
+        "label": "Steps",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": "steps"
+      },
+      {
+        "name": "cfg_scale",
+        "label": "CFG scale",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": "cfg_scale"
+      },
+      {
+        "name": "guidance",
+        "label": "Guidance",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": "guidance"
+      },
+      {
+        "name": "sampler",
+        "label": "Sampler",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": false,
+        "feature": "sampler"
+      },
+      {
+        "name": "scheduler",
+        "label": "Scheduler",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": false,
+        "feature": "scheduler"
+      },
+      {
+        "name": "init_image",
+        "label": "Starting picture",
+        "type": "image",
+        "field": null,
+        "required": false,
+        "feature": "init_image"
+      },
+      {
+        "name": "strength",
+        "label": "Strength",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": "init_image"
+      },
+      {
+        "name": "reference_1",
+        "label": "Reference 1",
+        "type": "image",
+        "field": null,
+        "required": false,
+        "feature": "ref_images"
+      },
+      {
+        "name": "reference_2",
+        "label": "Reference 2",
+        "type": "image",
+        "field": null,
+        "required": false,
+        "feature": "ref_images"
+      },
+      {
+        "name": "reference_3",
+        "label": "Reference 3",
+        "type": "image",
+        "field": null,
+        "required": false,
+        "feature": "ref_images"
+      },
+      {
+        "name": "reference_4",
+        "label": "Reference 4",
+        "type": "image",
+        "field": null,
+        "required": false,
+        "feature": "ref_images"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      },
+      {
+        "name": "seed",
+        "label": "Seed",
+        "type": "number"
+      }
+    ],
+    "slot": "painter",
+    "template_fields": false,
+    "aliases": [],
+    "cached": true,
+    "seeded": true,
+    "folded": false
+  },
+  {
+    "type": "sd.load_checkpoint",
+    "version": 1,
+    "title": "Load Checkpoint",
+    "category": "Sampling",
+    "description": "The Lab\u2019s image model, as its diffusion model, text encoder and VAE.",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model"
+      },
+      {
+        "name": "clip",
+        "label": "CLIP",
+        "type": "clip"
+      },
+      {
+        "name": "vae",
+        "label": "VAE",
+        "type": "vae"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "CheckpointLoaderSimple"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.encode_prompt",
+    "version": 1,
+    "title": "CLIP Text Encode",
+    "category": "Sampling",
+    "description": "A prompt for a KSampler: what to draw, or what to keep out. Empty is none.",
+    "inputs": [
+      {
+        "name": "clip",
+        "label": "CLIP",
+        "type": "clip",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "text",
+        "label": "Text",
+        "type": "text",
+        "field": {
+          "kind": "long_text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "What to draw, or what to keep out"
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "conditioning",
+        "label": "Conditioning",
+        "type": "conditioning"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "CLIPTextEncode",
+      "Prompt"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.empty_latent",
+    "version": 1,
+    "title": "Empty Latent Image",
+    "category": "Sampling",
+    "description": "Noise the size of the picture, for a KSampler to start from. One side alone makes a square.",
+    "inputs": [
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": 16.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": 16.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "latent",
+        "label": "Latent",
+        "type": "latent"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "EmptyLatentImage",
+      "EmptySD3LatentImage"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.sampler",
+    "version": 1,
+    "title": "KSampler",
+    "category": "Sampling",
+    "description": "Samples a latent from noise or a picture, guided by a prompt and a negative. Below 1, denoise runs that part of a longer schedule.",
+    "inputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "positive",
+        "label": "Positive",
+        "type": "conditioning",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "negative",
+        "label": "Negative",
+        "type": "conditioning",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "latent_image",
+        "label": "Latent",
+        "type": "latent",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "seed",
+        "label": "Seed",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": 0.0,
+          "maximum": 2147483647.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Random"
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "steps",
+        "label": "Steps",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": 1.0,
+          "maximum": 100.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": "steps"
+      },
+      {
+        "name": "cfg",
+        "label": "CFG",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": null,
+          "minimum": 1.0,
+          "maximum": 30.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": "Model\u2019s own"
+        },
+        "required": false,
+        "feature": "cfg_scale"
+      },
+      {
+        "name": "sampler_name",
+        "label": "Sampler",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": false,
+        "feature": "sampler"
+      },
+      {
+        "name": "scheduler",
+        "label": "Scheduler",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": false,
+        "feature": "scheduler"
+      },
+      {
+        "name": "denoise",
+        "label": "Denoise",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": 0.01,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "latent",
+        "label": "Latent",
+        "type": "latent"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "KSampler"
+    ],
+    "cached": false,
+    "seeded": true,
+    "folded": true
+  },
+  {
+    "type": "sd.vae_encode",
+    "version": 1,
+    "title": "VAE Encode",
+    "category": "Sampling",
+    "description": "A picture as a latent, for a KSampler to start from.",
+    "inputs": [
+      {
+        "name": "pixels",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "vae",
+        "label": "VAE",
+        "type": "vae",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "latent",
+        "label": "Latent",
+        "type": "latent"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "VAEEncode"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.vae_decode",
+    "version": 1,
+    "title": "VAE Decode",
+    "category": "Sampling",
+    "description": "Draws the picture the nodes feeding it describe, with the Lab\u2019s image model.",
+    "inputs": [
+      {
+        "name": "samples",
+        "label": "Latent",
+        "type": "latent",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "vae",
+        "label": "VAE",
+        "type": "vae",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      }
+    ],
+    "slot": "painter",
+    "template_fields": false,
+    "aliases": [
+      "VAEDecode"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  }
+]

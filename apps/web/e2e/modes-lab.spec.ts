@@ -209,6 +209,15 @@ test('Generate image converts to classic nodes that draw the same', async ({
   await draw.getByRole('textbox', {name: 'Prompt'}).fill('a heron at dawn');
   await draw.getByRole('button', {name: /^More settings/}).click();
   await draw.getByRole('textbox', {name: 'Seed'}).fill('7');
+  // Every setting the stand-in model takes, so the conversion must carry
+  // each over for the same picture to come back.
+  await draw.getByRole('textbox', {name: 'Avoid'}).fill('fog');
+  await draw.getByRole('spinbutton', {name: 'Width'}).fill('384');
+  await draw.getByRole('spinbutton', {name: 'Height'}).fill('256');
+  await draw.getByRole('spinbutton', {name: 'Steps'}).fill('6');
+  await draw.getByRole('spinbutton', {name: 'CFG scale'}).fill('3');
+  await draw.getByRole('combobox', {name: 'Sampler'}).click();
+  await lab.getByRole('option', {name: 'heun'}).click();
 
   const run = lab.getByRole('button', {name: 'Run', exact: true});
   const picture = lab.getByRole('button', {
