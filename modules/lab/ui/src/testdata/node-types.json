@@ -2408,7 +2408,7 @@
         "field": {
           "kind": "number",
           "default": 3.0,
-          "minimum": null,
+          "minimum": 0.01,
           "maximum": 100.0,
           "integer": false,
           "choices": [],
@@ -2458,7 +2458,7 @@
         "field": {
           "kind": "number",
           "default": 1.73,
-          "minimum": null,
+          "minimum": 0.01,
           "maximum": 100.0,
           "integer": false,
           "choices": [],

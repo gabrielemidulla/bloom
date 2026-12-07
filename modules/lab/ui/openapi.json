@@ -1205,6 +1205,20 @@
             ],
             "title": "Outputs"
           },
+          "notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
           "error": {
             "anyOf": [
               {
@@ -1222,7 +1236,7 @@
           "state"
         ],
         "title": "NodeEvent",
-        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes.\n    outputs: What it made, once `done` or `cached`.\n    error: Why it failed."
+        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes.\n    outputs: What it made, once `done` or `cached`.\n    notes: What its model gave up or changed to make it, once `done`,\n        for people: a hires fix drawn smaller than asked, say.\n    error: Why it failed."
       },
       "NodeType": {
         "properties": {

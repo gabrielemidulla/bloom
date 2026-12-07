@@ -193,6 +193,9 @@ STARTERS = [
                     960,
                     0,
                     samples=_link("sampler", "latent"),
+                    # Smoother than ComfyUI's nearest-exact, which leaves a
+                    # grid where the first pass is kept.
+                    upscale_method="bilinear",
                     scale_by=1.5,
                 ),
                 "finish": _node(
@@ -222,7 +225,8 @@ STARTERS = [
         id="inpaint",
         description=(
             "A picture repainted where a second, black and white one is "
-            "white, as ComfyUI inpaints: upload both."
+            "white, as ComfyUI inpaints with Set Latent Noise Mask: upload "
+            "both."
         ),
         workflow=workflow.WorkflowIn(
             name="Inpaint (nodes)",
@@ -250,11 +254,19 @@ STARTERS = [
                     image=_link("painted", "image"),
                 ),
                 "encode": _node(
-                    "sd.vae_encode_inpaint",
+                    "sd.vae_encode",
                     640,
                     300,
                     pixels=_link("photo", "image"),
                     vae=_link("checkpoint", "vae"),
+                ),
+                # Rather than VAE Encode (for Inpainting), whose repainted
+                # part shows a faint seam: what is kept blends in.
+                "masked": _node(
+                    "sd.set_latent_noise_mask",
+                    640,
+                    600,
+                    samples=_link("encode", "latent"),
                     mask=_link("mask", "mask"),
                 ),
                 "sampler": _node(
@@ -264,7 +276,8 @@ STARTERS = [
                     model=_link("checkpoint", "model"),
                     positive=_link("positive", "conditioning"),
                     negative=_link("negative", "conditioning"),
-                    latent_image=_link("encode", "latent"),
+                    latent_image=_link("masked", "latent"),
+                    denoise=0.75,
                 ),
                 "decode": _node(
                     "sd.vae_decode",

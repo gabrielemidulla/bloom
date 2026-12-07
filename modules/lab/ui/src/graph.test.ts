@@ -13,7 +13,7 @@ import {
   limits,
   makeRoom,
   order,
-  promptRole,
+  role,
   refusal,
   removeNodes,
   setInput,
@@ -436,16 +436,38 @@ void test('a prompt is named for the side of the KSampler it feeds', () => {
     'draw',
     TYPES,
   );
-  assert.equal(promptRole(doc, 'draw_positive'), 'positive');
-  assert.equal(promptRole(doc, 'draw_negative'), 'negative');
-  assert.equal(promptRole(doc, 'draw_sampler'), null);
+  assert.equal(role(doc, 'draw_positive'), 'positive');
+  assert.equal(role(doc, 'draw_negative'), 'negative');
+  assert.equal(role(doc, 'draw_sampler'), null);
   const both = connect(doc, {
     from: 'draw_positive',
     output: 'conditioning',
     to: 'draw_sampler',
     input: 'negative',
   });
-  assert.equal(promptRole(both, 'draw_positive'), null);
+  assert.equal(role(both, 'draw_positive'), null);
+});
+
+void test('a Picture that only becomes a mask is named Mask', () => {
+  const painted = {from: 'painted', output: 'image'};
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      photo: {type: 'lab.picture'},
+      painted: {type: 'lab.picture'},
+      mask: {type: 'lab.image_to_mask', inputs: {image: painted}},
+    },
+  };
+  assert.equal(role(doc, 'painted'), 'mask');
+  assert.equal(role(doc, 'photo'), null);
+  const shown = {
+    ...doc,
+    nodes: {
+      ...doc.nodes,
+      shown: {type: 'lab.preview_image', inputs: {images: painted}},
+    },
+  };
+  assert.equal(role(shown, 'painted'), null);
 });
 
 void test('what classic nodes cannot say is not converted', () => {

@@ -37,10 +37,6 @@ WAIT_MOST = 600.0
 # is reused: 2 keeps the steps of a partial denoise as ComfyUI does, 3
 # folds a second KSampler, masks, CLIP layers and shifts.
 _FOLD = 3
-# What a latent passes through on its way from one KSampler to the next.
-_BETWEEN = frozenset(
-    {"sd.latent_upscale", "sd.latent_upscale_by", "sd.set_latent_noise_mask"}
-)
 
 _logger = logging.getLogger(__name__)
 
@@ -188,11 +184,20 @@ def _first_passes(
                 found[member] = found.get(latent.from_, latent.from_)
                 break
             latent = (
-                source.inputs.get("samples")
-                if source.type in _BETWEEN
-                else None
+                source.inputs.get("samples") if _passes_on(source) else None
             )
     return found
+
+
+def _passes_on(node: workflow.Node) -> bool:
+    """Whether a node changes a latent between two KSamplers.
+
+    An upscale or a mask: it takes a latent `samples` and gives a latent.
+    """
+    spec = workflow.TYPES[node.type]
+    return any(
+        each.name == "samples" and each.type == "latent" for each in spec.inputs
+    ) and any(each.type == "latent" for each in spec.outputs)
 
 
 def _key(
@@ -270,23 +275,27 @@ class _Events:
         state: runlog.NodeState,
         outputs: dict[str, runlog.Output] | None = None,
         drawn: dict[str, int | None] | None = None,
+        notes: list[str] | None = None,
     ) -> None:
         """Says a segment's state on each of its members.
 
-        What the segment made is its last node's, the one that called; a
-        KSampler's is the seed the Lab drew for it.
+        What the segment made, and its model's notes, are its last node's,
+        the one that called; a KSampler's is the seed the Lab drew for it.
         """
         for member in self.open(members):
             if state in {"done", "cached"}:
                 self._settled.add(member)
-            given = outputs
+            given, said = outputs, notes or None
             if member != members[-1]:
+                said = None
                 seed = (drawn or {}).get(member)
                 given = None
                 if seed is not None:
                     given = {"seed": runlog.NumberOutput(value=seed)}
             await self._log.append(
-                runlog.NodeEvent(node=member, state=state, outputs=given)
+                runlog.NodeEvent(
+                    node=member, state=state, outputs=given, notes=said
+                )
             )
 
 
@@ -360,7 +369,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
             key = _drawn_key(user_id, node, signature, variant, outputs)
         if key is not None:
             await _remember(app, user_id, key, outputs)
-        await each(members, "done", outputs, drawn)
+        await each(members, "done", outputs, drawn, context.notes)
     return all(
         node_id in made
         for node_id in workflow.order(document, job.target)

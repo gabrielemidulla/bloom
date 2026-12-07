@@ -334,6 +334,8 @@ export type Node = {
  * progress: How far it is, from 0 to 1, when it says.
  * text: The text it has written so far, while a model writes.
  * outputs: What it made, once `done` or `cached`.
+ * notes: What its model gave up or changed to make it, once `done`,
+ * for people: a hires fix drawn smaller than asked, say.
  * error: Why it failed.
  */
 export type NodeEvent = {
@@ -369,6 +371,10 @@ export type NodeEvent = {
             type: 'image';
         } & ImageOutput);
     } | null;
+    /**
+     * Notes
+     */
+    notes?: Array<string> | null;
     error?: Failure | null;
 };
 

@@ -179,6 +179,93 @@ def test_a_step_too_large_fails_before_it_is_made(
     assert "16,384 × 16,384" in failed["error"]["detail"]
 
 
+@pytest.mark.parametrize(
+    ("document", "code", "says"),
+    [
+        (
+            {
+                "solid": {
+                    "type": "lab.solid_mask",
+                    "inputs": {"width": 4000, "height": 4000},
+                },
+                "grown": {
+                    "type": "lab.grow_mask",
+                    "inputs": {"mask": _link("solid", "mask"), "expand": 3000},
+                },
+            },
+            "picture_too_large",
+            "Growing this 4,000 × 4,000 mask by 3,000 pixels with tapered "
+            "corners takes more memory than the Lab gives a step. Grow it by "
+            "less, or set Tapered to false.",
+        ),
+        (
+            {
+                "solid": {
+                    "type": "lab.solid_mask",
+                    "inputs": {"width": 8, "height": 300},
+                },
+                "image": {
+                    "type": "lab.mask_to_image",
+                    "inputs": {"mask": _link("solid", "mask")},
+                },
+                "scaled": {
+                    "type": "lab.scale_by",
+                    "inputs": {
+                        "image": _link("image", "image"),
+                        "scale_by": 0.01,
+                    },
+                },
+            },
+            "picture_too_small",
+            "This would make a picture 0 pixels wide. Scale it by more.",
+        ),
+    ],
+)
+def test_a_step_that_cannot_be_made_fails_before_it_is(
+    core: testing.FakeCore, document: dict[str, Any], code: str, says: str
+) -> None:
+    with core.client() as client:
+        run, entries = test_runs._run(
+            client,
+            test_runs._save(client, {"name": "Steps", "nodes": document}),
+        )
+
+    assert run["state"] == "failed"
+    [failed] = [
+        e["event"]
+        for e in entries
+        if e["event"]["type"] == "node" and e["event"]["state"] == "failed"
+    ]
+    assert (failed["error"]["code"], failed["error"]["detail"]) == (code, says)
+
+
+def test_a_picture_drawn_smaller_says_so_on_its_vae_decode(
+    core: testing.FakeCore,
+) -> None:
+    said = "Drawn at 336 × 336, then 512 × 512: the second pass is kept."
+
+    def painter(request: Any) -> Any:
+        return testing.image_reply(
+            test_classic._png("#123456"),
+            notes=[{"code": "scaled", "message": said}],
+        )
+
+    core.on("POST", _GRAPH, painter)
+    with core.client() as client:
+        run, entries = test_runs._run(
+            client, test_runs._save(client, _hires(5, None))
+        )
+
+    assert run["state"] == "done"
+    done = {
+        e["event"]["node"]: e["event"]
+        for e in entries
+        if e["event"]["type"] == "node" and e["event"]["state"] == "done"
+    }
+    assert done["decode"]["notes"] == [said]
+    assert done["finish"].get("notes") is None
+
+
 def test_a_mask_feeds_only_a_mask() -> None:
     document = workflow.WorkflowIn(
         name="Wrong",

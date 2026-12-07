@@ -9,6 +9,8 @@ import ops
 _RANDOM = np.random.default_rng(7)
 # Most of a random mask is empty, so growing it shows.
 _SPARSE = 0.8
+# The most steps a 300 × 200 mask needs: across it, corner to corner.
+_ACROSS = 500
 
 
 def _mask(values: list[list[int]]) -> Image.Image:
@@ -55,6 +57,21 @@ def test_grow_mask_is_a_3_by_3_step_repeated(
         np.testing.assert_array_equal(
             grown, _grown_by_hand(values, expand, tapered)
         )
+
+
+@pytest.mark.parametrize("tapered", [True, False])
+@pytest.mark.parametrize("expand", [10**9, -(10**9)])
+def test_growing_past_the_whole_mask_takes_no_more_steps(
+    expand: int, tapered: bool
+) -> None:
+    mask = Image.new("L", (300, 200))
+    mask.putpixel((7, 9), 200)
+
+    grown = np.asarray(ops.grow_mask(mask, expand, tapered))
+
+    # Across the mask, never the billion asked.
+    assert ops.grow_steps((200, 300), expand, tapered) < _ACROSS
+    assert (grown == (200 if expand > 0 else 0)).all()
 
 
 def test_a_single_pixel_grows_into_a_diamond_or_a_square() -> None:

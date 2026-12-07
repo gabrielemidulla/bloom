@@ -57,12 +57,14 @@ class Context:
         workflow_id: The workflow it runs.
         tell: Hands readers the node's progress, its fraction done and
             text so far.
+        notes: What its model said it gave up or changed, for people.
     """
 
     app: bloom_sdk.Module
     user_id: str
     workflow_id: str
     tell: Callable[[float | None, str | None], None]
+    notes: list[str] = dataclasses.field(default_factory=list)
 
 
 Run = Callable[[Context, Values], Awaitable[Outputs]]
@@ -166,8 +168,19 @@ async def _resize(context: Context, values: Values) -> Outputs:
     return {"image": await _keep(context, made)}
 
 
+# The most pixels Grow Mask's tapered canvas may have: a few times a
+# picture's, as each of its passes keeps a copy.
+_GROW_CANVAS = 4 * media.MAX_PIXELS
+
+
 def _bounded(width: int, height: int) -> None:
     """Refuses to make a picture over `media.MAX_PIXELS`, before it does."""
+    if min(width, height) < 1:
+        side = "wide" if width < 1 else "high"
+        raise NodeError(
+            "picture_too_small",
+            f"This would make a picture 0 pixels {side}. Scale it by more.",
+        )
     if width * height > media.MAX_PIXELS:
         raise NodeError(
             "picture_too_large",
@@ -258,6 +271,21 @@ async def _invert_mask(context: Context, values: Values) -> Outputs:
 async def _grow_mask(context: Context, values: Values) -> Outputs:
     mask = await _mask(context, values["mask"])
     tapered = values["tapered_corners"] != "false"
+    steps = ops.grow_steps((mask.height, mask.width), values["expand"], tapered)
+    # A tapered mask is grown on a canvas wider by `steps` each side, unless
+    # it becomes solid.
+    canvas = (mask.height + 2 * steps) * (mask.width + 2 * steps)
+    if (
+        tapered
+        and steps < mask.height + mask.width - 1
+        and (canvas > _GROW_CANVAS)
+    ):
+        raise NodeError(
+            "picture_too_large",
+            f"Growing this {mask.width:,} × {mask.height:,} mask by {steps:,} "
+            "pixels with tapered corners takes more memory than the Lab "
+            "gives a step. Grow it by less, or set Tapered to false.",
+        )
     made = await asyncio.to_thread(
         ops.grow_mask, mask, values["expand"], tapered
     )
@@ -394,6 +422,7 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
         on_progress=lambda fraction: context.tell(fraction, None),
         **pictures,
     )
+    context.notes.extend(image.notes)
     return {
         "image": await _keep_drawn(context, image),
         "seed": _number(image.seed),
@@ -428,6 +457,7 @@ async def _vae_decode(context: Context, values: Values) -> Outputs:
         graph,
         on_progress=lambda fraction: context.tell(fraction, None),
     )
+    context.notes.extend(image.notes)
     return {"image": await _keep_drawn(context, image)}
 
 

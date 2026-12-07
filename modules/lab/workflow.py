@@ -19,6 +19,7 @@ are one segment, which the executor sends to the model manager whole.
 
 from collections.abc import Callable, Iterator
 import dataclasses
+import math
 import re
 from typing import Annotated, Literal
 
@@ -294,12 +295,11 @@ def _mask_in(name: str, label: str = "Mask") -> InputSpec:
 
 
 def _shift(default: float) -> InputSpec:
-    # The model manager takes a shift above 0: a range the field cannot say.
     return InputSpec(
         name="shift",
         label="Shift",
         type="number",
-        field=_number(maximum=100, default=default),
+        field=_number(minimum=0.01, maximum=100, default=default),
     )
 
 
@@ -1521,7 +1521,7 @@ def _check_literal(
     elif field.kind == "picture":
         if not isinstance(value, str) or not _PICTURE.match(value):
             bad("Upload the picture again.")
-    elif isinstance(value, str | bool):
+    elif isinstance(value, str | bool) or not math.isfinite(value):
         bad(f"{spec.label} must be a number.")
     elif field.integer and value != int(value):
         bad(f"{spec.label} must be a whole number.")

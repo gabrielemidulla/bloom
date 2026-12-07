@@ -21,6 +21,7 @@ import {
   SelectValue,
   StatusDot,
   Textarea,
+  Tooltip,
 } from '@bloom/ui';
 import {Handle, type NodeProps, Position} from '@xyflow/react';
 import {
@@ -52,7 +53,7 @@ import {
   inputsOf,
   isLink,
   limits,
-  promptRole,
+  role as roleOf,
   refusal,
   setInput,
   type Socket,
@@ -524,9 +525,9 @@ function From({link}: {link: Link}) {
   const {doc, types} = useLab();
   const source = types.get(doc.nodes?.[link.from]?.type ?? '');
   const output = source?.outputs?.find(each => each.name === link.output);
-  // Two CLIP Text Encodes are told apart by the side they feed, first, as
-  // their headers tell them apart.
-  const side = promptRole(doc, link.from);
+  // Two CLIP Text Encodes, or Pictures, are told apart by what they are
+  // for, first, as their headers tell them apart.
+  const side = roleOf(doc, link.from);
   const said =
     (source?.title ?? 'A missing node') +
     (side ? ` (${ROLE[side].label})` : '') +
@@ -637,7 +638,7 @@ function InputRow({
   );
 }
 
-function Status({run}: {run: NodeRun | undefined}) {
+function Status({run, type}: {run: NodeRun | undefined; type: NodeType}) {
   switch (run?.state) {
     case 'running':
       return <StatusDot state="progress" label="Running" />;
@@ -647,8 +648,20 @@ function Status({run}: {run: NodeRun | undefined}) {
       return <StatusDot state="off" label="Reused" />;
     case 'failed':
       return <StatusDot state="failed" label="Failed" />;
-    case 'skipped':
-      return <StatusDot state="off" label="Skipped" />;
+    case 'skipped': {
+      // Said once, on the pill: a skipped node does not grow.
+      const why = type.folded
+        ? 'Not run: the picture it is part of was not drawn.'
+        : 'Not run: a node it takes from did not finish.';
+      return (
+        <Tooltip label={why}>
+          <span tabIndex={0} className="nodrag rounded-full">
+            <StatusDot state="off" label="Skipped" />
+            <span className="sr-only">. {why}</span>
+          </span>
+        </Tooltip>
+      );
+    }
     case 'cancelled':
       return <StatusDot state="off" label="Stopped" />;
     default:
@@ -745,26 +758,26 @@ function Made({
           )}
         </p>
       )}
+      {run.notes?.map(note => (
+        <p key={note} className="text-caption text-muted-foreground">
+          {note}
+        </p>
+      ))}
       {run.state === 'failed' && run.error && (
         <p role="alert" className="text-caption text-destructive">
           {run.error.detail}
-        </p>
-      )}
-      {run.state === 'skipped' && (
-        <p className="text-caption text-muted-foreground">
-          {type.folded
-            ? 'Not run: the picture it is part of was not drawn.'
-            : 'Not run: a node it takes from did not finish.'}
         </p>
       )}
     </div>
   );
 }
 
-// A prompt's header says which side of a KSampler it is on.
+// A prompt's header says which side of a KSampler it is on; a Picture's,
+// that it is a mask.
 const ROLE = {
   positive: {label: 'Positive', tint: 'bg-node-positive'},
   negative: {label: 'Negative', tint: 'bg-node-negative'},
+  mask: {label: 'Mask', tint: 'bg-muted'},
 };
 
 /**
@@ -832,7 +845,7 @@ export function NodeCard({
       ),
     ),
   );
-  const side = promptRole(lab.doc, id);
+  const side = roleOf(lab.doc, id);
   const role = side ? ROLE[side] : null;
 
   return (
@@ -861,7 +874,7 @@ export function NodeCard({
             </span>
           )}
         </h3>
-        <Status run={run} />
+        <Status run={run} type={type} />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button

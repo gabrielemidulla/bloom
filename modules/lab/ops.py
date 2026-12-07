@@ -82,6 +82,25 @@ def crop_image(
     return picture.crop((x, y, right, bottom))
 
 
+def grow_steps(size: tuple[int, int], expand: int, tapered: bool) -> int:
+    """The steps Grow Mask takes, none past where they change nothing.
+
+    Past where every pixel reaches every other, more steps change nothing.
+
+    Args:
+        size: The mask's height and width.
+        expand: Grow Mask's `expand`.
+        tapered: Whether its corners are tapered.
+
+    Returns:
+        The steps; one past the reach of a tapered mask's diamond, which
+        makes it solid.
+    """
+    height, width = size
+    reach = height + width - 1 if tapered else max(height, width)
+    return min(abs(expand), reach)
+
+
 def grow_mask(mask: Image.Image, expand: int, tapered: bool) -> Image.Image:
     """Grow Mask: `expand` pixels wider, or narrower when negative.
 
@@ -91,14 +110,16 @@ def grow_mask(mask: Image.Image, expand: int, tapered: bool) -> Image.Image:
     Here each is made in a few passes of sliding windows; beyond the mask
     its edge repeats, which changes neither.
     """
-    steps = abs(expand)
+    values = np.asarray(mask)
+    steps = grow_steps(values.shape, expand, tapered)
     if steps == 0:
         return mask.copy()
-    values = np.asarray(mask)
     height, width = values.shape
-    # Past this every pixel already reaches every other.
-    steps = min(steps, height + width)
     op, neutral = (np.maximum, 0) if expand > 0 else (np.minimum, 255)
+    if tapered and steps > height + width - 2:
+        # Every pixel reaches every other: the mask is its most (least).
+        solid = values.max() if expand > 0 else values.min()
+        return Image.new("L", mask.size, int(solid))
     if not tapered:
         grown = _along(
             _along(values, steps, op, neutral, (0, 1)),

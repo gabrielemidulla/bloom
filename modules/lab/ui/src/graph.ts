@@ -371,17 +371,26 @@ export function makeRoom(
 }
 
 /**
- * Which side of a KSampler a CLIP Text Encode feeds: null for another
- * node, one that feeds neither or both.
+ * What a node is for, where two of a kind need telling apart: the side of
+ * a KSampler a CLIP Text Encode feeds, or `mask` for a Picture that only
+ * becomes a mask. Null for another node, or one that is for neither or
+ * both.
  */
-export function promptRole(
+export function role(
   doc: WorkflowIn,
   id: string,
-): 'positive' | 'negative' | null {
-  if (doc.nodes?.[id]?.type !== 'sd.encode_prompt') return null;
+): 'positive' | 'negative' | 'mask' | null {
+  const type = doc.nodes?.[id]?.type;
+  const fed = wires(doc).filter(({from}) => from === id);
+  if (type === 'lab.picture') {
+    return fed.length > 0 &&
+      fed.every(({to}) => doc.nodes?.[to]?.type === 'lab.image_to_mask')
+      ? 'mask'
+      : null;
+  }
+  if (type !== 'sd.encode_prompt') return null;
   const sides = new Set(
-    wires(doc).flatMap(({from, to, input}): ('positive' | 'negative')[] =>
-      from === id &&
+    fed.flatMap(({to, input}): ('positive' | 'negative')[] =>
       doc.nodes?.[to]?.type === 'sd.sampler' &&
       (input === 'positive' || input === 'negative')
         ? [input]
