@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import pathlib
+import threading
 import time
 
 from fastapi import testclient
@@ -1056,15 +1057,68 @@ def test_other_merged_loras_restart_the_painter_and_say_why(
     plain = codes(_draw(client))
     other = codes(_draw(client, loras=[{"id": entry, "strength": 0.5}]))
 
-    # Started without LoRAs, then for 1.0, then for 0.5; the picture
-    # without LoRAs ran beside the merged copy its engine already held.
-    assert len(engine.spawned) == 3
-    assert (first, again, plain, other) == (
-        ["restarted"],
-        [],
-        [],
-        ["restarted"],
-    )
+    # Started without LoRAs, it took 1.0 in place, then restarted for
+    # 0.5; the picture without LoRAs ran beside the merged copy its engine
+    # already held.
+    assert len(engine.spawned) == 2
+    assert (first, again, plain, other) == ([], [], [], ["restarted"])
+
+
+def test_a_picture_waiting_on_a_restart_for_other_loras_is_not_told_why(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-xl-f16")
+    assert _draw(client, loras=[{"id": entry}]).status_code == 200
+    scheduler = client.app.state.runtime.scheduler
+    asked = []
+    acquire = scheduler.acquire
+
+    async def spy(spec: object) -> object:
+        asked.append(spec)
+        return await acquire(spec)
+
+    monkeypatch.setattr(scheduler, "acquire", spy)
+    engine.loading = threading.Event()
+    replies = {}
+
+    def draw(tag: str, **change: object) -> None:
+        replies[tag] = _draw(client, **change)
+
+    threads = [
+        threading.Thread(
+            target=draw,
+            args=("loras",),
+            kwargs={"loras": [{"id": entry, "strength": 0.5}]},
+        ),
+        threading.Thread(target=draw, args=("plain",)),
+    ]
+    try:
+        # The second asks while the first restarts the painter.
+        for count, thread in enumerate(threads, 1):
+            thread.start()
+            for _ in range(500):
+                if len(asked) == count:
+                    break
+                time.sleep(0.01)
+        assert len(asked) == 2
+        assert [i["state"] for i in client.get("/loaded").json()] == ["loading"]
+    finally:
+        engine.loading.set()
+        for thread in threads:
+            thread.join()
+
+    codes = {
+        tag: [note["code"] for note in reply.json()["notes"]]
+        for tag, reply in replies.items()
+    }
+    # The restart was for the other picture's LoRAs, not for this one.
+    assert codes == {"loras": ["restarted"], "plain": []}
 
 
 def test_a_lora_is_priced_into_the_load(

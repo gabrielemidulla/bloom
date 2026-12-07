@@ -453,8 +453,9 @@ async def _draw(
     )
     stack.push_async_callback(events.aclose)
     notes = rt.notes(instance, unnamed=unnamed)
-    if instance is not before or not ready:
-        # It waited for a restart: why, as a chat stream's `loading` says.
+    if (instance is not before or not ready) and instance.spec == spec:
+        # It waited for a restart for what it asks: why, as a chat stream's
+        # `loading` says; not for one made for another picture's LoRAs.
         notes[:0] = [
             schemas.Note(code=n.code, message=n.message)
             for n in instance.notes
@@ -629,6 +630,9 @@ def _loras(
                 name=f"{entry.id}{suffix}",
                 blob=rt.store.blob(entry.sha256),
                 multiplier=asked.strength,
+                # Unread (a header Bloom cannot parse), it may be merged:
+                # the guess that restarts and reserves too much, never one
+                # that leaves a merged copy unreserved.
                 merged=fit is None or not fit.at_runtime,
             )
         )
