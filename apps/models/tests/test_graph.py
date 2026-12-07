@@ -716,18 +716,32 @@ def test_a_graph_refused_names_its_node_before_anything_loads(
     assert engine.generations == []
 
 
-def test_a_graph_the_model_cannot_take_is_refused_as_its_request(
+@pytest.mark.parametrize(
+    ("settings", "code", "node"),
+    [
+        ({"sampler": "lcm"}, "feature_unsupported", "sampler"),
+        ({"steps": 99}, "parameter_out_of_range", "sampler"),
+        (
+            {"negative_prompt": "blur", "cfg_scale": 1},
+            "negative_prompt_unused",
+            "negative",
+        ),
+    ],
+)
+def test_a_graph_the_model_cannot_take_is_refused_on_its_node(
     client: testclient.TestClient,
+    settings: dict[str, Any],
+    code: str,
+    node: str,
 ) -> None:
     _bind(client)
 
     response = client.post(
-        "/v1/images/graph",
-        json=_chain({"prompt": "a fox", "sampler": "lcm"}),
+        "/v1/images/graph", json=_chain({"prompt": "a fox", **settings})
     )
 
     assert response.status_code == 400
-    assert response.json()["code"] == "feature_unsupported"
+    assert (response.json()["code"], response.json()["node"]) == (code, node)
 
 
 def test_a_graph_of_unknown_nodes_fails_validation(
@@ -741,3 +755,4 @@ def test_a_graph_of_unknown_nodes_fails_validation(
 
     assert response.status_code == 422
     assert response.json()["code"] == "validation_failed"
+    assert response.json()["node"] == "sampler"

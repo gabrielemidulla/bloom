@@ -616,6 +616,29 @@ def fold(
         ) from None
 
 
+def places(picture: Decoded) -> dict[str, str]:
+    """The node each field of the request `fold` makes comes from."""
+    sampled = picture.samples
+    if not isinstance(sampled, SampledLatent):
+        return {}
+    at = {
+        "prompt": sampled.positive.node,
+        "negative_prompt": sampled.negative.node,
+        "size": sampled.latent.node,
+        "init_image": sampled.latent.node,
+    }
+    for field in (
+        "seed",
+        "steps",
+        "cfg_scale",
+        "sampler",
+        "scheduler",
+        "strength",
+    ):
+        at[field] = sampled.node
+    return at
+
+
 def _schedule(
     sampled: SampledLatent, image: catalog.ImageDefaults
 ) -> tuple[int, float]:

@@ -331,13 +331,17 @@ async def create_image_from_graph(
     fed by another), or a problem of the request it folds into.
     """
     painter = _painter(rt, body.model)
+    picture = graph.lower(body)
     request = graph.fold(
-        graph.lower(body),
-        painter.model.image,
-        role=body.model,
-        stream=body.stream,
+        picture, painter.model.image, role=body.model, stream=body.stream
     )
-    return await _draw(rt, request, painter)
+    try:
+        return await _draw(rt, request, painter)
+    except problems.ProblemError as error:
+        # A check of the request it folds into, on the node it came from.
+        if error.problem.node is None and error.field is not None:
+            error.problem.node = graph.places(picture).get(error.field)
+        raise
 
 
 @dataclasses.dataclass(frozen=True)
@@ -460,43 +464,67 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
         problems.ProblemError: The model cannot do what the request asks.
     """
 
-    def unsupported(what: str, instead: str) -> problems.ProblemError:
+    def unsupported(
+        what: str, instead: str, field: str
+    ) -> problems.ProblemError:
         return problems.ProblemError(
             400,
             "feature_unsupported",
             "Setting not supported",
             f"{name} cannot take {what}. {instead}",
+            field=field,
         )
 
-    def out_of_range(detail: str) -> problems.ProblemError:
+    def out_of_range(detail: str, field: str) -> problems.ProblemError:
         return problems.ProblemError(
-            400, "parameter_out_of_range", "Setting out of range", detail
+            400,
+            "parameter_out_of_range",
+            "Setting out of range",
+            detail,
+            field=field,
         )
 
-    for what, asked, default, most in (
-        ("steps", body.steps, image.steps, image.max_steps),
-        ("a CFG scale", body.cfg_scale, image.cfg_scale, image.max_cfg_scale),
-        ("guidance", body.guidance, image.guidance, image.max_guidance),
+    for field, what, asked, default, most in (
+        ("steps", "steps", body.steps, image.steps, image.max_steps),
+        (
+            "cfg_scale",
+            "a CFG scale",
+            body.cfg_scale,
+            image.cfg_scale,
+            image.max_cfg_scale,
+        ),
+        (
+            "guidance",
+            "guidance",
+            body.guidance,
+            image.guidance,
+            image.max_guidance,
+        ),
     ):
         if asked is None or asked == default:
             continue
         if default is None:
-            raise unsupported(what, "Leave it out, or set its CFG scale.")
+            raise unsupported(
+                what, "Leave it out, or set its CFG scale.", field
+            )
         if most is None:
             raise unsupported(
                 f"other {what.removeprefix('a ')}",
                 f"It always uses {default:g}; leave it out.",
+                field,
             )
         if asked > most:
             raise out_of_range(
                 f"{name} takes {what.removeprefix('a ')} up to {most:g}; "
-                f"{asked:g} is too much."
+                f"{asked:g} is too much.",
+                field,
             )
     if body.negative_prompt:
         if not image.negative_prompt:
             raise unsupported(
                 "a negative prompt",
                 "Say what you want in the prompt instead.",
+                "negative_prompt",
             )
         if (body.cfg_scale or image.cfg_scale) <= 1:
             raise problems.ProblemError(
@@ -505,6 +533,7 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
                 "Negative prompt does nothing",
                 "A negative prompt does nothing at a CFG scale of 1. Raise "
                 "the CFG scale above 1, or leave the negative prompt out.",
+                field="negative_prompt",
             )
     # A model's own default is always taken, as a recipe of it repeats it.
     for kind, asked, default, offered in (
@@ -517,9 +546,12 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
                 f"Choose one of: {', '.join(offered)}."
                 if offered
                 else f"Leave the {kind} to the model.",
+                kind,
             )
     if body.init_image is not None and not image.init_image:
-        raise unsupported("a starting picture", "Describe the picture instead.")
+        raise unsupported(
+            "a starting picture", "Describe the picture instead.", "init_image"
+        )
     if body.init_image is None and (
         body.strength is not None or body.mask_image is not None
     ):
@@ -531,15 +563,20 @@ def image_inputs(  # noqa: PLR0912 (one check per declared feature)
             "one, or leave them out.",
         )
     if body.mask_image is not None and not image.mask:
-        raise unsupported("a mask", "Leave it out to change the whole picture.")
+        raise unsupported(
+            "a mask", "Leave it out to change the whole picture.", "mask_image"
+        )
     if len(body.ref_images) > image.ref_images:
         if not image.ref_images:
             raise unsupported(
-                "reference pictures", "Describe what you want instead."
+                "reference pictures",
+                "Describe what you want instead.",
+                "ref_images",
             )
         raise out_of_range(
             f"{name} takes at most {image.ref_images} reference pictures; "
-            "send fewer."
+            "send fewer.",
+            "ref_images",
         )
     started = body.init_image is not None
     return sdcpp.Inputs(
@@ -585,13 +622,17 @@ def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
     size = (width, height)
     start = mask = None
     if inputs.init_image is not None:
-        start = _png(ImageOps.fit(_decode(inputs.init_image, "RGB"), size))
+        start = _png(
+            ImageOps.fit(_decode(inputs.init_image, "RGB", "init_image"), size)
+        )
     if inputs.mask_image is not None:
-        mask = _png(ImageOps.fit(_decode(inputs.mask_image, "L"), size))
+        mask = _png(
+            ImageOps.fit(_decode(inputs.mask_image, "L", "mask_image"), size)
+        )
     share = REFERENCE_PIXELS / max(1, len(inputs.ref_images))
     references = []
     for sent in inputs.ref_images:
-        picture = _decode(sent, "RGB")
+        picture = _decode(sent, "RGB", "ref_images")
         scale = min(1.0, math.sqrt(share / (picture.width * picture.height)))
         picture.thumbnail(
             (
@@ -608,7 +649,7 @@ def fit_pictures(inputs: sdcpp.Inputs, width: int, height: int) -> sdcpp.Inputs:
     )
 
 
-def _decode(sent: str, mode: str) -> Image.Image:
+def _decode(sent: str, mode: str, field: str) -> Image.Image:
     """A base64 PNG, JPEG or WebP, or a data URL of one, upright."""
 
     def too_large(size: str) -> problems.ProblemError:
@@ -618,6 +659,7 @@ def _decode(sent: str, mode: str) -> Image.Image:
             "Picture too large",
             f"A picture sent with the request is {size}more than "
             f"{PICTURE_PIXELS // 1_000_000} MP. Send a smaller one.",
+            field=field,
         )
 
     if sent.startswith("data:"):
@@ -639,6 +681,7 @@ def _decode(sent: str, mode: str) -> Image.Image:
             "Not a picture",
             "A picture sent with the request is not a base64 PNG, JPEG or "
             "WebP. Send it again as one.",
+            field=field,
         ) from error
 
 
