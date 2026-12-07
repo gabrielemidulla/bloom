@@ -139,12 +139,13 @@ test('nodes are added, wired and undone from the keyboard', async ({
   const disconnect = chat.getByRole('button', {name: 'Disconnect Prompt'});
   await expect(disconnect).toBeAttached();
   // The wire and its sockets carry the type they connect, as colour does.
-  await expect(lab.locator('.react-flow__edge[data-socket="text"]')).toHaveCount(
-    1,
-  );
   await expect(
-    chat.getByLabel('Prompt in', {exact: true}),
-  ).toHaveAttribute('data-socket', 'text');
+    lab.locator('.react-flow__edge[data-socket="text"]'),
+  ).toHaveCount(1);
+  await expect(chat.getByLabel('Prompt in', {exact: true})).toHaveAttribute(
+    'data-socket',
+    'text',
+  );
 
   await disconnect.focus();
   await page.keyboard.press('Enter');
@@ -229,13 +230,16 @@ test('Generate image converts to classic nodes that draw the same', async ({
   // A KSampler's settings show whole, its sockets typed; its prompts say
   // which side they feed.
   await expect(sampler.getByRole('textbox', {name: 'Seed'})).toBeVisible();
-  await expect(sampler.getByRole('spinbutton', {name: 'Denoise'})).toBeVisible();
-  await expect(sampler.getByRole('button', {name: /^More settings/})).toHaveCount(
-    0,
-  );
   await expect(
-    sampler.getByLabel('Latent in', {exact: true}),
-  ).toHaveAttribute('data-socket', 'latent');
+    sampler.getByRole('spinbutton', {name: 'Denoise'}),
+  ).toBeVisible();
+  await expect(
+    sampler.getByRole('button', {name: /^More settings/}),
+  ).toHaveCount(0);
+  await expect(sampler.getByLabel('Latent in', {exact: true})).toHaveAttribute(
+    'data-socket',
+    'latent',
+  );
   await expect(
     lab.locator('.react-flow__edge[data-socket="conditioning"]'),
   ).toHaveCount(2);

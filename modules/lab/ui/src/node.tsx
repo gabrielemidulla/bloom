@@ -516,7 +516,7 @@ function From({link}: {link: Link}) {
     (side ? ` (${ROLE[side].label})` : '') +
     (output ? ` · ${output.label}` : '');
   return (
-    <span className="ml-auto flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+    <span className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-caption text-muted-foreground">
       {output && <SocketMark type={output.type} />}
       <span className="truncate" title={said}>
         {said}
@@ -588,7 +588,8 @@ function InputRow({
     <div
       data-wired={link ? '' : undefined}
       className={cn(
-        'group/row relative flex min-h-9 flex-wrap items-center gap-x-2 gap-y-1.5 px-4 py-0.5',
+        'group/row relative flex min-h-9 items-center gap-x-2 gap-y-1.5 px-4 py-0.5',
+        !link && 'flex-wrap',
         wide && 'py-1.5',
       )}
     >
