@@ -624,9 +624,10 @@ first-party module with no private doors: its model nodes use its own slots
   `workflow_changed`, so nothing is overwritten unseen and what runs is
   what the page shows. The page then says so and offers to load the newer
   one.
-- **Nodes are model slots or Lab ops**, nothing else. Sockets are `text`,
-  `number` and `image`; a `number` also feeds a `text` input, anything else
-  connects only to its own type. Model nodes: `Chat` (text in, text out,
+- **Nodes are model slots, Lab ops or classic nodes**, nothing else.
+  Sockets are `text`, `number` and `image`, and the classic nodes'
+  handles; a `number` also feeds a `text` input, anything else connects
+  only to its own type. Model nodes: `Chat` (text in, text out,
   with an optional seed) and `Generate image`, the whole pipeline with the
   settings the painter's model declares. The model manager checks those
   settings: the node types give them no range, the canvas shows only the
@@ -635,7 +636,29 @@ first-party module with no private doors: its model nodes use its own slots
   the module: Text, Template (each `{field}` of its text becomes an input;
   a field may not be named as a declared input), Number, Seed (fixed, or
   drawn at each run), Picture (one the person uploaded), Resize (fit, fill
-  by cropping, or stretch) and Save to gallery.
+  by cropping, or stretch), Save to gallery and Preview.
+- **Classic nodes** (category Sampling, `advanced` on the node type) are
+  ComfyUI's core image pipeline under its display names, with Bloom type
+  ids: Load Checkpoint (`sd.load_checkpoint`: the painter's model), CLIP
+  Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode.
+  Their sockets `model`, `clip`, `vae`, `conditioning` and `latent` are
+  **handles**: they name values inside one model manager call and are
+  never data, never in `run_events` or the cache. A VAE Decode and the
+  nodes that feed it through handles are one **segment**, sent whole to
+  the model manager (`POST /v1/images/graph`, through `bloom-sdk`'s
+  `generate_image_graph`) with every other input resolved to a value; the
+  other classic nodes run as part of the segments they feed, and nothing
+  else. A segment's result is cached under a key of its structure (types,
+  current versions, values; not node ids). The manager names the node it
+  refuses, and the run says it there. "Convert to nodes" turns a Generate
+  image without a starting picture, references or guidance into the
+  classic chain that draws the same picture; it keeps the node's id on
+  the VAE Decode, so what took its picture still does.
+- **Node types are versioned.** A type's `version` moves on when its
+  inputs change, with a step that rewrites a node of the version before;
+  a workflow is migrated when it is read or saved, so the code only ever
+  sees current nodes. Each type lists ComfyUI's class names as `aliases`
+  for the menu's search.
 - **The Lab's own limits** are only what it holds or decodes itself, each
   refused with a sentence that says what to do: 200 nodes and a million
   characters a workflow, 20,000 characters a text literal (`too_large`,
@@ -898,7 +921,7 @@ API (reached by clients through core at `/api/v1/models/*` and
 
 | Purpose | Endpoints |
 | --- | --- |
-| Inference | `POST /v1/chat/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/images/generations`; `model` is a role; chat takes Bloom's boolean `thinking`, which the manager translates per engine |
+| Inference | `POST /v1/chat/completions`, `/v1/embeddings`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/images/generations`, `/v1/images/graph`; `model` is a role; chat takes Bloom's boolean `thinking`, which the manager translates per engine |
 | Catalog, hardware | `GET /catalog`, `GET /hardware` |
 | Plan, install | `POST /plan`, `POST /downloads`, `GET /downloads`, `DELETE /downloads/{id}`, `GET /events` (SSE) |
 | Roles | `GET /roles`, `PUT /roles/{role}`, `DELETE /roles/{role}` |
@@ -939,6 +962,28 @@ the manager drives through `sd-server`'s job API and cancels when its
 client goes away. `notes` (on the answer and on each `completed` event)
 say what the pictures gave up: the instance's notes, and `tiled` when it
 decoded in tiles to fit a grant below its want.
+
+**Image graphs** (`POST /v1/images/graph`) take the same picture as a
+graph of ComfyUI's classic nodes (`app/graph.py`): `model`, `stream` and
+`nodes` by id, each a `type` (`sd.load_checkpoint`, `sd.encode_prompt`,
+`sd.empty_latent`, `sd.sampler`, `sd.vae_encode`, `sd.vae_decode`) with
+its `inputs`, literals or links `{"from", "output"}` typed by socket. One
+compiler, in layers: the schema checks each node; `lower` follows the
+links from the one VAE Decode into frozen IR values, refusing a broken or
+mistyped link with `invalid_graph`; a back-end turns the IR into a
+request. Back-end B, the only one so far, folds the IR into one
+`images/generations` request, so the answer, the checks, the memory and
+the stream are that endpoint's: CLIP Text Encode is the prompt or the
+negative prompt (empty is none), Empty Latent Image the size, VAE Encode
+the starting picture at its own size, KSampler the seed, steps, CFG,
+sampler and scheduler. `denoise` means what it means in ComfyUI: the
+sampler runs `steps` steps of a schedule of `steps / denoise`, which B
+asks of `sd-server` as that many steps and a strength that keeps exactly
+`steps` of them. What B cannot say (a sampler fed by another sampler,
+denoise below 1 without a starting picture, a VAE Decode straight from
+a latent it did not sample) is refused with `not_expressible`, and every
+refusal of a graph names its `node`. The handles never leave the request;
+Bloom's engine reads no workflow and no node ever becomes engine source.
 
 `models` trusts its caller (core) via a shared secret, `BLOOM_MODELS_TOKEN`.
 It runs on Python 3.13, the newest version its speech dependencies support, and
@@ -1012,7 +1057,9 @@ several GPUs, AMD/Intel GPU support, a module registry and signing,
 module-to-module calls other than through tools, home-screen widgets,
 container-per-module sandboxing, remote access/VPN. For the Lab: tool
 nodes, runs that act with a person's delegation or a run grant, editing by
-the assistant, LoRAs and checkpoints, latent nodes, vision models (`onnx`),
+the assistant, LoRAs and checkpoints, classic nodes beyond the core
+pipeline and a back-end that runs any graph of them (sd.cpp's DGL),
+choosing a checkpoint per node, batches, vision models (`onnx`),
 ComfyUI import and sharing workflows as apps. For the agent: stdio and OAuth
 connectors, OAuth and elicitation for Bloom's own MCP server, runs
 without a person (schedules, triggers, run grants), sub-agents, memory, embedding-based tool retrieval, per-tool "always
