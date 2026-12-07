@@ -1841,6 +1841,54 @@ async def test_an_instance_says_it_left_room_for_a_model_it_unloaded() -> None:
     scheduler.release(a)
 
 
+_ROOM = "leaving room for a to come back"
+
+
+async def test_an_instance_leaves_room_only_while_the_model_may_come_back() -> (
+    None
+):
+    clock = FakeClock()
+    engine = FakeEngine()
+    scheduler = _scheduler(
+        engine, clock, sizes={"cuda:0": 10_000, "cuda:1": 10_000, "cpu": 20_000}
+    )
+    a = _spec("a", 8000, min_mb=4000)
+    scheduler.release(await scheduler.acquire(a))
+    b = await scheduler.acquire(_spec("b", 7000, min_mb=3000))
+    scheduler.release(b)
+    assert _ROOM in scheduler.notes(b)[0].message
+
+    # A restart that fails starts again as it was, room and all.
+    spawn = engine.spawn
+
+    async def only_smaller(
+        spec: ledger.LoadSpec, device: str, grant_mb: int
+    ) -> FakeHandle:
+        if grant_mb > b.reserved_mb:
+            raise RuntimeError("out of memory")
+        return await spawn(spec, device, grant_mb)
+
+    engine.spawn = only_smaller
+    with pytest.raises(sched.LoadFailedError, match="runs again as it was"):
+        await scheduler.acquire(_spec("b", 7000, min_mb=6500))
+    engine.spawn = spawn
+    (b,) = scheduler.instances()
+    assert _ROOM in scheduler.notes(b)[0].message
+
+    # Loaded again elsewhere, `a` comes back no more.
+    elsewhere = _spec("a", 8000, ("cuda:1",), min_mb=4000)
+    scheduler.release(await scheduler.acquire(elsewhere))
+    assert _ROOM not in scheduler.notes(b)[0].message
+    await scheduler.unload("a")
+
+    # Nor once it is cold.
+    clock.now += 60
+    assert scheduler.notes(b)[0].message == (
+        "Runs in 5.9 GB of the 6.8 GB it wants on the GPU, which was all the "
+        "GPU had for it when it loaded, so it is slower."
+    )
+
+
 async def test_a_shrunk_instance_names_an_admin_cap() -> None:
     engine = FakeEngine()
     scheduler = _scheduler(

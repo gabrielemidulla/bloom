@@ -243,8 +243,9 @@ class Scheduler:
         Its notes from the load (why it loads, only while it does), and,
         if it was granted less than it wants, what it shares its device
         with now: other models (by name unless `unnamed`), other programs,
-        an admin's cap; or, if nothing is there any more, that it was all
-        the device had when it loaded.
+        an admin's cap; with none of those, the models it left room for
+        that may come back yet (`plan.awaited`); or that it was all the
+        device had when it loaded.
         """
         notes = instance.notes
         if instance.state is not ledger.State.LOADING:
@@ -259,7 +260,15 @@ class Scheduler:
             and other.state is not ledger.State.STOPPING
             and ledger.held(other, device)
         ]
-        room_for = [i.spec.name or i.key for i in instance.room_for]
+        room_for = [
+            i.spec.name or i.key
+            for i in plan.awaited(
+                instance,
+                self._instances.values(),
+                self._clock(),
+                self._warm_for,
+            )
+        ]
         if unnamed:
             neighbours = ["other models"] if neighbours else []
             room_for = ["other models"] if room_for else []
@@ -863,7 +872,10 @@ class Scheduler:
             # anywhere else.
             spec = fallback.spec
             decided = plan.Plan(
-                plan.Step.SHRINK, fallback.placement, fallback.reserved_mb
+                plan.Step.SHRINK,
+                fallback.placement,
+                fallback.reserved_mb,
+                room_for=fallback.room_for,
             )
         else:
             devices = [placement.device for placement in spec.placements]
