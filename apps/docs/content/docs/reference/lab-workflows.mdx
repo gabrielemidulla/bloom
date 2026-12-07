@@ -49,6 +49,19 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 | `lab.resize` | Resize | `image`, `width`, `height`, `mode` | `image` |
 | `lab.save_image` | Save to gallery | `images` | |
 | `lab.preview_image` | Preview | `images` | |
+| `lab.crop` | Crop Image | `image`, `width`, `height`, `x`, `y` | `image` |
+| `lab.scale_by` | Upscale Image By | `image`, `upscale_method`, `scale_by` | `image` |
+| `lab.invert` | Invert Image Colors | `image` | `image` |
+| `lab.blend` | Blend Images | `image1`, `image2`, `blend_factor`, `blend_mode` | `image` |
+| `lab.pad_for_outpaint` | Pad Image for Outpainting | `image`, `left`, `top`, `right`, `bottom`, `feathering` | `image`, `mask` |
+| `lab.solid_mask` | Create Solid Mask | `value`, `width`, `height` | `mask` |
+| `lab.invert_mask` | Invert Mask | `mask` | `mask` |
+| `lab.grow_mask` | Grow Mask | `mask`, `expand`, `tapered_corners` | `mask` |
+| `lab.feather_mask` | Feather Mask | `mask`, `left`, `top`, `right`, `bottom` | `mask` |
+| `lab.composite_masks` | Combine Masks | `destination`, `source`, `x`, `y`, `operation` | `mask` |
+| `lab.threshold_mask` | Threshold Mask | `mask`, `value` | `mask` |
+| `lab.image_to_mask` | Convert Image to Mask | `image`, `channel` | `mask` |
+| `lab.mask_to_image` | Convert Mask to Image | `mask` | `image` |
 | `model.chat` | Chat | `prompt`, `instructions`, `seed` | `text` |
 | `model.generate_image` | Generate image | `prompt`, `negative_prompt`, `width`, `height`, `seed`, `steps`, `cfg_scale`, `guidance`, `sampler`, `scheduler`, `init_image`, `strength`, `reference_1`, `reference_2`, `reference_3`, `reference_4` | `image`, `seed` |
 | `sd.load_checkpoint` | Load Checkpoint | | `model`, `clip`, `vae` |
@@ -56,9 +69,20 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 | `sd.empty_latent` | Empty Latent Image | `width`, `height` | `latent` |
 | `sd.sampler` | KSampler | `model`, `positive`, `negative`, `latent_image`, `seed`, `steps`, `cfg`, `sampler_name`, `scheduler`, `denoise` | `latent` |
 | `sd.vae_encode` | VAE Encode | `pixels`, `vae` | `latent` |
+| `sd.vae_encode_inpaint` | VAE Encode (for Inpainting) | `pixels`, `vae`, `mask`, `grow_mask_by` | `latent` |
+| `sd.set_latent_noise_mask` | Set Latent Noise Mask | `samples`, `mask` | `latent` |
+| `sd.latent_upscale` | Upscale Latent | `samples`, `upscale_method`, `width`, `height`, `crop` | `latent` |
+| `sd.latent_upscale_by` | Upscale Latent By | `samples`, `upscale_method`, `scale_by` | `latent` |
+| `sd.clip_set_last_layer` | CLIP Set Last Layer | `clip`, `stop_at_clip_layer` | `clip` |
+| `sd.model_sampling_sd3` | Model Sampling SD3 | `model`, `shift` | `model` |
+| `sd.model_sampling_auraflow` | Model Sampling AuraFlow | `model`, `shift` | `model` |
+| `sd.model_sampling_flux` | Model Sampling Flux | `model`, `max_shift`, `base_shift`, `width`, `height` | `model` |
+| `sd.flux_guidance` | Flux Guidance | `conditioning`, `guidance` | `conditioning` |
 | `sd.vae_decode` | VAE Decode | `samples`, `vae` | `image` |
 
 Each `{name}` in a Template's `template` becomes a `text` input of that name, except `{template}`. A Seed left empty draws a new one each run. A Picture's `picture` is the id of an upload. Resize's `mode` is `fill`, `fit` or `stretch`. Save to gallery took `image` in its version 1.
+
+The other `lab.*` nodes are ComfyUI's mask and picture nodes, under its names, inputs, defaults and ranges, and run in the Lab rather than by a model: Crop Image, Upscale Image By, Invert Image Colors, Blend Images and Pad Image for Outpainting on pictures; Create Solid Mask, Invert Mask, Grow Mask, Feather Mask, Combine Masks, Threshold Mask, Convert Image to Mask and Convert Mask to Image on masks. The menu finds them by ComfyUI's ids too, such as `GrowMask` or `ImagePadForOutpaint`. A mask is a picture of one grey channel, white where it is set; its outputs are `{"type": "image"}` like a picture's, but a `mask` socket takes only a mask. Each works as ComfyUI's does, on values from 0 to 1 kept to 8 bits, so a step may round a value by up to 1/255. Grow Mask's `tapered_corners` is `true` or `false`; Convert Image to Mask takes `red`, `green` or `blue`. A step that would make a picture of more than 16,000,000 pixels fails with `picture_too_large` before it makes it.
 
 Generate image takes one side alone as a square, and neither as the model's own size. `sampler` and `scheduler` are set on the node only, from what the model offers (`GET /api/modules/lab/painter`). Its settings have no range of their own: the model manager checks them against the model, and a node it refuses fails with its code and words. The canvas shows each setting's range as the model declares it.
 
@@ -76,6 +100,7 @@ On the canvas a socket and the wires from it take the colour of what they carry,
 | `latent` | pink | capsule |
 | `vae` | red | capsule |
 | `image` (a picture) | blue | square |
+| `mask` | green | arch |
 | `text` | teal | circle |
 | `number` | grey | diamond |
 
@@ -83,15 +108,15 @@ A CLIP Text Encode's header says which side of a KSampler it feeds: soft green a
 
 ### Classic nodes [#classic-nodes]
 
-The `sd.*` nodes are ComfyUI's classic image pipeline, under its names, inputs and outputs: Load Checkpoint, CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and VAE Decode. The menu finds them by ComfyUI's ids too, such as `KSampler` or `CLIPTextEncode`. Load Checkpoint is the Lab's image model (the `painter` slot); it takes no file. The starter **Text to image (nodes)** is ComfyUI's text to image chain, ready to run.
+The `sd.*` nodes are ComfyUI's classic image pipeline, under its names, inputs, defaults and outputs: Load Checkpoint, CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode, VAE Encode (for Inpainting), Set Latent Noise Mask, Upscale Latent, Upscale Latent By, CLIP Set Last Layer, Model Sampling SD3, Model Sampling AuraFlow, Model Sampling Flux, Flux Guidance and VAE Decode. The menu finds them by ComfyUI's ids too, such as `KSampler` or `CLIPTextEncode`. Load Checkpoint is the Lab's image model (the `painter` slot); it takes no file. The starters **Text to image (nodes)**, **Hires fix (nodes)** (a second KSampler finishes the latent enlarged half again) and **Inpaint (nodes)** (a picture repainted where a second, black and white one is white) are ComfyUI's chains, ready to run.
 
 Their `model`, `clip`, `vae`, `conditioning` and `latent` sockets are handles: they name something inside one call to the model manager and carry no data a run keeps. A VAE Decode and every node that feeds it through handles are one *segment*: the run sends it whole to the model manager's [image graphs](/reference/model-manager-api#image-graphs), which draws it as one picture request. The nodes of a segment share its events (`running`, then `done`, `cached` or `skipped`), and only the VAE Decode has outputs and progress. A node with handle outputs only does not run on its own, and cannot be the `to` of a run (`not_runnable`). Text, numbers and pictures from other nodes, such as a Text into CLIP Text Encode or a Picture into VAE Encode, are given to the segment as values.
 
-KSampler's `denoise` has ComfyUI's meaning: below 1, it runs the last `steps` steps of a schedule of `int(steps / denoise)` steps, from the latent it is given; from an Empty Latent Image it must be 1. `seed` left empty is new at each run: the Lab draws one per KSampler per run, the same for every VAE Decode that takes its latent, and shows it on the node after the run, with **Keep** to set it. A new run draws a new seed, so it draws again; the picture is kept under the seed drawn, so **Keep** reuses it. `sampler_name` and `scheduler` are the model's own, as Generate image's are. Its other settings are checked by the model manager against the model, like Generate image's.
+KSampler's `denoise` has ComfyUI's meaning: below 1, it runs the last `steps` steps of a schedule of `int(steps / denoise)` steps, from the latent it is given; from an Empty Latent Image it must be 1. `seed` left empty is new at each run: the Lab draws one per KSampler per run, the same for every VAE Decode that takes its latent, and shows it on the node after the run, with **Keep** to set it. A KSampler that samples what another made (a second pass) takes the other's seed, set or drawn, as the engine draws both passes with one. A new run draws a new seed, so it draws again; the picture is kept under the seed drawn, so **Keep** reuses it. `sampler_name` and `scheduler` are the model's own, as Generate image's are. Its other settings are checked by the model manager against the model, like Generate image's.
 
-What one picture request cannot say is refused before anything is drawn, with `not_expressible` on the node it is about and what to change: a KSampler that starts from another KSampler's latent, a VAE Decode not fed by a KSampler, or a `denoise` below 1 from an Empty Latent Image. A segment is reused from the cache when its nodes, their settings and what feeds them are the same, whatever the nodes are called.
+What one picture request cannot say is refused before anything is drawn, with `not_expressible` on the node it is about and what to change: a third KSampler, a second that differs from the first in its model, CFG, sampler, scheduler, prompts or seed, an upscale by `area` or `bislerp` or with `crop`, a mask over an Empty Latent Image or between two KSamplers, prompts taken from different CLIP layers, a Model Sampling node the model does not sample as, a VAE Decode not fed by a KSampler, or a `denoise` below 1 from an Empty Latent Image. The [image graphs](/reference/model-manager-api#image-graphs) reference says how each node folds into the request and each rule in full. A segment is reused from the cache when its nodes, their settings and what feeds them are the same, whatever the nodes are called.
 
-On the canvas, **Convert to nodes** in a Generate image's menu replaces it with the classic nodes that draw the same picture for the same seed: its VAE Decode keeps the node's id, so what took its picture still does. It is offered for a Generate image without a starting picture, references or guidance, whose `seed` output feeds nothing.
+On the canvas, **Convert to nodes** in a Generate image's menu replaces it with the classic nodes that draw the same picture for the same seed: its VAE Decode keeps the node's id, so what took its picture still does. Its guidance becomes a Flux Guidance on each prompt. It is offered for a Generate image without a starting picture or references, whose `seed` output feeds nothing.
 
 ### Versions [#versions]
 

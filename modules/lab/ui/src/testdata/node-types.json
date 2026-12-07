@@ -349,6 +349,1001 @@
     "folded": false
   },
   {
+    "type": "lab.crop",
+    "version": 1,
+    "title": "Crop Image",
+    "category": "Pictures",
+    "description": "A part of a picture: its size, from its top-left corner. What runs off the picture is left out.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 1.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 1.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "x",
+        "label": "X",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "y",
+        "label": "Y",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageCrop",
+      "Trim"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.scale_by",
+    "version": 1,
+    "title": "Upscale Image By",
+    "category": "Pictures",
+    "description": "A picture with each side times a factor, rounded.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "upscale_method",
+        "label": "Method",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "nearest-exact",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "nearest-exact",
+              "label": "nearest-exact"
+            },
+            {
+              "value": "bilinear",
+              "label": "bilinear"
+            },
+            {
+              "value": "area",
+              "label": "area"
+            },
+            {
+              "value": "bicubic",
+              "label": "bicubic"
+            },
+            {
+              "value": "lanczos",
+              "label": "lanczos"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "scale_by",
+        "label": "Scale by",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": 0.01,
+          "maximum": 8.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageScaleBy",
+      "Scale By"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.invert",
+    "version": 1,
+    "title": "Invert Image Colors",
+    "category": "Pictures",
+    "description": "A picture's negative: each colour turned around.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageInvert",
+      "Image Invert"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.blend",
+    "version": 1,
+    "title": "Blend Images",
+    "category": "Pictures",
+    "description": "The second picture over the first, part of the way. A second of another size is fitted to the first's, cropped from the centre.",
+    "inputs": [
+      {
+        "name": "image1",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "image2",
+        "label": "Over it",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blend_factor",
+        "label": "Blend factor",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.5,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blend_mode",
+        "label": "Mode",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "normal",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "normal",
+              "label": "normal"
+            },
+            {
+              "value": "multiply",
+              "label": "multiply"
+            },
+            {
+              "value": "screen",
+              "label": "screen"
+            },
+            {
+              "value": "overlay",
+              "label": "overlay"
+            },
+            {
+              "value": "soft_light",
+              "label": "soft_light"
+            },
+            {
+              "value": "difference",
+              "label": "difference"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageBlend",
+      "Mix images"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.pad_for_outpaint",
+    "version": 1,
+    "title": "Pad Image for Outpainting",
+    "category": "Pictures",
+    "description": "Grey margins around a picture, and a mask over them to paint them in, feathered into the picture.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "left",
+        "label": "Left",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "top",
+        "label": "Top",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "right",
+        "label": "Right",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "bottom",
+        "label": "Bottom",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "feathering",
+        "label": "Feathering",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 40.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      },
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImagePadForOutpaint",
+      "Outpaint"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.solid_mask",
+    "version": 1,
+    "title": "Create Solid Mask",
+    "category": "Masks",
+    "description": "A mask of one value everywhere: 1 is white, 0 black.",
+    "inputs": [
+      {
+        "name": "value",
+        "label": "Value",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 1.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 1.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "SolidMask",
+      "Solid Mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.invert_mask",
+    "version": 1,
+    "title": "Invert Mask",
+    "category": "Masks",
+    "description": "A mask turned around: white becomes black.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "InvertMask",
+      "Reverse mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.grow_mask",
+    "version": 1,
+    "title": "Grow Mask",
+    "category": "Masks",
+    "description": "A mask grown by some pixels, or shrunk when negative; with tapered corners it grows round rather than square.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "expand",
+        "label": "Expand",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -16384.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "tapered_corners",
+        "label": "Tapered corners",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "true",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "GrowMask",
+      "Expand mask",
+      "Shrink mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.feather_mask",
+    "version": 1,
+    "title": "Feather Mask",
+    "category": "Masks",
+    "description": "A mask fading to black over some pixels at each edge.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "left",
+        "label": "Left",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "top",
+        "label": "Top",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "right",
+        "label": "Right",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "bottom",
+        "label": "Bottom",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "FeatherMask",
+      "Soft edge mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.composite_masks",
+    "version": 1,
+    "title": "Combine Masks",
+    "category": "Masks",
+    "description": "A mask placed on another and combined with what is under it; the result is the size of the one under.",
+    "inputs": [
+      {
+        "name": "destination",
+        "label": "Under",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "source",
+        "label": "Over",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "x",
+        "label": "X",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "y",
+        "label": "Y",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "operation",
+        "label": "Operation",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "multiply",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "multiply",
+              "label": "multiply"
+            },
+            {
+              "value": "add",
+              "label": "add"
+            },
+            {
+              "value": "subtract",
+              "label": "subtract"
+            },
+            {
+              "value": "and",
+              "label": "and"
+            },
+            {
+              "value": "or",
+              "label": "or"
+            },
+            {
+              "value": "xor",
+              "label": "xor"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MaskComposite",
+      "Mask Composite"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.threshold_mask",
+    "version": 1,
+    "title": "Threshold Mask",
+    "category": "Masks",
+    "description": "A mask made black and white: white above a value.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "value",
+        "label": "Value",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.5,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ThresholdMask",
+      "Binary mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.image_to_mask",
+    "version": 1,
+    "title": "Convert Image to Mask",
+    "category": "Masks",
+    "description": "One of a picture's colours, as a mask.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "channel",
+        "label": "Channel",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "red",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "red",
+              "label": "red"
+            },
+            {
+              "value": "green",
+              "label": "green"
+            },
+            {
+              "value": "blue",
+              "label": "blue"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageToMask",
+      "Image To Mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
+    "type": "lab.mask_to_image",
+    "version": 1,
+    "title": "Convert Mask to Image",
+    "category": "Masks",
+    "description": "A mask as a grey picture.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Picture",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MaskToImage",
+      "Mask To Image"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false
+  },
+  {
     "type": "model.chat",
     "version": 1,
     "title": "Chat",
@@ -1010,6 +2005,632 @@
     "template_fields": false,
     "aliases": [
       "VAEEncode"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.vae_encode_inpaint",
+    "version": 1,
+    "title": "VAE Encode (for Inpainting)",
+    "category": "Sampling",
+    "description": "A picture as a latent to repaint where the mask is white: greyed there first, and the mask grown to blend it in.",
+    "inputs": [
+      {
+        "name": "pixels",
+        "label": "Picture",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "vae",
+        "label": "VAE",
+        "type": "vae",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "grow_mask_by",
+        "label": "Grow mask by",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 6.0,
+          "minimum": 0.0,
+          "maximum": 64.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "latent",
+        "label": "Latent",
+        "type": "latent"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "VAEEncodeForInpaint",
+      "Inpaint"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.set_latent_noise_mask",
+    "version": 1,
+    "title": "Set Latent Noise Mask",
+    "category": "Sampling",
+    "description": "A latent a KSampler changes only where the mask is white, keeping the rest.",
+    "inputs": [
+      {
+        "name": "samples",
+        "label": "Latent",
+        "type": "latent",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "latent",
+        "label": "Latent",
+        "type": "latent"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "SetLatentNoiseMask",
+      "Inpaint"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.latent_upscale",
+    "version": 1,
+    "title": "Upscale Latent",
+    "category": "Sampling",
+    "description": "A latent enlarged to a size, for a second KSampler to finish. A side of 0 keeps the proportion.",
+    "inputs": [
+      {
+        "name": "samples",
+        "label": "Latent",
+        "type": "latent",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "upscale_method",
+        "label": "Method",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "nearest-exact",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "nearest-exact",
+              "label": "nearest-exact"
+            },
+            {
+              "value": "bilinear",
+              "label": "bilinear"
+            },
+            {
+              "value": "area",
+              "label": "area"
+            },
+            {
+              "value": "bicubic",
+              "label": "bicubic"
+            },
+            {
+              "value": "bislerp",
+              "label": "bislerp"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "crop",
+        "label": "Crop",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "disabled",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "disabled",
+              "label": "disabled"
+            },
+            {
+              "value": "center",
+              "label": "center"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "latent",
+        "label": "Latent",
+        "type": "latent"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "LatentUpscale",
+      "Hires fix"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.latent_upscale_by",
+    "version": 1,
+    "title": "Upscale Latent By",
+    "category": "Sampling",
+    "description": "A latent with each side times a factor, for a second KSampler to finish.",
+    "inputs": [
+      {
+        "name": "samples",
+        "label": "Latent",
+        "type": "latent",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "upscale_method",
+        "label": "Method",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "nearest-exact",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "nearest-exact",
+              "label": "nearest-exact"
+            },
+            {
+              "value": "bilinear",
+              "label": "bilinear"
+            },
+            {
+              "value": "area",
+              "label": "area"
+            },
+            {
+              "value": "bicubic",
+              "label": "bicubic"
+            },
+            {
+              "value": "bislerp",
+              "label": "bislerp"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "scale_by",
+        "label": "Scale by",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.5,
+          "minimum": 0.01,
+          "maximum": 8.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "latent",
+        "label": "Latent",
+        "type": "latent"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "LatentUpscaleBy",
+      "Hires fix"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.clip_set_last_layer",
+    "version": 1,
+    "title": "CLIP Set Last Layer",
+    "category": "Sampling",
+    "description": "A text encoder that stops at an earlier layer: -2 is the one before the last, as many models expect.",
+    "inputs": [
+      {
+        "name": "clip",
+        "label": "CLIP",
+        "type": "clip",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "stop_at_clip_layer",
+        "label": "Stop at layer",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": -1.0,
+          "minimum": -24.0,
+          "maximum": -1.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "clip",
+        "label": "CLIP",
+        "type": "clip"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "CLIPSetLastLayer",
+      "Clip skip"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.model_sampling_sd3",
+    "version": 1,
+    "title": "Model Sampling SD3",
+    "category": "Sampling",
+    "description": "A model whose schedule is shifted toward noise, as SD3\u2019s is. Only for a model that samples that way.",
+    "inputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "shift",
+        "label": "Shift",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 3.0,
+          "minimum": null,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ModelSamplingSD3",
+      "Shift"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.model_sampling_auraflow",
+    "version": 1,
+    "title": "Model Sampling AuraFlow",
+    "category": "Sampling",
+    "description": "A model whose schedule is shifted toward noise, as AuraFlow\u2019s is. Only for a model that samples that way.",
+    "inputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "shift",
+        "label": "Shift",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.73,
+          "minimum": null,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ModelSamplingAuraFlow",
+      "Shift"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.model_sampling_flux",
+    "version": 1,
+    "title": "Model Sampling Flux",
+    "category": "Sampling",
+    "description": "A model whose schedule is shifted by the picture\u2019s size, as Flux\u2019s is. Only for a model that samples that way.",
+    "inputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "max_shift",
+        "label": "Max shift",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.15,
+          "minimum": 0.0,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "base_shift",
+        "label": "Base shift",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.5,
+          "minimum": 0.0,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1024.0,
+          "minimum": 16.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1024.0,
+          "minimum": 16.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "model"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ModelSamplingFlux",
+      "Shift"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": true
+  },
+  {
+    "type": "sd.flux_guidance",
+    "version": 1,
+    "title": "Flux Guidance",
+    "category": "Sampling",
+    "description": "A prompt with the guidance a distilled model such as Flux takes in place of a CFG scale.",
+    "inputs": [
+      {
+        "name": "conditioning",
+        "label": "Conditioning",
+        "type": "conditioning",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "guidance",
+        "label": "Guidance",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 3.5,
+          "minimum": 0.0,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "conditioning",
+        "label": "Conditioning",
+        "type": "conditioning"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "FluxGuidance"
     ],
     "cached": false,
     "seeded": false,

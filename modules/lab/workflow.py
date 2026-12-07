@@ -49,7 +49,15 @@ PictureId = Annotated[
     str, pydantic.StringConstraints(pattern=r"^[0-9a-f]{64}$")
 ]
 Socket = Literal[
-    "text", "number", "image", "model", "clip", "vae", "conditioning", "latent"
+    "text",
+    "number",
+    "image",
+    "mask",
+    "model",
+    "clip",
+    "vae",
+    "conditioning",
+    "latent",
 ]
 # Sockets that name a value inside one model manager call: never data.
 HANDLES: frozenset[Socket] = frozenset(
@@ -215,7 +223,9 @@ class NodeType(pydantic.BaseModel):
     type: str
     version: int = 1
     title: str
-    category: Literal["Text", "Numbers", "Pictures", "Models", "Sampling"]
+    category: Literal[
+        "Text", "Numbers", "Pictures", "Masks", "Models", "Sampling"
+    ]
     description: str
     inputs: list[InputSpec] = []
     outputs: list[OutputSpec] = []
@@ -255,6 +265,62 @@ def _text(placeholder: str | None = None) -> Field:
     return Field(kind="long_text", placeholder=placeholder, max_length=MAX_TEXT)
 
 
+def _choice(*values: str) -> Field:
+    """A choice of ComfyUI's values, as it shows them; the first first."""
+    return Field(
+        kind="choice",
+        default=values[0],
+        choices=[Choice(value=value, label=value) for value in values],
+    )
+
+
+def _whole(name: str, label: str, default: int, least: int) -> InputSpec:
+    """A whole number of pixels, up to ComfyUI's largest."""
+    return InputSpec(
+        name=name,
+        label=label,
+        type="number",
+        field=_number(least, MAX_RESOLUTION, integer=True, default=default),
+        required=True,
+    )
+
+
+def _picture_in(name: str) -> InputSpec:
+    return InputSpec(name=name, label="Picture", type="image", required=True)
+
+
+def _mask_in(name: str, label: str = "Mask") -> InputSpec:
+    return InputSpec(name=name, label=label, type="mask", required=True)
+
+
+def _shift(default: float) -> InputSpec:
+    # The model manager takes a shift above 0: a range the field cannot say.
+    return InputSpec(
+        name="shift",
+        label="Shift",
+        type="number",
+        field=_number(maximum=100, default=default),
+    )
+
+
+# ComfyUI's largest side; what the Lab makes is held to `media`'s pixels.
+MAX_RESOLUTION = 16384
+_PICTURE_OUT = OutputSpec(name="image", label="Picture", type="image")
+_MASK_OUT = OutputSpec(name="mask", label="Mask", type="mask")
+_LATENT_IN = InputSpec(
+    name="samples", label="Latent", type="latent", required=True
+)
+_LATENT_OUT = OutputSpec(name="latent", label="Latent", type="latent")
+_LATENT_METHOD = InputSpec(
+    name="upscale_method",
+    label="Method",
+    field=_choice("nearest-exact", "bilinear", "area", "bicubic", "bislerp"),
+)
+_MODEL_IN = InputSpec(name="model", label="Model", type="model", required=True)
+_MODEL_OUT = OutputSpec(name="model", label="Model", type="model")
+_CONDITIONING_OUT = OutputSpec(
+    name="conditioning", label="Conditioning", type="conditioning"
+)
 _MODELS_OWN = "Model’s own"
 _SIDE = _number(integer=True, placeholder=_MODELS_OWN)
 _LATENT_SIDE = _number(16, 4096, integer=True, placeholder=_MODELS_OWN)
@@ -421,6 +487,274 @@ NODE_TYPES: list[NodeType] = [
             )
         ],
         aliases=["Preview Image", "PreviewImage"],
+    ),
+    NodeType(
+        type="lab.crop",
+        cached=True,
+        title="Crop Image",
+        category="Pictures",
+        description=(
+            "A part of a picture: its size, from its top-left corner. What "
+            "runs off the picture is left out."
+        ),
+        inputs=[
+            _picture_in("image"),
+            _whole("width", "Width", 512, 1),
+            _whole("height", "Height", 512, 1),
+            _whole("x", "X", 0, 0),
+            _whole("y", "Y", 0, 0),
+        ],
+        outputs=[_PICTURE_OUT],
+        aliases=["ImageCrop", "Trim"],
+    ),
+    NodeType(
+        type="lab.scale_by",
+        cached=True,
+        title="Upscale Image By",
+        category="Pictures",
+        description="A picture with each side times a factor, rounded.",
+        inputs=[
+            _picture_in("image"),
+            InputSpec(
+                name="upscale_method",
+                label="Method",
+                field=_choice(
+                    "nearest-exact", "bilinear", "area", "bicubic", "lanczos"
+                ),
+            ),
+            InputSpec(
+                name="scale_by",
+                label="Scale by",
+                type="number",
+                field=_number(0.01, 8, default=1),
+                required=True,
+            ),
+        ],
+        outputs=[_PICTURE_OUT],
+        aliases=["ImageScaleBy", "Scale By"],
+    ),
+    NodeType(
+        type="lab.invert",
+        cached=True,
+        title="Invert Image Colors",
+        category="Pictures",
+        description="A picture's negative: each colour turned around.",
+        inputs=[_picture_in("image")],
+        outputs=[_PICTURE_OUT],
+        aliases=["ImageInvert", "Image Invert"],
+    ),
+    NodeType(
+        type="lab.blend",
+        cached=True,
+        title="Blend Images",
+        category="Pictures",
+        description=(
+            "The second picture over the first, part of the way. A second "
+            "of another size is fitted to the first's, cropped from the "
+            "centre."
+        ),
+        inputs=[
+            InputSpec(
+                name="image1", label="Picture", type="image", required=True
+            ),
+            InputSpec(
+                name="image2", label="Over it", type="image", required=True
+            ),
+            InputSpec(
+                name="blend_factor",
+                label="Blend factor",
+                type="number",
+                field=_number(0, 1, default=0.5),
+                required=True,
+            ),
+            InputSpec(
+                name="blend_mode",
+                label="Mode",
+                field=_choice(
+                    "normal",
+                    "multiply",
+                    "screen",
+                    "overlay",
+                    "soft_light",
+                    "difference",
+                ),
+            ),
+        ],
+        outputs=[_PICTURE_OUT],
+        aliases=["ImageBlend", "Mix images"],
+    ),
+    NodeType(
+        type="lab.pad_for_outpaint",
+        cached=True,
+        title="Pad Image for Outpainting",
+        category="Pictures",
+        description=(
+            "Grey margins around a picture, and a mask over them to paint "
+            "them in, feathered into the picture."
+        ),
+        inputs=[
+            _picture_in("image"),
+            _whole("left", "Left", 0, 0),
+            _whole("top", "Top", 0, 0),
+            _whole("right", "Right", 0, 0),
+            _whole("bottom", "Bottom", 0, 0),
+            _whole("feathering", "Feathering", 40, 0),
+        ],
+        outputs=[_PICTURE_OUT, _MASK_OUT],
+        aliases=["ImagePadForOutpaint", "Outpaint"],
+    ),
+    NodeType(
+        type="lab.solid_mask",
+        cached=True,
+        title="Create Solid Mask",
+        category="Masks",
+        description="A mask of one value everywhere: 1 is white, 0 black.",
+        inputs=[
+            InputSpec(
+                name="value",
+                label="Value",
+                type="number",
+                field=_number(0, 1, default=1),
+                required=True,
+            ),
+            _whole("width", "Width", 512, 1),
+            _whole("height", "Height", 512, 1),
+        ],
+        outputs=[_MASK_OUT],
+        aliases=["SolidMask", "Solid Mask"],
+    ),
+    NodeType(
+        type="lab.invert_mask",
+        cached=True,
+        title="Invert Mask",
+        category="Masks",
+        description="A mask turned around: white becomes black.",
+        inputs=[_mask_in("mask")],
+        outputs=[_MASK_OUT],
+        aliases=["InvertMask", "Reverse mask"],
+    ),
+    NodeType(
+        type="lab.grow_mask",
+        cached=True,
+        title="Grow Mask",
+        category="Masks",
+        description=(
+            "A mask grown by some pixels, or shrunk when negative; with "
+            "tapered corners it grows round rather than square."
+        ),
+        inputs=[
+            _mask_in("mask"),
+            InputSpec(
+                name="expand",
+                label="Expand",
+                type="number",
+                field=_number(
+                    -MAX_RESOLUTION, MAX_RESOLUTION, integer=True, default=0
+                ),
+                required=True,
+            ),
+            InputSpec(
+                name="tapered_corners",
+                label="Tapered corners",
+                field=Field(
+                    kind="choice",
+                    default="true",
+                    choices=[
+                        Choice(value="true", label="Yes"),
+                        Choice(value="false", label="No"),
+                    ],
+                ),
+            ),
+        ],
+        outputs=[_MASK_OUT],
+        aliases=["GrowMask", "Expand mask", "Shrink mask"],
+    ),
+    NodeType(
+        type="lab.feather_mask",
+        cached=True,
+        title="Feather Mask",
+        category="Masks",
+        description="A mask fading to black over some pixels at each edge.",
+        inputs=[
+            _mask_in("mask"),
+            _whole("left", "Left", 0, 0),
+            _whole("top", "Top", 0, 0),
+            _whole("right", "Right", 0, 0),
+            _whole("bottom", "Bottom", 0, 0),
+        ],
+        outputs=[_MASK_OUT],
+        aliases=["FeatherMask", "Soft edge mask"],
+    ),
+    NodeType(
+        type="lab.composite_masks",
+        cached=True,
+        title="Combine Masks",
+        category="Masks",
+        description=(
+            "A mask placed on another and combined with what is under it; "
+            "the result is the size of the one under."
+        ),
+        inputs=[
+            _mask_in("destination", "Under"),
+            _mask_in("source", "Over"),
+            _whole("x", "X", 0, 0),
+            _whole("y", "Y", 0, 0),
+            InputSpec(
+                name="operation",
+                label="Operation",
+                field=_choice(
+                    "multiply", "add", "subtract", "and", "or", "xor"
+                ),
+            ),
+        ],
+        outputs=[_MASK_OUT],
+        aliases=["MaskComposite", "Mask Composite"],
+    ),
+    NodeType(
+        type="lab.threshold_mask",
+        cached=True,
+        title="Threshold Mask",
+        category="Masks",
+        description="A mask made black and white: white above a value.",
+        inputs=[
+            _mask_in("mask"),
+            InputSpec(
+                name="value",
+                label="Value",
+                type="number",
+                field=_number(0, 1, default=0.5),
+                required=True,
+            ),
+        ],
+        outputs=[_MASK_OUT],
+        aliases=["ThresholdMask", "Binary mask"],
+    ),
+    NodeType(
+        type="lab.image_to_mask",
+        cached=True,
+        title="Convert Image to Mask",
+        category="Masks",
+        description="One of a picture's colours, as a mask.",
+        inputs=[
+            _picture_in("image"),
+            InputSpec(
+                name="channel",
+                label="Channel",
+                field=_choice("red", "green", "blue"),
+            ),
+        ],
+        outputs=[_MASK_OUT],
+        aliases=["ImageToMask", "Image To Mask"],
+    ),
+    NodeType(
+        type="lab.mask_to_image",
+        cached=True,
+        title="Convert Mask to Image",
+        category="Masks",
+        description="A mask as a grey picture.",
+        inputs=[_mask_in("mask")],
+        outputs=[_PICTURE_OUT],
+        aliases=["MaskToImage", "Mask To Image"],
     ),
     NodeType(
         type="model.chat",
@@ -691,6 +1025,202 @@ NODE_TYPES: list[NodeType] = [
         aliases=["VAEEncode"],
     ),
     NodeType(
+        type="sd.vae_encode_inpaint",
+        title="VAE Encode (for Inpainting)",
+        category="Sampling",
+        description=(
+            "A picture as a latent to repaint where the mask is white: "
+            "greyed there first, and the mask grown to blend it in."
+        ),
+        inputs=[
+            InputSpec(
+                name="pixels", label="Picture", type="image", required=True
+            ),
+            InputSpec(name="vae", label="VAE", type="vae", required=True),
+            _mask_in("mask"),
+            InputSpec(
+                name="grow_mask_by",
+                label="Grow mask by",
+                type="number",
+                field=_number(0, 64, integer=True, default=6),
+            ),
+        ],
+        outputs=[_LATENT_OUT],
+        aliases=["VAEEncodeForInpaint", "Inpaint"],
+    ),
+    NodeType(
+        type="sd.set_latent_noise_mask",
+        title="Set Latent Noise Mask",
+        category="Sampling",
+        description=(
+            "A latent a KSampler changes only where the mask is white, "
+            "keeping the rest."
+        ),
+        inputs=[_LATENT_IN, _mask_in("mask")],
+        outputs=[_LATENT_OUT],
+        aliases=["SetLatentNoiseMask", "Inpaint"],
+    ),
+    NodeType(
+        type="sd.latent_upscale",
+        title="Upscale Latent",
+        category="Sampling",
+        description=(
+            "A latent enlarged to a size, for a second KSampler to finish. "
+            "A side of 0 keeps the proportion."
+        ),
+        inputs=[
+            _LATENT_IN,
+            _LATENT_METHOD,
+            InputSpec(
+                name="width",
+                label="Width",
+                type="number",
+                field=_number(0, MAX_RESOLUTION, integer=True, default=512),
+            ),
+            InputSpec(
+                name="height",
+                label="Height",
+                type="number",
+                field=_number(0, MAX_RESOLUTION, integer=True, default=512),
+            ),
+            InputSpec(
+                name="crop",
+                label="Crop",
+                field=_choice("disabled", "center"),
+            ),
+        ],
+        outputs=[_LATENT_OUT],
+        aliases=["LatentUpscale", "Hires fix"],
+    ),
+    NodeType(
+        type="sd.latent_upscale_by",
+        title="Upscale Latent By",
+        category="Sampling",
+        description=(
+            "A latent with each side times a factor, for a second KSampler "
+            "to finish."
+        ),
+        inputs=[
+            _LATENT_IN,
+            _LATENT_METHOD,
+            InputSpec(
+                name="scale_by",
+                label="Scale by",
+                type="number",
+                field=_number(0.01, 8, default=1.5),
+            ),
+        ],
+        outputs=[_LATENT_OUT],
+        aliases=["LatentUpscaleBy", "Hires fix"],
+    ),
+    NodeType(
+        type="sd.clip_set_last_layer",
+        title="CLIP Set Last Layer",
+        category="Sampling",
+        description=(
+            "A text encoder that stops at an earlier layer: -2 is the "
+            "one before the last, as many models expect."
+        ),
+        inputs=[
+            InputSpec(name="clip", label="CLIP", type="clip", required=True),
+            InputSpec(
+                name="stop_at_clip_layer",
+                label="Stop at layer",
+                type="number",
+                field=_number(-24, -1, integer=True, default=-1),
+            ),
+        ],
+        outputs=[OutputSpec(name="clip", label="CLIP", type="clip")],
+        aliases=["CLIPSetLastLayer", "Clip skip"],
+    ),
+    NodeType(
+        type="sd.model_sampling_sd3",
+        title="Model Sampling SD3",
+        category="Sampling",
+        description=(
+            "A model whose schedule is shifted toward noise, as SD3’s is. "
+            "Only for a model that samples that way."
+        ),
+        inputs=[_MODEL_IN, _shift(3)],
+        outputs=[_MODEL_OUT],
+        aliases=["ModelSamplingSD3", "Shift"],
+    ),
+    NodeType(
+        type="sd.model_sampling_auraflow",
+        title="Model Sampling AuraFlow",
+        category="Sampling",
+        description=(
+            "A model whose schedule is shifted toward noise, as "
+            "AuraFlow’s is. Only for a model that samples that way."
+        ),
+        inputs=[_MODEL_IN, _shift(1.73)],
+        outputs=[_MODEL_OUT],
+        aliases=["ModelSamplingAuraFlow", "Shift"],
+    ),
+    NodeType(
+        type="sd.model_sampling_flux",
+        title="Model Sampling Flux",
+        category="Sampling",
+        description=(
+            "A model whose schedule is shifted by the picture’s size, as "
+            "Flux’s is. Only for a model that samples that way."
+        ),
+        inputs=[
+            _MODEL_IN,
+            InputSpec(
+                name="max_shift",
+                label="Max shift",
+                type="number",
+                field=_number(0, 100, default=1.15),
+            ),
+            InputSpec(
+                name="base_shift",
+                label="Base shift",
+                type="number",
+                field=_number(0, 100, default=0.5),
+            ),
+            InputSpec(
+                name="width",
+                label="Width",
+                type="number",
+                field=_number(16, MAX_RESOLUTION, integer=True, default=1024),
+            ),
+            InputSpec(
+                name="height",
+                label="Height",
+                type="number",
+                field=_number(16, MAX_RESOLUTION, integer=True, default=1024),
+            ),
+        ],
+        outputs=[_MODEL_OUT],
+        aliases=["ModelSamplingFlux", "Shift"],
+    ),
+    NodeType(
+        type="sd.flux_guidance",
+        title="Flux Guidance",
+        category="Sampling",
+        description=(
+            "A prompt with the guidance a distilled model such as Flux "
+            "takes in place of a CFG scale."
+        ),
+        inputs=[
+            InputSpec(
+                name="conditioning",
+                label="Conditioning",
+                type="conditioning",
+                required=True,
+            ),
+            InputSpec(
+                name="guidance",
+                label="Guidance",
+                type="number",
+                field=_number(0, 100, default=3.5),
+            ),
+        ],
+        outputs=[_CONDITIONING_OUT],
+        aliases=["FluxGuidance"],
+    ),
+    NodeType(
         type="sd.vae_decode",
         cached=True,
         title="VAE Decode",
@@ -893,7 +1423,7 @@ def _check_node(check: _Check, node_id: str, node: Node) -> None:
                 check.add(
                     node_id,
                     "missing_input",
-                    f"“{spec.title}” needs its {each.label.lower()}"
+                    f"“{spec.title}” needs its {_within(each.label)}"
                     + (" connected." if each.field is None else "."),
                     each.name,
                 )
@@ -938,7 +1468,7 @@ def _check_link(
             node_id,
             "unknown_output",
             f"“{link.from_}” has no output “{link.output}”. Connect "
-            f"{spec.label.lower()} again.",
+            f"{_within(spec.label)} again.",
             spec.name,
         )
     elif not connects(output.type, spec.type):
@@ -951,10 +1481,18 @@ def _check_link(
         )
 
 
+def _within(label: str) -> str:
+    """A label inside a sentence: lowercase, but `CLIP` and `VAE` kept."""
+    if label[:2].isupper():
+        return label
+    return label[:1].lower() + label[1:]
+
+
 _A: dict[Socket, str] = {
     "text": "text",
     "number": "a number",
     "image": "a picture",
+    "mask": "a mask",
     "model": "a model",
     "clip": "a CLIP",
     "vae": "a VAE",

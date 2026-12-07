@@ -221,7 +221,7 @@ export type InputSpec = {
     /**
      * Type
      */
-    type?: 'text' | 'number' | 'image' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | null;
+    type?: 'text' | 'number' | 'image' | 'mask' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | null;
     field?: Field | null;
     /**
      * Required
@@ -410,7 +410,7 @@ export type NodeType = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Models' | 'Sampling';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Sampling';
     /**
      * Description
      */
@@ -484,7 +484,7 @@ export type OutputSpec = {
     /**
      * Type
      */
-    type: 'text' | 'number' | 'image' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent';
+    type: 'text' | 'number' | 'image' | 'mask' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent';
 };
 
 /**
@@ -999,7 +999,7 @@ export type NodeTypeWritable = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Models' | 'Sampling';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Sampling';
     /**
      * Description
      */

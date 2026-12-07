@@ -155,4 +155,128 @@ STARTERS = [
             },
         ),
     ),
+    Starter(
+        id="hires_fix",
+        description=(
+            "Text to image in two passes, as ComfyUI's hires fix: the "
+            "latent enlarged half again, and a second KSampler finishes it."
+        ),
+        workflow=workflow.WorkflowIn(
+            name="Hires fix (nodes)",
+            nodes={
+                "checkpoint": _node("sd.load_checkpoint", 0, 0),
+                "positive": _node(
+                    "sd.encode_prompt",
+                    320,
+                    0,
+                    clip=_link("checkpoint", "clip"),
+                    text="a lighthouse on a quiet winter sea, fine detail",
+                ),
+                "negative": _node(
+                    "sd.encode_prompt",
+                    320,
+                    300,
+                    clip=_link("checkpoint", "clip"),
+                ),
+                "latent": _node("sd.empty_latent", 320, 600),
+                "sampler": _node(
+                    "sd.sampler",
+                    640,
+                    0,
+                    model=_link("checkpoint", "model"),
+                    positive=_link("positive", "conditioning"),
+                    negative=_link("negative", "conditioning"),
+                    latent_image=_link("latent", "latent"),
+                ),
+                "upscale": _node(
+                    "sd.latent_upscale_by",
+                    960,
+                    0,
+                    samples=_link("sampler", "latent"),
+                    scale_by=1.5,
+                ),
+                "finish": _node(
+                    "sd.sampler",
+                    1280,
+                    0,
+                    model=_link("checkpoint", "model"),
+                    positive=_link("positive", "conditioning"),
+                    negative=_link("negative", "conditioning"),
+                    latent_image=_link("upscale", "latent"),
+                    denoise=0.5,
+                ),
+                "decode": _node(
+                    "sd.vae_decode",
+                    1600,
+                    0,
+                    samples=_link("finish", "latent"),
+                    vae=_link("checkpoint", "vae"),
+                ),
+                "keep": _node(
+                    "lab.save_image", 1920, 0, images=_link("decode", "image")
+                ),
+            },
+        ),
+    ),
+    Starter(
+        id="inpaint",
+        description=(
+            "A picture repainted where a second, black and white one is "
+            "white, as ComfyUI inpaints: upload both."
+        ),
+        workflow=workflow.WorkflowIn(
+            name="Inpaint (nodes)",
+            nodes={
+                "checkpoint": _node("sd.load_checkpoint", 0, 0),
+                "photo": _node("lab.picture", 0, 300),
+                "painted": _node("lab.picture", 0, 700),
+                "positive": _node(
+                    "sd.encode_prompt",
+                    320,
+                    0,
+                    clip=_link("checkpoint", "clip"),
+                    text="a vase of white tulips",
+                ),
+                "negative": _node(
+                    "sd.encode_prompt",
+                    320,
+                    300,
+                    clip=_link("checkpoint", "clip"),
+                ),
+                "mask": _node(
+                    "lab.image_to_mask",
+                    320,
+                    700,
+                    image=_link("painted", "image"),
+                ),
+                "encode": _node(
+                    "sd.vae_encode_inpaint",
+                    640,
+                    300,
+                    pixels=_link("photo", "image"),
+                    vae=_link("checkpoint", "vae"),
+                    mask=_link("mask", "mask"),
+                ),
+                "sampler": _node(
+                    "sd.sampler",
+                    960,
+                    0,
+                    model=_link("checkpoint", "model"),
+                    positive=_link("positive", "conditioning"),
+                    negative=_link("negative", "conditioning"),
+                    latent_image=_link("encode", "latent"),
+                ),
+                "decode": _node(
+                    "sd.vae_decode",
+                    1280,
+                    0,
+                    samples=_link("sampler", "latent"),
+                    vae=_link("checkpoint", "vae"),
+                ),
+                "keep": _node(
+                    "lab.save_image", 1600, 0, images=_link("decode", "image")
+                ),
+            },
+        ),
+    ),
 ]
