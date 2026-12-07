@@ -17,6 +17,7 @@ linked there by library id for the job.
 """
 
 import asyncio
+import collections
 from collections.abc import AsyncIterator
 import contextlib
 import dataclasses
@@ -475,6 +476,9 @@ class SdCpp:
         self._warm_ups: dict[int, str] = {}
         self._directories: dict[int, pathlib.Path] = {}
         self._lora_dirs: dict[int, pathlib.Path] = {}
+        # Jobs drawing with each link: one job's end must not take a LoRA
+        # from another still drawing with it.
+        self._linked: collections.Counter[pathlib.Path] = collections.Counter()
 
     def need(
         self,
@@ -675,7 +679,7 @@ class SdCpp:
                 job_body(prompt, width, height, seed, steps, n, tiled, inputs),
             )
         except BaseException:
-            _unlink(links)
+            self._release(links)
             raise
         finished = False
         try:
@@ -695,7 +699,7 @@ class SdCpp:
                 with contextlib.suppress(httpx.HTTPError):
                     await asyncio.shield(self._cancel(handle, job["id"]))
             # A LoRA linked here is in use (`library.Library.in_use`).
-            _unlink(links)
+            self._release(links)
         if job["status"] != "completed":
             raise GenerationError(_error(job))
         images = sorted(job["result"]["images"], key=lambda i: i["index"])
@@ -711,15 +715,25 @@ class SdCpp:
         directory = self._lora_dirs[handle.process.pid]
         for lora in loras:
             link = directory / lora.name
-            try:
-                os.link(lora.blob, link)
-            except FileExistsError:
-                pass
-            except OSError:
-                _unlink(links)
-                raise
+            if not self._linked[link]:
+                try:
+                    os.link(lora.blob, link)
+                except FileExistsError:
+                    pass
+                except OSError:
+                    self._release(links)
+                    raise
+            self._linked[link] += 1
             links.append(link)
         return links
+
+    def _release(self, links: list[pathlib.Path]) -> None:
+        """Ends a job's use of its links; the last user's end removes one."""
+        for link in links:
+            self._linked[link] -= 1
+            if self._linked[link] <= 0:
+                del self._linked[link]
+                link.unlink(missing_ok=True)
 
     async def _submit(
         self, handle: process.ProcessHandle, body: dict[str, Any]
@@ -751,11 +765,6 @@ class SdCpp:
             headers=handle.headers,
             timeout=5,
         )
-
-
-def _unlink(links: list[pathlib.Path]) -> None:
-    for link in links:
-        link.unlink(missing_ok=True)
 
 
 def _root(handle: process.ProcessHandle) -> str:

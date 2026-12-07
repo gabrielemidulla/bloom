@@ -416,9 +416,6 @@ async def _draw(
     spec, *fewer = [
         sdcpp.for_loras(plain, file_mb, covered_mb) for plain in without_loras
     ]
-    names = list(
-        dict.fromkeys(rt.library.entries[asked.id].name for asked in body.loras)
-    )
     width, height = sdcpp.fit_size(body.size, model.image.size)
     drawn = (width, height)
     if body.hires is not None:
@@ -429,11 +426,24 @@ async def _draw(
     seed = body.seed if body.seed is not None else secrets.randbelow(2**31)
     steps = body.steps or model.image.steps
     stack = contextlib.AsyncExitStack()
+    # Not deleted while the request waits for its model, nor as it draws.
+    stack.enter_context(rt.library.hold([asked.id for asked in body.loras]))
     before = rt.scheduler.get(spec.key)
     ready = before is not None and before.state is ledger.State.READY
-    instance = await stack.enter_async_context(
-        rt.acquire(spec, fewer, loras=names, without_loras=without_loras)
-    )
+    try:
+        instance = await stack.enter_async_context(
+            rt.acquire(
+                spec,
+                fewer,
+                loras=[
+                    rt.library.entries[asked.id].name for asked in body.loras
+                ],
+                without_loras=without_loras,
+            )
+        )
+    except BaseException:
+        await stack.aclose()
+        raise
     tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
         instance.handle,
