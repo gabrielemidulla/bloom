@@ -253,6 +253,31 @@ def _as_plain(
     return spec
 
 
+def awaited(
+    instance: ledger.Instance,
+    instances: Iterable[ledger.Instance],
+    now: float,
+    warm_for: float,
+) -> tuple[ledger.Instance, ...]:
+    """Returns the models `instance` left room for that may come back yet.
+
+    Those its load unloaded and left room for (`Instance.room_for`), while
+    they are warm and not loaded again, anywhere: then the room is theirs.
+
+    Args:
+        instance: The instance.
+        instances: Every instance in the ledger.
+        now: Clock time.
+        warm_for: Seconds an idle instance stays warm.
+    """
+    loaded = {i.key for i in instances if i not in instance.room_for}
+    return tuple(
+        i
+        for i in instance.room_for
+        if now - i.last_used < warm_for and i.key not in loaded
+    )
+
+
 def failed_on(device: str) -> ledger.Note:
     """Says that an instance runs on the CPU because it failed on `device`.
 
@@ -397,8 +422,10 @@ def _keep_or_restart(
 
     A restart to grow never undoes a share: a neighbour it unloaded, cold
     or warm, would at its next request leave it less again (`_beside`),
-    three loads to end where it started. It grows into memory that other
-    programs, or a neighbour whose keep-alive ended, gave back.
+    three loads to end where it started. Nor does it grow while a model
+    it left room for is `awaited`: that room is free only until the model
+    comes back. It grows into memory that other programs, or a neighbour
+    whose keep-alive ended, gave back.
     """
     keep = Plan(Step.REUSE, existing.placement, existing.reserved_mb)
     movable = not (existing.busy or existing.pinned)
@@ -452,7 +479,9 @@ def _keep_or_restart(
         why = "; ".join(reasons)
         note = ledger.Note("cpu", f"Runs on the CPU, slowly: {why}.")
         keep = dataclasses.replace(keep, notes=(note,))
-    if not (movable and existing.short and existing.placement.need.regrows):
+    if not (
+        movable and existing.short and existing.placement.need.regrows
+    ) or awaited(existing, instances, now, warm_for):
         return keep
     found = _ladder(
         existing.placement,

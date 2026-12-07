@@ -151,8 +151,8 @@ class Instance:
         measured_exactly: Whether the driver attributed `measured_mb` to
             its process, rather than it being the device's growth.
         notes: What it gave up to run.
-        room_for: The names of the models its load unloaded, and was
-            granted less to leave room for (`plan.Plan.room_for`).
+        room_for: The instances its load unloaded, and was granted less
+            to leave room for (`plan.Plan.room_for`), as they were then.
         pinned: Never unloaded automatically.
         busy: Requests in flight.
         keep_alive: Seconds it stays loaded when idle.
@@ -170,7 +170,7 @@ class Instance:
     measured_mb: int | None = None
     measured_exactly: bool = False
     notes: tuple[Note, ...] = ()
-    room_for: tuple[str, ...] = ()
+    room_for: tuple["Instance", ...] = ()
     pinned: bool = False
     busy: int = 0
     keep_alive: float = 0

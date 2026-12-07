@@ -802,6 +802,35 @@ def test_the_default_pair_shares_only_where_ram_holds_both_at_their_least(
     )
 
 
+def test_the_room_left_for_a_model_is_not_taken_back_while_it_is_warm() -> None:
+    text, _ = _klein_q8()
+    readings = {"cuda:0": _reading(11_389), "cpu": _reading(23_414)}
+    qwen = _qwen4(11_389, last_used=_WARM)
+    first = _plan(text, [qwen], readings)
+    assert first.room_for == (qwen,)
+    klein = _instance("klein", first.grant_mb, spec=text, last_used=_WARM)
+    klein.room_for = first.room_for
+
+    # A second picture before the chat: the GPU is free, but not klein's.
+    again = _plan(text, [klein], readings)
+    back = _plan(qwen.spec, [klein], readings)
+
+    assert again.step is plan.Step.REUSE
+    assert (back.step, back.grant_mb, back.victims) == (
+        plan.Step.SHRINK,
+        8807,
+        (),
+    )
+    # Once Qwen4 is cold, or loaded again, it is no longer awaited.
+    assert plan.awaited(klein, [klein], _NOW, _WARM_FOR) == (qwen,)
+    reloaded = _instance("qwen", 8807, spec=qwen.spec)
+    assert plan.awaited(klein, [klein, reloaded], _NOW, _WARM_FOR) == ()
+    cold = copy.copy(qwen)
+    cold.last_used = _COLD
+    klein.room_for = (cold,)
+    assert _plan(text, [klein], readings).step is plan.Step.RESTART
+
+
 def test_the_default_pair_swaps_where_ram_reads_less_beside_klein() -> None:
     """What the GPU run of the default pair showed, every turn.
 

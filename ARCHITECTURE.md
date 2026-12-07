@@ -928,7 +928,9 @@ engines** — never another model manager, or two things would own the VRAM.
   (restarting an idle instance granted less to grow it only where its
   need `regrows`: llama-server only with a fixed window, whose KV cache
   is saved across the restart; and only into free memory: a restart to
-  grow never unloads another instance, so it never undoes a share; a
+  grow never unloads another instance, nor takes the room it left for a
+  warm one it unloaded while that one is not loaded again (`awaited`),
+  so it never undoes a share; a
   request that cannot run in what its instance holds is no growth for
   speed, and restarts it as a first load would load it), else
   the highest rung of a ladder (free, evict cold, grant less, evict
