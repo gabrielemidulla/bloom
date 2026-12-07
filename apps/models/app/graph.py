@@ -38,7 +38,9 @@ MAX_NODES = 50
 # What `images/generations` takes as a negative prompt.
 _NEGATIVE_LENGTH = 2000
 _Text = Annotated[str, pydantic.StringConstraints(max_length=20_000)]
-_Side = Annotated[int, pydantic.Field(ge=16, le=4096)]
+# The sides a picture may be drawn at, as `images/generations` takes them.
+_SIDES = (16, 4096)
+_Side = Annotated[int, pydantic.Field(ge=_SIDES[0], le=_SIDES[1])]
 _A = {
     "model": "a MODEL",
     "clip": "a CLIP",
@@ -585,10 +587,33 @@ def fold(
         width, height = sdcpp.fit_size(
             "x".join(map(str, _size_of(start))), image.size
         )
+        if not (
+            _SIDES[0] <= min(width, height) <= max(width, height) <= _SIDES[1]
+        ):
+            raise problems.ProblemError(
+                400,
+                "invalid_image",
+                "Picture cannot be drawn",
+                f"VAE Encode “{start.node}” was given a picture too long and "
+                f"thin to draw: fitted to the model it would be {width} × "
+                f"{height}, and each side must be {_SIDES[0]} to {_SIDES[1]} "
+                "pixels. Give it a picture closer to a square.",
+                node=start.node,
+            )
         request["size"] = f"{width}x{height}"
         request["init_image"] = start.pixels
         request["steps"], request["strength"] = _schedule(sampled, image)
-    return schemas.ImagesIn(**request)
+    try:
+        return schemas.ImagesIn(**request)
+    except pydantic.ValidationError as error:
+        # The checks above should leave nothing for the request to refuse;
+        # were one missed, it is still a refusal, never a failure.
+        raise _invalid(
+            picture.node,
+            f"VAE Decode “{picture.node}” draws a picture the model manager "
+            f"cannot ask for: {error.errors()[0]['msg']}. Change the nodes "
+            "it takes from.",
+        ) from None
 
 
 def _schedule(

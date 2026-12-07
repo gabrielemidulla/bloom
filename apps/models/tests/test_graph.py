@@ -333,6 +333,12 @@ def _decoded_straight(body: dict[str, Any]) -> dict[str, Any]:
             "not a base64 PNG",
         ),
         (
+            _chain({"prompt": "a fox", "pixels": _picture(100_000, 1)}),
+            "invalid_image",
+            "start",
+            "too long and thin to draw",
+        ),
+        (
             _chain({"prompt": "a fox", "negative_prompt": "x" * 2001}),
             "invalid_graph",
             "negative",
@@ -473,7 +479,11 @@ _any_node = strategies.one_of(
             "inputs": strategies.fixed_dictionaries(
                 {
                     "pixels": strategies.sampled_from(
-                        [_picture(32, 48), "bm90IGEgcGljdHVyZQ=="]
+                        [
+                            _picture(32, 48),
+                            _picture(100_000, 1),
+                            "bm90IGEgcGljdHVyZQ==",
+                        ]
                     ),
                     "vae": _any_link,
                 }
@@ -495,7 +505,7 @@ _CHAIN_IDS = dict(zip(_ROLES, _NAMES, strict=False))
 @strategies.composite
 def _rewired_chain(draw: strategies.DrawFn) -> dict[str, Any]:
     """A chain with a link or two moved, a node added or one replaced."""
-    pixels = strategies.sampled_from([_picture(32, 48)])
+    pixels = strategies.sampled_from([_picture(32, 48), _picture(100_000, 1)])
     settings = draw(
         _settings.map(lambda s: s | {"denoise": 0.5})
         | _settings.flatmap(
@@ -654,6 +664,26 @@ def test_a_graph_reserves_memory_as_its_request_does(
 
     assert len(priced) == 2
     assert priced[0] == priced[1]
+
+
+@hypothesis.settings(
+    max_examples=150,
+    deadline=None,
+    suppress_health_check=[hypothesis.HealthCheck.function_scoped_fixture],
+)
+@hypothesis.given(_any_graph)
+def test_any_graph_is_drawn_or_refused_never_a_failure(
+    client: testclient.TestClient, nodes: dict[str, Any]
+) -> None:
+    _bind(client)
+
+    response = client.post(
+        "/v1/images/graph", json={"model": _ROLE, "nodes": nodes}
+    )
+
+    assert response.status_code in {200, 400, 422}, response.text
+    if response.status_code != 200:
+        assert response.headers["content-type"] == problems.MEDIA_TYPE
 
 
 def test_a_graph_streams_as_images_do(client: testclient.TestClient) -> None:
