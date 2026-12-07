@@ -102,8 +102,16 @@ def _segment(
     document: workflow.WorkflowIn,
     members: list[str],
     made: dict[str, dict[str, runlog.Output]],
+    seeds: dict[str, int],
 ) -> tuple[dict[str, Any], list[Any], dict[str, int | None]]:
     """A segment's one call to the model manager.
+
+    Args:
+        document: The workflow.
+        members: The segment's nodes, the VAE Decode last.
+        made: What the nodes run so far made.
+        seeds: The seeds drawn this run, by KSampler: one KSampler is one
+            latent, however many VAE Decodes take it.
 
     Returns:
         The graph the model manager takes; what of it a cache key holds,
@@ -120,7 +128,9 @@ def _segment(
         # Drawn here rather than by the model manager, so the node can say
         # which seed it was and the person can keep it.
         if node.type in _SEEDED and values["seed"] is None:
-            values["seed"] = drawn[member] = nodes.draw_seed()
+            if member not in seeds:
+                seeds[member] = nodes.draw_seed()
+            values["seed"] = drawn[member] = seeds[member]
         inputs: dict[str, Any] = {}
         for name, value in values.items():
             if isinstance(value, workflow.Link):
@@ -182,6 +192,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     log, user_id, document = job.log, job.user_id, job.document
     variants = await _variants(app)
     made: dict[str, dict[str, runlog.Output]] = {}
+    drawn_seeds: dict[str, int] = {}
 
     async def each(
         members: list[str],
@@ -208,7 +219,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
         if not _ready(document, members, made):
             await each(members, "skipped")
             continue
-        values, signature, drawn = _call(document, members, made)
+        values, signature, drawn = _call(document, members, made, drawn_seeds)
         seeds = {
             member: {"seed": runlog.NumberOutput(value=seed)}
             for member, seed in drawn.items()
@@ -267,6 +278,7 @@ def _call(
     document: workflow.WorkflowIn,
     members: list[str],
     made: dict[str, dict[str, runlog.Output]],
+    seeds: dict[str, int],
 ) -> tuple[dict[str, Any], Any, dict[str, int | None]]:
     """What a node, or a segment as one `graph`, is called with.
 
@@ -276,7 +288,7 @@ def _call(
         when the node draws it itself. Those are never cached.
     """
     if len(members) > 1:
-        graph, signature, drawn = _segment(document, members, made)
+        graph, signature, drawn = _segment(document, members, made, seeds)
         return {"graph": graph}, signature, drawn
     node = document.nodes[members[0]]
     values, signature = _prepare(node, made)

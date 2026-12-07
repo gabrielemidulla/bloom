@@ -201,6 +201,20 @@ def test_a_sampler_without_a_seed_draws_each_run(
     ]
 
 
+def test_a_sampler_without_a_seed_is_one_picture_however_decoded(
+    core: testing.FakeCore,
+) -> None:
+    core.on("POST", _GRAPH, _painter)
+    both = _chain(seed=None)
+    both["nodes"]["again"] = both["nodes"]["decode"]
+    with core.client() as client:
+        test_runs._run(client, test_runs._save(client, both))
+
+    calls = test_runs._calls(core, _GRAPH)
+    seeds = {c["nodes"]["sampler"]["inputs"]["seed"] for c in calls}
+    assert [len(calls), len(seeds)] == [2, 1]
+
+
 def test_a_refusal_is_shown_on_the_node_it_names(
     core: testing.FakeCore,
 ) -> None:
