@@ -1386,6 +1386,10 @@ export type LibraryOffer = {
      */
     disk_free_after_bytes?: number | null;
     refusal?: LibraryRefusal | null;
+    /**
+     * Unchecked
+     */
+    unchecked?: string | null;
 };
 
 /**

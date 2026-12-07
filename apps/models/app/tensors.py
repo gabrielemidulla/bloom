@@ -75,6 +75,8 @@ _GGUF_SCALARS = {
 
 
 _LENGTH_BYTES = 8  # A safetensors file starts with its header's length.
+# Offsets and sizes fit in 64 bits, which is 20 digits.
+_MAX_DIGITS = 20
 _GGUF_STRING = 8
 _GGUF_ARRAY = 9
 
@@ -137,14 +139,22 @@ def _safetensors(file: BinaryIO, size: int) -> Header:
     if not 0 < length <= min(MAX_HEADER, size - _LENGTH_BYTES):
         raise InvalidFileError("its header has an impossible length")
     try:
-        table = json.loads(file.read(length))
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        table = json.loads(
+            file.read(length),
+            object_pairs_hook=_unique,
+            parse_int=_small_int,
+        )
+    # A header is anyone's upload: deep nesting and huge numbers are
+    # refused as files, never raised past the caller.
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise InvalidFileError("its header is not JSON") from error
     if not isinstance(table, dict) or len(table) > _MAX_TENSORS:
         raise InvalidFileError("its header is not a table of tensors")
     metadata = table.pop("__metadata__", None) or {}
-    if not isinstance(metadata, dict):
-        raise InvalidFileError("its metadata is not a table")
+    if not isinstance(metadata, dict) or any(
+        isinstance(value, (dict, list)) for value in metadata.values()
+    ):
+        raise InvalidFileError("its metadata is not a table of words")
     found: dict[str, Tensor] = {}
     spans: list[tuple[int, int]] = []
     for name, entry in table.items():
@@ -161,6 +171,20 @@ def _safetensors(file: BinaryIO, size: int) -> Header:
     return Header(
         "safetensors", found, {str(k): str(v) for k, v in metadata.items()}
     )
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """A JSON object; a name twice is refused, as readers may differ."""
+    table = dict(pairs)
+    if len(table) != len(pairs):
+        raise InvalidFileError("its header names a tensor twice")
+    return table
+
+
+def _small_int(digits: str) -> int:
+    if len(digits.lstrip("-")) > _MAX_DIGITS:
+        raise InvalidFileError("its header has an impossible number")
+    return int(digits)
 
 
 def _safetensor(name: str, entry: dict) -> tuple[Tensor, tuple[int, int]]:

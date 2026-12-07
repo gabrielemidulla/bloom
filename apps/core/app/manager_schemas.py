@@ -721,6 +721,7 @@ class LibraryOffer(LibraryCard):
     disk_free_bytes: int | None = None
     disk_free_after_bytes: int | None = None
     refusal: LibraryRefusal | None = None
+    unchecked: str | None = None
 
 
 class LibraryOrigin(pydantic.BaseModel):

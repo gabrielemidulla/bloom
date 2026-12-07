@@ -30,7 +30,7 @@ async def search_library(
 
     Only LoRAs for families Bloom takes LoRAs for are asked for, and what
     the admin's settings leave out (mature content, real people) is never
-    listed. Nothing is sent with a key.
+    listed. A key the admin set goes with the request, to its own host.
     """
     del kind  # LoRAs are the only kind, for now.
     return await rt.library.search(source, q, family, cursor)

@@ -706,7 +706,7 @@ def get_library_version(source: str, version_id: str) -> dict[str, Any] | Any:
     """Offers a listed version, refused or not, with the disk it would take."""
     del source  # Unused.
     if version_id not in _LORAS:
-        return _problem(404, "unavailable", "Civitai has no such file.")
+        return _problem(404, "not_found", "Civitai has no such file.")
     lora = _LORAS[version_id]
     free = lora.get("free", _DISK_FREE)
     return {
@@ -731,7 +731,7 @@ def get_library_version(source: str, version_id: str) -> dict[str, Any] | Any:
 def create_library_import(body: dict[str, Any]) -> dict[str, Any] | Any:
     """Starts importing a listed version, unless it is refused."""
     if body["id"] not in _LORAS:
-        return _problem(404, "unavailable", "Civitai has no such file.")
+        return _problem(404, "not_found", "Civitai has no such file.")
     refusal = _refusal(body["id"])
     if refusal:
         return _problem(422, refusal["code"], refusal["detail"])

@@ -511,8 +511,10 @@ def test_module_without_models_permission_is_not_told_its_models(
     )
 
     seen = admin.get("/api/modules/probe/context").json()
+    loras = admin.get("/api/modules/probe/loras").json()
 
     assert seen == {"code": "permission_missing", "status": 403}
+    assert loras == seen
 
 
 def test_module_token_reaches_nothing_else(admin: httpx.Client) -> None:

@@ -298,6 +298,11 @@ function OfferBody({
           </DialogDescription>
         </div>
         <LoraPicture card={offer} className={PICTURE} />
+        {offer.unchecked && (
+          <p className="text-caption text-muted-foreground">
+            {offer.unchecked}
+          </p>
+        )}
         {words.length > 0 && (
           <section className="space-y-2">
             <h3 className="text-xs font-medium text-muted-foreground">
