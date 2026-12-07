@@ -338,6 +338,9 @@ class Runtime:
         self,
         spec: ledger.LoadSpec,
         fewer_references: Sequence[ledger.LoadSpec] = (),
+        *,
+        loras: Sequence[str] = (),
+        without_loras: Sequence[ledger.LoadSpec] = (),
     ) -> AsyncIterator[ledger.Instance]:
         """Holds an instance busy, turning scheduler errors into problems.
 
@@ -347,6 +350,11 @@ class Runtime:
                 which need more memory: `spec` with one fewer, two fewer
                 and so on, down to none. Where it does not fit, the
                 refusal says how many would.
+            loras: The names of the LoRAs a request draws with, which
+                need more memory too.
+            without_loras: For such a request, `spec` without them, then
+                with each of `fewer_references` without them: where only
+                that fits, the refusal names the LoRAs.
 
         Yields:
             The ready instance.
@@ -368,34 +376,19 @@ class Runtime:
             ) from None
         except sched.InsufficientMemoryError as error:
             name = self.name(spec.key)
-            asked = len(fewer_references)
-            most = next(
-                (
-                    asked - 1 - index
-                    for index, fewer in enumerate(fewer_references)
-                    if not self.scheduler.refuses(fewer)
-                ),
-                None,
-            )
-            if most is not None:
-                actions = [
-                    action
-                    for cause, action in _ACTIONS.items()
-                    if cause in error.causes
-                ]
-                if most:
-                    pictures = "picture" if most == 1 else "pictures"
-                    instead = f"Send at most {most} reference {pictures}"
-                else:
-                    instead = "Send it without reference pictures"
+            fewer = self._fewer(fewer_references, loras, without_loras)
+            if fewer is not None:
+                said, instead = fewer
                 raise problems.ProblemError(
                     503,
                     "insufficient_memory",
                     "Not enough memory",
-                    f"{name} cannot take {asked} reference "
-                    f"{'picture' if asked == 1 else 'pictures'}: {error}. "
-                    f"{instead}"
-                    + "".join(f", or {action}" for action in actions)
+                    f"{name} cannot {said}: {error}. {instead}"
+                    + "".join(
+                        f", or {action}"
+                        for cause, action in _ACTIONS.items()
+                        if cause in error.causes
+                    )
                     + ".",
                 ) from None
             found = self.catalog.variant(spec.key)
@@ -439,6 +432,57 @@ class Runtime:
         self.bus.publish(f"instance.{kind}", self.view(instance))
         if kind in ("unloaded", "failed"):
             self._loaded_at.pop(instance.key, None)
+
+    def _fewer(
+        self,
+        fewer_references: Sequence[ledger.LoadSpec],
+        loras: Sequence[str],
+        without_loras: Sequence[ledger.LoadSpec],
+    ) -> tuple[str, str] | None:
+        """What a refused request cannot do, and what would fit instead.
+
+        It names what to reduce only where the plan can tell: fewer
+        reference pictures, fewer LoRAs, either, or both together; None
+        where even the model alone does not fit.
+        """
+        asked = len(fewer_references)
+        most = next(
+            (
+                asked - 1 - index
+                for index, fewer in enumerate(fewer_references)
+                if not self.scheduler.refuses(fewer)
+            ),
+            None,
+        )
+        pictures = "picture" if asked == 1 else "pictures"
+        taking = f"take {asked} reference {pictures}"
+        if most:
+            fewer_pictures = (
+                f"Send at most {most} reference "
+                f"{'picture' if most == 1 else 'pictures'}"
+            )
+        else:
+            fewer_pictures = "Send it without reference pictures"
+        named = " and ".join(
+            [", ".join(loras[:-1]), loras[-1]] if len(loras) > 1 else loras
+        )
+        drawing = f"draw with {named}"
+        unlora = bool(loras) and not self.scheduler.refuses(without_loras[0])
+        if most is not None and unlora:
+            return (
+                f"{taking} and {drawing}",
+                f"{fewer_pictures}, or draw with fewer LoRAs",
+            )
+        if most is not None:
+            return taking, fewer_pictures
+        if unlora:
+            return drawing, "Draw with fewer LoRAs"
+        if loras and asked and not self.scheduler.refuses(without_loras[-1]):
+            return (
+                f"{taking} and {drawing}",
+                "Send fewer reference pictures and draw with fewer LoRAs",
+            )
+        return None
 
     def _learn(self, instance: ledger.Instance) -> None:
         """Remembers what an instance held after its load, within bounds.

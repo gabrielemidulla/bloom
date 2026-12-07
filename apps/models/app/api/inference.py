@@ -409,18 +409,15 @@ async def _draw(
     loras, file_mb, covered_mb = _loras(rt, body, painter)
     inputs = dataclasses.replace(inputs, loras=loras)
     references = len(inputs.ref_images)
-    fewer = [
-        sdcpp.for_loras(
-            sdcpp.for_references(painter.spec, variant.memory, count),
-            file_mb,
-            covered_mb,
-        )
-        for count in range(references - 1, -1, -1)
+    without_loras = [
+        sdcpp.for_references(painter.spec, variant.memory, count)
+        for count in range(references, -1, -1)
     ]
-    spec = sdcpp.for_loras(
-        sdcpp.for_references(painter.spec, variant.memory, references),
-        file_mb,
-        covered_mb,
+    spec, *fewer = [
+        sdcpp.for_loras(plain, file_mb, covered_mb) for plain in without_loras
+    ]
+    names = list(
+        dict.fromkeys(rt.library.entries[asked.id].name for asked in body.loras)
     )
     width, height = sdcpp.fit_size(body.size, model.image.size)
     drawn = (width, height)
@@ -434,7 +431,9 @@ async def _draw(
     stack = contextlib.AsyncExitStack()
     before = rt.scheduler.get(spec.key)
     ready = before is not None and before.state is ledger.State.READY
-    instance = await stack.enter_async_context(rt.acquire(spec, fewer))
+    instance = await stack.enter_async_context(
+        rt.acquire(spec, fewer, loras=names, without_loras=without_loras)
+    )
     tiled = sdcpp.tiles(instance, inputs)
     events = rt.engines[spec.engine].generate(
         instance.handle,

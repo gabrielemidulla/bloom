@@ -883,7 +883,9 @@ engines** — never another model manager, or two things would own the VRAM.
   sentence where it cannot fit), a `kv_cache` type, `memory.experts`
   (layers whose experts may run from RAM, and what one takes on a GPU;
   those in RAM are reserved there, as they are read every token) and
-  `memory.ram_mb` (its own RAM beside a GPU). A model that runs at
+  `memory.ram_mb` (its own RAM beside a GPU; on the CPU a model's RAM is
+  its grant, and only what a request adds, such as LoRAs, is held beside
+  it). A model that runs at
   several windows offers one variant per window over the same files: a
   window is chosen by binding, never at load time.
   A chat model may declare `sampling` for thinking and non-thinking
@@ -1132,7 +1134,14 @@ the request, so nothing a person types becomes a path; `<lora:…>` tags in
 a prompt are stripped with a `lora_tag_ignored` note. A LoRA is priced
 before the load, as an unmeasured prior: its file on the GPU's minimum,
 and its file plus the weights it covers in RAM, where sd.cpp keeps
-merged copies. Core passes the library on under `/api/v1/models/library`
+merged copies. That RAM is held beside the grant on any device
+(`Need.ram_mb`, which on the CPU is only ever a request's addition), so
+a loaded instance reserves it in place or restarts for it as for
+reference pictures, and, as with them, a request with LoRAs runs on no
+slower kind of device than the model alone (`LoadSpec.plain`). Where it
+cannot fit, it is refused (`insufficient_memory`) naming the LoRAs, and
+saying whether fewer LoRAs, fewer reference pictures, either or both
+would fit. Core passes the library on under `/api/v1/models/library`
 (browse with `models:read`, change with `models:manage`) and tells a
 module the LoRAs its slot's model takes (`GET /module/models/{slot}/loras`,
 `app.models.loras`).

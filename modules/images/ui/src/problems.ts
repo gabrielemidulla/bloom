@@ -81,32 +81,52 @@ export interface Problem {
 /** How many reference pictures the model manager says would fit. */
 const AT_MOST =
   /Send at most (\d+) reference pictures?\b|Send it without reference pictures/;
+/** Whether it says that fewer LoRAs would fit, instead or as well. */
+const FEWER_LORAS = /draw with fewer LoRAs/i;
+/** Whether it says that only fewer of both would fit. */
+const BOTH = /Send fewer reference pictures and draw with fewer LoRAs/;
+const SMALLER = 'or ask an admin to choose a smaller model.';
 
 /**
  * Says what went wrong, as a title and a hint. An unknown problem's detail
  * is written for whoever reads the logs: Advanced shows it on its own. A
- * picture with more reference pictures than fit is told how many do, in
- * both modes: that is what the person can change.
+ * picture with more reference pictures or LoRAs than fit is told what
+ * does, in both modes: that is what the person can change.
  */
 export function explain(problem: Problem | null | undefined): [string, string] {
   const known = problem?.code ? PROBLEMS[problem.code] : undefined;
   if (!known) return ['Something went wrong.', 'Try again in a moment.'];
-  const detail = problem?.detail;
-  const most =
-    problem?.code === 'insufficient_memory' && typeof detail === 'string'
-      ? AT_MOST.exec(detail)
-      : null;
-  if (!most) return known;
+  const detail =
+    problem?.code === 'insufficient_memory' &&
+    typeof problem.detail === 'string'
+      ? problem.detail
+      : '';
+  if (BOTH.test(detail)) {
+    return [
+      'These reference pictures and LoRAs do not fit in memory together.',
+      `Use fewer reference pictures and fewer LoRAs, ${SMALLER}`,
+    ];
+  }
+  const most = AT_MOST.exec(detail);
+  const loras = FEWER_LORAS.test(detail);
+  if (!most) {
+    if (!loras) return known;
+    return [
+      'These LoRAs do not fit in memory now.',
+      `Draw with fewer LoRAs, ${SMALLER}`,
+    ];
+  }
+  const orLoras = loras ? ' or fewer LoRAs' : '';
   if (most[1] === undefined) {
     return [
       'Reference pictures do not fit in memory now.',
-      'Try without reference pictures, or ask an admin to choose a smaller model.',
+      `Try without reference pictures${orLoras}, ${SMALLER}`,
     ];
   }
   const count = Number(most[1]);
   const pictures = count === 1 ? 'picture' : 'pictures';
   return [
     'These are more reference pictures than fit in memory.',
-    `Use at most ${count} reference ${pictures}, or ask an admin to choose a smaller model.`,
+    `Use at most ${count} reference ${pictures}${orLoras}, ${SMALLER}`,
   ];
 }

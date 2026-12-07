@@ -37,8 +37,9 @@ class Need:
         want_mb: For full speed and quality.
         min_mb: The least it runs in there, slower; `want_mb` for an engine
             that cannot run in less.
-        ram_mb: System RAM it also holds when the device is not `cpu`, at
-            its want.
+        ram_mb: System RAM it also holds beside its grant: away from the
+            CPU, at its want; on the CPU, what a request adds to the
+            model's own need there (`sdcpp.for_loras`), 0 for a model alone.
         min_ram_mb: The RAM it was measured to hold there granted its
             least. Granted more, it is reserved on a straight line from
             this down to `ram_mb` at its want, as measured RAM falls more
@@ -242,10 +243,12 @@ def needs(placement: Placement, grant: int) -> dict[str, int]:
     """Returns the MiB a placement holds per device, granted `grant`.
 
     Away from the CPU, its engine also holds RAM, and keeps there whatever
-    of its want the grant leaves out (`Need.min_ram_mb`).
+    of its want the grant leaves out (`Need.min_ram_mb`). On the CPU,
+    `Need.ram_mb` is held beside the grant: what a request adds to the
+    model's own need there, which no budget its engine is told covers.
     """
     if placement.device == "cpu":
-        return {"cpu": grant}
+        return {"cpu": grant + placement.need.ram_mb}
     need = placement.need
     ram = need.ram_mb
     if grant < need.want_mb:

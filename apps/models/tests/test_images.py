@@ -893,7 +893,10 @@ def test_loras_add_their_files_and_what_they_change_to_the_need() -> None:
     gpu, cpu = (p.need for p in found.placements)
     # The want stays: the plan grows only an instance of the same want.
     assert gpu == ledger.Need(6000, 2200, 3600, 4100)
-    assert cpu == ledger.Need(8100, 8100)
+    # On the CPU, RAM beside the grant (`ledger.needs`).
+    assert cpu == ledger.Need(7000, 7000, 1100)
+    # Never on a slower kind of device than the model alone.
+    assert found.plain is spec
     assert sdcpp.for_loras(spec, 0, 0) is spec
 
 
