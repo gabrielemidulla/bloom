@@ -170,11 +170,13 @@ class Memory(_Strict):
             projector and its experts (the process and the tensors it
             keeps in RAM); for `sdcpp`, granted all it wants.
         min_ram_mb: `sdcpp` only: the RAM it holds granted `min_mb`, when
-            its budget leaves most of its weights in RAM; below its want it
-            is reserved this, less what the grant holds above `min_mb`.
+            its budget leaves most of its weights in RAM; granted more, it
+            is reserved on a straight line from this to `ram_mb` at its
+            want (`ledger.Need.min_ram_mb`).
         encoder_in_ram: `sdcpp` only: its text encoders' weights stay in
             RAM, copied to the GPU only to encode a prompt. `weights_mb`
-            then leaves them out and `ram_mb` holds them.
+            then leaves them out and `ram_mb` holds them; on the CPU their
+            files' size is added back.
     """
 
     weights_mb: pydantic.NonNegativeInt

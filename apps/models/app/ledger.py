@@ -22,6 +22,7 @@ import asyncio
 from collections.abc import Sequence
 import dataclasses
 import enum
+import math
 from typing import Any, Protocol
 
 from app import catalog
@@ -38,9 +39,13 @@ class Need:
             that cannot run in less.
         ram_mb: System RAM it also holds when the device is not `cpu`, at
             its want.
-        short_ram_mb: Granted less than its want, the RAM it holds besides
-            its share of what the grant leaves out; `ram_mb` if None. It is
-            reserved the larger of the two.
+        min_ram_mb: The RAM it was measured to hold there granted its
+            least. Granted more, it is reserved on a straight line from
+            this down to `ram_mb` at its want, as measured RAM falls more
+            slowly than the grant rises; never less than this less what
+            the grant adds, the most of its weights that can leave RAM.
+            If None, `ram_mb` plus what the grant leaves out of its want,
+            which waits in RAM.
         regrows: Whether an idle instance granted less than its want is
             worth a restart to grow: not where a restart throws away what
             earlier requests built, such as a conversation's KV cache.
@@ -49,7 +54,7 @@ class Need:
     want_mb: int
     min_mb: int
     ram_mb: int = 0
-    short_ram_mb: int | None = None
+    min_ram_mb: int | None = None
     regrows: bool = True
 
 
@@ -95,7 +100,8 @@ class Note:
         code: Stable identifier: `shared` (less memory than it wants, next
             to other models or programs) or `cpu` (on the CPU, slowly);
             while it loads, `reloaded` (unloaded earlier for another model
-            or other programs) or `restarted` (to run faster).
+            or other programs) or `restarted` (to run faster, or with the
+            memory a request needs).
         message: A sentence saying what and why.
     """
 
@@ -229,15 +235,20 @@ def needs(placement: Placement, grant: int) -> dict[str, int]:
     """Returns the MiB a placement holds per device, granted `grant`.
 
     Away from the CPU, its engine also holds RAM, and keeps there whatever
-    of its want the grant leaves out.
+    of its want the grant leaves out (`Need.min_ram_mb`).
     """
     if placement.device == "cpu":
         return {"cpu": grant}
     need = placement.need
     ram = need.ram_mb
     if grant < need.want_mb:
-        base = need.ram_mb if need.short_ram_mb is None else need.short_ram_mb
-        ram = max(ram, base + need.want_mb - grant)
+        if need.min_ram_mb is None:
+            ram += need.want_mb - grant
+        else:
+            above = max(0, grant - need.min_mb)
+            span = max(1, need.want_mb - need.min_mb)
+            line = need.min_ram_mb - (need.min_ram_mb - ram) * above / span
+            ram = max(ram, math.ceil(line), need.min_ram_mb - above)
     if ram:
         return {placement.device: grant, "cpu": ram}
     return {placement.device: grant}

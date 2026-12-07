@@ -762,24 +762,27 @@ engines** — never another model manager, or two things would own the VRAM.
   like any other, and a model that cannot run on a device fails there and
   falls back. Its `--max-vram` is its grant less 512 MiB, since the
   budget leaves out the CUDA context (measured at most 487 MiB over a
-  budget that binds, decoding in tiles with four reference pictures, and
-  646 for FLUX.2 klein 4B with its encoder in RAM, whose want is set so
-  that its budget does not bind); below its weights and buffers it
-  keeps weights in RAM and works more slowly. The engine decides how a
-  request decodes: in one piece only when the grant is the whole want and
-  the catalog says the want was measured in one piece (`one_piece`), and
-  the request sends no reference pictures, in tiles otherwise (a picture
+  budget that binds, decoding in tiles with four reference pictures); a
+  model that takes reference pictures is given 192 MiB less, from a
+  little above its least (FLUX.2 klein 4B with its encoder in RAM went 646
+  over with four), and is reserved that much more RAM; below its weights
+  and buffers it keeps weights in RAM and works more slowly. The engine
+  decides how a request decodes: in one piece only when the grant is the
+  whole want and the catalog says the want was measured in one piece
+  (`one_piece`), and the request sends no reference pictures, in tiles
+  otherwise (a picture
   to start from adds little to the peak, each reference its own tokens to
   sampling): decoding in one piece is not bound by `--max-vram`
   (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
   cannot allocate crashes the process. Its RAM need is what the catalog
   measured: `memory.ram_mb` at a full grant and `memory.min_ram_mb` at its
-  least, where nearly all its weights wait in RAM, less what a larger grant
-  holds on the GPU; without them, 2,560 MiB, and below the want the larger
-  of that and 600 MiB plus what the grant leaves out. A variant measured
-  with `memory.encoder_in_ram` keeps its text encoders' weights in RAM on
-  a GPU (`--params-backend te=cpu`): they run once per prompt, copied in
-  for it, so the GPU holds the diffusion model whole. Each
+  least, where nearly all its weights wait in RAM, and between them a
+  straight line (measured, RAM falls more slowly than the grant rises),
+  never below `min_ram_mb` less what the grant adds; without them, 2,560
+  MiB, and a line from 600 MiB plus what the least leaves out. A variant
+  measured with `memory.encoder_in_ram` keeps its text encoders' weights
+  in RAM on a GPU (`--params-backend te=cpu`): they run once per prompt,
+  copied in for it, so the GPU holds the diffusion model whole. Each
   instance listens on loopback with a random API key the manager sends,
   and runs in a private empty directory, removed when it stops, that holds
   its DGL scripts and outputs: its DGL routes cannot be turned off.
@@ -805,8 +808,16 @@ engines** — never another model manager, or two things would own the VRAM.
   GPU; `memory.one_piece` says an image variant's want was measured
   decoding in one piece (without it, it always decodes in tiles);
   `memory.ref_mb` is what each reference picture past the first adds to
-  that least, for the request that sends them: an instance granted less
-  restarts for it once idle, as a new load would be planned. A
+  that least, for the request that sends them: an instance granted enough
+  has the RAM that least needs reserved in place, if free; one granted
+  less restarts for it once idle, planned as a first load with itself
+  counted as gone, so idle neighbours are unloaded by the usual rules
+  (the request cannot run without that memory: it is a need, not growth
+  for speed). It is refused only where it could never fit, before it
+  waits, saying how many reference pictures would. Grown either way, it
+  keeps the larger least and RAM until it unloads (RAM after such a
+  request was not measured to fall back), so a model asked for next
+  shares with it at that least, or unloads it where they no longer fit. A
   `llamacpp` variant may be split in shards, carry a vision projector
   (`component: mmproj`, run on the CPU), and declare what Bloom computes
   its placement from: a fixed `context` (never shrunk; refused with a
@@ -845,6 +856,10 @@ engines** — never another model manager, or two things would own the VRAM.
 - **Hardware**: NVML for GPUs, psutil + cgroup limits for RAM. A device's
   capacity is live: its size, minus what other programs use now, minus a
   fixed reserve (512 MiB per GPU, 1 GiB of RAM), at most the admin's cap.
+  Resolution sizes a GPU as if empty, but RAM by what was available when
+  the manager started, less the reserve: a variant whose RAM beside a GPU,
+  at the grant that GPU gives it, does not fit there does not fit this
+  computer, said before its download rather than refused after it.
   A GPU's size leaves out what its driver keeps for itself (NVML's
   `reserved`), which every reading counts as used
   (`BLOOM_MODELS_GPU_MB`, `BLOOM_MODELS_RAM_MB`). It is read before every
@@ -874,11 +889,16 @@ engines** — never another model manager, or two things would own the VRAM.
   (restarting an idle instance granted less to grow it only where its
   need `regrows`: llama-server only with a fixed window, whose KV cache
   is saved across the restart; and only into free memory: a restart to
-  grow never unloads another instance, so it never undoes a share), else
+  grow never unloads another instance, so it never undoes a share; a
+  request that cannot run in what its instance holds is no growth for
+  speed, and restarts it as a first load would load it), else
   the highest rung of a ladder (free, evict cold, grant less, evict
   warm, leaving the warm room to come back at their least where all
   fit, on the device and in RAM) that any device of the fastest kind offers, else wait in a bounded
   queue, else a slower kind, else refuse with the cause (`Plan.causes`).
+  A request waiting for its instance to be idle, to restart it with more
+  memory, keeps its place in a line of that instance's own, in the
+  queue's bound: later requests for it wait behind it.
   The `Scheduler` reserves the plan atomically, stops victims, starts the
   engine once its devices are read to fit, and measures it; the reaper
   keeps the ledger true, and unloads idle instances for other programs
@@ -887,7 +907,8 @@ engines** — never another model manager, or two things would own the VRAM.
   keeps it from flapping. What an instance gave up is a **note** in
   `GET /loaded` and its events; while it loads, a note also says why it
   loads again (`reloaded`: unloaded for another model, by name, or for
-  other programs; `restarted`), and a streamed chat completion that waits
+  other programs; `restarted`: to run faster, or with the memory a request
+  needs), and a streamed chat completion that waits
   for the load starts with a `loading` chunk carrying them, which the SDK
   agent hands on as a `loading` event. The rules are in
   [the scheduler](apps/docs/content/docs/concepts/models-and-roles.mdx).
