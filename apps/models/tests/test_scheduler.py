@@ -367,6 +367,34 @@ async def test_a_request_needing_more_falls_back_to_cpu_too() -> None:
     assert engine.spawned == [("a", "cpu")]
 
 
+async def test_a_model_moved_to_the_gpu_for_more_stays_on_cpu_if_it_fails() -> (
+    None
+):
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    plain = _spec("a", 2000, ("cuda:0", "cpu"))
+    gpu, cpu = plain.placements
+    gpu = dataclasses.replace(gpu, need=ledger.Need(3000, 3000))
+    more = dataclasses.replace(plain, placements=(gpu, cpu), plain=plain)
+    # Loaded on the CPU while other programs held the GPU.
+    devices.foreign["cuda:0"] = 9000
+    async with scheduler.use(plain) as instance:
+        assert instance.placement.device == "cpu"
+    devices.foreign["cuda:0"] = 0
+    engine.fail_on = ("cuda:0",)
+
+    # The GPU holds it now, with more: it moves there, fails, and stays
+    # on the CPU, saying so, as any model that failed on the GPU.
+    for _ in range(2):
+        async with scheduler.use(more) as instance:
+            assert instance.placement.device == "cpu"
+            assert [n.code for n in scheduler.notes(instance)] == ["cpu"]
+            assert "it failed on the GPU" in instance.notes[0].message
+
+    assert engine.spawned == [("a", "cpu"), ("a", "cpu")]
+
+
 async def test_load_failure_reaches_every_waiter() -> None:
     engine = FakeEngine(fail_on=("cuda:0",))
     events = []

@@ -847,10 +847,12 @@ engines** — never another model manager, or two things would own the VRAM.
   (the request cannot run without that memory: it is a need, not growth
   for speed), on its own kind of device: one on a GPU never moves to the
   CPU for it, minutes a picture, when fewer reference pictures would do.
-  Unloaded, or loaded on a slower kind, it answers the same: such a
-  request runs on no slower kind
+  Unloaded, or loaded unpinned on a slower kind, it answers the same:
+  such a request runs on no slower kind
   of device than the model would without its reference pictures
-  (`LoadSpec.plain`). It is refused only where it could never fit there,
+  (`LoadSpec.plain`); moved so to a GPU whose engine then fails, it
+  stays on the CPU, as any engine that fails on a GPU does (a pinned
+  model is never moved). It is refused only where it could never fit there,
   before it waits, saying how many reference pictures would, down to
   none. Grown either way, it
   keeps the larger least and RAM until it unloads (RAM after such a

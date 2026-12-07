@@ -320,7 +320,9 @@ def _to_plain(
     if existing.busy or found.step is Step.WAIT:
         return Plan(Step.WAIT)
     device = found.placement.device
-    restart = _restart(
+    # A move, not a grow: an engine that fails there lands on the next
+    # device, as a first load's would, and stays (`failed_on`).
+    return _restart(
         found,
         existing,
         spec,
@@ -328,7 +330,6 @@ def _to_plain(
         f"Restarting on {called(device)}, which has room for it again, so "
         "that it runs faster.",
     )
-    return dataclasses.replace(restart, fallback=existing)
 
 
 def failed_on(device: str) -> ledger.Note:
