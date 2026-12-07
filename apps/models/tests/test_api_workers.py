@@ -206,6 +206,16 @@ def test_a_server_that_is_not_bloom_is_refused(
     assert client.get("/providers").json() == []
 
 
+def test_an_address_without_a_catalog_is_not_a_worker(
+    client: testclient.TestClient,
+) -> None:
+    # The worker's own OpenAI address answers /v1/catalog with a 404.
+    response = _add(client, base_url=f"{_URL}/v1")
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "not_a_worker"
+
+
 @pytest.mark.parametrize(
     ("api", "update"),
     [
@@ -474,7 +484,7 @@ def _runtime(
 def test_pull_downloads_the_variants_named_at_start(
     catalog_dir: pathlib.Path, data_dir: pathlib.Path
 ) -> None:
-    async def start() -> list[str]:
+    async def start() -> tuple[list[str], int]:
         rt = _runtime(catalog_dir, data_dir, "painter-q4, tiny-q4")
         await rt.start()
         try:
@@ -482,17 +492,20 @@ def test_pull_downloads_the_variants_named_at_start(
                 if all(d.status != "running" for d in rt.downloader.list()):
                     break
                 await asyncio.sleep(0.01)
-            return sorted(
+            fetched = sorted(
                 d.variant
                 for d in rt.downloader.list()
                 if d.status == "completed"
             )
+            pulled = [rt.catalog.variant(v) for v in ("painter-q4", "tiny-q4")]
+            missing = sum(rt.store.missing_bytes(v[1]) for v in pulled if v)
+            return fetched, missing
         finally:
             await rt.close()
 
-    assert asyncio.run(start()) == ["painter-q4", "tiny-q4"]
-    # Again, with all present: each completes at once.
-    assert asyncio.run(start()) == ["painter-q4", "tiny-q4"]
+    assert asyncio.run(start()) == (["painter-q4", "tiny-q4"], 0)
+    # Again, with all present: nothing to fetch.
+    assert asyncio.run(start()) == ([], 0)
 
 
 def test_pull_of_an_unknown_variant_stops_the_start(
