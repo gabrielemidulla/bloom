@@ -166,7 +166,13 @@ _PAINTERS["sdxl-e2e"] = (
     "sdxl-e2e-q8",
     {"size": 1024, "steps": 20, "max_steps": 50, "negative_prompt": True},
 )
-_FAMILIES = {"sdxl-e2e": "sdxl"}
+# As tests/fake_models.py lists them: SDXL has the library's LoRAs, klein
+# takes LoRAs but has none yet, and SDXS takes none.
+_FAMILIES = {
+    "sdxl-e2e": "sdxl",
+    "flux.2-klein-4b": "flux2-klein-4b",
+    "sdxs-512": "sdxs",
+}
 _VARIANTS = {spec[3]: model for model, spec in _PAINTERS.items()}
 # Image roles bound here, to a variant; unbound ones get klein.
 _bound: dict[str, str] = {}

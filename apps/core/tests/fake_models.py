@@ -478,6 +478,14 @@ _LORAS: dict[str, dict[str, Any]] = {
         "bytes": 56_000_000,
         "words": ["lineart"],
     },
+    "107": {
+        "name": "Screen Legend",
+        "creator": "fanlab",
+        "bytes": 172_000_000,
+        "words": ["screen legend"],
+        # Made to draw a real person: refused unless an admin allows it.
+        "poi": True,
+    },
 }
 _PAGE = 4
 _DISK_FREE = 18_200_000_000
@@ -487,6 +495,11 @@ _REFUSED = {
         "detail": "It is a .pt file, which can run code when it loads. "
         "Bloom only adds safetensors and GGUF files.",
     },
+}
+_REAL_PERSON = {
+    "code": "real_person",
+    "detail": "It depicts a real person. An admin can allow models of real "
+    "people in Models › Find › Settings.",
 }
 _FAILS = {
     "106": {
@@ -534,7 +547,26 @@ def _entry(version: str) -> dict[str, Any]:
 # The library, by entry id. Paper Cut is there from the start and stays:
 # core's tests delete it, and later ones expect it.
 _KEPT = "paper-cut"
-_entries: dict[str, dict[str, Any]] = {_KEPT: _entry("101")}
+_entries: dict[str, dict[str, Any]] = {
+    # A FLUX.1 LoRA: no other family's model is offered it.
+    "soft-focus": {
+        **_entry("101"),
+        "id": "soft-focus",
+        "name": "Soft Focus",
+        "creator": "haze",
+        "origin": {
+            "source": "civitai",
+            "id": "201",
+            "url": "https://civitai.com/models/2?modelVersionId=201",
+            "download": "https://civitai.com/api/download/models/201",
+        },
+        "bytes": 86_000_000,
+        "family": "flux1",
+        "family_name": "FLUX.1",
+        "trained_words": [],
+    },
+    _KEPT: _entry("101"),
+}
 
 
 def _import(version: str, number: int) -> dict[str, Any]:
@@ -614,6 +646,15 @@ _settings: dict[str, Any] = {
     "hf_token": False,
     "families": [
         {"id": "sdxl", "name": "SDXL", "loras": True},
+        # Takes LoRAs, but the library has none for it.
+        {"id": "flux2-klein-4b", "name": "FLUX.2 klein 4B", "loras": True},
+        {
+            "id": "sdxs",
+            "name": "SDXS",
+            "loras": False,
+            "why_not": "SDXS is a pruned SD 1.5: SD 1.5 LoRAs miss most of "
+            "the layers they change.",
+        },
         {
             "id": "sd3",
             "name": "Stable Diffusion 3",
@@ -622,6 +663,13 @@ _settings: dict[str, Any] = {
         },
     ],
 }
+
+
+def _refusal(version: str) -> dict[str, str] | None:
+    """Why a listed version cannot be added, under today's settings."""
+    if _LORAS[version].get("poi") and not _settings["allow_real_people"]:
+        return _REAL_PERSON
+    return _REFUSED.get(version)
 
 
 @app.get("/library/search", response_model=None)
@@ -673,18 +721,18 @@ def get_library_version(source: str, version_id: str) -> dict[str, Any] | Any:
         },
         "disk_free_bytes": free,
         "disk_free_after_bytes": free - lora["bytes"],
-        "refusal": _REFUSED.get(version_id),
+        "refusal": _refusal(version_id),
     }
 
 
 @app.post("/library/imports", status_code=202, response_model=None)
 def create_library_import(body: dict[str, Any]) -> dict[str, Any] | Any:
     """Starts importing a listed version, unless it is refused."""
-    refusal = _REFUSED.get(body["id"])
-    if refusal:
-        return _problem(422, refusal["code"], refusal["detail"])
     if body["id"] not in _LORAS:
         return _problem(404, "unavailable", "Civitai has no such file.")
+    refusal = _refusal(body["id"])
+    if refusal:
+        return _problem(422, refusal["code"], refusal["detail"])
     started = _import(body["id"], len(_imports) + 1)
     _imports.insert(0, started)
     return _public(started)
@@ -741,14 +789,19 @@ def update_library_settings(body: dict[str, Any]) -> dict[str, Any]:
     return _settings
 
 
-def _picture(seed: str) -> bytes:
-    """Soft blurred colour, as PNG: a stand-in for a LoRA's sample."""
+def _picture(seed: str, blurred: bool) -> bytes:
+    """Coloured discs on a pale ground, as PNG: a stand-in for a sample.
+
+    Blurred, the same discs melt into soft colour, as a picture past PG
+    comes until someone asks to see it.
+    """
     pick = random.Random(seed)
     width, height = 96, 128
     spots = [
         (
             pick.uniform(0, width),
             pick.uniform(0, height),
+            pick.uniform(14, 30),
             [pick.randrange(60, 250) for _ in range(3)],
         )
         for _ in range(3)
@@ -757,10 +810,22 @@ def _picture(seed: str) -> bytes:
     for y in range(height):
         rows.append(0)
         for x in range(width):
+            if not blurred:
+                # The last disc that covers the point, else the ground.
+                colour = next(
+                    (
+                        c
+                        for sx, sy, r, c in reversed(spots)
+                        if (x - sx) ** 2 + (y - sy) ** 2 <= r * r
+                    ),
+                    [235, 235, 235],
+                )
+                rows.extend(colour)
+                continue
             # Each spot's colour, fading with distance into a pale ground.
             mix = [0.05 * 235.0] * 3
             total = 0.05
-            for sx, sy, colour in spots:
+            for sx, sy, _, colour in spots:
                 weight = math.exp(-((x - sx) ** 2 + (y - sy) ** 2) / 1800)
                 total += weight
                 for i in range(3):
@@ -788,9 +853,19 @@ def _picture(seed: str) -> bytes:
 def get_library_thumbnail(
     thumbnail_id: str, reveal: bool = False
 ) -> fastapi.Response:
-    """Serves a card's picture; the stand-in id gets a few bytes only."""
+    """Serves a card's picture, past PG blurred unless revealed.
+
+    The stand-in id gets a few bytes only.
+    """
     if thumbnail_id == _STAND_IN:
         data = b"RIFF-webp-revealed" if reveal else b"RIFF-webp"
         return fastapi.Response(data, media_type="image/webp")
+    try:
+        lora = _LORAS.get(str(int(thumbnail_id, 16)), {})
+    except ValueError:
+        return _problem(404, "not_found", "There is no such picture.")
+    blurred = lora.get("nsfw_level", 1) > 1 and not reveal
     # Browsers read a picture by its bytes, so PNG passes for WebP here.
-    return fastapi.Response(_picture(thumbnail_id), media_type="image/webp")
+    return fastapi.Response(
+        _picture(thumbnail_id, blurred), media_type="image/webp"
+    )
