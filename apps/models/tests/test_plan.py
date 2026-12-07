@@ -600,6 +600,16 @@ def test_a_request_within_the_grant_reuses_it() -> None:
     assert decided.step is plan.Step.REUSE
 
 
+def test_an_instance_seen_to_hold_more_than_its_want_is_reused() -> None:
+    b = _instance("b", 6000, spec=_spec("b", 6000))
+    a = _instance("a", 4000, last_used=_WARM)
+
+    # What it held after its load is its want from its next load on.
+    decided = _plan(_spec("b", 6500), [b, a])
+
+    assert decided.step is plan.Step.REUSE
+
+
 def _with_ram(least: int) -> ledger.LoadSpec:
     """A spec that holds 5 GB of RAM at its least, 1 GB at its want."""
     need = ledger.Need(6000, least, 1000, 5000)

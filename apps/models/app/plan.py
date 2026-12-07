@@ -406,7 +406,14 @@ def _keep_or_restart(
 
 
 def _short(asked: ledger.Placement, existing: ledger.Instance) -> bool:
-    """Whether a request placed as `asked` needs more than `existing` holds."""
+    """Whether a request placed as `asked` needs more than `existing` holds.
+
+    Only at the same want: a different want is what its variant was seen
+    to hold since it loaded (`ledger.Engine.learns`), not what this
+    request needs, and counts from its next load.
+    """
+    if asked.need.want_mb != existing.placement.need.want_mb:
+        return False
     if existing.reserved_mb < asked.need.min_mb:
         return True
     return any(
