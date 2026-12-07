@@ -762,10 +762,11 @@ engines** — never another model manager, or two things would own the VRAM.
   like any other, and a model that cannot run on a device fails there and
   falls back. Its `--max-vram` is its grant less 512 MiB, since the
   budget leaves out the CUDA context (measured at most 487 MiB over a
-  budget that binds, decoding in tiles with four reference pictures, and
-  646 for FLUX.2 klein 4B with its encoder in RAM, whose want is set so
-  that its budget does not bind); below its weights and buffers it
-  keeps weights in RAM and works more slowly. The engine decides how a
+  budget that binds, decoding in tiles with four reference pictures); a
+  model that takes reference pictures is given 192 MiB less, from a
+  little above its least (FLUX.2 klein 4B with its encoder in RAM went 646
+  over with four), and is reserved that much more RAM; below its weights
+  and buffers it keeps weights in RAM and works more slowly. The engine decides how a
   request decodes: in one piece only when the grant is the whole want and
   the catalog says the want was measured in one piece (`one_piece`), and
   the request sends no reference pictures, in tiles otherwise (a picture

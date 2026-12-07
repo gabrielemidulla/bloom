@@ -29,10 +29,11 @@
 # `sd-server`; any other decodes in tiles. `sd-server` is given its grant
 # less 512 MiB as `--max-vram`, which covers weights and registered
 # buffers, not the CUDA context: decoding in tiles it went at most 487 MiB
-# over a budget that binds (646 for klein 4B with its encoder in RAM and
-# four references, which its want leaves unbound), in one piece up to 662. A model with `min_mb`
-# can be granted down to that next to models in use; it then decodes in
-# tiles, keeps in RAM the weights its budget leaves out, and is slower.
+# over a budget that binds, in one piece up to 662. A model with `ref_mb`
+# is given 192 less, a little above its least: klein 4B with its encoder
+# in RAM and four references went 646 over. A model with `min_mb` can be
+# granted down to that next to models in use; it then decodes in tiles,
+# keeps in RAM the weights its budget leaves out, and is slower.
 #
 # MEASURED on an RTX 3060 12 GB with sd.cpp f036d77, through the model
 # manager, December 2026 (`.claude/notes/gpu/IMAGES-MEASURED.md`): the

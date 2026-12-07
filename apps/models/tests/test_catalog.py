@@ -3,6 +3,7 @@
 from collections.abc import Callable
 import json
 import pathlib
+import types
 
 import pytest
 
@@ -101,6 +102,43 @@ def test_shipped_image_needs_cover_what_was_measured(
     assert need.want_mb - 512 >= peak + 200
     assert ledger.needs(gpu, need.want_mb)["cpu"] >= rss_whole
     assert ledger.needs(gpu, need.min_mb)["cpu"] >= rss_least
+
+
+@pytest.mark.parametrize(
+    ("references", "grant", "peak", "rss"),
+    [
+        # Measured with the encoder in RAM; past a budget that binds,
+        # sd-server held up to 646 MiB more, with four references.
+        (0, 6628, 5916, 3210),
+        (1, 6628, 4916, 3452),
+        (4, 6628, 6762, 5006),
+        (4, 5560, 5470, 5887),
+    ],
+)
+def test_klein_4b_with_references_stays_within_its_grant(
+    references: int, grant: int, peak: int, rss: int
+) -> None:
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant("flux.2-klein-4b-q4_0")
+    engine = sdcpp.SdCpp("sd-server", None, pathlib.Path("."), None)
+    spec = ledger.LoadSpec(
+        "klein",
+        "sdcpp",
+        (ledger.Placement("cuda:0", engine.need(variant, "cuda", 0)),),
+        60,
+        config=types.SimpleNamespace(references=True),
+    )
+    spec = sdcpp.for_references(spec, variant.memory, references)
+    measured_budget = grant - 512
+
+    budget = sdcpp.budget_mb(spec, "cuda:0", grant)
+
+    assert budget + peak - measured_budget <= grant
+    # Where it gives up budget, as much more of its weights waits in RAM.
+    held = rss + measured_budget - budget
+    assert ledger.needs(spec.placements[0], grant)["cpu"] >= held
 
 
 def test_on_the_cpu_an_image_model_holds_its_encoders_too() -> None:

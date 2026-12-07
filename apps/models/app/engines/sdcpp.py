@@ -41,10 +41,16 @@ _DONE = ("completed", "failed", "cancelled")
 # and the buffers it registers, not the CUDA context (docs/guides/backend.md
 # at f036d77). Measured on an RTX 3060 at most 487 MiB over a budget that
 # binds when it decodes in tiles (FLUX.2 klein 9B with four reference
-# pictures), but 646 for klein 4B with its encoder in RAM and four, which
-# its want leaves unbound; up to 662 over in one piece, which is why a
-# grant below the want decodes in tiles (see `catalog/image.yaml`).
+# pictures); up to 662 over in one piece, which is why a grant below the
+# want decodes in tiles (see `catalog/image.yaml`).
 _OUTSIDE_BUDGET_MB = 512
+# What a model that takes reference pictures may hold beyond that: klein
+# 4B with its encoder in RAM and four went 646 over a budget that binds,
+# at a grant of 6,628, so 134 past the grant. At its least for four it
+# went 422 over, so up to this above its least it keeps the budget it was
+# measured in there; and the budget it gives up keeps as much more of its
+# weights in RAM.
+_REFERENCES_OUTSIDE_MB = 192
 # System RAM an instance on a GPU holds at a full grant, for a model that
 # does not declare its measured `ram_mb`: in the catalog, SD3.5 and SDXL
 # hold 2,158 to 2,679 MiB resident, larger models and those keeping their
@@ -85,6 +91,7 @@ class Config:
             piece (`Memory.one_piece`).
         encoder_in_ram: Whether the text encoders' weights stay in RAM on
             a GPU (`Memory.encoder_in_ram`).
+        references: Whether it takes reference pictures (`Memory.ref_mb`).
     """
 
     model_dir: pathlib.Path
@@ -93,6 +100,7 @@ class Config:
     cfg_scale: float
     one_piece: bool = False
     encoder_in_ram: bool = False
+    references: bool = False
 
 
 class GenerationError(Exception):
@@ -211,6 +219,24 @@ def for_references(
     return dataclasses.replace(spec, placements=tuple(placements))
 
 
+def budget_mb(spec: ledger.LoadSpec, device: str, grant_mb: int) -> int:
+    """Returns the `--max-vram` of an instance granted `grant_mb` on a GPU.
+
+    It keeps weights in RAM rather than exceed its budget, so the grant is
+    the budget plus what `sd-server` holds beyond it.
+    """
+    budget = grant_mb - _OUTSIDE_BUDGET_MB
+    if spec.config.references:
+        least = next(
+            p.need.min_mb for p in spec.placements if p.device == device
+        )
+        budget = max(
+            budget - _REFERENCES_OUTSIDE_MB,
+            min(budget, least - _OUTSIDE_BUDGET_MB),
+        )
+    return max(budget, _OUTSIDE_BUDGET_MB)
+
+
 def tiles(instance: ledger.Instance, inputs: Inputs) -> bool:
     """Whether a request's pictures decode in tiles.
 
@@ -297,6 +323,8 @@ class SdCpp:
         least = min(memory.min_mb or want, want)
         ram = memory.ram_mb or _RAM_MB
         min_ram = memory.min_ram_mb or max(ram, _SHORT_RAM_MB + want - least)
+        if memory.ref_mb:
+            min_ram += _REFERENCES_OUTSIDE_MB
         return ledger.Need(want, least, ram, min_ram)
 
     def learns(self, instance: ledger.Instance) -> bool:
@@ -345,9 +373,7 @@ class SdCpp:
                 # They run once per prompt: copied in for it, at no
                 # measured cost, they leave the GPU to the diffusion model.
                 command += ["--params-backend", "te=cpu"]
-            # It keeps weights in RAM rather than exceed its budget, so the
-            # grant is the budget plus what the budget leaves out.
-            budget = max(grant_mb - _OUTSIDE_BUDGET_MB, _OUTSIDE_BUDGET_MB)
+            budget = budget_mb(spec, device, grant_mb)
             command += ["--max-vram", f"{budget / 1024:.2f}"]
         # It needs none of our settings, and has no business with our secrets.
         env = {

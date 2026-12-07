@@ -131,9 +131,10 @@ def test_with_references_the_ram_at_the_least_stays_reserved() -> None:
 
     [placement] = sdcpp.for_references(spec, memory, 4).placements
 
-    # The larger grant holds sampling, not more of its weights.
+    # The larger grant holds sampling, not more of its weights; above it,
+    # the budget references give up keeps more of them in RAM.
     assert placement.need.min_mb == 5560
-    assert ledger.needs(placement, 5560)["cpu"] == 6144
+    assert ledger.needs(placement, 5560)["cpu"] == 6144 + 192
 
 
 def test_the_least_for_references_is_never_above_the_want() -> None:
