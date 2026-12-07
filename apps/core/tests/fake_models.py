@@ -29,6 +29,8 @@ bound: dict[str, str] = {}
 unsatisfiable: set[str] = set()
 # Variants whose files are in the store; others need downloading.
 downloaded: set[str] = {"tiny-q4"}
+# The family of the tiny model, as an image model's would be.
+tiny_family: str | None = None
 # The query string of each library search, oldest first.
 searches: list[str] = []
 # Events to send, from the test thread.
@@ -171,6 +173,7 @@ def catalog() -> dict[str, Any]:
         "license": {"spdx": "MIT", "commercial": True},
         "context_max": 4096,
         "description": "A tiny model.",
+        "family": tiny_family,
         "variants": [variant],
     }
     return {"models": [model], "roles": {}}
@@ -480,7 +483,15 @@ def _library_settings() -> dict[str, Any]:
         "max_level": "pg13",
         "civitai_key": False,
         "hf_token": False,
-        "families": [{"id": "sdxl", "name": "SDXL", "loras": True}],
+        "families": [
+            {"id": "sdxl", "name": "SDXL", "loras": True},
+            {
+                "id": "sd3",
+                "name": "Stable Diffusion 3",
+                "loras": False,
+                "why_not": "Bloom cannot check SD3 LoRAs yet.",
+            },
+        ],
     }
 
 

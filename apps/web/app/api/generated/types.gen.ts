@@ -2101,6 +2101,74 @@ export type ModuleLogs = {
 };
 
 /**
+ * ModuleLora
+ *
+ * A LoRA in the library that a slot's model can draw with.
+ *
+ * Attributes:
+ * id: Its id, which `loras` in an image request and Load LoRA name.
+ * name: Its name for people.
+ * trained_words: Words that call it up in a prompt.
+ * covers: The parts of the model it changes: `model`,
+ * `text_encoder`.
+ */
+export type ModuleLora = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Trained Words
+     */
+    trained_words: Array<string>;
+    /**
+     * Covers
+     */
+    covers: Array<string>;
+};
+
+/**
+ * ModuleLoras
+ *
+ * The LoRAs a slot's image model can take.
+ *
+ * Attributes:
+ * family: The model's family, or None when nothing serves the slot
+ * or its model belongs to none.
+ * family_name: The family's name for people.
+ * supported: Whether Bloom applies LoRAs to that family.
+ * why_not: Why not, in words, when it does not.
+ * loras: The library's LoRAs for that family, newest first; empty
+ * when it takes none.
+ */
+export type ModuleLoras = {
+    /**
+     * Family
+     */
+    family: string | null;
+    /**
+     * Family Name
+     */
+    family_name: string | null;
+    /**
+     * Supported
+     */
+    supported: boolean;
+    /**
+     * Why Not
+     */
+    why_not: string | null;
+    /**
+     * Loras
+     */
+    loras: Array<ModuleLora>;
+};
+
+/**
  * ModulePlan
  *
  * What enabling a module will run and download, as a dry run.
@@ -5242,6 +5310,40 @@ export type GetOwnModelPlanResponses = {
 };
 
 export type GetOwnModelPlanResponse = GetOwnModelPlanResponses[keyof GetOwnModelPlanResponses];
+
+export type ListOwnSlotLorasData = {
+    body?: never;
+    path: {
+        /**
+         * Slot
+         */
+        slot: string;
+    };
+    query?: never;
+    url: '/api/v1/module/models/{slot}/loras';
+};
+
+export type ListOwnSlotLorasErrors = {
+    /**
+     * Client error
+     */
+    '4XX': ProblemDetails;
+    /**
+     * Server error
+     */
+    '5XX': ProblemDetails;
+};
+
+export type ListOwnSlotLorasError = ListOwnSlotLorasErrors[keyof ListOwnSlotLorasErrors];
+
+export type ListOwnSlotLorasResponses = {
+    /**
+     * Successful Response
+     */
+    200: ModuleLoras;
+};
+
+export type ListOwnSlotLorasResponse = ListOwnSlotLorasResponses[keyof ListOwnSlotLorasResponses];
 
 export type PublishEventData = {
     body: ModuleEvent;

@@ -144,6 +144,30 @@ class Models:
             "variant": found["variant"],
         }
 
+    async def loras(self, slot: str) -> dict[str, Any]:
+        """Returns the library's LoRAs that an image slot's model can take.
+
+        An admin adds LoRAs in Models › Find; offer people these by name,
+        and pass their ids as `loras` to `generate_image`.
+
+        Args:
+            slot: The slot name, e.g. `"painter"`.
+
+        Returns:
+            The model's `family` and `family_name` (None when nothing
+            serves the slot), whether Bloom applies LoRAs to it
+            (`supported`, with `why_not` in words when not), and `loras`:
+            each with `id`, `name`, `trained_words` and `covers`.
+
+        Raises:
+            bloom_sdk.BloomError: The call failed, e.g. the module lacks
+                the `models` permission.
+        """
+        response = await self._core.request(
+            "GET", f"/module/models/{slot}/loras"
+        )
+        return response.json()
+
     async def _slot(self, slot: str) -> dict[str, Any]:
         response = await self._core.request("GET", "/module/models")
         for found in response.json()["slots"]:
@@ -394,6 +418,7 @@ class Models:
         strength: float | None = None,
         mask_image: bytes | None = None,
         ref_images: Sequence[bytes] = (),
+        loras: Mapping[str, float] | None = None,
         on_progress: Progress | None = None,
     ) -> GeneratedImage:
         """Makes a picture from a prompt.
@@ -424,6 +449,8 @@ class Models:
                 as it is.
             ref_images: PNG, JPEG or WebP reference pictures, at most
                 4, shrunk to 1 MP between them.
+            loras: LoRAs to draw with, as library id to strength (1 is
+                full, negative inverts), at most 8; see `loras`.
             on_progress: Called with the fraction done, from 0 to 1; may
                 be a coroutine function.
 
@@ -435,7 +462,8 @@ class Models:
                 `feature_unsupported` and `parameter_out_of_range` (the
                 model cannot take a setting), `invalid_image` (a picture
                 cannot be read or is too large), `model_not_downloaded`,
-                `insufficient_memory`, `queue_full` (busy) and
+                `insufficient_memory`, `queue_full` (busy),
+                `lora_not_found`, `lora_incompatible` and
                 `generation_failed`.
         """
         body: dict[str, Any] = {
@@ -456,6 +484,11 @@ class Models:
             ("init_image", _base64(init_image)),
             ("mask_image", _base64(mask_image)),
             ("ref_images", [_base64(p) for p in ref_images] or None),
+            (
+                "loras",
+                [{"id": k, "strength": v} for k, v in (loras or {}).items()]
+                or None,
+            ),
         ):
             if value is not None:
                 body[name] = value
@@ -475,7 +508,9 @@ class Models:
         The nodes are Load Checkpoint (`sd.load_checkpoint`, the slot's
         model), CLIP Text Encode (`sd.encode_prompt`), Empty Latent Image
         (`sd.empty_latent`), VAE Encode (`sd.vae_encode`), KSampler
-        (`sd.sampler`) and exactly one VAE Decode (`sd.vae_decode`), each
+        (`sd.sampler`), Load LoRA (`sd.load_lora`, with both strengths equal)
+        and Load LoRA model only (`sd.load_lora_model_only`), naming a
+        library LoRA by id, and exactly one VAE Decode (`sd.vae_decode`), each
         `{"type": ..., "inputs": {...}}` with inputs by name: a value, or
         a link `{"from": <node id>, "output": <name>}`. The model manager
         folds them into one picture request, so the slot's model checks

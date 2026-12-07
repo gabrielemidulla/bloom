@@ -464,6 +464,27 @@ def test_module_learns_its_slots_context_window(admin: httpx.Client) -> None:
     assert plan["slots"][0]["context"] == seen["tokens"]
 
 
+@pytest.mark.parametrize(
+    ("family", "supported", "loras"),
+    [("sdxl", True, ["paper-cut"]), ("sd3", False, []), (None, False, [])],
+)
+def test_module_learns_the_loras_its_slot_model_takes(
+    admin: httpx.Client,
+    monkeypatch: pytest.MonkeyPatch,
+    family: str | None,
+    supported: bool,
+    loras: list[str],
+) -> None:
+    monkeypatch.setattr(fake_models, "tiny_family", family)
+
+    seen = admin.get("/api/modules/probe/loras").json()
+
+    assert seen["family"] == family
+    assert seen["supported"] is supported
+    assert (seen["why_not"] is None) is supported
+    assert [lora["id"] for lora in seen["loras"]] == loras
+
+
 def test_module_without_models_permission_is_not_told_its_models(
     admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:

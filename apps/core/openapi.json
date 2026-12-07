@@ -2365,6 +2365,60 @@
         }
       }
     },
+    "/api/v1/module/models/{slot}/loras": {
+      "get": {
+        "tags": [
+          "module"
+        ],
+        "summary": "List Own Slot Loras",
+        "description": "Lists the library's LoRAs that the model of a slot can draw with.\n\nThe library is the admin's to fill, in Models › Find; a module only\noffers what is there, so a person picks a LoRA by name and never\ntypes a path.",
+        "operationId": "list_own_slot_loras",
+        "parameters": [
+          {
+            "name": "slot",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "title": "Slot"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleLoras"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Client error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/module/events": {
       "post": {
         "tags": [
@@ -8297,6 +8351,99 @@
         ],
         "title": "ModuleLogs",
         "description": "The most recent lines a module printed, oldest first."
+      },
+      "ModuleLora": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "trained_words": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Trained Words"
+          },
+          "covers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Covers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "trained_words",
+          "covers"
+        ],
+        "title": "ModuleLora",
+        "description": "A LoRA in the library that a slot's model can draw with.\n\nAttributes:\n    id: Its id, which `loras` in an image request and Load LoRA name.\n    name: Its name for people.\n    trained_words: Words that call it up in a prompt.\n    covers: The parts of the model it changes: `model`,\n        `text_encoder`."
+      },
+      "ModuleLoras": {
+        "properties": {
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family"
+          },
+          "family_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Name"
+          },
+          "supported": {
+            "type": "boolean",
+            "title": "Supported"
+          },
+          "why_not": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why Not"
+          },
+          "loras": {
+            "items": {
+              "$ref": "#/components/schemas/ModuleLora"
+            },
+            "type": "array",
+            "title": "Loras"
+          }
+        },
+        "type": "object",
+        "required": [
+          "family",
+          "family_name",
+          "supported",
+          "why_not",
+          "loras"
+        ],
+        "title": "ModuleLoras",
+        "description": "The LoRAs a slot's image model can take.\n\nAttributes:\n    family: The model's family, or None when nothing serves the slot\n        or its model belongs to none.\n    family_name: The family's name for people.\n    supported: Whether Bloom applies LoRAs to that family.\n    why_not: Why not, in words, when it does not.\n    loras: The library's LoRAs for that family, newest first; empty\n        when it takes none."
       },
       "ModulePlan": {
         "properties": {

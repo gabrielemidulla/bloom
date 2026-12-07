@@ -166,6 +166,7 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `PUT` | `/api/v1/module/settings` | Module token | Replaces the calling module's settings; the module validates them. |
 | `POST` | `/api/v1/module/busy` | Module token | Keeps the calling module running while it holds this call open. |
 | `GET` | `/api/v1/module/models` | Module token | Says which model serves each of the calling module's slots. |
+| `GET` | `/api/v1/module/models/{slot}/loras` | Module token | Lists the library's LoRAs that the model of one of the calling module's slots can take. |
 | `POST` | `/api/v1/module/events` | Module token | Pushes an event from the calling module to dashboards. |
 | `POST` | `/api/v1/module/items/changed` | Module token | Tells dashboards that the calling module's items changed. |
 
@@ -195,6 +196,15 @@ Descriptions are from the OpenAPI document. For a route's fields, read the schem
 | `DELETE` | `/api/v1/models/providers/{provider_id}` | `models:manage`; tool, destructive | Removes a cloud provider and its key. |
 | `POST` | `/api/v1/models/providers/{provider_id}/test` | `models:manage` | Asks a provider for its models, which also tests its key. |
 | `PUT` | `/api/v1/models/providers/{provider_id}/models` | `models:manage`; tool, write | Chooses which of a provider's models roles may be bound to. |
+| `GET` | `/api/v1/models/library/search` | `models:read` | Searches Civitai or Hugging Face for LoRAs Bloom could add; what the settings leave out is never listed. |
+| `GET` | `/api/v1/models/library/sources/{source}/versions/{version_id}` | `models:read` | Says what a file is before it downloads, and whether Bloom can add it. |
+| `POST` | `/api/v1/models/library/imports` | `models:manage` | Starts adding a file to the library, once it passes every check. |
+| `GET` | `/api/v1/models/library/imports` | `models:read` | Lists imports since the model manager started, newest first. |
+| `GET` | `/api/v1/models/library/entries` | `models:read` | Lists the LoRAs in the library. |
+| `DELETE` | `/api/v1/models/library/entries/{entry_id}` | `models:manage` | Deletes a LoRA and its file, unless a picture is being drawn with it. |
+| `GET` | `/api/v1/models/library/settings` | `models:read` | The library's ceiling, which keys are set (never the keys), and which families take LoRAs. |
+| `PATCH` | `/api/v1/models/library/settings` | `models:manage` | Changes the ceiling, or sets or removes the Civitai key or Hugging Face token. |
+| `GET` | `/api/v1/models/library/thumbnails/{thumbnail_id}` | `models:read` | A search result's picture, re-encoded as WebP; blurred unless rated PG. |
 
 ### Tools, approvals and audit
 

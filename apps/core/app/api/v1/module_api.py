@@ -6,8 +6,10 @@ from typing import Annotated, Any
 
 import fastapi
 from fastapi import concurrency
+import pydantic
 
 from app import deps
+from app import manager_schemas as ms
 from app import model_manager
 from app import problems
 from app import registry
@@ -96,6 +98,73 @@ async def get_own_model_plan(
     module = module_registry.get(module_id)
     assert module is not None and module.manifest is not None
     return await model_manager.plan(models_client, module.manifest)
+
+
+@router.get("/models/{slot}/loras")
+async def list_own_slot_loras(
+    slot: Annotated[str, fastapi.Path(max_length=64)],
+    module_id: deps.CallingModule,
+    module_registry: deps.Registry,
+    models_client: deps.ModelsClient,
+) -> schemas.ModuleLoras:
+    """Lists the library's LoRAs that the model of a slot can draw with.
+
+    The library is the admin's to fill, in Models › Find; a module only
+    offers what is there, so a person picks a LoRA by name and never
+    types a path.
+    """
+    require_permission(module_registry, module_id, "models")
+    module = module_registry.get(module_id)
+    assert module is not None and module.manifest is not None
+    plan, catalog, settings, entries = await asyncio.gather(
+        model_manager.plan(models_client, module.manifest),
+        model_manager.call(models_client, "GET", "/catalog"),
+        model_manager.call(models_client, "GET", "/library/settings"),
+        model_manager.call(models_client, "GET", "/library/entries"),
+    )
+    served = next((s.model for s in plan.slots if s.slot == slot), None)
+    family = next(
+        (
+            model.family
+            for model in ms.CatalogOut.model_validate(catalog).models
+            if model.id == served
+        ),
+        None,
+    )
+    found = next(
+        (
+            each
+            for each in ms.LibrarySettingsOut.model_validate(settings).families
+            if each.id == family
+        ),
+        None,
+    )
+    if found is None:
+        return schemas.ModuleLoras(
+            family=None,
+            family_name=None,
+            supported=False,
+            why_not="No image model with a known family serves this slot.",
+            loras=[],
+        )
+    return schemas.ModuleLoras(
+        family=found.id,
+        family_name=found.name,
+        supported=found.loras,
+        why_not=found.why_not,
+        loras=[
+            schemas.ModuleLora(
+                id=entry.id,
+                name=entry.name,
+                trained_words=entry.trained_words,
+                covers=list(entry.covers),
+            )
+            for entry in pydantic.TypeAdapter(
+                list[ms.LibraryEntryOut]
+            ).validate_python(entries)
+            if found.loras and entry.family == found.id
+        ],
+    )
 
 
 @router.post("/events", status_code=http.HTTPStatus.NO_CONTENT)

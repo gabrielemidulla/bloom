@@ -65,6 +65,7 @@ With its per-run token, `BLOOM_MODULE_TOKEN`, a module can call:
 | `GET`/`PUT /api/v1/module/settings` | Nothing. Its own settings only. |
 | `POST /api/v1/module/events` | The `events` permission. |
 | `GET /api/v1/module/models` | The `models` permission. Which model serves each of its own slots. |
+| `GET /api/v1/module/models/{slot}/loras` | The `models` permission. The library's LoRAs its slot's model can take, by id and name; never a path. |
 | `/api/v1/inference/v1/*` | The `models` permission, and it can only name its own slots. |
 | `GET /api/v1/tools`, `POST /api/v1/tools/{name}/calls`, `GET /api/v1/tools/calls/{id}` | The `tools` permission, and a user's delegation: see below. |
 

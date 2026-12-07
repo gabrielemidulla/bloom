@@ -216,7 +216,24 @@ if can and can["ref_images"]:
     )
 ```
 
-A picture can also be asked as a graph of ComfyUI's classic nodes (Load Checkpoint, CLIP Text Encode, Empty Latent Image or VAE Encode, KSampler, VAE Decode), as the Lab's Sampling nodes do. The model manager folds the graph into the same request, so the same checks apply; what one request cannot say fails with `not_expressible`, and the error's `node` names the node:
+### LoRAs
+
+A LoRA nudges an image model toward a style, a character or a subject. An admin adds them to Bloom's library in Models › Find, from Civitai or Hugging Face; Bloom checks each one and records the family of models it was made for. A module never names a file: it offers people the library's LoRAs that fit its slot's model and passes their ids.
+
+```python
+found = await app.models.loras("painter")
+if found["supported"] and found["loras"]:
+    lora = found["loras"][0]
+    picture = await app.models.generate_image(
+        "painter",
+        f"A fox in snow, {', '.join(lora['trained_words'])}",
+        loras={lora["id"]: 0.8},
+    )
+```
+
+Show a LoRA's `trained_words`: many do little until the prompt has them. When `supported` is false, `why_not` says why in words people can read. A LoRA the model cannot take fails with `lora_incompatible`, one no longer in the library with `lora_not_found`. A LoRA costs memory as the model does, and is counted before the model loads.
+
+A picture can also be asked as a graph of ComfyUI's classic nodes (Load Checkpoint, Load LoRA, CLIP Text Encode, Empty Latent Image or VAE Encode, KSampler, VAE Decode), as the Lab's Sampling nodes do. The model manager folds the graph into the same request, so the same checks apply; what one request cannot say fails with `not_expressible`, and the error's `node` names the node:
 
 ```python
 clip = {"from": "load", "output": "clip"}
