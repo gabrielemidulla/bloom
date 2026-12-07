@@ -398,6 +398,25 @@ def test_the_reference_lists_every_node_type_as_it_is() -> None:
     assert _table() in _DOCS.read_text()
 
 
+def test_a_migration_never_drops_a_link() -> None:
+    found = _workflow(
+        photo={"type": "lab.picture"},
+        keep={
+            "type": "lab.save_image",
+            "version": 1,
+            "inputs": {
+                "image": _link("photo", "image"),
+                "images": _link("photo", "image"),
+            },
+        },
+    )
+
+    migrated = workflow.migrate(found)
+
+    assert set(migrated.nodes["keep"].inputs) == {"image", "images"}
+    assert ("keep", "image", "unknown_input") in _codes(migrated)
+
+
 def test_every_older_version_has_a_migration() -> None:
     for spec in workflow.NODE_TYPES:
         for version in range(1, spec.version):

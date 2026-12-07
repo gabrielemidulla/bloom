@@ -718,9 +718,14 @@ MIGRATIONS: dict[tuple[str, int], Callable[[Node], Node]] = {
 
 
 def _renamed(node: Node, **names: str) -> Node:
-    """A node with inputs renamed, `old="new"`."""
+    """A node with inputs renamed, `old="new"`.
+
+    An input whose new name is taken keeps its old one, so it is not lost:
+    `validate` then names it as an input the type no longer has.
+    """
     inputs = {
-        names.get(name, name): value for name, value in node.inputs.items()
+        name if names.get(name) in node.inputs else names.get(name, name): value
+        for name, value in node.inputs.items()
     }
     return node.model_copy(update={"inputs": inputs})
 
