@@ -237,7 +237,7 @@ class LibraryEntry(pydantic.BaseModel):
 
     Attributes:
         id: Its id, which requests name (`civitai-<version>` or
-            `hf-<hash>`).
+            `hf-<hash>` of its repository and revision).
         kind: `lora`.
         name: Its name.
         creator: Who made it.
@@ -826,8 +826,14 @@ class Library:
             family_name=family.name,
             nsfw_level=level,
         )
-        entry = self._entry_id("hf", card)
-        card.added = entry if entry in self.entries else None
+        card.added = next(
+            (
+                entry.id
+                for entry in self.entries.values()
+                if entry.origin.source == "hf" and entry.origin.id == card.id
+            ),
+            None,
+        )
         return card
 
     async def _hf_offer(self, version: str) -> LibraryOffer:
@@ -925,10 +931,14 @@ class Library:
             )
         return _family_refusal(family)
 
-    def _entry_id(self, source: Source, card: LibraryCard) -> str:
+    def _entry_id(self, source: Source, offer: LibraryOffer) -> str:
         if source == "civitai":
-            return f"civitai-{card.id}"
-        return "hf-" + hashlib.sha256(card.id.encode()).hexdigest()[:16]
+            return f"civitai-{offer.id}"
+        # By revision, as Civitai's by version: another file is another
+        # entry, so nothing keyed by an id (the Lab's cache) mistakes one
+        # for the other.
+        named = f"{offer.id}@{offer.version}"
+        return "hf-" + hashlib.sha256(named.encode()).hexdigest()[:16]
 
     # Imports.
 

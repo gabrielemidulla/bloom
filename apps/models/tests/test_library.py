@@ -761,6 +761,15 @@ def test_hugging_face_search_and_import(
     assert "cannot check what it depicts" in offer["unchecked"]
     assert done["status"] == "completed", done
     assert done["entry"].startswith("hf-")
+    again = client.get(
+        "/library/search", params={"source": "hf", "family": "sdxl"}
+    ).json()
+    assert again["items"][0]["added"] == done["entry"]
+    # Another revision of the repository would be another entry.
+    other = library.Library._entry_id(
+        None, "hf", library.LibraryOffer(**{**offer, "version": "0" * 12})
+    )
+    assert other != done["entry"]
 
 
 def test_a_gated_repository_needs_a_token(
