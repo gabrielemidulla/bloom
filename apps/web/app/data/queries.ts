@@ -30,6 +30,7 @@ import type {
   LibrarySettingsIn,
   LoginRequest,
   Me,
+  ModelsGetLibraryThumbnailData,
   ModuleInstall,
   PasswordChange,
   ProfileUpdate,
@@ -486,7 +487,11 @@ export const useUpdateLibrarySettings = () =>
  * comes blurred unless `reveal`.
  */
 export const libraryThumbnail = (id: string, reveal = false) =>
-  `/api/v1/models/library/thumbnails/${id}${reveal ? '?reveal=true' : ''}`;
+  api.client.buildUrl<ModelsGetLibraryThumbnailData>({
+    url: '/api/v1/models/library/thumbnails/{thumbnail_id}',
+    path: {thumbnail_id: id},
+    query: reveal ? {reveal} : undefined,
+  });
 
 /**
  * The catalog, roles and modules for code outside a render (the bridge),
