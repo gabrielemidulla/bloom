@@ -135,6 +135,8 @@ def test_with_references_the_ram_at_the_least_stays_reserved() -> None:
     # the budget references give up keeps more of them in RAM.
     assert placement.need.min_mb == 5560
     assert ledger.needs(placement, 5560)["cpu"] == 6144 + 192
+    # At its want too, where the budget is as much less.
+    assert ledger.needs(placement, need.want_mb)["cpu"] == 2816 + 192
 
 
 def test_the_least_for_references_is_never_above_the_want() -> None:

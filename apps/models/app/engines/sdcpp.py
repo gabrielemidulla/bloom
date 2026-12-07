@@ -326,6 +326,9 @@ class SdCpp:
         ram = memory.ram_mb or _RAM_MB
         min_ram = memory.min_ram_mb or max(ram, _SHORT_RAM_MB + want - least)
         if memory.ref_mb:
+            # Its budget is that much less at every grant past a little
+            # above its least, its want included (`budget_mb`).
+            ram += _REFERENCES_OUTSIDE_MB
             min_ram += _REFERENCES_OUTSIDE_MB
         return ledger.Need(want, least, ram, min_ram)
 
