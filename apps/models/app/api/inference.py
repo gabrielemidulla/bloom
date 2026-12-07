@@ -419,7 +419,7 @@ async def _draw(
             for count in range(references, -1, -1)
         ]
         spec, *fewer = [
-            sdcpp.for_loras(plain, file_mb, beside_mb)
+            sdcpp.for_loras(plain, loras, file_mb, beside_mb)
             for plain in without_loras
         ]
         width, height = sdcpp.fit_size(body.size, model.image.size)
@@ -570,7 +570,8 @@ def _loras(
 
     Returns:
         The LoRAs to apply; their names for people; their files' MiB; the
-        MiB they hold in RAM beside their files (`sdcpp.for_loras`).
+        MiB of weights they change, or `RUNTIME_LORA_MB` each for those
+        applied as the model samples (`sdcpp.for_loras`).
 
     Raises:
         problems.ProblemError: One is not in the library, or not made for
@@ -628,6 +629,7 @@ def _loras(
                 name=f"{entry.id}{suffix}",
                 blob=rt.store.blob(entry.sha256),
                 multiplier=asked.strength,
+                merged=fit is None or not fit.at_runtime,
             )
         )
         names.append(entry.name)

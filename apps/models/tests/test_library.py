@@ -1031,7 +1031,39 @@ def test_a_picture_is_drawn_with_library_loras(
             f"{entry}.safetensors",
             data_dir / "blobs" / "sha256" / sha256,
             0.7,
+            merged=True,
         ),
+    )
+
+
+def test_other_merged_loras_restart_the_painter_and_say_why(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-xl-f16")
+
+    def codes(reply: httpx.Response) -> list[str]:
+        assert reply.status_code == 200, reply.text
+        return [note["code"] for note in reply.json()["notes"]]
+
+    codes(_draw(client))
+    first = codes(_draw(client, loras=[{"id": entry, "strength": 1.0}]))
+    again = codes(_draw(client, loras=[{"id": entry, "strength": 1.0}]))
+    plain = codes(_draw(client))
+    other = codes(_draw(client, loras=[{"id": entry, "strength": 0.5}]))
+
+    # Started without LoRAs, then for 1.0, then for 0.5; the picture
+    # without LoRAs ran beside the merged copy its engine already held.
+    assert len(engine.spawned) == 3
+    assert (first, again, plain, other) == (
+        ["restarted"],
+        [],
+        [],
+        ["restarted"],
     )
 
 
@@ -1046,9 +1078,14 @@ def test_a_lora_is_priced_into_the_load(
     priced = []
     for_loras = sdcpp.for_loras
 
-    def spy(spec: object, file_mb: int, beside_mb: int) -> object:
-        priced.append((file_mb, beside_mb))
-        return for_loras(spec, file_mb, beside_mb)
+    def spy(
+        spec: object,
+        found: tuple[sdcpp.Lora, ...],
+        file_mb: int,
+        beside_mb: int,
+    ) -> object:
+        priced.append((file_mb, beside_mb, [lora.merged for lora in found]))
+        return for_loras(spec, found, file_mb, beside_mb)
 
     monkeypatch.setattr(sdcpp, "for_loras", spy)
 
@@ -1056,7 +1093,7 @@ def test_a_lora_is_priced_into_the_load(
 
     # Merged: its file, and the base's layers it changes (one element
     # each here).
-    assert priced == [(-(-len(content) // 2**20), 1)]
+    assert priced == [(-(-len(content) // 2**20), 1, [True])]
 
 
 def test_a_lora_applied_at_runtime_is_priced_at_its_file_and_margin(
@@ -1070,9 +1107,14 @@ def test_a_lora_applied_at_runtime_is_priced_at_its_file_and_margin(
     priced = []
     for_loras = sdcpp.for_loras
 
-    def spy(spec: object, file_mb: int, beside_mb: int) -> object:
-        priced.append((file_mb, beside_mb))
-        return for_loras(spec, file_mb, beside_mb)
+    def spy(
+        spec: object,
+        found: tuple[sdcpp.Lora, ...],
+        file_mb: int,
+        beside_mb: int,
+    ) -> object:
+        priced.append((file_mb, beside_mb, [lora.merged for lora in found]))
+        return for_loras(spec, found, file_mb, beside_mb)
 
     monkeypatch.setattr(sdcpp, "for_loras", spy)
     # As if the model were quantized, as klein's q4_0 is.
@@ -1080,7 +1122,9 @@ def test_a_lora_applied_at_runtime_is_priced_at_its_file_and_margin(
 
     _draw(client, loras=[{"id": entry}])
 
-    assert priced == [(-(-len(content) // 2**20), sdcpp.RUNTIME_LORA_MB)]
+    assert priced == [
+        (-(-len(content) // 2**20), sdcpp.RUNTIME_LORA_MB, [False])
+    ]
 
 
 def test_loras_no_device_can_hold_are_refused_naming_them(
@@ -1096,9 +1140,14 @@ def test_loras_no_device_can_hold_are_refused_naming_them(
     _ready(client, "painter-xl-f16")
     for_loras = sdcpp.for_loras
 
-    def heavy(spec: object, file_mb: int, beside_mb: int) -> object:
+    def heavy(
+        spec: object,
+        found: tuple[sdcpp.Lora, ...],
+        file_mb: int,
+        beside_mb: int,
+    ) -> object:
         # As if it changed a terabyte of weights: no RAM holds that.
-        return for_loras(spec, file_mb, beside_mb + 2**20 if file_mb else 0)
+        return for_loras(spec, found, file_mb, beside_mb + 2**20)
 
     monkeypatch.setattr(sdcpp, "for_loras", heavy)
 

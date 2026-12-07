@@ -895,20 +895,30 @@ def test_a_lora_link_stays_until_the_last_job_drawing_with_it_ends(
     assert blob.stat().st_nlink == 1
 
 
-def test_loras_add_their_files_and_what_they_change_to_the_need() -> None:
-    need = ledger.Need(6000, 2000, 2500, 3000)
-    spec = ledger.LoadSpec(
-        key="painter-q4",
+def _painter_spec() -> ledger.LoadSpec:
+    return ledger.LoadSpec(
+        key="painter",
         engine="sdcpp",
         placements=(
-            ledger.Placement("cuda:0", need),
+            ledger.Placement("cuda:0", ledger.Need(6000, 2000, 2500, 3000)),
             ledger.Placement("cpu", ledger.Need(7000, 7000)),
         ),
         keep_alive=60,
-        config=None,
+        config=sdcpp.Config(pathlib.Path("m"), {}, 4, 1.0),
     )
 
-    found = sdcpp.for_loras(spec, 200, 900)
+
+def _loras(merged: bool) -> tuple[sdcpp.Lora, ...]:
+    return (
+        sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, merged),
+        sdcpp.Lora("b.safetensors", pathlib.Path("b"), 0.5, merged),
+    )
+
+
+def test_loras_add_their_files_and_what_they_change_to_the_need() -> None:
+    spec = _painter_spec()
+
+    found = sdcpp.for_loras(spec, _loras(merged=False), 200, 900)
 
     gpu, cpu = (p.need for p in found.placements)
     # The want stays: the plan grows only an instance of the same want.
@@ -917,7 +927,36 @@ def test_loras_add_their_files_and_what_they_change_to_the_need() -> None:
     assert cpu == ledger.Need(7000, 7000, 1100)
     # Never on a slower kind of device than the model alone.
     assert found.plain is spec
-    assert sdcpp.for_loras(spec, 0, 0) is spec
+    # Applied as the model samples, they run on any instance of it.
+    assert found.merged == ()
+    assert sdcpp.for_loras(spec, (), 0, 0) is spec
+
+
+def test_merged_loras_are_priced_as_measured_and_name_their_engine() -> None:
+    spec = _painter_spec()
+
+    found = sdcpp.for_loras(spec, _loras(merged=True), 200, 900)
+
+    gpu, cpu = (p.need for p in found.placements)
+    # RAM: their files and 1.4 times what they change; on a GPU, 4.5
+    # times their files past the model's want and least.
+    assert gpu == ledger.Need(6900, 2900, 2500 + 1460, 3000 + 1460)
+    assert cpu == ledger.Need(7000, 7000, 1460)
+    assert found.merged == (("a.safetensors", 1.0), ("b.safetensors", 0.5))
+    assert found.plain is spec
+
+
+def test_merged_loras_leave_their_engine_the_budget_of_the_model_alone() -> (
+    None
+):
+    spec = _painter_spec()
+    merged = sdcpp.for_loras(spec, _loras(merged=True), 200, 900)
+    applied = sdcpp.for_loras(spec, _loras(merged=False), 200, 900)
+
+    # What they take past it is outside `--max-vram`.
+    assert sdcpp.budget_mb(merged, "cuda:0", 6900) == 6000 - 512
+    assert sdcpp.budget_mb(merged, "cuda:0", 4000) == 4000 - 900 - 512
+    assert sdcpp.budget_mb(applied, "cuda:0", 6000) == 6000 - 512
 
 
 def test_sdcpp_spawn_failure_removes_the_directory(

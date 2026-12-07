@@ -119,11 +119,14 @@ class Lora:
             library id and format's suffix, never anything a person typed.
         blob: Its file in the store.
         multiplier: Its strength.
+        merged: Whether `sd-server` merges it into the weights rather
+            than apply it as the model samples (`lora.Fit.at_runtime`).
     """
 
     name: str
     blob: pathlib.Path
     multiplier: float
+    merged: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -358,10 +361,22 @@ def for_references(
 # at most +196 MiB for a 353 MiB file on klein 4B q4_0, so its file and this
 # margin cover it.
 RUNTIME_LORA_MB = 64
+# RAM merged LoRAs hold beside their files, per MiB of the weights they
+# change (`lora.Fit.covered_bytes`): measured on SDXL Lightning fp16, a
+# fresh engine, after a second picture with them, 1.375 for Pixel Art XL
+# (4,213 MiB changed), 1.0 for a watercolor LoRA (1,823 MiB).
+MERGED_RAM = 1.4
+# What they take on a GPU past what the model alone samples in, outside the
+# engine's budget, per MiB of their files: measured on the same, its peak
+# rose by 724 MiB for Pixel Art XL (163 MiB), 40 for the watercolor (12).
+MERGED_GPU = 4.5
 
 
 def for_loras(
-    spec: ledger.LoadSpec, file_mb: int, beside_mb: int
+    spec: ledger.LoadSpec,
+    loras: tuple[Lora, ...],
+    file_mb: int,
+    beside_mb: int,
 ) -> ledger.LoadSpec:
     """Returns `spec` with what a request's LoRAs add to its need.
 
@@ -369,24 +384,37 @@ def for_loras(
     LoRA it applies as it samples (a quantized model, `lora.Fit`) holds
     no more: applied at runtime, measured on FLUX.2 klein 4B q4_0 (a
     353 MiB file: +354 MiB on the GPU, at most +196 MiB of RAM), so RAM
-    beside its file is `RUNTIME_LORA_MB`. One merged into the weights
-    may copy every weight it changes into RAM: a prior, not measured,
-    so RAM beside its file is those weights. Either way the files and
-    what is beside them are RAM held beside the grant (`Need.ram_mb`),
-    on any device; on a GPU the least also grows by the files, that they
-    fit beside the least it samples in. The want stays the model's: the
-    plan grows an instance whose want is the request's (`plan._short`).
-    As with reference pictures (`for_references`), the request runs on
-    no slower kind of device than the model alone would (`plain`).
+    beside its file is `RUNTIME_LORA_MB`. The want stays the model's:
+    the plan grows an instance whose want is the request's
+    (`plan._short`).
+
+    One merged into the weights copies every weight it changes, and
+    `sd-server` keeps a merged copy for every set of LoRAs and strengths
+    it is asked for until it stops (its model cache, at f036d77), so the
+    request runs only on an instance started for that set
+    (`LoadSpec.merged`). In RAM it holds those weights and more
+    (`MERGED_RAM`); on a GPU it samples past its budget (`MERGED_GPU`),
+    so its want and least grow by that, which its budget leaves out
+    (`budget_mb`).
+
+    Either way the files and what is beside them are RAM held beside the
+    grant (`Need.ram_mb`), on any device; on a GPU the least also grows
+    by the files, that they fit beside the least it samples in. As with
+    reference pictures (`for_references`), the request runs on no slower
+    kind of device than the model alone would (`plain`).
 
     Args:
         spec: What to load.
-        file_mb: The LoRAs' files, in MiB.
-        beside_mb: What they hold in RAM beside their files, in MiB.
+        loras: The LoRAs it draws with.
+        file_mb: Their files, in MiB.
+        beside_mb: What they change of the model's weights, for those
+            merged into them, or else `RUNTIME_LORA_MB` each, in MiB.
     """
-    if not file_mb:
+    if not loras:
         return spec
-    ram = file_mb + beside_mb
+    merged = any(lora.merged for lora in loras)
+    ram = file_mb + (math.ceil(beside_mb * MERGED_RAM) if merged else beside_mb)
+    past = math.ceil(file_mb * MERGED_GPU) if merged else 0
     placements = []
     for placement in spec.placements:
         need = dataclasses.replace(
@@ -397,12 +425,20 @@ def for_loras(
             else placement.need.min_ram_mb + ram,
         )
         if placement.device != "cpu":
+            want = need.want_mb + past
             need = dataclasses.replace(
-                need, min_mb=min(need.want_mb, need.min_mb + file_mb)
+                need,
+                want_mb=want,
+                min_mb=min(want, need.min_mb + max(file_mb, past)),
             )
         placements.append(dataclasses.replace(placement, need=need))
     return dataclasses.replace(
-        spec, placements=tuple(placements), plain=spec.plain or spec
+        spec,
+        placements=tuple(placements),
+        plain=spec.plain or spec,
+        merged=tuple((lora.name, lora.multiplier) for lora in loras)
+        if merged
+        else (),
     )
 
 
@@ -410,9 +446,16 @@ def budget_mb(spec: ledger.LoadSpec, device: str, grant_mb: int) -> int:
     """Returns the `--max-vram` of an instance granted `grant_mb` on a GPU.
 
     It keeps weights in RAM rather than exceed its budget, so the grant is
-    the budget plus what `sd-server` holds beyond it.
+    the budget plus what `sd-server` holds beyond it: for merged LoRAs,
+    what they add to the want (`for_loras`).
     """
     budget = grant_mb - _OUTSIDE_BUDGET_MB
+    if spec.merged:
+        wants = [
+            next(p.need.want_mb for p in s.placements if p.device == device)
+            for s in (spec, spec.plain)
+        ]
+        budget -= wants[0] - wants[1]
     if spec.config.references:
         least = next(
             p.need.min_mb for p in spec.placements if p.device == device
