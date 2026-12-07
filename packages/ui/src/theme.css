@@ -72,6 +72,14 @@
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-on-art: var(--on-art);
+  --color-socket-text: var(--socket-text);
+  --color-socket-number: var(--socket-number);
+  --color-socket-image: var(--socket-image);
+  --color-socket-model: var(--socket-model);
+  --color-socket-clip: var(--socket-clip);
+  --color-socket-vae: var(--socket-vae);
+  --color-socket-conditioning: var(--socket-conditioning);
+  --color-socket-latent: var(--socket-latent);
 
   --radius-*: initial;
   --radius-sm: var(--radius-chip);

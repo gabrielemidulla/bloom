@@ -994,8 +994,9 @@ keeps its own state in SQLite so it needs nothing but a data directory.
 ## Dashboard (`apps/web`)
 
 React Router SPA, Tailwind v4, shadcn/ui, generated client from core's
-OpenAPI. Monochrome with grainy colour art (`Art` in `@bloom/ui`), light and
-dark, Inter, large radii, generous padding, quiet transitions. In production
+OpenAPI. Monochrome with grainy colour art (`Art` in `@bloom/ui`); colour
+otherwise only for state and for data types on the Lab's canvas (sockets and
+wires, the `socket-*` tokens). Light and dark, Inter, large radii, generous padding, quiet transitions. In production
 core serves the built files.
 
 Screens: setup (first admin, the modules to start with, a chat model), sign
