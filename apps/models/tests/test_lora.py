@@ -3,6 +3,8 @@
 Every case is a real file's tensor table (see `tests/loras.py`).
 """
 
+import dataclasses
+
 import pytest
 
 from app import catalog
@@ -58,6 +60,23 @@ def test_a_lora_covers_all_of_its_own_base(name: str, family: str) -> None:
 
     assert found.coverage >= lora.MIN_COVERAGE
     assert found.covered_bytes > 0
+
+
+def test_a_lora_that_changes_the_text_encoders_covers_them_too() -> None:
+    base = [loras.header("base-sdxl")]
+    encoders = sum(
+        tensor.nbytes
+        for name, tensor in base[0].tensors.items()
+        if name.startswith("conditioner.")
+    )
+    both = lora.shape(loras.header("lora-sdxl"))
+    model = dataclasses.replace(both, covers=frozenset({"model"}))
+
+    assert encoders > 0
+    assert (
+        lora.fit(both, base).covered_bytes
+        == lora.fit(model, base).covered_bytes + encoders
+    )
 
 
 @pytest.mark.parametrize(

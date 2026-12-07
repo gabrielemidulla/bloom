@@ -180,6 +180,10 @@ def module(name: str) -> tuple[Part, str] | None:
     return "model", _canonical(layer.replace(".", "_"))
 
 
+# Where a checkpoint's text encoders' tensors are.
+_ENCODERS = ("cond_stage_model.", "conditioner.", "text_encoders.")
+
+
 def base_module(name: str) -> str | None:
     """A base model's diffusion-model tensor, spelt as `module` spells it.
 
@@ -189,15 +193,7 @@ def base_module(name: str) -> str | None:
     Returns:
         The layer, or None for a tensor of a text encoder or the VAE.
     """
-    if name.startswith(
-        (
-            "first_stage_model.",
-            "cond_stage_model.",
-            "conditioner.",
-            "text_encoders.",
-            "vae.",
-        )
-    ):
+    if name.startswith((*_ENCODERS, "first_stage_model.", "vae.")):
         return None
     for prefix in ("model.diffusion_model.", "diffusion_model."):
         name = name.removeprefix(prefix)
@@ -442,7 +438,8 @@ class Fit:
         coverage: The share of the layers it changes that the model has.
         missing: Some of the layers the model lacks, for the curious.
         covered_bytes: What the model's layers it changes take in the
-            model's file: what merging the update may copy.
+            model's file, with its text encoders where it changes them
+            and the file holds them: what merging the update may copy.
         at_runtime: Whether `sd-server` applies it as it samples rather
             than merging it into the weights (`tensors.quantized`).
     """
@@ -469,12 +466,19 @@ def fit(lora: Shape, base: Iterable[tensors.Header]) -> Fit:
     # LoRA into the weights unless any weight of the model is quantized:
     # then it applies it as it samples, keeping its file on the device.
     at_runtime = False
+    # A LoRA that changes the text encoders may copy them as well, where
+    # the model's file holds them (an SDXL checkpoint).
+    encoders = 0
     for header in base:
         for name, tensor in header.tensors.items():
             at_runtime = at_runtime or tensors.quantized(tensor)
             layer = base_module(name)
             if layer is not None:
                 sizes[layer] = sizes.get(layer, 0) + tensor.nbytes
+            elif name.startswith(_ENCODERS):
+                encoders += tensor.nbytes
+    if "text_encoder" not in lora.covers:
+        encoders = 0
     flux = any(layer.startswith("double_blocks_") for layer in sizes)
     fused = any(layer.endswith("_attention_qkv") for layer in sizes)
     wanted = set(lora.layers)
@@ -489,6 +493,6 @@ def fit(lora: Shape, base: Iterable[tensors.Header]) -> Fit:
     return Fit(
         len(present) / len(wanted),
         missing,
-        sum(sizes[layer] for layer in present),
+        sum(sizes[layer] for layer in present) + encoders,
         at_runtime,
     )
