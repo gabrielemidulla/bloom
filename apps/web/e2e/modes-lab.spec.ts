@@ -602,6 +602,57 @@ test.describe('LoRAs', () => {
       ]);
   });
 
+  test('a graph through a Load LoRA draws with the LoRA', async ({
+    page,
+    mode,
+  }) => {
+    test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+    await drawWithSdxl(page);
+    await openLab(page);
+    const starters = (await (
+      await page.request.get('/api/modules/lab/starters')
+    ).json()) as {
+      id: string;
+      workflow: {nodes: Record<string, {inputs?: Record<string, unknown>}>};
+    }[];
+    const {nodes} = starters.find(each => each.id === 'classic_nodes')!
+      .workflow as {nodes: Record<string, Record<string, unknown>>};
+    nodes.lora = {
+      type: 'sd.load_lora_model_only',
+      inputs: {
+        model: {from: 'checkpoint', output: 'model'},
+        lora_name: 'paper-cut',
+        strength_model: 0.7,
+      },
+      ui: {x: 320, y: 900},
+    };
+    const sampler = nodes.sampler as {inputs: Record<string, unknown>};
+    sampler.inputs = {
+      ...sampler.inputs,
+      model: {from: 'lora', output: 'model'},
+    };
+    const made = await page.request.post('/api/modules/lab/workflows', {
+      data: {name: 'Papercut', nodes},
+    });
+    expect(made.ok()).toBe(true);
+    // What the stand-in model manager was sent (e2e/models.py).
+    const sent = async () =>
+      (await (
+        await page.request.get(`${process.env.BLOOM_MODELS_URL}/e2e/images`)
+      ).json()) as {loras?: unknown}[];
+    const before = (await sent()).length;
+    await page.reload();
+    const lab = page.frameLocator('iframe[title="Module"]');
+    await lab.getByRole('button', {name: /^Papercut/}).click();
+    await lab.getByRole('button', {name: 'Run', exact: true}).click();
+
+    await expect
+      .poll(async () => (await sent()).slice(before).map(each => each.loras), {
+        timeout: 30_000,
+      })
+      .toEqual([[{id: 'paper-cut', strength: 0.7}]]);
+  });
+
   test('a LoRA no longer in the library shows as missing', async ({
     page,
     mode,
