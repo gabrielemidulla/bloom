@@ -50,8 +50,8 @@ _OUTSIDE_BUDGET_MB = 512
 # hold 2,158 to 2,679 MiB resident, larger models and those keeping their
 # encoders in RAM more (see `catalog/image.yaml`).
 _RAM_MB = 2560
-# What a grant below the want adds to the RAM it frees on the GPU, for a
-# model that does not declare its measured `min_ram_mb`.
+# What its least adds to the RAM it frees on the GPU, for a model that
+# does not declare its measured `min_ram_mb`.
 _SHORT_RAM_MB = 600
 # Where a pass spends its time, as fractions of it: encoding the prompt,
 # sampling, then decoding and encoding the picture.
@@ -202,14 +202,8 @@ def for_references(
     for placement in spec.placements:
         need = placement.need
         if placement.device != "cpu":
-            least = min(need.want_mb, need.min_mb + extra)
-            short = need.short_ram_mb
             need = dataclasses.replace(
-                need,
-                min_mb=least,
-                short_ram_mb=None
-                if short is None
-                else short + least - need.min_mb,
+                need, min_mb=min(need.want_mb, need.min_mb + extra)
             )
         placements.append(dataclasses.replace(placement, need=need))
     return dataclasses.replace(spec, placements=tuple(placements))
@@ -290,12 +284,9 @@ class SdCpp:
             return ledger.Need(want, want)
         memory = variant.memory
         least = min(memory.min_mb or want, want)
-        short = _SHORT_RAM_MB
-        if memory.min_ram_mb is not None:
-            # Reserved `min_ram_mb` at its least, less what a larger grant
-            # holds on the GPU instead.
-            short = memory.min_ram_mb - (want - least)
-        return ledger.Need(want, least, memory.ram_mb or _RAM_MB, short)
+        ram = memory.ram_mb or _RAM_MB
+        min_ram = memory.min_ram_mb or max(ram, _SHORT_RAM_MB + want - least)
+        return ledger.Need(want, least, ram, min_ram)
 
     def learns(self, instance: ledger.Instance) -> bool:
         """False: sd-server draws its buffers per picture, after its load."""

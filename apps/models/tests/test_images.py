@@ -151,9 +151,9 @@ def test_the_least_for_references_is_never_above_the_want() -> None:
 
 
 @pytest.mark.parametrize(
-    ("grant", "ram"), [(8488, 2816), (6000, 2816), (4000, 4704), (2560, 6144)]
+    ("grant", "ram"), [(8488, 2816), (6000, 4213), (4000, 5336), (2560, 6144)]
 )
-def test_measured_ram_is_reserved_at_the_least_and_less_above_it(
+def test_measured_ram_is_reserved_on_a_line_between_least_and_want(
     grant: int, ram: int
 ) -> None:
     memory = catalog.Memory(

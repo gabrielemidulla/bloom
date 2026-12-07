@@ -774,9 +774,10 @@ engines** — never another model manager, or two things would own the VRAM.
   (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
   cannot allocate crashes the process. Its RAM need is what the catalog
   measured: `memory.ram_mb` at a full grant and `memory.min_ram_mb` at its
-  least, where nearly all its weights wait in RAM, less what a larger grant
-  holds on the GPU; without them, 2,560 MiB, and below the want the larger
-  of that and 600 MiB plus what the grant leaves out. A variant measured
+  least, where nearly all its weights wait in RAM, and between them a
+  straight line (measured, RAM falls more slowly than the grant rises),
+  never below `min_ram_mb` less what the grant adds; without them, 2,560
+  MiB, and a line from 600 MiB plus what the least leaves out. A variant measured
   with `memory.encoder_in_ram` keeps its text encoders' weights in RAM on
   a GPU (`--params-backend te=cpu`): they run once per prompt, copied in
   for it, so the GPU holds the diffusion model whole. Each
