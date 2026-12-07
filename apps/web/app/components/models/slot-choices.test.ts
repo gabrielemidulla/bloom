@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
-import type {Catalog, RoleBinding} from '~/data/types';
+import type {Catalog, Provider, RoleBinding} from '~/data/types';
 
 import {slotModelsOf} from './slot-choices.ts';
 
@@ -63,4 +63,58 @@ void test('a slot bound to a cloud model says so', () => {
     provider: 'OpenAI',
     host: 'api.openai.com',
   });
+});
+
+const PROVIDERS = [
+  {
+    id: 'gpu',
+    name: 'GPU box',
+    host: 'gpu.example.com',
+    logo: 'cloud',
+    models: [
+      {
+        variant: 'gpu:klein-q4',
+        model: 'klein-q4',
+        name: 'FLUX.2 klein 4B',
+        capability: 'image',
+        features: [],
+        exposed: true,
+      },
+    ],
+  },
+  {
+    id: 'openai',
+    name: 'OpenAI',
+    host: 'api.openai.com',
+    logo: 'openai',
+    models: [
+      {
+        variant: 'openai:gpt-5',
+        model: 'gpt-5',
+        name: 'GPT-5',
+        capability: 'chat',
+        features: [],
+        exposed: true,
+      },
+    ],
+  },
+] as unknown as Provider[];
+
+void test('an image slot is offered a worker’s image models only', () => {
+  const slot = {role: 'images.painter', capability: 'image'};
+  const {choices} = slotModelsOf(CATALOG, [], PROVIDERS, slot, true);
+  assert.deepEqual(
+    choices.map(choice => [choice.variant, choice.remote?.provider]),
+    [['gpu:klein-q4', 'GPU box']],
+  );
+});
+
+void test('a local-only slot is offered no worker', () => {
+  const slot = {
+    role: 'images.painter',
+    capability: 'image',
+    local_only: true,
+  };
+  const {choices} = slotModelsOf(CATALOG, [], PROVIDERS, slot, true);
+  assert.deepEqual(choices, []);
 });
