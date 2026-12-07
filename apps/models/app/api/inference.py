@@ -36,6 +36,7 @@ from PIL import ImageOps
 from starlette import background
 
 from app import catalog
+from app import graph
 from app import ledger
 from app import plan
 from app import problems
@@ -266,18 +267,21 @@ async def create_speech(
     )
 
 
+_PICTURES = {
+    200: {
+        "model": schemas.ImagesOut,
+        "description": "The pictures, or server-sent events when `stream` "
+        "is true.",
+        "content": {"text/event-stream": {"schema": {"type": "string"}}},
+    },
+    **_ERRORS,
+}
+
+
 @router.post(
     "/images/generations",
     response_class=responses.Response,
-    responses={
-        200: {
-            "model": schemas.ImagesOut,
-            "description": "The pictures, or server-sent events when "
-            "`stream` is true.",
-            "content": {"text/event-stream": {"schema": {"type": "string"}}},
-        },
-        **_ERRORS,
-    },
+    responses=_PICTURES,
 )
 async def create_image(
     body: schemas.ImagesIn, rt: deps.Runtime
@@ -300,10 +304,57 @@ async def create_image(
     from and its mask cropped to the size drawn. Such a request decodes in
     tiles.
     """
-    binding = rt.binding(body.model, catalog.Capability.IMAGE)
-    spec = rt.spec(binding)
+    return await _draw(rt, body, *_painter(rt, body.model))
+
+
+@router.post(
+    "/images/graph",
+    response_class=responses.Response,
+    responses=_PICTURES,
+)
+async def create_image_from_graph(
+    body: graph.ImageGraphIn, rt: deps.Runtime
+) -> responses.Response:
+    """Draws the picture a graph of ComfyUI's classic nodes makes.
+
+    The graph is Load Checkpoint (the role's model), CLIP Text Encode,
+    Empty Latent Image or VAE Encode, KSampler and one VAE Decode, wired
+    by their handles. It is folded into the one request it amounts to,
+    then drawn and answered as `images/generations` draws and answers
+    it, with the same checks. A KSampler's `denoise` is ComfyUI's: it
+    runs its steps of a schedule of `steps / denoise`.
+
+    Every refusal of the graph names its `node`: `invalid_graph` (a
+    broken or mistyped link, no prompt, not exactly one VAE Decode),
+    `not_expressible` (what one request cannot say, such as a KSampler
+    fed by another), or a problem of the request it folds into.
+    """
+    spec, model = _painter(rt, body.model)
+    assert model.image is not None
+    request = graph.fold(
+        graph.lower(body), model.image, role=body.model, stream=body.stream
+    )
+    return await _draw(rt, request, spec, model)
+
+
+def _painter(
+    rt: runtime.Runtime, role: str
+) -> tuple[ledger.LoadSpec, catalog.Model]:
+    """What an image role loads, and its catalog model."""
+    spec = rt.spec(rt.binding(role, catalog.Capability.IMAGE))
     model, _ = rt.catalog.variant(spec.key) or (None, None)
     assert model is not None and model.image is not None
+    return spec, model
+
+
+async def _draw(
+    rt: runtime.Runtime,
+    body: schemas.ImagesIn,
+    spec: ledger.LoadSpec,
+    model: catalog.Model,
+) -> responses.Response:
+    """Draws the pictures a request asks of a model, and answers them."""
+    assert model.image is not None
     inputs = image_inputs(body, model.name, model.image)
     width, height = sdcpp.fit_size(body.size, model.image.size)
     inputs = await asyncio.to_thread(fit_pictures, inputs, width, height)

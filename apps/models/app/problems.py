@@ -42,6 +42,7 @@ class Problem(pydantic.BaseModel):
         detail: What happened and what to do next.
         code: Stable machine-readable code, e.g. `model_not_downloaded`.
         errors: The invalid fields, for a `validation_failed`.
+        node: The node of an image graph it is about.
     """
 
     type: str = "about:blank"
@@ -50,6 +51,7 @@ class Problem(pydantic.BaseModel):
     detail: str
     code: str
     errors: list[FieldError] | None = None
+    node: str | None = None
 
 
 class ProblemError(Exception):
@@ -61,6 +63,7 @@ class ProblemError(Exception):
         title: Short summary.
         detail: What happened and what to do next.
         headers: Extra response headers, e.g. `Retry-After`.
+        node: The node of an image graph it is about.
     """
 
     def __init__(
@@ -70,10 +73,12 @@ class ProblemError(Exception):
         title: str,
         detail: str,
         headers: dict[str, str] | None = None,
+        *,
+        node: str | None = None,
     ) -> None:
         super().__init__(detail)
         self.problem = Problem(
-            title=title, status=status, detail=detail, code=code
+            title=title, status=status, detail=detail, code=code, node=node
         )
         self.headers = headers
 
