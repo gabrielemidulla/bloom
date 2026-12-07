@@ -548,7 +548,8 @@ def _entry(version: str) -> dict[str, Any]:
 # core's tests delete it, and later ones expect it.
 _KEPT = "paper-cut"
 _entries: dict[str, dict[str, Any]] = {
-    # A FLUX.1 LoRA: no other family's model is offered it.
+    # A FLUX.1 LoRA: no other family's model is offered it. A picture is
+    # always being drawn with it, so it cannot be deleted.
     "soft-focus": {
         **_entry("101"),
         "id": "soft-focus",
@@ -564,6 +565,7 @@ _entries: dict[str, dict[str, Any]] = {
         "family": "flux1",
         "family_name": "FLUX.1",
         "trained_words": [],
+        "in_use": True,
     },
     _KEPT: _entry("101"),
 }
@@ -759,8 +761,8 @@ def list_library_entries() -> list[dict[str, Any]]:
 
 @app.delete("/library/entries/{entry_id}", response_model=None)
 def delete_library_entry(entry_id: str) -> fastapi.Response:
-    """Refuses `busy`, which is in use; deletes anything else but Paper Cut."""
-    if entry_id == "busy":
+    """Refuses one in use, and `busy`; deletes anything else but Paper Cut."""
+    if entry_id == "busy" or _entries.get(entry_id, {}).get("in_use"):
         return _problem(
             409,
             "in_use",

@@ -186,22 +186,11 @@ test('a busy source says so and to try again', async ({page}) => {
 });
 
 test('a LoRA in use is kept, and the dashboard says why', async ({page}) => {
-  await page.route('**/api/v1/models/library/entries/paper-cut', route =>
-    route.fulfill({
-      status: 409,
-      contentType: 'application/problem+json',
-      json: {
-        title: 'In use',
-        status: 409,
-        code: 'in_use',
-        detail:
-          'A picture is being drawn with it. Delete it once that is done.',
-      },
-    }),
-  );
   await openFind(page);
   await page.getByRole('button', {name: /^Added/}).click();
-  await page.getByRole('button', {name: 'Delete Paper Cut'}).click();
+  const row = page.getByRole('listitem').filter({hasText: 'Soft Focus'});
+  await expect(row.getByText('In use')).toBeVisible();
+  await row.getByRole('button', {name: 'Delete Soft Focus'}).click();
   await page
     .getByRole('dialog')
     .getByRole('button', {name: 'Delete', exact: true})
@@ -209,9 +198,17 @@ test('a LoRA in use is kept, and the dashboard says why', async ({page}) => {
   await expect(
     page.getByText('A picture is being drawn with it.', {exact: false}),
   ).toBeVisible();
-  await expect(
-    page.getByRole('listitem').filter({hasText: 'Paper Cut'}),
-  ).toHaveCount(1);
+  await expect(row).toHaveCount(1);
+});
+
+test('what a LoRA changes is in Advanced only', async ({page, mode}) => {
+  await openFind(page);
+  await page.getByRole('button', {name: /^Added/}).click();
+  const row = page.getByRole('listitem').filter({hasText: 'Paper Cut'});
+  await expect(row).toContainText('SDXL');
+  await expect(row.getByText('changes the model', {exact: false})).toHaveCount(
+    {simple: 0, advanced: 1}[mode],
+  );
 });
 
 test('a LoRA’s file and version are in Advanced only', async ({page, mode}) => {
