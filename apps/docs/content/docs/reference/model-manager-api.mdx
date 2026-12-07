@@ -89,6 +89,20 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 | `POST` | `/storage/reclaim` | Bearer token | Deletes what no role references (mark and sweep). |
 | `DELETE` | `/storage/{variant_id}` | Bearer token | Deletes one variant's files: a downloaded model, or a partial one. |
 
+### Library
+
+| Method | Path | Who | What it does |
+| --- | --- | --- | --- |
+| `GET` | `/library/search` | Bearer token | Searches a source for LoRAs Bloom could add, a page at a time. |
+| `GET` | `/library/sources/{source}/versions/{version_id}` | Bearer token | Says what a file is before anything downloads, and if Bloom can add it. |
+| `GET` | `/library/imports` | Bearer token | Lists this run's imports, newest first, with their progress. |
+| `POST` | `/library/imports` | Bearer token | Starts adding a file to the library; follow it on `GET /library/imports`. |
+| `GET` | `/library/entries` | Bearer token | Lists what was added to the library, newest first. |
+| `DELETE` | `/library/entries/{entry_id}` | Bearer token | Deletes an entry and its file; refused while a picture uses it. |
+| `GET` | `/library/settings` | Bearer token | The admin's settings, which keys are set and the families. |
+| `PATCH` | `/library/settings` | Bearer token | Changes the settings; what is left out stays. |
+| `GET` | `/library/thumbnails/{thumbnail_id}` | Bearer token | A search result's picture, fetched and re-encoded here as WebP. |
+
 ### Events
 
 | Method | Path | Who | What it does |
@@ -213,6 +227,14 @@ A model draws best near its native size, so `size` is a wish: `auto` is the nati
 With `"stream": true`, the answer is Server-Sent Events: `image_generation.progress` with `progress` (0 to 1, over all `n` pictures) and `stage` (`preparing`, `sampling` or `vae_decode`), then one `image_generation.completed` per picture, carrying what an item of `data` carries and the `notes`. A failure after the stream began arrives as an `error` event with `code` and `detail`.
 
 A picture is one request on the same ledger as chat: it loads the model when needed, may unload idle models to make room, and waits in the same queue (`queue_full` when it is long). Next to a chat model in use, an image model runs in less memory rather than unload it. A prompt the engine refuses fails with `generation_failed`; a picture that needs more memory than its model was given while drawing, with `insufficient_memory`.
+
+`loras` is a list of library LoRAs, `[{"id": "paper-cut", "strength": 0.8}]`, at most 8 and each once; strength is -100 to 100 (1 is full, negative inverts). A LoRA must be in the library (`lora_not_found`) and made for the bound model's family (`lora_incompatible`; `lora_unsupported` when the family takes none), each refusal naming its field (`loras.0`). The manager links the files into the instance's own LoRA directory for the one request: no text in a request becomes a path. A `<lora:…>` tag in a prompt does nothing and is stripped, with a `lora_tag_ignored` note. LoRAs cost memory, counted before the model loads: their files on the GPU, and, in RAM, the files and the weights they change, as sd.cpp keeps merged copies there. The answer's `loras` says what was applied.
+
+### Library [#library]
+
+The library holds LoRAs found on Civitai (`source=civitai`) or Hugging Face (`hf`). `GET /library/search` takes `q`, `family` and the `cursor` of the page before; it lists only LoRAs for families the engine can apply them to and within the admin's ceiling. `GET /library/sources/{source}/versions/{id}` is the offer: name, creator, licence in words, size and the disk free after, family and trigger words, and `refusal` (`code`, `detail`) when Bloom cannot add it: `not_a_lora`, `unavailable`, `not_downloadable`, `minor_mature`, `too_mature`, `real_person`, `unsafe_format`, `scan_failed`, `family_unsupported`, `key_required`, `disk_full` (under 10 GB or 10% left) or `already_added`. `POST /library/imports` refuses the same way (`409`) and otherwise streams the file in, then checks it; a failed import's `error` is `no_hash`, `too_large`, `hash_mismatch`, `invalid_file`, `lora_unrecognized`, `lora_incompatible` or `download_failed`. Deleting an entry a picture is using is `409 in_use`. Sources that rate-limit answer `429 source_rate_limited` with `Retry-After`; one that cannot be reached is `502 source_unreachable`.
+
+`PATCH /library/settings` takes `max_level` (`pg13`, the default, `r` or `x`; XXX is never shown), and `civitai_key` and `hf_token`, which are stored encrypted, never returned (`GET` says only whether each is set), sent only to their own host and never across a redirect; an empty one removes it. Thumbnails come from `GET /library/thumbnails/{id}`, fetched here and re-encoded as WebP, blurred unless rated PG.
 
 ### Image graphs [#image-graphs]
 

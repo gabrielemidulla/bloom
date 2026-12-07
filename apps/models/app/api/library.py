@@ -53,7 +53,7 @@ async def get_library_version(
 async def create_library_import(
     body: library.LibraryImportIn, rt: deps.Runtime
 ) -> library.LibraryImport:
-    """Starts adding a file to the library; follow it on `GET /imports`.
+    """Starts adding a file to the library; follow it on `GET /library/imports`.
 
     Refused, with the offer's reason, when it cannot be added. The file is
     downloaded no further than its stated size, its SHA-256 checked, its

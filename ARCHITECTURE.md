@@ -640,7 +640,9 @@ first-party module with no private doors: its model nodes use its own slots
 - **Classic nodes** (category Sampling; Advanced only, as the whole Lab
   is) are ComfyUI's core image pipeline under its display names, with
   Bloom type ids: Load Checkpoint (`sd.load_checkpoint`: the painter's
-  model), CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and
+  model), Load LoRA and Load LoRA (model only) (a library LoRA picked by
+  name from those the painter takes, `GET /loras`, with a link to Models ›
+  Find), CLIP Text Encode, Empty Latent Image, KSampler, VAE Encode and
   VAE Decode.
   Their sockets `model`, `clip`, `vae`, `conditioning` and `latent` are
   **handles**: they name values inside one model manager call and are
@@ -975,6 +977,7 @@ API (reached by clients through core at `/api/v1/models/*` and
 | Providers | `GET /providers`, `POST /providers`, `GET`, `PATCH`, `DELETE /providers/{id}`, `POST /providers/{id}/test`, `PUT /providers/{id}/models` |
 | Runtime | `GET /loaded`, `POST /loaded/{id}/unload`, `POST /loaded/{id}/pin` |
 | Storage | `GET /storage`, `POST /storage/reclaim`, `DELETE /storage/{variant}` |
+| Library | `GET /library/search`, `GET /library/sources/{source}/versions/{id}`, `GET`, `POST /library/imports`, `GET /library/entries`, `DELETE /library/entries/{id}`, `GET`, `PATCH /library/settings`, `GET /library/thumbnails/{id}` |
 
 **Images** (`POST /v1/images/generations`, OpenAI's shape): `prompt`, `n`
 (1–4), `size` (`WxH` or `auto`), `seed`, and what the bound model declares
@@ -1014,7 +1017,8 @@ in tiles to fit a grant below its want.
 **Image graphs** (`POST /v1/images/graph`) take the same picture as a
 graph of ComfyUI's classic nodes (`app/graph.py`): `model`, `stream` and
 `nodes` by id, each a `type` (`sd.load_checkpoint`, `sd.encode_prompt`,
-`sd.empty_latent`, `sd.sampler`, `sd.vae_encode`, `sd.vae_decode`) with
+`sd.load_lora`, `sd.load_lora_model_only`, `sd.empty_latent`,
+`sd.sampler`, `sd.vae_encode`, `sd.vae_decode`) with
 its `inputs`, literals or links `{"from", "output"}` typed by socket. One
 compiler, in layers: the schema checks each node; `lower` follows the
 links from the one VAE Decode into frozen IR values, refusing a broken or
@@ -1026,7 +1030,10 @@ negative prompt, sent as typed as Generate image sends it (empty is
 none), Empty Latent Image the size, VAE Encode the starting picture at
 its own proportions (both sizes scaled down to the model's native area
 and rounded to 16, as a plain request's are), KSampler the seed, steps,
-CFG, sampler and scheduler. `denoise` means what it means in ComfyUI:
+CFG, sampler and scheduler. A chain of Load LoRA nodes is the
+request's `loras`; as the engine applies a LoRA at one strength, a
+Load LoRA whose LoRA changes the text encoder needs its two strengths
+equal. `denoise` means what it means in ComfyUI:
 the sampler runs the last `steps` steps of a schedule of `int(steps /
 denoise)`, which B asks of `sd-server` as that many steps and a
 strength its templates turn back into exactly `steps` (they keep
@@ -1036,6 +1043,38 @@ picture, a VAE Decode straight from a latent it did not sample) is
 refused with `not_expressible`, and every refusal of a graph names its
 `node`. The handles never leave the request;
 Bloom's engine reads no workflow and no node ever becomes engine source.
+
+**The library** (`app/library.py`, Models › Find in the dashboard) holds
+LoRAs found on Civitai or Hugging Face. Search and an offer show, before
+anything downloads, the name, creator, licence in words, the disk it
+costs and leaves free, the family and the trigger words, or why Bloom
+refuses it: not a LoRA, a pickle or unscanned file, an archived or early
+access model, a real person, a minor in anything past PG-13, content past
+the admin's ceiling (`max_level`, PG-13 by default, at most X; XXX never),
+a family the engine at the pin cannot apply LoRAs to, a disk left under
+10 GB or 10%. Thumbnails are fetched here and re-encoded as WebP, blurred
+unless rated PG. An import streams into the blob store capped at the
+source's size, checks its SHA-256, reads only the safetensors header and
+decides the family from its own tensor names (90% of its layers must
+match an installed variant, `lora_incompatible` otherwise); it is then an
+entry, `<data>/catalog/added/<id>.yaml`, deleted unless a picture uses it
+(`in_use`). The Civitai key and Hugging Face token are admin-entered,
+write-only, encrypted with `BLOOM_SECRET_KEY`, and sent only to their own
+host, never across a redirect. A source's 429 is `source_rate_limited`
+with its `Retry-After`. Families (`family` on a catalog model) that take
+LoRAs: SDXL, FLUX.1, FLUX.2 klein 4B and 9B, Z-Image, Qwen-Image and
+Chroma; SD 1.x (no catalog model), SDXS and SD 3 do not, and say why.
+
+Images and graphs take `loras: [{id, strength}]` (at most 8): the manager
+hard-links each entry's blob into the instance's own `--lora-model-dir` for
+the request, so nothing a person types becomes a path; `<lora:…>` tags in
+a prompt are stripped with a `lora_tag_ignored` note. A LoRA is priced
+before the load, as an unmeasured prior: its file on the GPU's minimum,
+and its file plus the weights it covers in RAM, where sd.cpp keeps
+merged copies. Core passes the library on under `/api/v1/models/library`
+(browse with `models:read`, change with `models:manage`) and tells a
+module the LoRAs its slot's model takes (`GET /module/models/{slot}/loras`,
+`app.models.loras`).
 
 `models` trusts its caller (core) via a shared secret, `BLOOM_MODELS_TOKEN`.
 It runs on Python 3.13, the newest version its speech dependencies support, and
@@ -1106,13 +1145,15 @@ web-only; that is the part that must be right now.
 
 ## Deferred, on purpose
 
-Masks drawn in Images (the API takes them), LoRAs, choosing an image
+Masks drawn in Images (the API takes them), LoRAs in Images' composer,
+LoRAs with different model and text-encoder strengths, importing
+checkpoints, choosing an image
 model per request rather than per slot, splitting a model over
 several GPUs, AMD/Intel GPU support, a module registry and signing,
 module-to-module calls other than through tools, home-screen widgets,
 container-per-module sandboxing, remote access/VPN. For the Lab: tool
 nodes, runs that act with a person's delegation or a run grant, editing by
-the assistant, LoRAs and checkpoints, classic nodes beyond the core
+the assistant, checkpoints, classic nodes beyond the core
 pipeline and a back-end that runs any graph of them (sd.cpp's DGL),
 choosing a checkpoint per node, batches, vision models (`onnx`),
 ComfyUI import and sharing workflows as apps. For the agent: stdio and OAuth

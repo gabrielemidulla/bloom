@@ -2109,7 +2109,7 @@
           "library"
         ],
         "summary": "Create Library Import",
-        "description": "Starts adding a file to the library; follow it on `GET /imports`.\n\nRefused, with the offer's reason, when it cannot be added. The file is\ndownloaded no further than its stated size, its SHA-256 checked, its\nheader read and its family decided from its own layers before it is\nadded; a file that fails any of these is thrown away.",
+        "description": "Starts adding a file to the library; follow it on `GET /library/imports`.\n\nRefused, with the offer's reason, when it cannot be added. The file is\ndownloaded no further than its stated size, its SHA-256 checked, its\nheader read and its family decided from its own layers before it is\nadded; a file that fails any of these is thrown away.",
         "operationId": "create_library_import",
         "requestBody": {
           "content": {
