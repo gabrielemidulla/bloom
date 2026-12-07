@@ -383,27 +383,33 @@ def _own_ram_mb(pid: int, proc: pathlib.Path = pathlib.Path("/proc")) -> int:
 
     What the kernel does not count as available: anonymous and shared
     memory, RSS less file-backed pages. A model file mapped from the page
-    cache is available, so nobody's to reserve. Shared memory is not, and
-    is the engine's: sd-server was measured to keep its weights in shared
-    anonymous mappings (6 GB for FLUX.2 klein 4B q8), which, left out,
-    read as other programs' memory.
+    cache is available, so nobody's to reserve (without a cgroup memory
+    limit: under one, `_cgroup_memory` counts active page cache as used).
+    Shared memory is not, and is the engine's: sd-server was measured to
+    keep its weights in shared anonymous mappings (6 GB for FLUX.2 klein
+    4B q8), which, left out, read as other programs' memory. It sums each
+    process's own: shared memory a parent and a forked child both map
+    would count twice, but neither engine forks.
     """
-    total = 0
     try:
         parent = psutil.Process(pid)
-        for each in [parent, *parent.children(recursive=True)]:
-            try:
-                status = (proc / str(each.pid) / "status").read_text()
-            except OSError:
-                # No procfs (macOS): nothing tells file-backed pages apart.
-                total += each.memory_info().rss
-                continue
-            for line in status.splitlines():
-                name, _, value = line.partition(":")
-                if name in ("RssAnon", "RssShmem"):
-                    total += int(value.split()[0]) * 1024
+        processes = [parent, *parent.children(recursive=True)]
     except psutil.Error:
-        pass
+        return 0
+    total = 0
+    for each in processes:
+        try:
+            status = (proc / str(each.pid) / "status").read_text()
+        except OSError:
+            # No procfs (macOS): nothing tells file pages apart. One that
+            # exited meanwhile holds nothing.
+            with contextlib.suppress(psutil.Error):
+                total += each.memory_info().rss
+            continue
+        for line in status.splitlines():
+            name, _, value = line.partition(":")
+            if name in ("RssAnon", "RssShmem"):
+                total += int(value.split()[0]) * 1024
     return total // _MIB
 
 

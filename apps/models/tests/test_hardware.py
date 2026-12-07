@@ -220,6 +220,26 @@ def test_an_engine_holds_its_shared_memory_but_not_its_files(
     assert hardware._own_ram_mb(10, tmp_path) == 850 + 6010 + 100
 
 
+def test_a_child_that_exits_mid_read_leaves_the_others_counted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    class Gone(_Process):
+        def memory_info(self) -> types.SimpleNamespace:
+            raise psutil.NoSuchProcess(self.pid)
+
+    class Parent(_Process):
+        def children(self, recursive: bool) -> list:
+            del recursive  # Unused.
+            return [Gone(11), _Process(12)]
+
+    monkeypatch.setattr(psutil, "Process", Parent)
+    for pid in (10, 12):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "status").write_text("RssAnon:\t102400 kB\n")
+
+    assert hardware._own_ram_mb(10, tmp_path) == 200
+
+
 def test_without_procfs_an_engine_holds_its_rss(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
