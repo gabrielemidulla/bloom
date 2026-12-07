@@ -770,9 +770,8 @@ engines** — never another model manager, or two things would own the VRAM.
   decides how a request decodes: in one piece only when the grant is the
   whole want and the catalog says the want was measured in one piece
   (`one_piece`), and the request sends no reference pictures, in tiles
-  otherwise (a picture
-  to start from adds little to the peak, each reference its own tokens to
-  sampling): decoding in one piece is not bound by `--max-vram`
+  otherwise (a picture to start from adds little to the peak, each
+  reference its own tokens to sampling): decoding in one piece is not bound by `--max-vram`
   (+2.3 GB at 1024², up to 662 MiB over a budget that binds), and one that
   cannot allocate crashes the process. Its RAM need is what the catalog
   measured: `memory.ram_mb` at a full grant and `memory.min_ram_mb` at its
