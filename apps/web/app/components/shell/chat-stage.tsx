@@ -193,14 +193,13 @@ export function ChatStageProvider({
       {children}
       {mounted && (
         <div
-          aria-hidden={!inChat && !revealed}
+          inert={!inChat && !revealed}
           className={cn(
             'absolute inset-0 z-10 flex flex-col bg-background transition-opacity duration-(--duration-fast) ease-out',
-            // Hidden once faded out; shown at once, so that the frame can
-            // take the focus before the fade has run a frame.
-            !inChat &&
-              !revealed &&
-              'invisible opacity-0 transition-[opacity,visibility]',
+            // Never `invisible`: Chrome stops painting a hidden frame of
+            // another origin, and the page waits for a paint of the
+            // message before it says the message is on screen.
+            !inChat && !revealed && 'pointer-events-none opacity-0',
           )}
         >
           <ModuleFrame
