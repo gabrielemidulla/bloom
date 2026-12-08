@@ -1,4 +1,4 @@
-import {ArrowUpRightIcon, InfoIcon} from 'lucide-react';
+import {ArrowUpRightIcon, CheckIcon} from 'lucide-react';
 import {useId, useState} from 'react';
 import {toast} from 'sonner';
 
@@ -14,11 +14,9 @@ import {
   DialogTitle,
   Form,
   FormError,
+  InfoHint,
   Label,
   PasswordInput,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
   Segmented,
   Spinner,
   Switch,
@@ -60,35 +58,6 @@ const KEYS: Array<{
   },
 ];
 
-/**
- * An "i" beside a label that opens its explanation. A popover, not a
- * tooltip: a phone has no hover, and the text is read, not glanced at.
- */
-function InfoHint({about, children}: {about: string; children: string}) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={`About ${about}`}
-          className="size-6 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground"
-        >
-          <InfoIcon className="size-3.5" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        side="top"
-        align="start"
-        aria-label={`About ${about}`}
-        className="w-72 px-3.5 py-3 text-caption"
-      >
-        {children}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 /** A key: whether one is set, where to get one, and a field for a new one. */
 function KeyField({
   label,
@@ -126,9 +95,14 @@ function KeyField({
         <InfoHint about={`the ${label}`}>
           {`${hint} Make one in ${page.where}.`}
         </InfoHint>
-        <Badge variant={set ? 'secondary' : 'outline'}>
-          {set ? 'Set' : 'Not set'}
-        </Badge>
+        {set ? (
+          <Badge variant="success-solid">
+            <CheckIcon />
+            Set
+          </Badge>
+        ) : (
+          <Badge variant="outline">Not set</Badge>
+        )}
       </div>
       <a
         href={page.url}
@@ -240,9 +214,9 @@ function SettingsForm({
             Allow models of real people
           </label>
           <InfoHint about="models of real people">
-            While off, Bloom refuses LoRAs made to draw a real person. Civitai
-            marks them; Hugging Face doesn’t, so check a LoRA’s page there
-            before adding it.
+            While off, Bloom refuses LoRAs and checkpoints made to draw a real
+            person. Civitai marks them; Hugging Face doesn’t, so check a LoRA’s
+            page there before adding it.
           </InfoHint>
         </div>
         <Switch

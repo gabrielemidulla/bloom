@@ -7,6 +7,7 @@ import pathlib
 
 from fastapi import testclient
 
+from app import store
 from tests import conftest
 
 
@@ -136,3 +137,27 @@ def test_cancel_download_stops_a_running_one(
     assert forgotten.status_code == 200
     assert missing.status_code == 404
     assert missing.json()["code"] == "download_not_found"
+
+
+def test_a_blob_has_one_writer_at_a_time(tmp_path: pathlib.Path) -> None:
+    # A catalog download and a library import may both want the SDXL VAE.
+    blobs = store.BlobStore(tmp_path)
+    turns: list[str] = []
+
+    async def write(writer: str) -> None:
+        async with blobs.writing("0" * 64):
+            turns.append(f"{writer} starts")
+            await asyncio.sleep(0)
+            turns.append(f"{writer} ends")
+
+    async def both() -> None:
+        await asyncio.gather(write("download"), write("import"))
+
+    asyncio.run(both())
+
+    assert turns == [
+        "download starts",
+        "download ends",
+        "import starts",
+        "import ends",
+    ]

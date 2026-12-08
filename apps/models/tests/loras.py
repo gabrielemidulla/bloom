@@ -77,3 +77,17 @@ def lora(name: str) -> bytes:
 def base(name: str) -> bytes:
     """A recorded base model's file, one element per tensor."""
     return safetensors({key: ("F16", [1]) for key in table(name)})
+
+
+def checkpoint(name: str) -> bytes:
+    """A recorded checkpoint's file, its tensors empty but their widths.
+
+    Each matrix keeps every dimension but its first, which becomes 0: what
+    `checkpoint.detect` reads of a tensor is its second.
+    """
+    return safetensors(
+        {
+            key: ("F16", [0, *shape[1:]] if len(shape) > 1 else [1])
+            for key, (_, shape) in table(name).items()
+        }
+    )

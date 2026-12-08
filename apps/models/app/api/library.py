@@ -1,6 +1,5 @@
-"""Library endpoints: finding LoRAs on Civitai and Hugging Face, adding them."""
+"""Library endpoints: finding LoRAs and checkpoints, and adding them."""
 
-import asyncio
 from typing import Annotated
 
 import fastapi
@@ -22,14 +21,16 @@ async def search_library(
     rt: deps.Runtime,
     search: Annotated[library.LibrarySearch, fastapi.Query()],
 ) -> library.LibraryPage:
-    """Searches a source for LoRAs Bloom could add, a page at a time.
+    """Searches a source for LoRAs or checkpoints Bloom could add, by page.
 
-    Only LoRAs for families Bloom takes LoRAs for are asked for, and what
-    the admin's settings leave out (mature content, real people) is never
-    listed: filters only narrow it. An order or filter the source lacks is
-    refused (`filter_unsupported`). A page asks the source up to three
-    times, until it has about 40 LoRAs. A key the admin set goes with the
-    request, to its own host.
+    Only what is made for families Bloom takes it for is asked for, and
+    what the admin's settings leave out (mature content, real people) is
+    never listed: filters only narrow it. Checkpoints are found on Civitai
+    only, single-file SD 1.5 and SDXL ones that draw from a prompt. An
+    order or filter the source lacks is refused (`filter_unsupported`), and
+    a `rating` past the admin's ceiling (`rating_above_ceiling`). A page
+    asks the source up to three times, until it has 20 results. A key the
+    admin set goes with the request, to its own host.
     """
     return await rt.library.search(search)
 
@@ -41,8 +42,9 @@ async def get_library_version(
     """Says what a file is before anything downloads, and if Bloom can add it.
 
     Its licence in words, what it costs on disk and leaves free, the family
-    it was made for and its trigger words. `refusal` says why Bloom cannot
-    add it, when it cannot.
+    it was made for and its trigger words; for a checkpoint, how it would
+    draw and the shared VAE it would download beside it. `refusal` says why
+    Bloom cannot add it, when it cannot.
     """
     return await rt.library.offer(source, version_id)
 
@@ -56,9 +58,10 @@ async def create_library_import(
     Refused, with the offer's reason, when it cannot be added. The file is
     downloaded no further than its stated size, its SHA-256 checked, its
     header read and its family decided from its own layers before it is
-    added; a file that fails any of these is thrown away.
+    added; a file that fails any of these is thrown away. A checkpoint
+    becomes a catalog model, which roles can be assigned to.
     """
-    return await rt.library.start(body.source, body.id)
+    return await rt.library.start(body.source, body.id, body.own_vae)
 
 
 @router.get("/imports")
@@ -84,17 +87,20 @@ def list_library_entries(rt: deps.Runtime) -> list[library.LibraryEntryOut]:
 async def delete_library_entry(
     entry_id: library.EntryId, rt: deps.Runtime
 ) -> None:
-    """Deletes an entry and its file; refused while a picture uses it."""
-    keep = storage.catalog_files(rt)
-    await asyncio.to_thread(rt.library.delete, entry_id, keep)
+    """Deletes an entry and its file; refused while it is in use.
+
+    In use: a picture is being drawn with it, or, for a checkpoint, a role
+    is assigned to it or it is loaded.
+    """
+    await rt.library.delete(entry_id, storage.catalog_files(rt))
 
 
 @router.get("/settings")
 def get_library_settings(rt: deps.Runtime) -> library.LibrarySettingsOut:
     """The admin's settings, which keys are set and the families.
 
-    Keys are never shown. Each family says whether Bloom takes LoRAs for
-    it, and why not when it does not.
+    Keys are never shown. Each family says whether Bloom takes LoRAs and
+    checkpoints of it, and why not when it does not.
     """
     return rt.library.settings_out()
 

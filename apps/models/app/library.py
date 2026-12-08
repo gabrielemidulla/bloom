@@ -1,4 +1,4 @@
-"""The library: LoRAs found on Civitai and Hugging Face, checked and added.
+"""The library: LoRAs and checkpoints found on Civitai and Hugging Face.
 
 A person searches a source, opens a result and is shown, before anything
 downloads, what it is: its name and creator, its licence in words, what it
@@ -12,11 +12,17 @@ an archived or taken-down version.
 
 An import streams the file into the blob store, never past the size the
 source gave, checks its SHA-256 against the source's, reads its header
-(`tensors`) and decides its family from its own tensor names (`lora`): a
-source's claim is shown, never trusted. It is then an **entry**, a YAML
-file in `<data dir>/catalog/added/`, that requests name by id: no text a
-person types ever becomes a path. An entry is deleted unless a picture is
-being drawn with it.
+(`tensors`) and decides its family from its own tensor names (`lora`,
+`checkpoint`): a source's claim is shown, never trusted. It is then an
+**entry**, a YAML file in `<data dir>/catalog/added/`, that requests name
+by id: no text a person types ever becomes a path. A LoRA is deleted
+unless a picture is being drawn with it. A checkpoint is also a catalog
+model (`Model.origin`), which roles are bound to as to any: it draws with
+its family's settings (`checkpoint.profile`), within what its family's
+measured model needs (`checkpoint.memory`) until its own first pictures
+are measured, and is deleted unless a role is bound to it or it is
+loaded. Checkpoints are found on Civitai only: Hugging Face names no
+single-file checkpoint as such.
 
 Mature content is a bitmask on Civitai (1 PG, 2 PG-13, 4 R, 8 X, 16 XXX):
 anything with a bit past the ceiling (PG-13 by default, up to XXX) is left
@@ -32,16 +38,18 @@ storage service) goes without them.
 
 import asyncio
 import collections
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 import contextlib
 import dataclasses
 import datetime
 import enum
+import functools
 import hashlib
 import io
 import ipaddress
 import logging
 import math
+import operator
 import os
 import pathlib
 import re
@@ -59,6 +67,7 @@ import pydantic
 import yaml
 
 from app import catalog
+from app import checkpoint
 from app import lora
 from app import problems
 from app import state
@@ -74,7 +83,9 @@ _NAMES = {"civitai": "Civitai", "hf": "Hugging Face"}
 # cannot use is often far fewer, so a search asks again for the next page,
 # within the same request, until it has this many or has asked this often.
 _PAGE = 100
-_ENOUGH = 40
+# Measured on Civitai without a key: a call of 100 takes 4 to 5 seconds, so
+# a first page is answered after one call that leaves this many.
+_ENOUGH = 20
 _CALLS = 3
 # A Hugging Face repository: owner/name, no dots or dashes first.
 _REPO = r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*"
@@ -86,6 +97,9 @@ LEVELS = {"pg13": 0b11, "r": 0b111, "x": 0b1111, "xxx": 0b11111}
 _PG = 1
 _PG13 = 0b11
 _R = 4
+# The bits each level a search may ask for adds: PG-13 brings PG.
+_RATING = {"pg13": _PG13, "r": _R, "x": 0b1000, "xxx": 0b10000}
+_LEVEL_NAMES = {"pg13": "PG-13", "r": "R", "x": "X", "xxx": "XXX"}
 # The least an import leaves free: 10 GiB, or a tenth of a smaller disk.
 FLOOR_BYTES = 10 * 2**30
 FLOOR_SHARE = 0.1
@@ -124,10 +138,16 @@ EntryId = Annotated[
     str, pydantic.StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
 ]
 Source = Literal["civitai", "hf"]
-Kind = Literal["lora"]
+Kind = Literal["lora", "checkpoint"]
 Level = Literal["pg13", "r", "x", "xxx"]
 # Civitai's model types that are LoRAs, as its API names them.
 _LORA_TYPES = ("LORA", "LoCon", "DoRA")
+# Civitai's type of a checkpoint, of a primary file that holds a whole one
+# (older versions call theirs "Pruned Model"), and its kinds of checkpoint
+# that draw from a prompt alone (`baseModelType`).
+_CHECKPOINT = "Checkpoint"
+_WHOLE_FILE = ("Model", "Pruned Model")
+_STANDARD = (None, "Standard")
 Sort = Literal["downloads", "likes", "trending", "newest", "updated"]
 Period = Literal["all", "year", "month", "week", "day"]
 LoraType = Literal["lora", "locon", "dora"]
@@ -155,6 +175,10 @@ _PERIODS = {
     "day": "Day",
 }
 _TYPES = {"lora": "LORA", "locon": "LoCon", "dora": "DoRA"}
+_KINDS = {"lora": "LoRAs", "checkpoint": "checkpoints"}
+# Civitai's licence flag that allows selling pictures, in words: a
+# checkpoint whose terms say it is marked for commercial use.
+_SELL = "You may sell pictures you make with it."
 # What a Hugging Face search asks of each repository.
 _HF_FIELDS = ("downloads", "likes", "lastModified", "tags")
 _FORMATS = {"SafeTensor": "safetensors", "GGUF": "gguf"}
@@ -206,17 +230,19 @@ class LibrarySearch(pydantic.BaseModel):
     Attributes:
         source: Where to search.
         q: Words to look for.
-        family: Only LoRAs made for this family.
+        family: Only what was made for this family.
         sort: The order: most `downloads` or `likes`, `trending`, `newest`
             or, on Hugging Face only, last `updated`.
         period: On Civitai only, the time `downloads`, `likes` and
             `trending` count over.
-        tag: Only LoRAs with this tag at the source.
-        creator: Only LoRAs by this account at the source.
+        tag: Only what has this tag at the source.
+        creator: Only what this account at the source made.
         lora_type: On Civitai only, one kind of LoRA: `lora`, `locon`
             or `dora`.
         cursor: The `next` of the page before.
-        kind: What to find: `lora`, the only kind for now.
+        kind: What to find: `lora`, or `checkpoint` (Civitai only).
+        rating: On Civitai only, only these levels (`pg13` brings PG),
+            each at most the admin's ceiling; all it allows when unset.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -235,6 +261,9 @@ class LibrarySearch(pydantic.BaseModel):
     lora_type: LoraType | None = None
     cursor: Annotated[str | None, pydantic.Field(max_length=400)] = None
     kind: Kind = "lora"
+    rating: Annotated[
+        list[Level] | None, pydantic.Field(min_length=1, max_length=4)
+    ] = None
 
 
 class LibraryCard(pydantic.BaseModel):
@@ -242,6 +271,7 @@ class LibraryCard(pydantic.BaseModel):
 
     Attributes:
         source: Where it is.
+        kind: `lora` or `checkpoint`.
         id: Its version's id at the source: Civitai's version id, or a
             Hugging Face repository as `owner--name`.
         name: Its name.
@@ -264,6 +294,7 @@ class LibraryCard(pydantic.BaseModel):
     """
 
     source: Source
+    kind: Kind = "lora"
     id: str
     name: str
     creator: str | None = None
@@ -307,6 +338,10 @@ class LibraryOffer(LibraryCard):
         refusal: Why Bloom cannot add it, if it cannot.
         unchecked: What Bloom could not check about it, in words, for the
             admin to look at on the source's page before adding it.
+        image: For a checkpoint, how it would draw when a request does not
+            say: its family's settings (`checkpoint.profile`).
+        vae_bytes: For an SDXL checkpoint, the shared VAE it would draw
+            with that is not on disk yet, which adding it downloads too.
     """
 
     version: str | None = None
@@ -317,6 +352,8 @@ class LibraryOffer(LibraryCard):
     disk_free_after_bytes: int | None = None
     refusal: LibraryRefusal | None = None
     unchecked: str | None = None
+    image: catalog.ImageDefaults | None = None
+    vae_bytes: int | None = None
 
 
 class LibraryOrigin(pydantic.BaseModel):
@@ -336,12 +373,13 @@ class LibraryOrigin(pydantic.BaseModel):
 
 
 class LibraryEntry(pydantic.BaseModel):
-    """A LoRA added to the library, as its YAML file holds it.
+    """A LoRA or checkpoint added to the library, as its YAML file holds it.
 
     Attributes:
         id: Its id, which requests name (`civitai-<version>` or
-            `hf-<hash>` of its repository and revision).
-        kind: `lora`.
+            `hf-<hash>` of its repository and revision); a checkpoint's
+            model and variant in the catalog have it too.
+        kind: `lora` or `checkpoint`.
         name: Its name.
         creator: Who made it.
         origin: Where it came from.
@@ -354,10 +392,18 @@ class LibraryEntry(pydantic.BaseModel):
         covers: The parts of a model it changes: `model`, `text_encoder`.
         trained_words: Words that call it up in a prompt.
         added_at: When it was added.
+        trained_on: The base model its source names, which may differ
+            from what its tensors say (`family`).
+        own_vae: For an SDXL checkpoint, whether it draws with the VAE in
+            its file rather than the shared one that does not overflow in
+            half precision.
+        learned_mb: For a checkpoint, the most it held on a GPU over its
+            first pictures at a full grant.
+        learned_pictures: How many of those pictures were measured.
     """
 
     id: EntryId
-    kind: Literal["lora"] = "lora"
+    kind: Kind = "lora"
     name: str
     creator: str | None = None
     origin: LibraryOrigin
@@ -370,6 +416,10 @@ class LibraryEntry(pydantic.BaseModel):
     covers: list[lora.Part] = ["model"]
     trained_words: list[str] = []
     added_at: datetime.datetime
+    trained_on: str | None = None
+    own_vae: bool = False
+    learned_mb: pydantic.PositiveInt | None = None
+    learned_pictures: pydantic.NonNegativeInt = 0
 
 
 class LibraryEntryOut(LibraryEntry):
@@ -377,7 +427,9 @@ class LibraryEntryOut(LibraryEntry):
 
     Attributes:
         family_name: Its family's name for people.
-        in_use: Whether a picture is being drawn with it now.
+        in_use: Whether a picture is being drawn with it now; for a
+            checkpoint, also whether a role is assigned to it or it is
+            loaded.
     """
 
     family_name: str
@@ -398,12 +450,13 @@ class LibraryImport(pydantic.BaseModel):
     Attributes:
         id: Its id.
         source: Where the file comes from.
+        kind: `lora` or `checkpoint`.
         version: Its version's id there.
         entry: The entry it makes.
         name: What it is called.
         status: Running, completed or failed.
         stage: `downloading`, then `checking`.
-        bytes_total: Its size.
+        bytes_total: Its size, with the shared VAE a checkpoint downloads.
         bytes_done: What has arrived.
         error: Why it failed.
         started_at: When it started.
@@ -412,6 +465,7 @@ class LibraryImport(pydantic.BaseModel):
 
     id: str
     source: Source
+    kind: Kind = "lora"
     version: str
     entry: str
     name: str
@@ -430,12 +484,15 @@ class LibraryImportIn(pydantic.BaseModel):
     Attributes:
         source: Where it is.
         id: Its version's id there, as search and offers give it.
+        own_vae: For an SDXL checkpoint, draw with the VAE in its file
+            rather than the shared one; ignored for anything else.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
     source: Source
     id: Annotated[str, pydantic.StringConstraints(max_length=200)]
+    own_vae: bool = False
 
 
 class LibrarySettingsOut(LibrarySettings):
@@ -444,8 +501,8 @@ class LibrarySettingsOut(LibrarySettings):
     Attributes:
         civitai_key: Whether a Civitai API key is set.
         hf_token: Whether a Hugging Face read token is set.
-        families: The families Bloom offers LoRAs for, and those it does
-            not, with why.
+        families: The families Bloom offers LoRAs and checkpoints for,
+            and those it does not, with why.
     """
 
     civitai_key: bool
@@ -454,21 +511,27 @@ class LibrarySettingsOut(LibrarySettings):
 
 
 class LibraryFamily(pydantic.BaseModel):
-    """A model family, and whether Bloom takes LoRAs for it.
+    """A model family, and whether Bloom takes LoRAs and checkpoints of it.
 
     Attributes:
         id: Its id.
         name: Its name for people.
         loras: Whether Bloom offers LoRAs for it.
         why_not: Why not, when it does not.
-        models: The catalog's models of the family.
+        checkpoints: Whether Bloom offers its checkpoints.
+        why_no_checkpoints: Why not, when it does not.
+        models: The catalog's own models of the family.
+        logo: Its maker's mark, as a catalog model's `logo`, if it has one.
     """
 
     id: str
     name: str
     loras: bool
     why_not: str | None = None
+    checkpoints: bool = False
+    why_no_checkpoints: str | None = None
     models: list[str] = []
+    logo: str | None = None
 
 
 class LibrarySettingsIn(pydantic.BaseModel):
@@ -496,7 +559,7 @@ class _Running:
 
 
 class Library:
-    """Searching, adding and keeping LoRAs.
+    """Searching, adding and keeping LoRAs and checkpoints.
 
     Args:
         root: The data directory.
@@ -548,9 +611,11 @@ class Library:
                 _LOG.warning("Skipping %s: it names %s", path, entry.id)
                 continue
             self.entries[entry.id] = entry
+            if entry.kind == "checkpoint":
+                self._put(entry)
         self._imports: dict[str, _Running] = {}
-        # Each running import's blob, kept from storage's reclaim.
-        self._importing: dict[str, str] = {}
+        # Each running import's blobs, kept from storage's reclaim.
+        self._importing: dict[str, set[str]] = {}
         self._thumbnails: dict[str, tuple[str, int]] = {}
         self._encoded: dict[tuple[str, bool], bytes] = {}
         self._decoding = asyncio.Semaphore(_DECODES)
@@ -566,6 +631,9 @@ class Library:
         # Requests holding each entry, from before their load to their end.
         self._holds: collections.Counter[str] = collections.Counter()
         self.disk_usage = shutil.disk_usage
+        # Whether a variant is loaded; the runtime sets it once its
+        # scheduler exists.
+        self.loaded: Callable[[str], bool] = lambda variant_id: False
 
     # Settings and keys.
 
@@ -590,7 +658,12 @@ class Library:
                     name=family.name,
                     loras=family.loras,
                     why_not=family.why_not or None,
+                    checkpoints=family.checkpoints,
+                    why_no_checkpoints=None
+                    if family.checkpoints
+                    else family.why_no_checkpoints,
                     models=[m.name for m in self.family_models(family.id)],
+                    logo=family.logo,
                 )
                 for family in lora.FAMILIES.values()
             ],
@@ -662,12 +735,122 @@ class Library:
     # Families.
 
     def family_models(self, family: str) -> list[catalog.Model]:
-        """The catalog's image models of a family."""
+        """The catalog's own image models of a family, not those added."""
         return [
             model
             for model in self._catalog.models.values()
-            if model.image is not None and model.family == family
+            if model.image is not None
+            and model.family == family
+            and model.origin is None
         ]
+
+    def _prior(self, family: str | None) -> catalog.Variant | None:
+        """The measured variant a family's checkpoints start from.
+
+        The first of the catalog's own models of the family that loads
+        from one `model` file, as a checkpoint does: SD 1.5 for `sd1`,
+        SDXL Lightning for `sdxl`.
+        """
+        if family is None:
+            return None
+        return next(
+            (
+                variant
+                for model in self.family_models(family)
+                for variant in model.variants
+                if variant.engine == "sdcpp"
+                and any(f.component == "model" for f in variant.source.files)
+            ),
+            None,
+        )
+
+    def _vae(self, family: str | None) -> catalog.SourceFile | None:
+        """The shared VAE a family's checkpoints draw with, if any."""
+        prior = self._prior(family)
+        if prior is None or family != "sdxl":
+            return None
+        vae = next(
+            (f for f in prior.source.files if f.component == "vae"), None
+        )
+        if vae is None or vae.hf_repo is not None:
+            return vae
+        # Copied into a model of its own, it names the repository it is in.
+        return vae.model_copy(
+            update={
+                "hf_repo": prior.source.hf_repo,
+                "revision": prior.source.revision,
+            }
+        )
+
+    def _put(self, entry: LibraryEntry) -> None:
+        """Makes a checkpoint entry a catalog model, or updates it."""
+        prior = self._prior(entry.family)
+        if prior is None:
+            _LOG.warning(
+                "%s is not usable: the catalog has no %s model to start "
+                "its memory from.",
+                entry.id,
+                entry.family,
+            )
+            return
+        files = [
+            catalog.SourceFile(
+                path=f"{entry.id}.safetensors",
+                bytes=entry.bytes,
+                sha256=entry.sha256,
+                component="model",
+            )
+        ]
+        vae = None if entry.own_vae else self._vae(entry.family)
+        if vae is not None:
+            files.append(vae)
+        family = lora.FAMILIES[entry.family]
+        try:
+            self._catalog.put(
+                catalog.Model(
+                    id=entry.id,
+                    name=entry.name,
+                    maker=catalog.Maker(
+                        id=_slug(entry.creator), name=entry.creator
+                    )
+                    if entry.creator and _slug(entry.creator)
+                    else None,
+                    logo=entry.origin.source
+                    if entry.origin.source == "civitai"
+                    else "huggingface",
+                    capability=catalog.Capability.IMAGE,
+                    license=catalog.License(
+                        spdx=entry.license.spdx
+                        or f"LicenseRef-{_NAMES[entry.origin.source]}",
+                        commercial=_SELL in entry.license.terms,
+                    ),
+                    image=checkpoint.profile(entry.family, entry.trained_on),
+                    family=entry.family,
+                    description=f"{family.name} checkpoint added from "
+                    f"{_NAMES[entry.origin.source]}.",
+                    variants=[
+                        catalog.Variant(
+                            id=entry.id,
+                            engine="sdcpp",
+                            source=catalog.Source(files=files),
+                            memory=checkpoint.memory(
+                                prior.memory,
+                                sum(f.bytes for f in files),
+                                entry.learned_mb,
+                            ),
+                            devices=prior.devices,
+                            quality=prior.quality,
+                        )
+                    ],
+                    origin=catalog.Origin(
+                        source=entry.origin.source,
+                        url=entry.origin.url,
+                        entry=entry.id,
+                    ),
+                )
+            )
+        except (catalog.CatalogError, pydantic.ValidationError) as error:
+            _LOG.warning("%s is not usable: %s", entry.id, error)
 
     def _base_license(self, family: str | None) -> list[str]:
         if family is None:
@@ -680,18 +863,21 @@ class Library:
     # Search and offers.
 
     async def search(self, search: LibrarySearch) -> LibraryPage:
-        """A page of LoRAs Bloom could add, from a source.
+        """A page of LoRAs or checkpoints Bloom could add, from a source.
 
         The source is asked again for its next page, within this call, while
-        fewer than `_ENOUGH` usable LoRAs came back, at most `_CALLS` times.
+        fewer than `_ENOUGH` usable results came back, at most `_CALLS`
+        times.
 
         Raises:
-            problems.ProblemError: The family takes no LoRAs, the source
-                cannot sort or filter as asked, or it failed or asks to slow
-                down before anything was found.
+            problems.ProblemError: Bloom takes none of the kind for the
+                family, the source cannot sort or filter as asked, a
+                rating is past the ceiling, or the source failed or asks to
+                slow down before anything was found.
         """
-        families = _offered(search.family)
+        families = _offered(search.family, search.kind)
         _check_supported(search)
+        _check_rating(search, self.settings().max_level)
         fetch = (
             self._civitai_search
             if search.source == "civitai"
@@ -732,6 +918,20 @@ class Library:
             offer = await self._hf_offer(version)
         entry_id = self._entry_id(source, offer)
         offer.added = entry_id if entry_id in self.entries else None
+        family = lora.FAMILIES.get(offer.family or "")
+        if offer.kind == "checkpoint" and family and family.checkpoints:
+            if offer.refusal is None and self._prior(offer.family) is None:
+                name = lora.FAMILIES[offer.family].name
+                offer.refusal = LibraryRefusal(
+                    code="family_unmeasured",
+                    detail=f"This Bloom's catalog has no {name} model whose "
+                    "memory was measured, so Bloom cannot tell what a "
+                    f"{name} checkpoint needs. Choose another family.",
+                )
+            offer.image = checkpoint.profile(offer.family, offer.trained_on)
+            vae = self._vae(offer.family)
+            if vae is not None and not self._store.has(vae):
+                offer.vae_bytes = self._store.file_missing_bytes(vae)
         if offer.bytes is not None:
             disk = self.disk_usage(self._store.root)
             # What running imports will still write is as good as used.
@@ -741,7 +941,9 @@ class Library:
                 if job.record.status is LibraryImportStatus.RUNNING
             )
             offer.disk_free_bytes = free
-            offer.disk_free_after_bytes = free - offer.bytes
+            offer.disk_free_after_bytes = (
+                free - offer.bytes - (offer.vae_bytes or 0)
+            )
             floor = min(FLOOR_BYTES, int(disk.total * FLOOR_SHARE))
             if offer.refusal is None and offer.disk_free_after_bytes < floor:
                 offer.refusal = LibraryRefusal(
@@ -760,7 +962,21 @@ class Library:
         cursor: str | None,
     ) -> LibraryPage:
         mask = LEVELS[self.settings().max_level]
-        kinds = [_TYPES[search.lora_type]] if search.lora_type else _LORA_TYPES
+        # Within the ceiling, as `_check_rating` made sure.
+        wanted = (
+            functools.reduce(
+                operator.or_,
+                (_RATING[level] for level in search.rating or []),
+                0,
+            )
+            or mask
+        )
+        if search.kind == "checkpoint":
+            kinds = [_CHECKPOINT]
+        elif search.lora_type:
+            kinds = [_TYPES[search.lora_type]]
+        else:
+            kinds = list(_LORA_TYPES)
         params: list[tuple[str, str | int]] = [
             ("types", kind) for kind in kinds
         ]
@@ -772,7 +988,9 @@ class Library:
         params += [
             ("baseModels", base) for each in families for base in each.civitai
         ]
-        if mask == _PG13:
+        # Civitai's own filter saves calls; each card is still checked. It
+        # takes no finer level without a key (`browsingLevel` is refused).
+        if not wanted & ~_PG13:
             params.append(("nsfw", "false"))
         if search.q:
             params.append(("query", search.q))
@@ -785,18 +1003,34 @@ class Library:
         data = await self._json("civitai", f"{CIVITAI}/api/v1/models", params)
         items = []
         for model in data.get("items") or []:
-            card = self._civitai_card(model, mask, families)
+            card = self._civitai_card(
+                model, mask, families, search.kind, wanted
+            )
             if card is not None:
                 items.append(card)
         metadata = data.get("metadata") or {}
         return LibraryPage(items=items, next=metadata.get("nextCursor") or None)
 
     def _civitai_card(
-        self, model: dict, mask: int, families: list[lora.Family]
+        self,
+        model: dict,
+        mask: int,
+        families: list[lora.Family],
+        kind: Kind = "lora",
+        wanted: int | None = None,
     ) -> LibraryCard | None:
-        """A result, or None for one Bloom would never add."""
+        """A result, or None for one Bloom would never add.
+
+        A checkpoint's version must draw from a prompt alone and its file
+        be one SafeTensors file of a whole model, as its source says; its
+        own tensors are checked when it is added. `wanted` narrows the
+        ceiling, `mask`, to the levels a search asked for, by the most
+        mature level the result has.
+        """
         level = _rated(model.get("nsfwLevel"))
         if level & ~mask or (model.get("minor") and level & ~_PG13):
+            return None
+        if wanted is not None and not _top(level) & wanted:
             return None
         if model.get("mode") or model.get("availability") not in (
             None,
@@ -814,9 +1048,16 @@ class Library:
             main = next((f for f in files if f.get("primary")), None) or (
                 files[0] if files else {}
             )
+            if kind == "checkpoint" and (
+                version.get("baseModelType") not in _STANDARD
+                or main.get("type") not in _WHOLE_FILE
+                or (main.get("metadata") or {}).get("format") != "SafeTensor"
+            ):
+                continue
             stats = model.get("stats") or {}
             card = LibraryCard(
                 source="civitai",
+                kind=kind,
                 id=str(version.get("id")),
                 name=str(model.get("name") or "Untitled"),
                 creator=(model.get("creator") or {}).get("username"),
@@ -902,6 +1143,7 @@ class Library:
         stats = model.get("stats") or {}
         offer = LibraryOffer(
             source="civitai",
+            kind="checkpoint" if model.get("type") == _CHECKPOINT else "lora",
             id=str(version.get("id")),
             name=str(model.get("name") or "Untitled"),
             version=version.get("name"),
@@ -924,7 +1166,7 @@ class Library:
             ),
         )
         offer.refusal = _civitai_refusal(
-            model, version, main, family, level, settings
+            model, version, main, family, level, settings, offer.kind
         )
         if offer.refusal is None and not self._key("library.civitai"):
             offer.refusal = await self._civitai_sign_in(offer.id)
@@ -1167,13 +1409,26 @@ class Library:
         return [job.record for job in reversed(self._imports.values())]
 
     def active_files(self) -> set[str]:
-        """The blobs entries and running imports keep."""
-        return {entry.sha256 for entry in self.entries.values()} | set(
-            self._importing.values()
-        )
+        """The blobs entries and running imports keep.
 
-    async def start(self, source: Source, version: str) -> LibraryImport:
+        A checkpoint keeps the shared VAE it draws with too.
+        """
+        kept = {entry.sha256 for entry in self.entries.values()}
+        for entry in self.entries.values():
+            vae = self._vae(entry.family)
+            if entry.kind == "checkpoint" and not entry.own_vae and vae:
+                kept.add(vae.sha256)
+        return kept.union(*self._importing.values())
+
+    async def start(
+        self, source: Source, version: str, own_vae: bool = False
+    ) -> LibraryImport:
         """Starts adding a file, after checking it as `offer` does.
+
+        Args:
+            source: Where it is.
+            version: Its version's id there.
+            own_vae: For an SDXL checkpoint, draw with the VAE in its file.
 
         Raises:
             problems.ProblemError: It cannot be added (the offer's
@@ -1209,7 +1464,7 @@ class Library:
                 f"{_NAMES[source]} gives no SHA-256 for this file, so Bloom "
                 "cannot check what arrives. Choose another version.",
             )
-        if sha256 in self._importing.values():
+        if any(sha256 in blobs for blobs in self._importing.values()):
             raise problems.ProblemError(
                 409,
                 "import_running",
@@ -1217,19 +1472,25 @@ class Library:
                 "Another import is downloading this same file. Wait for it "
                 "to finish, then try again.",
             )
+        vae = self._vae(offer.family) if offer.kind == "checkpoint" else None
+        own_vae = own_vae and vae is not None
         record = LibraryImport(
             id=uuid.uuid4().hex,
             source=source,
+            kind=offer.kind,
             version=offer.id,
             entry=entry_id,
             name=offer.name,
             status=LibraryImportStatus.RUNNING,
-            bytes_total=offer.bytes or 0,
+            bytes_total=(offer.bytes or 0)
+            + (0 if own_vae else offer.vae_bytes or 0),
             started_at=_now(),
         )
         job = _Running(record)
         self._imports[record.id] = job
-        job.task = asyncio.create_task(self._run(job, offer, download, sha256))
+        job.task = asyncio.create_task(
+            self._run(job, offer, download, sha256, own_vae)
+        )
         return record
 
     async def _file(
@@ -1277,17 +1538,42 @@ class Library:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _run(
-        self, job: _Running, offer: LibraryOffer, download: str, sha256: str
+        self,
+        job: _Running,
+        offer: LibraryOffer,
+        download: str,
+        sha256: str,
+        own_vae: bool,
     ) -> None:
         record = job.record
+        vae = (
+            self._vae(offer.family)
+            if offer.kind == "checkpoint" and not own_vae
+            else None
+        )
         # Every way out ends the import: one left running would be handed
         # back on every retry until the manager restarts.
         try:
-            self._importing[record.id] = sha256
-            await self._download(record, download, sha256)
+            self._importing[record.id] = {sha256}
+            done = 0
+            if vae is not None:
+                # First, being small: a failure costs little.
+                self._importing[record.id].add(vae.sha256)
+                done = self._store.file_missing_bytes(vae)
+                await self._download(
+                    record,
+                    "hf",
+                    f"{self._hf}/{vae.hf_repo}/resolve/{vae.revision}/"
+                    f"{urllib.parse.quote(vae.path)}",
+                    vae.sha256,
+                    vae.bytes,
+                )
+            await self._download(
+                record, record.source, download, sha256, offer.bytes or 0, done
+            )
             record.stage = "checking"
             entry = await asyncio.to_thread(
-                self._check, record, offer, download, sha256
+                self._check, record, offer, download, sha256, own_vae
             )
         except _FailedError as failure:
             self._discard(sha256)
@@ -1332,6 +1618,8 @@ class Library:
         finally:
             self._importing.pop(record.id, None)
         self.entries[entry.id] = entry
+        if entry.kind == "checkpoint":
+            self._put(entry)
         record.bytes_done = record.bytes_total
         self._finish(record, LibraryImportStatus.COMPLETED, None)
 
@@ -1355,13 +1643,40 @@ class Library:
             path.unlink(missing_ok=True)
 
     async def _download(
-        self, record: LibraryImport, url: str, sha256: str
+        self,
+        record: LibraryImport,
+        source: Source,
+        url: str,
+        sha256: str,
+        size: int,
+        done: int = 0,
     ) -> None:
-        """Streams a file into the store, capped and checked."""
+        """Streams a file into the store, capped and checked.
+
+        Args:
+            record: The import, whose progress it moves.
+            source: Where the file comes from.
+            url: Its address there.
+            sha256: Its SHA-256, which names it in the store.
+            size: Its size, as the source says; past it, it is refused.
+            done: What the import downloaded before this file.
+        """
+        async with self._store.writing(sha256):
+            await self._download_once(record, source, url, sha256, size, done)
+
+    async def _download_once(
+        self,
+        record: LibraryImport,
+        source: Source,
+        url: str,
+        sha256: str,
+        size: int,
+        done: int,
+    ) -> None:
         blob = self._store.blob(sha256)
         if blob.exists():
             return
-        cap = record.bytes_total + _SLACK
+        cap = size + _SLACK
         partial = self._store.partial(sha256)
         digest = hashlib.sha256()
         offset = partial.stat().st_size if partial.exists() else 0
@@ -1371,7 +1686,6 @@ class Library:
         if offset:
             await asyncio.to_thread(_hash_into, digest, partial)
         headers = {"Range": f"bytes={offset}-"} if offset else {}
-        source = record.source
         async with self._stream(source, url, headers) as reply:
             if offset and reply.status_code != httpx.codes.PARTIAL_CONTENT:
                 digest, offset = hashlib.sha256(), 0
@@ -1379,16 +1693,19 @@ class Library:
                 async for chunk in reply.aiter_bytes(_CHUNK):
                     offset += len(chunk)
                     if offset > cap:
+                        output.close()
+                        partial.unlink(missing_ok=True)
                         raise _FailedError(
                             "too_large",
                             f"{_NAMES[source]} sent more than the "
-                            f"{_gb(record.bytes_total)} it said the file "
-                            "is, so Bloom stopped and threw it away.",
+                            f"{_gb(size)} it said the file is, so Bloom "
+                            "stopped and threw it away.",
                         )
                     output.write(chunk)
                     digest.update(chunk)
-                    record.bytes_done = min(offset, record.bytes_total)
+                    record.bytes_done = min(done + offset, record.bytes_total)
         if digest.hexdigest() != sha256:
+            partial.unlink(missing_ok=True)
             raise _FailedError(
                 "hash_mismatch",
                 f"What arrived is not the file {_NAMES[source]} describes "
@@ -1403,6 +1720,7 @@ class Library:
         offer: LibraryOffer,
         download: str,
         sha256: str,
+        own_vae: bool = False,
     ) -> LibraryEntry:
         """Reads the file's header and decides its family; writes its entry."""
         path = self._store.blob(sha256)
@@ -1414,6 +1732,12 @@ class Library:
                 f"The file is not a well-formed SafeTensors or GGUF file "
                 f"({error}), so Bloom threw it away.",
             ) from error
+        if offer.kind == "checkpoint":
+            entry = self._checkpoint(
+                record, offer, download, sha256, header, own_vae
+            )
+            self._write(entry)
+            return entry
         shape = lora.shape(header)
         family = lora.detect(shape, offer.family)
         claimed = offer.family_name or "another model"
@@ -1467,15 +1791,81 @@ class Library:
             covers=sorted(shape.covers),
             trained_words=offer.trained_words,
             added_at=_now(),
+            trained_on=offer.trained_on,
         )
+        self._write(entry)
+        self._shapes[entry.sha256] = shape
+        return entry
+
+    def _checkpoint(
+        self,
+        record: LibraryImport,
+        offer: LibraryOffer,
+        download: str,
+        sha256: str,
+        header: tensors.Header,
+        own_vae: bool,
+    ) -> LibraryEntry:
+        """A checkpoint's entry, from what its tensors say it is.
+
+        Its tensors decide its family, whatever its source said: the
+        source's base model is kept as `trained_on`. Without its family's
+        shared VAE on disk (its source named another family), it draws
+        with its own.
+        """
+        claimed = offer.trained_on or offer.family_name or "another model"
+        if header.format != "safetensors":
+            raise _FailedError(
+                "checkpoint_unsupported",
+                f"Its file is {header.format.upper()}, which holds a "
+                "diffusion model alone. Bloom adds checkpoints as one "
+                f"SafeTensors file with their text encoders and VAE. (Its "
+                f"page says {claimed}.)",
+            )
+        found = checkpoint.detect(header)
+        if found.code is not None:
+            raise _FailedError(
+                found.code, f"{found.detail} (Its page says {claimed}.)"
+            )
+        assert found.family is not None
+        if self._prior(found.family) is None:
+            name = lora.FAMILIES[found.family].name
+            raise _FailedError(
+                "family_unmeasured",
+                f"Its layers are {name}'s, and this Bloom's catalog has no "
+                f"{name} model whose memory was measured. Choose another.",
+            )
+        vae = self._vae(found.family)
+        return LibraryEntry(
+            id=record.entry,
+            kind="checkpoint",
+            name=offer.name,
+            creator=offer.creator,
+            origin=LibraryOrigin(
+                source=record.source,
+                id=offer.id,
+                url=offer.url,
+                download=download,
+            ),
+            sha256=sha256,
+            bytes=self._store.blob(sha256).stat().st_size,
+            format="safetensors",
+            family=found.family,
+            license=offer.license,
+            nsfw_level=offer.nsfw_level,
+            trained_words=offer.trained_words,
+            added_at=_now(),
+            trained_on=offer.trained_on,
+            own_vae=vae is not None and (own_vae or not self._store.has(vae)),
+        )
+
+    def _write(self, entry: LibraryEntry) -> None:
         target = self.directory / f"{entry.id}.yaml"
         temporary = target.with_suffix(".partial")
         temporary.write_text(
             yaml.safe_dump(entry.model_dump(mode="json"), sort_keys=False)
         )
         temporary.rename(target)
-        self._shapes[entry.id] = shape
-        return entry
 
     # Entries.
 
@@ -1489,10 +1879,52 @@ class Library:
         )
 
     def in_use(self, entry_id: str) -> bool:
-        """Whether a request holds an entry: waiting for a load, or drawing."""
-        return self._holds[entry_id] > 0 or any(
-            self.links.glob(f"*/{entry_id}.*")
+        """Whether a request holds an entry: waiting for a load, or drawing.
+
+        A checkpoint is in use too while a role is assigned to it or it is
+        loaded.
+        """
+        return (
+            self._holds[entry_id] > 0
+            or any(self.links.glob(f"*/{entry_id}.*"))
+            or bool(self._roles(entry_id))
+            or self.loaded(entry_id)
         )
+
+    def _roles(self, entry_id: str) -> list[str]:
+        return sorted(
+            role
+            for role, binding in self._db.bindings().items()
+            if binding.variant == entry_id
+        )
+
+    def learning(self, variant_id: str) -> bool:
+        """Whether a checkpoint's next picture at a full grant is measured."""
+        entry = self.entries.get(variant_id)
+        return (
+            entry is not None
+            and entry.kind == "checkpoint"
+            and entry.learned_pictures < checkpoint.LEARN_PICTURES
+        )
+
+    async def learn(self, entry_id: str, held_mb: int) -> None:
+        """Keeps what a checkpoint held drawing a picture at a full grant.
+
+        Its want never drops below the most it was seen to hold plus 10%
+        (`checkpoint.memory`).
+        """
+        entry = self.entries.get(entry_id)
+        if entry is None or held_mb <= 0:
+            return
+        entry = entry.model_copy(
+            update={
+                "learned_mb": max(entry.learned_mb or 0, held_mb),
+                "learned_pictures": entry.learned_pictures + 1,
+            }
+        )
+        self.entries[entry.id] = entry
+        self._put(entry)
+        await asyncio.to_thread(self._write, entry)
 
     @contextlib.contextmanager
     def hold(self, entry_ids: list[str]) -> Iterator[None]:
@@ -1503,16 +1935,23 @@ class Library:
         finally:
             self._holds.subtract(entry_ids)
 
-    def delete(self, entry_id: str, keep_files: set[str]) -> None:
+    async def delete(self, entry_id: str, keep_files: set[str]) -> int:
         """Deletes an entry and its file, unless something else uses it.
+
+        The entry and its catalog model go on the event loop, where
+        everything else reads them; only the files go in a thread.
 
         Args:
             entry_id: The entry.
             keep_files: Blobs that stay: catalog variants' files.
 
+        Returns:
+            The bytes freed.
+
         Raises:
-            problems.ProblemError: No such entry (404), or a picture is
-                being drawn with it (409 `in_use`).
+            problems.ProblemError: No such entry (404), or it is in use
+                (409 `in_use`): a picture is being drawn with it, or, for
+                a checkpoint, a role is assigned to it or it is loaded.
         """
         entry = self.entries.get(entry_id)
         if entry is None:
@@ -1522,6 +1961,23 @@ class Library:
                 "Not in the library",
                 f"The library has nothing called {entry_id!r}.",
             )
+        if roles := self._roles(entry_id):
+            raise problems.ProblemError(
+                409,
+                "in_use",
+                "In use",
+                f"{entry.name} is assigned to {', '.join(roles)}. Assign "
+                "another model there in Models › Assignments, then delete "
+                "it.",
+            )
+        if self.loaded(entry_id):
+            raise problems.ProblemError(
+                409,
+                "in_use",
+                "In use",
+                f"{entry.name} is loaded. Unload it in Models › Running, "
+                "then delete it.",
+            )
         if self.in_use(entry_id):
             raise problems.ProblemError(
                 409,
@@ -1530,16 +1986,32 @@ class Library:
                 f"A picture is being drawn with {entry.name}. Try again "
                 "when it is done.",
             )
-        (self.directory / f"{entry_id}.yaml").unlink(missing_ok=True)
         del self.entries[entry_id]
+        self._catalog.drop(entry_id)
+        self._bases.pop(entry_id, None)
         self._fits = {
             key: fit
             for key, fit in self._fits.items()
-            if key[0] != entry.sha256
+            if entry.sha256 != key[0] and entry_id != key[1]
         }
         others = {e.sha256 for e in self.entries.values()} | keep_files
-        if entry.sha256 not in others:
-            self._store.blob(entry.sha256).unlink(missing_ok=True)
+        return await asyncio.to_thread(
+            self._remove, entry, entry.sha256 not in others
+        )
+
+    def _remove(self, entry: LibraryEntry, blob_too: bool) -> int:
+        """Removes a deleted entry's files; the bytes its blob freed."""
+        (self.directory / f"{entry.id}.yaml").unlink(missing_ok=True)
+        shutil.rmtree(self._store.models / entry.id, ignore_errors=True)
+        if not blob_too:
+            return 0
+        blob = self._store.blob(entry.sha256)
+        try:
+            freed = blob.stat().st_size
+        except FileNotFoundError:
+            return 0
+        blob.unlink(missing_ok=True)
+        return freed
 
     # Fit.
 
@@ -1781,9 +2253,10 @@ def _cipher(secret_key: str) -> aead.AESGCM:
     return aead.AESGCM(digest.digest())
 
 
-def _offered(family: str | None) -> list[lora.Family]:
+def _offered(family: str | None, kind: Kind) -> list[lora.Family]:
+    """The families a search looks in: one, or every one Bloom takes."""
     if family is None:
-        return [each for each in lora.FAMILIES.values() if each.loras]
+        return [each for each in lora.FAMILIES.values() if _takes(each, kind)]
     found = lora.FAMILIES.get(family)
     if found is None:
         raise problems.ProblemError(
@@ -1792,14 +2265,20 @@ def _offered(family: str | None) -> list[lora.Family]:
             "Unknown family",
             f"Bloom knows no model family {family!r}.",
         )
-    if not found.loras:
+    if not _takes(found, kind):
+        refusal = _family_refusal(found, kind)
+        assert refusal is not None
         raise problems.ProblemError(
             400,
             "family_unsupported",
-            "No LoRAs for this family",
-            f"Bloom takes no LoRAs for {found.name}. {found.why_not}",
+            f"No {_KINDS[kind]} for this family",
+            refusal.detail,
         )
     return [found]
+
+
+def _takes(family: lora.Family, kind: Kind) -> bool:
+    return family.checkpoints if kind == "checkpoint" else family.loras
 
 
 def _check_supported(search: LibrarySearch) -> None:
@@ -1811,6 +2290,12 @@ def _check_supported(search: LibrarySearch) -> None:
         lacks = "count over a period"
     elif search.source == "hf" and search.lora_type:
         lacks = "tell kinds of LoRA apart"
+    elif search.source == "hf" and search.kind == "checkpoint":
+        lacks = "tell single-file checkpoints from other files"
+    elif search.kind == "checkpoint" and search.lora_type:
+        lacks = "filter checkpoints by a kind of LoRA"
+    elif search.source == "hf" and search.rating:
+        lacks = "filter by rating: it rates nothing"
     if lacks:
         raise problems.ProblemError(
             400,
@@ -1821,19 +2306,49 @@ def _check_supported(search: LibrarySearch) -> None:
         )
 
 
-def _family_refusal(family: lora.Family | None) -> LibraryRefusal | None:
+def _check_rating(search: LibrarySearch, ceiling: Level) -> None:
+    """Refuses a rating past the admin's ceiling, never widening it."""
+    past = [
+        level
+        for level in search.rating or []
+        if _RATING[level] & ~LEVELS[ceiling]
+    ]
+    if past:
+        raise problems.ProblemError(
+            400,
+            "rating_above_ceiling",
+            "Past the ceiling",
+            f"The library shows nothing rated past {_LEVEL_NAMES[ceiling]}, "
+            f"so it cannot search for {_LEVEL_NAMES[past[0]]}. An admin can "
+            "raise the ceiling in Models › Find › Settings.",
+        )
+
+
+def _family_refusal(
+    family: lora.Family | None, kind: Kind = "lora"
+) -> LibraryRefusal | None:
     if family is None:
+        detail = (
+            "It is a checkpoint of a model Bloom does not run from a "
+            "checkpoint. Bloom adds SD 1.5 and SDXL checkpoints (Pony, "
+            "Illustrious and NoobAI among them)."
+            if kind == "checkpoint"
+            else "It was made for a model Bloom has no LoRAs for."
+        )
+        return LibraryRefusal(code="family_unsupported", detail=detail)
+    if _takes(family, kind):
+        return None
+    if kind == "checkpoint":
         return LibraryRefusal(
             code="family_unsupported",
-            detail="It was made for a model Bloom has no LoRAs for.",
+            detail=f"It is a {family.name} checkpoint, and Bloom adds no "
+            f"{family.name} checkpoints. {family.why_no_checkpoints}",
         )
-    if not family.loras:
-        return LibraryRefusal(
-            code="family_unsupported",
-            detail=f"It was made for {family.name}, and Bloom takes no "
-            f"LoRAs for {family.name}. {family.why_not}",
-        )
-    return None
+    return LibraryRefusal(
+        code="family_unsupported",
+        detail=f"It was made for {family.name}, and Bloom takes no "
+        f"LoRAs for {family.name}. {family.why_not}",
+    )
 
 
 def _too_mature() -> LibraryRefusal:
@@ -1851,14 +2366,14 @@ def _civitai_refusal(  # noqa: PLR0911 (one refusal per rule)
     family: lora.Family | None,
     level: int,
     settings: LibrarySettings,
+    kind: Kind = "lora",
 ) -> LibraryRefusal | None:
     """Why Bloom cannot add a Civitai version, if it cannot."""
-    if model.get("type") not in _LORA_TYPES:
-        kind = str(model.get("type") or "this kind of file").lower()
+    if model.get("type") not in (*_LORA_TYPES, _CHECKPOINT):
+        named = str(model.get("type") or "this kind of file").lower()
         return LibraryRefusal(
-            code="not_a_lora",
-            detail=f"It is a {kind}, not a LoRA. Bloom adds only LoRAs "
-            "for now.",
+            code="kind_unsupported",
+            detail=f"It is a {named}. Bloom adds LoRAs and checkpoints only.",
         )
     if model.get("mode") or version.get("status") not in (None, "Published"):
         return LibraryRefusal(
@@ -1901,7 +2416,45 @@ def _civitai_refusal(  # noqa: PLR0911 (one refusal per rule)
             detail="Civitai's scans of its file did not pass, or have not "
             "run yet.",
         )
+    if kind == "checkpoint":
+        return _checkpoint_refusal(version, main, family)
     return _family_refusal(family)
+
+
+def _checkpoint_refusal(
+    version: dict, main: dict, family: lora.Family | None
+) -> LibraryRefusal | None:
+    """Why Bloom cannot add a checkpoint, as its source describes it."""
+    if (main.get("metadata") or {}).get("format") != "SafeTensor":
+        return LibraryRefusal(
+            code="checkpoint_unsupported",
+            detail="Its file is GGUF, which holds a diffusion model alone. "
+            "Bloom adds checkpoints as one SafeTensors file with their "
+            "text encoders and VAE.",
+        )
+    refused = _family_refusal(family, "checkpoint")
+    if refused is not None:
+        return refused
+    built = version.get("baseModelType")
+    if built not in _STANDARD:
+        what = {
+            "Inpainting": "an inpainting checkpoint, which repaints a "
+            "picture under a mask",
+            "Refiner": "a refiner, which only finishes another model's picture",
+        }.get(str(built), f"a {str(built).lower()} checkpoint")
+        return LibraryRefusal(
+            code="checkpoint_unsupported",
+            detail=f"It is {what}. Bloom adds checkpoints that draw from a "
+            "prompt.",
+        )
+    if main.get("type") not in _WHOLE_FILE:
+        return LibraryRefusal(
+            code="checkpoint_unsupported",
+            detail="Its file holds the diffusion model alone, without the "
+            "text encoders and VAE it needs. Bloom adds checkpoints with "
+            "all three in one file.",
+        )
+    return None
 
 
 def _civitai_terms(model: dict) -> list[str]:
@@ -1913,7 +2466,7 @@ def _civitai_terms(model: dict) -> list[str]:
         "You need not credit its creator."
         if model.get("allowNoCredit")
         else "Credit its creator when you share what you make with it.",
-        "You may sell pictures you make with it."
+        _SELL
         if "Image" in selling
         else "You may not sell pictures you make with it.",
     ]
@@ -1931,11 +2484,21 @@ def _civitai_terms(model: dict) -> list[str]:
     return terms
 
 
+def _slug(name: str | None) -> str:
+    """A creator's name as a catalog id: lower case, `-` for the rest."""
+    return re.sub(r"[^a-z0-9._-]+", "-", (name or "").lower()).strip("-._")
+
+
 def _spdx_words(terms: catalog.License) -> str:
     name = terms.spdx.removeprefix("LicenseRef-")
     if terms.commercial:
         return f"{name}, commercial use allowed"
     return f"{name}, not for commercial use"
+
+
+def _top(level: int) -> int:
+    """The bit of the most mature level in a Civitai level."""
+    return 1 << (level.bit_length() - 1) if level else 0
 
 
 def _rated(level: object) -> int:

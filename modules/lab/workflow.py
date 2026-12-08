@@ -935,7 +935,7 @@ NODE_TYPES: list[NodeType] = [
         category="Loaders",
         description=(
             "The Lab’s image model, as its diffusion model, text encoder "
-            "and VAE."
+            "and VAE. The checkpoint is chosen in Models › Assignments."
         ),
         outputs=[
             OutputSpec(name="model", label="Model", type="model"),

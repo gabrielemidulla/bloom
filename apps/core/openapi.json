@@ -3705,7 +3705,7 @@
           "models"
         ],
         "summary": "Models Search Library",
-        "description": "Searches Civitai or Hugging Face for LoRAs Bloom could add.\n\nWhat the admin's settings leave out is never listed: filters only\nnarrow it. An order or filter the source lacks is refused\n(`filter_unsupported`).",
+        "description": "Searches Civitai or Hugging Face for LoRAs or checkpoints to add.\n\nWhat the admin's settings leave out is never listed: filters only\nnarrow it. Checkpoints are on Civitai only. An order or filter the\nsource lacks is refused (`filter_unsupported`), and a `rating` past the\nadmin's ceiling (`rating_above_ceiling`).",
         "operationId": "models_search_library",
         "parameters": [
           {
@@ -3863,6 +3863,47 @@
               ],
               "title": "Cursor"
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "lora",
+                "checkpoint"
+              ],
+              "type": "string",
+              "default": "lora",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "rating",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "pg13",
+                      "r",
+                      "x",
+                      "xxx"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 4
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rating"
+            }
           }
         ],
         "responses": {
@@ -4019,7 +4060,7 @@
           "models"
         ],
         "summary": "Models Create Library Import",
-        "description": "Starts adding a file to the library, once it passes every check.",
+        "description": "Starts adding a file to the library, once it passes every check.\n\nA checkpoint becomes a catalog model, which roles can be assigned to.",
         "operationId": "models_create_library_import",
         "requestBody": {
           "content": {
@@ -4072,7 +4113,7 @@
           "models"
         ],
         "summary": "Models List Library Entries",
-        "description": "Lists the LoRAs in the library, newest first.",
+        "description": "Lists the LoRAs and checkpoints in the library, newest first.",
         "operationId": "models_list_library_entries",
         "responses": {
           "200": {
@@ -4119,7 +4160,7 @@
           "models"
         ],
         "summary": "Models Delete Library Entry",
-        "description": "Deletes a LoRA and its file, unless a picture is using it now.",
+        "description": "Deletes a LoRA or checkpoint and its file, unless it is in use.\n\nIn use: a picture is being drawn with it, or, for a checkpoint, a role\nis assigned to it or it is loaded.",
         "operationId": "models_delete_library_entry",
         "parameters": [
           {
@@ -6771,6 +6812,15 @@
             ],
             "title": "Source"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "lora",
+              "checkpoint"
+            ],
+            "title": "Kind",
+            "default": "lora"
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -6910,7 +6960,7 @@
           "url"
         ],
         "title": "LibraryCard",
-        "description": "One search result.\n\nAttributes:\n    id: Its version's id at the source.\n    url: Its page at the source, for people.\n    family: The family it was made for, as the source says.\n    bytes: Its size, where the source says it.\n    nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).\n    thumbnail: A picture of it, for `GET /models/library/thumbnails`.\n    blurred: Whether that picture comes blurred.\n    trained_words: Words that call it up in a prompt.\n    added: The entry it already is, if added.\n    downloads: How often it was downloaded: ever on Civitai, in the\n        last 30 days on Hugging Face.\n    likes: Its likes: thumbs up on Civitai, likes on Hugging Face.\n    updated_at: When it last changed: its version's publication on\n        Civitai, its last commit on Hugging Face."
+        "description": "One search result.\n\nAttributes:\n    kind: `lora` or `checkpoint`.\n    id: Its version's id at the source.\n    url: Its page at the source, for people.\n    family: The family it was made for, as the source says.\n    bytes: Its size, where the source says it.\n    nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).\n    thumbnail: A picture of it, for `GET /models/library/thumbnails`.\n    blurred: Whether that picture comes blurred.\n    trained_words: Words that call it up in a prompt.\n    added: The entry it already is, if added.\n    downloads: How often it was downloaded: ever on Civitai, in the\n        last 30 days on Hugging Face.\n    likes: Its likes: thumbs up on Civitai, likes on Hugging Face.\n    updated_at: When it last changed: its version's publication on\n        Civitai, its last commit on Hugging Face."
       },
       "LibraryEntryOut": {
         "properties": {
@@ -6920,7 +6970,10 @@
           },
           "kind": {
             "type": "string",
-            "const": "lora",
+            "enum": [
+              "lora",
+              "checkpoint"
+            ],
             "title": "Kind",
             "default": "lora"
           },
@@ -7002,6 +7055,38 @@
             "format": "date-time",
             "title": "Added At"
           },
+          "trained_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trained On"
+          },
+          "own_vae": {
+            "type": "boolean",
+            "title": "Own Vae",
+            "default": false
+          },
+          "learned_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Learned Mb"
+          },
+          "learned_pictures": {
+            "type": "integer",
+            "title": "Learned Pictures",
+            "default": 0
+          },
           "family_name": {
             "type": "string",
             "title": "Family Name"
@@ -7024,7 +7109,7 @@
           "in_use"
         ],
         "title": "LibraryEntryOut",
-        "description": "A LoRA in the library.\n\nAttributes:\n    id: Its id, which requests and Load LoRA nodes name.\n    family: The family its layers say it was made for.\n    covers: The parts of a model it changes: `model`, `text_encoder`.\n    in_use: Whether a picture is being drawn with it now."
+        "description": "A LoRA or checkpoint in the library.\n\nAttributes:\n    id: Its id, which requests and Load LoRA nodes name; a\n        checkpoint's catalog model and variant have it too.\n    family: The family its layers say it was made for.\n    covers: The parts of a model it changes: `model`, `text_encoder`.\n    in_use: Whether a picture is being drawn with it now; for a\n        checkpoint, also whether a role is assigned to it or it is\n        loaded.\n    trained_on: The base model its source names.\n    own_vae: For an SDXL checkpoint, whether it draws with its own VAE.\n    learned_mb: For a checkpoint, the most it held on a GPU over its\n        first pictures at a full grant.\n    learned_pictures: How many of those pictures were measured."
       },
       "LibraryFamily": {
         "properties": {
@@ -7051,6 +7136,22 @@
             ],
             "title": "Why Not"
           },
+          "checkpoints": {
+            "type": "boolean",
+            "title": "Checkpoints",
+            "default": false
+          },
+          "why_no_checkpoints": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why No Checkpoints"
+          },
           "models": {
             "items": {
               "type": "string"
@@ -7058,6 +7159,17 @@
             "type": "array",
             "title": "Models",
             "default": []
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
           }
         },
         "type": "object",
@@ -7067,7 +7179,7 @@
           "loras"
         ],
         "title": "LibraryFamily",
-        "description": "A model family, and whether Bloom takes LoRAs for it."
+        "description": "A model family, and whether Bloom takes its LoRAs and checkpoints."
       },
       "LibraryImport": {
         "properties": {
@@ -7082,6 +7194,15 @@
               "hf"
             ],
             "title": "Source"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "lora",
+              "checkpoint"
+            ],
+            "title": "Kind",
+            "default": "lora"
           },
           "version": {
             "type": "string",
@@ -7177,6 +7298,11 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "own_vae": {
+            "type": "boolean",
+            "title": "Own Vae",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -7186,7 +7312,7 @@
           "id"
         ],
         "title": "LibraryImportIn",
-        "description": "What to add: a version's id at its source."
+        "description": "What to add: a version's id at its source.\n\nAttributes:\n    own_vae: For an SDXL checkpoint, draw with the VAE in its file\n        rather than the shared one; ignored for anything else."
       },
       "LibraryLicense": {
         "properties": {
@@ -7231,6 +7357,15 @@
               "hf"
             ],
             "title": "Source"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "lora",
+              "checkpoint"
+            ],
+            "title": "Kind",
+            "default": "lora"
           },
           "id": {
             "type": "string",
@@ -7444,6 +7579,27 @@
               }
             ],
             "title": "Unchecked"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vae_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vae Bytes"
           }
         },
         "type": "object",
@@ -7454,7 +7610,7 @@
           "url"
         ],
         "title": "LibraryOffer",
-        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    trained_on: The model it was trained on, as the source names it.\n    refusal: Why Bloom cannot add it, if it cannot."
+        "description": "What a person is shown before anything downloads.\n\nAttributes:\n    trained_on: The model it was trained on, as the source names it.\n    refusal: Why Bloom cannot add it, if it cannot.\n    image: For a checkpoint, how it would draw when a request does not\n        say.\n    vae_bytes: For an SDXL checkpoint, the shared VAE that adding it\n        downloads too, when it is not on disk yet."
       },
       "LibraryOrigin": {
         "properties": {
@@ -8121,6 +8277,16 @@
             },
             "type": "array",
             "title": "Variants"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelOrigin"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -8133,7 +8299,35 @@
           "variants"
         ],
         "title": "Model",
-        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The mark `ModelMark` shows beside it; `huggingface`\n        for an open-weight model whose maker has none.\n    description: One clause for people choosing a model.\n    details: The longer description.\n    family: An image model's family, as LoRAs are made for it.\n    sampling: Sampling for what a request does not set."
+        "description": "A catalog entry.\n\nAttributes:\n    maker: Who made it; unknown when unset.\n    logo: The mark `ModelMark` shows beside it; `huggingface`\n        for an open-weight model whose maker has none.\n    description: One clause for people choosing a model.\n    details: The longer description.\n    family: An image model's family, as LoRAs are made for it.\n    sampling: Sampling for what a request does not set.\n    origin: Where a checkpoint added from the library came from;\n        unset for the catalog's own models."
+      },
+      "ModelOrigin": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "civitai",
+              "hf"
+            ],
+            "title": "Source"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "entry": {
+            "type": "string",
+            "title": "Entry"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "url",
+          "entry"
+        ],
+        "title": "ModelOrigin",
+        "description": "Where a checkpoint added from the library came from.\n\nAttributes:\n    source: `civitai` or `hf`.\n    url: Its page there, for people.\n    entry: Its library entry, which deleting it deletes."
       },
       "ModelSlot": {
         "properties": {
@@ -10488,11 +10682,25 @@
       "Source": {
         "properties": {
           "hf_repo": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Hf Repo"
           },
           "revision": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Revision"
           },
           "files": {
@@ -10505,12 +10713,10 @@
         },
         "type": "object",
         "required": [
-          "hf_repo",
-          "revision",
           "files"
         ],
         "title": "Source",
-        "description": "A pinned Hugging Face revision a variant's files come from."
+        "description": "A pinned Hugging Face revision a variant's files come from.\n\nA checkpoint added from the library names none: its file came from\nits own source (`Model.origin`)."
       },
       "SourceFile": {
         "properties": {

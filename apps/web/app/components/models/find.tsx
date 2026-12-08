@@ -23,9 +23,12 @@ import {
   Badge,
   BrandLogo,
   Button,
+  Checkbox,
   Chip,
   cn,
+  InfoHint,
   Input,
+  ModelMark,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -45,6 +48,9 @@ import {EmptyState, ErrorState, SectionLabel} from '@bloom/ui/page';
 import {useDebounced} from '~/components/chats';
 import {
   cardsOf,
+  type Kind,
+  type Level,
+  levelsUpTo,
   type LoraType,
   type Period,
   readFind,
@@ -80,6 +86,13 @@ const SOURCE_OPTIONS = (Object.keys(SOURCES) as Source[]).map(value => ({
   label: SOURCES[value],
   icon: <BrandLogo name={value === 'hf' ? 'huggingface' : value} size={20} />,
 }));
+
+const KIND_OPTIONS: Array<{value: Kind; label: string}> = [
+  {value: 'lora', label: 'LoRAs'},
+  {value: 'checkpoint', label: 'Checkpoints'},
+];
+// What each kind is called in a sentence.
+const NOUNS: Record<Kind, string> = {lora: 'LoRAs', checkpoint: 'checkpoints'};
 
 const SORTS: Record<Sort, string> = {
   downloads: 'Most downloaded',
@@ -315,6 +328,7 @@ function Results({
   }
   const {cards, grew} = cardsOf(search.data.pages);
   const more = search.hasNextPage && !search.isFetchNextPageError;
+  const noun = NOUNS[filters.kind ?? 'lora'];
   if (!cards.length && more) {
     // Nothing Bloom can use yet, but the source has more to look through.
     return (
@@ -335,7 +349,7 @@ function Results({
     return (
       <EmptyState
         icon={<SearchXIcon />}
-        title="No LoRAs match"
+        title={`No ${noun} match`}
         description={`${SOURCES[filters.source!]} has none Bloom can use for this search.`}
         action={
           onClear && (
@@ -405,7 +419,7 @@ function KeyHint({onAdd}: {onAdd: () => void}) {
     <div className="mb-4 flex items-start gap-2 text-caption text-muted-foreground">
       <KeyRoundIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
       <p className="min-w-0">
-        Many Civitai LoRAs can only be added with a Civitai key.{' '}
+        Many Civitai files can only be added with a Civitai key.{' '}
         <button
           type="button"
           onClick={onAdd}
@@ -461,16 +475,34 @@ function Imports({imports}: {imports: LibraryImport[]}) {
   );
 }
 
+/**
+ * What the source said a checkpoint was trained on, when its layers say
+ * another family: Bloom went by the layers.
+ */
+function disagrees(entry: LibraryEntry): boolean {
+  const said = entry.trained_on?.toLowerCase() ?? '';
+  return (
+    entry.kind === 'checkpoint' &&
+    said !== '' &&
+    !said.includes(entry.family_name.toLowerCase()) &&
+    // Pony, Illustrious and NoobAI are SDXL by name only.
+    !(entry.family === 'sdxl' && /pony|illustrious|noobai/.test(said))
+  );
+}
+
 function EntryRow({entry}: {entry: LibraryEntry}) {
   const manage = useCan('models:manage');
   const remove = useDeleteLora();
   const confirm = useConfirm();
   const source = entry.origin.source;
+  const checkpoint = entry.kind === 'checkpoint';
 
   async function ask() {
     const sure = await confirm({
       title: `Delete ${entry.name}?`,
-      message: `Frees ${formatBytes(entry.bytes)}. Pictures that name it will be refused until it is added again.`,
+      message: checkpoint
+        ? `Frees ${formatBytes(entry.bytes)}. It leaves the models jobs can be assigned to.`
+        : `Frees ${formatBytes(entry.bytes)}. Pictures that name it will be refused until it is added again.`,
       confirmLabel: 'Delete',
       destructive: true,
     });
@@ -493,6 +525,7 @@ function EntryRow({entry}: {entry: LibraryEntry}) {
       <div className="min-w-0 flex-1 space-y-1">
         <p className="flex items-center gap-2">
           <span className="truncate font-medium">{entry.name}</span>
+          {checkpoint && <Badge variant="secondary">Checkpoint</Badge>}
           {entry.in_use && (
             <Badge variant="outline" className="max-sm:hidden">
               In use
@@ -509,7 +542,7 @@ function EntryRow({entry}: {entry: LibraryEntry}) {
               .filter(Boolean)
               .join(' · ')}
             <Advanced>
-              {entry.covers && (
+              {!checkpoint && entry.covers && (
                 <span>
                   {' '}
                   · changes the{' '}
@@ -522,6 +555,12 @@ function EntryRow({entry}: {entry: LibraryEntry}) {
           </span>
         </p>
         <TriggerWords words={entry.trained_words} />
+        {disagrees(entry) && (
+          <p className="text-caption text-muted-foreground">
+            Its page says {entry.trained_on}; its layers are {entry.family_name}
+            ’s, which Bloom draws it as.
+          </p>
+        )}
       </div>
       {manage && (
         <Tooltip label="Delete">
@@ -541,7 +580,7 @@ function EntryRow({entry}: {entry: LibraryEntry}) {
   );
 }
 
-/** The LoRAs in the library, and those on their way. */
+/** The LoRAs and checkpoints in the library, and those on their way. */
 function Added({imports}: {imports: LibraryImport[]}) {
   const entries = useLibraryEntries();
   return (
@@ -557,8 +596,8 @@ function Added({imports}: {imports: LibraryImport[]}) {
       ) : entries.data.length === 0 ? (
         <EmptyState
           icon={<LibraryBigIcon />}
-          title="No LoRAs yet"
-          description="Find one, and once it is added, pictures can use it."
+          title="Nothing added yet"
+          description="Find a LoRA or a checkpoint. Once it is added, pictures can use it."
         />
       ) : (
         <section aria-label="In your library">
@@ -611,14 +650,14 @@ function FilterSelect<T extends string>({
 function TextFilter({
   id,
   label,
-  hint,
+  placeholder,
   value,
   drop,
   onChange,
 }: {
   id: string;
   label: string;
-  hint: string;
+  placeholder: string;
   value: string;
   drop: RegExp;
   onChange: (value: string) => void;
@@ -633,24 +672,122 @@ function TextFilter({
         value={value}
         maxLength={64}
         autoComplete="off"
-        aria-describedby={`${id}-hint`}
+        placeholder={placeholder}
         onChange={event => onChange(event.target.value.replace(drop, ''))}
       />
-      <p id={`${id}-hint`} className="text-caption text-muted-foreground">
-        {hint}
-      </p>
     </div>
+  );
+}
+
+/** How each rating is named. */
+const LEVEL_NAMES: Record<Level, string> = {
+  pg13: 'PG-13',
+  r: 'R',
+  x: 'X',
+  xxx: 'XXX',
+};
+
+/**
+ * Ratings to narrow a Civitai search to, as boxes for those the admin's
+ * ceiling allows: those above it are not offered. One always stays ticked.
+ */
+function RatingFilter({
+  allowed,
+  chosen,
+  onChange,
+}: {
+  allowed: Level[];
+  chosen: Level[];
+  onChange: (rating: Level[]) => void;
+}) {
+  return (
+    // Named by the word alone, not by the hint's button beside it.
+    <fieldset aria-labelledby="find-rating">
+      <legend className="mb-2 flex items-center gap-1 text-sm font-medium">
+        <span id="find-rating">Rating</span>
+        <InfoHint about="ratings">
+          PG-13 includes PG; what Civitai hasn’t rated counts as R. One stays
+          ticked.
+        </InfoHint>
+      </legend>
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
+        {allowed.map(level => {
+          const on = chosen.includes(level);
+          const last = on && chosen.length === 1;
+          return (
+            <label
+              key={level}
+              className="flex items-center gap-2 text-sm has-disabled:text-muted-foreground"
+            >
+              <Checkbox
+                checked={on}
+                disabled={last}
+                onCheckedChange={next =>
+                  onChange(
+                    allowed.filter(each =>
+                      each === level ? next === true : chosen.includes(each),
+                    ),
+                  )
+                }
+              />
+              {LEVEL_NAMES[level]}
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+/**
+ * The families Bloom does not take this kind for yet, and why, behind an
+ * "i" at the end of the family chips; nothing when it takes every family.
+ */
+function FamiliesHint({
+  kind,
+  families,
+}: {
+  kind: Kind;
+  families: Array<{
+    id: string;
+    name: string;
+    why_not?: string | null;
+    why_no_checkpoints?: string | null;
+  }>;
+}) {
+  if (families.length === 0) return null;
+  return (
+    <InfoHint about="families">
+      <p className="mb-2">
+        {kind === 'checkpoint'
+          ? 'Bloom adds checkpoints that hold the whole model in one file: its text encoders and VAE too. Not yet for:'
+          : 'Not yet for:'}
+      </p>
+      <ul className="space-y-1.5">
+        {families.map(each => {
+          const why =
+            kind === 'checkpoint' ? each.why_no_checkpoints : each.why_not;
+          return (
+            <li key={each.id}>
+              <span className="font-medium text-foreground">{each.name}</span>
+              {why && <span className="text-muted-foreground"> · {why}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </InfoHint>
   );
 }
 
 /**
  * The search as the address keeps it, so it can be shared and outlives a
- * reload: `source`, `q`, `family`, `sort`, `period`, `tag`, `creator` and
- * `type`, read as `readFind` says.
+ * reload: `kind`, `source`, `q`, `family`, `sort`, `period`, `tag`,
+ * `creator`, `type` and `rating`, read as `readFind` says, within the
+ * admin's `ceiling`.
  */
-function useFindParams() {
+function useFindParams(ceiling: Level | undefined) {
   const [params, setParams] = useSearchParams();
-  const read = readFind(params, useAdvanced());
+  const read = readFind(params, useAdvanced(), ceiling);
   function set(change: Record<string, string | undefined>) {
     setParams(
       previous => {
@@ -675,19 +812,25 @@ const CLEARED = {
   tag: undefined,
   creator: undefined,
   type: undefined,
+  rating: undefined,
 };
 
 /**
- * LoRAs to find on Civitai and Hugging Face, and the library they are
- * added to. Anyone who sees models may look; adding takes `models:manage`.
+ * LoRAs and checkpoints to find on Civitai and Hugging Face, and the
+ * library they are added to. Checkpoints are on Civitai only: Hugging Face
+ * marks no file as a single-file checkpoint. Anyone who sees models may
+ * look; adding takes `models:manage`.
  */
 export function FindTab() {
   const manage = useCan('models:manage');
   const settings = useLibrarySettings().data;
   const imports = useLibraryImports().data ?? [];
   const entries = useLibraryEntries().data;
-  const [asked, set] = useFindParams();
-  const {source, family} = asked;
+  const ceiling = settings?.max_level ?? undefined;
+  const [asked, set] = useFindParams(ceiling);
+  const {kind, source, family} = asked;
+  const noun = NOUNS[kind];
+  const checkpoints = kind === 'checkpoint';
   // Typed here, and in the address once typing pauses.
   const [query, setQuery] = useState(asked.q ?? '');
   const [tag, setTag] = useState(asked.tag ?? '');
@@ -706,9 +849,16 @@ export function FindTab() {
   const [open, setOpen] = useState<LibraryCard>();
   const [editing, setEditing] = useState(false);
   const families = settings?.families ?? [];
-  const usable = families.filter(each => each.loras);
-  const unusable = families.filter(each => !each.loras);
+  const takes = (each: (typeof families)[number]) =>
+    checkpoints ? !!each.checkpoints : each.loras;
+  const usable = families.filter(takes);
+  const unusable = families.filter(each => !takes(each));
   const civitai = source === 'civitai';
+  const allowed = ceiling ? levelsUpTo(ceiling) : [];
+  // One rating alone would be nothing to choose.
+  const rates = civitai && allowed.length > 1;
+  // Hugging Face lists no checkpoint Bloom could tell is one.
+  const unsearchable = checkpoints && !civitai;
   // Running ones, and failures not since tried again: the list is newest
   // first, so a version's first import is its latest.
   const pending = imports.filter(
@@ -740,6 +890,8 @@ export function FindTab() {
   }, [asked.q, asked.tag, asked.creator]);
 
   const filters: LibraryFilters = {
+    // Left out for LoRAs, as the model manager's default.
+    kind: checkpoints ? kind : undefined,
     source,
     q: asked.q,
     family,
@@ -748,8 +900,9 @@ export function FindTab() {
     tag: asked.tag,
     creator: asked.creator,
     lora_type: asked.type,
+    rating: asked.rating,
   };
-  const narrowed = [asked.tag, asked.creator, asked.type].filter(
+  const narrowed = [asked.tag, asked.creator, asked.type, asked.rating].filter(
     Boolean,
   ).length;
   const filtered = narrowed > 0 || !!family || !!asked.sort || !!asked.period;
@@ -770,7 +923,7 @@ export function FindTab() {
     <>
       <Chip pressed={showAdded} onClick={() => setShowAdded(value => !value)}>
         {showAdded ? <CheckIcon /> : <LibraryBigIcon />}
-        Added
+        <span className="max-sm:sr-only">Added</span>
         {entries && (
           <span className="text-muted-foreground tabular-nums">
             {entries.length}
@@ -798,8 +951,8 @@ export function FindTab() {
             <SearchIcon className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               type="search"
-              aria-label="Search LoRAs"
-              placeholder="Search LoRAs"
+              aria-label={`Search ${noun}`}
+              placeholder={`Search ${noun}`}
               maxLength={100}
               value={query}
               onChange={event => {
@@ -809,6 +962,27 @@ export function FindTab() {
               className="rounded-full pl-10"
             />
           </div>
+          {/* On a phone the toggles share the kind's row, leaving the
+              families a row of their own. */}
+          <div className="flex items-center gap-1.5 sm:contents">
+            <Segmented
+              aria-label="Kind"
+              options={KIND_OPTIONS}
+              value={kind}
+              // Another kind has its own families and filters.
+              onChange={next =>
+                change({
+                  kind: next === 'checkpoint' ? next : undefined,
+                  family: undefined,
+                  type: undefined,
+                })
+              }
+              className="max-sm:min-w-0 max-sm:flex-1"
+            />
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:order-last">
+              {toggles}
+            </div>
+          </div>
           <Segmented
             aria-label="Source"
             options={SOURCE_OPTIONS}
@@ -817,134 +991,160 @@ export function FindTab() {
               change({source: next === 'hf' ? next : undefined})
             }
           />
-          <div className="ml-auto flex items-center gap-1.5 max-sm:hidden">
-            {toggles}
-          </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <FilterSelect
-              label="Sort"
-              value={asked.sort ?? 'downloads'}
-              options={SORTS_OF[source].map(sort => [sort, SORTS[sort]])}
-              onChange={sort =>
-                change({sort: sort === 'downloads' ? undefined : sort})
-              }
-              className="max-sm:flex-1"
-            />
-            {civitai && (
+          {/* Nothing to order or narrow where there is nothing to search. */}
+          {!unsearchable && (
+            // Never wrapped: the chips beside it give way instead.
+            <div className="flex shrink-0 items-center gap-1.5">
               <FilterSelect
-                label="Period"
-                value={asked.period ?? 'all'}
-                options={Object.entries(PERIODS) as Array<[Period, string]>}
-                onChange={period =>
-                  change({period: period === 'all' ? undefined : period})
+                label="Sort"
+                value={asked.sort ?? 'downloads'}
+                options={SORTS_OF[source].map(sort => [sort, SORTS[sort]])}
+                onChange={sort =>
+                  change({sort: sort === 'downloads' ? undefined : sort})
                 }
+                className="max-sm:flex-1"
               />
-            )}
-            <Popover>
-              <Tooltip label="Filters">
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size={narrowed ? 'sm' : 'icon-sm'}
-                    aria-label={
-                      narrowed ? `Filters, ${narrowed} set` : 'Filters'
-                    }
-                    className="shrink-0"
-                  >
-                    <ListFilterIcon />
-                    {narrowed > 0 && (
-                      <span className="tabular-nums">{narrowed}</span>
-                    )}
-                  </Button>
-                </PopoverTrigger>
-              </Tooltip>
-              <PopoverContent align="start" className="w-80 space-y-5">
-                <TextFilter
-                  id="find-tag"
-                  label="Tag"
-                  hint={`Only LoRAs ${SOURCES[source]} tags so, such as “style”.`}
-                  value={tag}
-                  drop={TAG}
-                  onChange={setTag}
-                />
-                <TextFilter
-                  id="find-creator"
-                  label="Creator"
-                  hint={
-                    civitai
-                      ? 'Only LoRAs by this Civitai username.'
-                      : 'Only LoRAs by this Hugging Face account or organisation.'
+              {civitai && (
+                <FilterSelect
+                  label="Period"
+                  value={asked.period ?? 'all'}
+                  options={Object.entries(PERIODS) as Array<[Period, string]>}
+                  onChange={period =>
+                    change({period: period === 'all' ? undefined : period})
                   }
-                  value={creator}
-                  drop={ACCOUNT}
-                  onChange={setCreator}
                 />
-                {civitai && (
-                  <Advanced>
-                    <div className="space-y-1.5">
-                      <span
-                        id="find-type"
-                        className="block text-sm font-medium"
-                      >
-                        Kind of LoRA
-                      </span>
-                      <Segmented
-                        aria-labelledby="find-type"
-                        options={TYPES}
-                        value={asked.type ?? 'any'}
-                        onChange={type =>
-                          change({type: type === 'any' ? undefined : type})
-                        }
-                        className="sm:w-full"
-                      />
-                    </div>
-                  </Advanced>
-                )}
-              </PopoverContent>
-            </Popover>
-            {filtered && (
-              // On a phone an icon, so the filters stay on one row.
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Clear filters"
-                className="shrink-0 max-sm:size-8 max-sm:px-0"
-                onClick={() => clear(false)}
-              >
-                <XIcon className="sm:hidden" />
-                <span className="max-sm:hidden">Clear filters</span>
-              </Button>
-            )}
-          </div>
+              )}
+              <Popover>
+                <Tooltip label="Filters">
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size={narrowed ? 'sm' : 'icon-sm'}
+                      aria-label={
+                        narrowed ? `Filters, ${narrowed} set` : 'Filters'
+                      }
+                      className="shrink-0"
+                    >
+                      <ListFilterIcon />
+                      {narrowed > 0 && (
+                        <span className="tabular-nums">{narrowed}</span>
+                      )}
+                    </Button>
+                  </PopoverTrigger>
+                </Tooltip>
+                <PopoverContent align="start" className="w-80 space-y-5">
+                  <TextFilter
+                    id="find-tag"
+                    label="Tag"
+                    placeholder="style"
+                    value={tag}
+                    drop={TAG}
+                    onChange={setTag}
+                  />
+                  <TextFilter
+                    id="find-creator"
+                    label="Creator"
+                    placeholder={
+                      civitai ? 'Civitai username' : 'Hugging Face account'
+                    }
+                    value={creator}
+                    drop={ACCOUNT}
+                    onChange={setCreator}
+                  />
+                  {civitai && !checkpoints && (
+                    <Advanced>
+                      <div className="space-y-1.5">
+                        <span
+                          id="find-type"
+                          className="block text-sm font-medium"
+                        >
+                          Kind of LoRA
+                        </span>
+                        <Segmented
+                          aria-labelledby="find-type"
+                          options={TYPES}
+                          value={asked.type ?? 'any'}
+                          onChange={type =>
+                            change({type: type === 'any' ? undefined : type})
+                          }
+                          className="sm:w-full"
+                        />
+                      </div>
+                    </Advanced>
+                  )}
+                  {rates && (
+                    <RatingFilter
+                      allowed={allowed}
+                      chosen={asked.rating ?? allowed}
+                      onChange={rating =>
+                        change({
+                          rating:
+                            rating.length < allowed.length
+                              ? rating.join(',')
+                              : undefined,
+                        })
+                      }
+                    />
+                  )}
+                </PopoverContent>
+              </Popover>
+              {filtered && (
+                // On a phone an icon, so the filters stay on one row.
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Clear filters"
+                  className="shrink-0 max-sm:size-8 max-sm:px-0"
+                  onClick={() => clear(false)}
+                >
+                  <XIcon className="sm:hidden" />
+                  <span className="max-sm:hidden">Clear filters</span>
+                </Button>
+              )}
+            </div>
+          )}
           <div
-            role="toolbar"
-            aria-label="Filter LoRAs"
-            className="flex min-w-0 items-center gap-1.5 max-sm:-mx-(--space-page) max-sm:-my-1.5 max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] max-sm:[scrollbar-width:none] sm:border-l sm:pl-3"
+            className={cn(
+              'flex min-w-0 flex-1 items-center gap-1.5',
+              !unsearchable && 'sm:border-l sm:pl-3',
+            )}
           >
-            <Chip pressed={!family} onClick={() => change({family: undefined})}>
-              All
-            </Chip>
-            {usable.map(each => (
-              <Chip
-                key={each.id}
-                pressed={family === each.id}
-                onClick={() => change({family: each.id})}
+            {!unsearchable && (
+              // However many families, one row that scrolls inside the
+              // page, fading at its ends; the chips are buttons, so the
+              // keyboard reaches each and scrolls it into view.
+              <div
+                role="toolbar"
+                aria-label={`Filter ${noun}`}
+                className="-my-1.5 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-1.5 [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-1.5rem),transparent)] pr-6 [scrollbar-width:none]"
               >
-                {each.name}
-              </Chip>
-            ))}
-            <span className="flex items-center gap-1.5 pl-2 sm:hidden">
-              {toggles}
-            </span>
+                <Chip
+                  pressed={!family}
+                  onClick={() => change({family: undefined})}
+                >
+                  All
+                </Chip>
+                {usable.map(each => (
+                  <Chip
+                    key={each.id}
+                    pressed={family === each.id}
+                    onClick={() => change({family: each.id})}
+                    className="pl-1.5 [&_[data-mark]_svg]:size-full"
+                  >
+                    <ModelMark
+                      model={{logo: each.logo, name: each.name}}
+                      size={20}
+                    />
+                    {each.name}
+                  </Chip>
+                ))}
+              </div>
+            )}
+            {!unsearchable && <FamiliesHint kind={kind} families={unusable} />}
           </div>
         </div>
-        {unusable.map(each => (
-          <p key={each.id} className="text-caption text-muted-foreground">
-            No LoRAs for {each.name} yet. {each.why_not}
-          </p>
-        ))}
       </div>
       {showAdded ? (
         <Added imports={pending} />
@@ -954,11 +1154,31 @@ export function FindTab() {
           {civitai && manage && settings && !settings.civitai_key && (
             <KeyHint onAdd={() => setEditing(true)} />
           )}
-          <Results
-            filters={filters}
-            onOpen={setOpen}
-            onClear={filtered || asked.q ? () => clear(true) : undefined}
-          />
+          {unsearchable ? (
+            <EmptyState
+              icon={<SearchXIcon />}
+              title="Checkpoints are found on Civitai"
+              description="Hugging Face doesn’t mark which files hold a whole checkpoint, so Bloom can’t tell one from a VAE or a LoRA there. Search Civitai instead."
+              action={
+                <Button
+                  variant="secondary"
+                  onClick={() => change({source: undefined})}
+                >
+                  Search Civitai
+                </Button>
+              }
+            />
+          ) : (
+            // Not before the settings: a link's ratings are read within
+            // their ceiling, and the search would be asked twice.
+            settings && (
+              <Results
+                filters={filters}
+                onOpen={setOpen}
+                onClear={filtered || asked.q ? () => clear(true) : undefined}
+              />
+            )
+          )}
         </div>
       )}
       <LoraSheet

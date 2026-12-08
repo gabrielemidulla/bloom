@@ -136,6 +136,7 @@ def test_every_catalog_image_model_names_a_known_family() -> None:
     assert all(family in lora.FAMILIES for family in families.values())
     offered = {m for m, f in families.items() if lora.FAMILIES[f].loras}
     assert offered == {
+        "sd1.5",
         "sdxl-lightning-4step",
         "flux.1-schnell",
         "flux.1-dev",
