@@ -182,7 +182,8 @@ Model manager, passed through by core unchanged. A refusal of an offer comes in 
 | <span id="source_rate_limited" />`source_rate_limited` | 429 | Civitai or Hugging Face asks Bloom to slow down. Wait the seconds in `Retry-After`. |
 | <span id="source_unreachable" />`source_unreachable` | 502 | Bloom could not reach the source. Check this machine's internet connection. |
 | <span id="source_error" />`source_error` | 502 | The source answered with something Bloom cannot use, or redirected to plain http or to this machine's network, which Bloom never follows. Try again later. |
-| <span id="key_required" />`key_required` | 401 / 409 | The source needs a key or token for this file. An admin adds it in Models › Find › Settings. |
+| <span id="key_required" />`key_required` | 401 / 409 | The source needs a key or token for this file: a Civitai file its creator gives only to people signed in, or a gated Hugging Face repository. An admin adds it in Models › Find › Settings; see [Keys for Civitai and Hugging Face](/concepts/models-and-roles#keys). |
+| <span id="filter_unsupported" />`filter_unsupported` | 400 | A search asked a source for an order or filter it does not have: `updated` on Civitai, a `period` or `lora_type` on Hugging Face. Choose another, or search the other source. |
 | <span id="secret_key_missing" />`secret_key_missing` | 409 | A key cannot be stored: `BLOOM_SECRET_KEY` is not set for the model manager. |
 | <span id="already_added" />`already_added` | 409 | The file is in the library already. |
 | <span id="import_running" />`import_running` | 409 | Another import is downloading the same file. Wait for it, then try again. |

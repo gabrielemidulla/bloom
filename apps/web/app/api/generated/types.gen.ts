@@ -1063,6 +1063,11 @@ export type ItemsChanged = {
  * blurred: Whether that picture comes blurred.
  * trained_words: Words that call it up in a prompt.
  * added: The entry it already is, if added.
+ * downloads: How often it was downloaded: ever on Civitai, in the
+ * last 30 days on Hugging Face.
+ * likes: Its likes: thumbs up on Civitai, likes on Hugging Face.
+ * updated_at: When it last changed: its version's publication on
+ * Civitai, its last commit on Hugging Face.
  */
 export type LibraryCard = {
     /**
@@ -1117,6 +1122,18 @@ export type LibraryCard = {
      * Added
      */
     added?: string | null;
+    /**
+     * Downloads
+     */
+    downloads?: number | null;
+    /**
+     * Likes
+     */
+    likes?: number | null;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
 };
 
 /**
@@ -1375,6 +1392,18 @@ export type LibraryOffer = {
      * Added
      */
     added?: string | null;
+    /**
+     * Downloads
+     */
+    downloads?: number | null;
+    /**
+     * Likes
+     */
+    likes?: number | null;
+    /**
+     * Updated At
+     */
+    updated_at?: string | null;
     /**
      * Version
      */
@@ -6177,6 +6206,26 @@ export type ModelsSearchLibraryData = {
          * Family
          */
         family?: string | null;
+        /**
+         * Sort
+         */
+        sort?: 'downloads' | 'likes' | 'trending' | 'newest' | 'updated';
+        /**
+         * Period
+         */
+        period?: 'all' | 'year' | 'month' | 'week' | 'day';
+        /**
+         * Tag
+         */
+        tag?: string | null;
+        /**
+         * Creator
+         */
+        creator?: string | null;
+        /**
+         * Lora Type
+         */
+        lora_type?: 'lora' | 'locon' | 'dora' | null;
         /**
          * Cursor
          */

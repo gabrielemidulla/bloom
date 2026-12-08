@@ -471,11 +471,14 @@ def delete_provider(provider_id: str) -> None:
     del provider_id  # Unused.
 
 
-# What a Civitai search finds, by version id, in the order listed. Paper
+# What a Civitai search finds, by version id, most downloaded first. Paper
 # Cut is already in the library; Clay Figures cannot be added; Line Art
-# fails its check once downloaded.
+# fails its check once downloaded; Night Market needs a Civitai key.
+# `stats` are downloads, likes and when it was published.
 _LORAS: dict[str, dict[str, Any]] = {
     "101": {
+        "stats": (482_310, 31_204, "2024-03-02T09:30:00Z"),
+        "tags": ["style", "paper"],
         "name": "Paper Cut",
         "creator": "maker",
         "bytes": 1000,
@@ -484,12 +487,16 @@ _LORAS: dict[str, dict[str, Any]] = {
         "free": 1000,
     },
     "104": {
+        "stats": (215_870, 12_455, "2025-06-18T09:30:00Z"),
+        "tags": ["photography", "style"],
         "name": "Film Grain",
         "creator": "lumen",
         "bytes": 151_000_000,
         "words": ["film grain", "35mm photo"],
     },
     "102": {
+        "stats": (128_904, 9_870, "2025-11-30T09:30:00Z"),
+        "tags": ["style", "ink"],
         "name": "Ink Wash",
         "creator": "sumi",
         "bytes": 228_000_000,
@@ -497,30 +504,46 @@ _LORAS: dict[str, dict[str, Any]] = {
         "nsfw_level": 2,
     },
     "103": {
+        "stats": (96_112, 4_310, "2024-09-14T09:30:00Z"),
+        "tags": ["style", "3d"],
         "name": "Clay Figures",
         "creator": "kiln",
         "bytes": 98_000_000,
         "words": ["claymation"],
     },
     "105": {
+        "stats": (61_455, 5_022, "2026-10-02T09:30:00Z"),
+        "tags": ["style", "painting"],
         "name": "Watercolour",
         "creator": "wet paper",
         "bytes": 144_000_000,
         "words": ["watercolor", "soft edges"],
     },
     "106": {
+        "stats": (23_780, 1_244, "2026-11-21T09:30:00Z"),
+        "tags": ["style", "lineart"],
         "name": "Line Art",
         "creator": "nib",
         "bytes": 56_000_000,
         "words": ["lineart"],
     },
     "107": {
+        "stats": (12_908, 803, "2026-08-09T09:30:00Z"),
+        "tags": ["celebrity"],
         "name": "Screen Legend",
         "creator": "fanlab",
         "bytes": 172_000_000,
         "words": ["screen legend"],
         # Made to draw a real person: refused unless an admin allows it.
         "poi": True,
+    },
+    "108": {
+        "stats": (8_412, 612, "2026-12-01T09:30:00Z"),
+        "tags": ["photography", "city"],
+        "name": "Night Market",
+        "creator": "neon",
+        "bytes": 118_000_000,
+        "words": ["night market", "neon signs"],
     },
 }
 _PAGE = 4
@@ -530,6 +553,12 @@ _REFUSED = {
         "code": "unsafe_format",
         "detail": "It is a .pt file, which can run code when it loads. "
         "Bloom only adds safetensors and GGUF files.",
+    },
+    "108": {
+        "code": "key_required",
+        "detail": "Its creator lets only people signed in to Civitai "
+        "download it. An admin adds a Civitai API key in Models › Find › "
+        "Settings, then it can be added.",
     },
 }
 _REAL_PERSON = {
@@ -674,6 +703,9 @@ def _card(version: str) -> dict[str, Any]:
         "blurred": level > 1,
         "trained_words": lora["words"],
         "added": _added(version),
+        "downloads": lora["stats"][0],
+        "likes": lora["stats"][1],
+        "updated_at": lora["stats"][2],
     }
 
 
@@ -722,13 +754,24 @@ def search_library(request: fastapi.Request) -> dict[str, Any] | Any:
             "Hugging Face is answering too many searches. Try again in a "
             "minute.",
         )
+    if asked.get("sort") == "updated":
+        return _problem(
+            400, "filter_unsupported", "Civitai cannot sort by updated."
+        )
     words = (asked.get("q") or "").lower()
     found = [
         version
         for version, lora in _LORAS.items()
         if words in lora["name"].lower()
         and asked.get("family", "sdxl") == "sdxl"
+        and asked.get("creator", lora["creator"]) == lora["creator"]
+        and asked.get("tag", lora["tags"][0]) in lora["tags"]
     ]
+    # Most downloaded, liked or newest first; trending as downloaded.
+    order = {"likes": 1, "newest": 2}.get(asked.get("sort", ""), 0)
+    found.sort(
+        key=lambda version: _LORAS[version]["stats"][order], reverse=True
+    )
     start = int(asked.get("cursor") or 0)
     more = start + _PAGE < len(found)
     return {
