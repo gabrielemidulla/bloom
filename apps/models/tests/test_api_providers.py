@@ -990,7 +990,7 @@ def test_a_model_its_provider_no_longer_offers_is_gone(
 def test_a_key_across_the_cut_is_still_hidden() -> None:
     content = json.dumps({"error": {"message": "x" * 290 + _KEY}}).encode()
 
-    said = providers.message(content, _KEY)
+    said = providers.message(content, _KEY, "key")
 
     assert _KEY[:5] not in said
 

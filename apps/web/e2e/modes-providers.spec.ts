@@ -74,6 +74,7 @@ const PROVIDER = {
       model: 'gpt-5',
       name: 'GPT-5',
       variant: 'openai:gpt-5',
+      capability: 'chat',
       features: ['tools'],
       context: null,
       roles: [],

@@ -72,6 +72,7 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 | `DELETE` | `/providers/{provider_id}` | Bearer token | Removes a provider and its key; roles bound to its models unbind. |
 | `POST` | `/providers/{provider_id}/test` | Bearer token | Asks the provider for its models, which also tests its key. |
 | `PUT` | `/providers/{provider_id}/models` | Bearer token | Chooses the models a provider offers to roles, with their features. |
+| `GET` | `/providers/{provider_id}/library/entries` | Bearer token | Lists a worker's library: the LoRAs its image models draw with. |
 
 ### Loaded models
 
@@ -143,7 +144,7 @@ A slot has `role` and `capability`, and optionally `features`, `required` and `t
 {"variant": "gemma-4-12b-qat-q4_0"}
 ```
 
-`model` picks the best variant that fits this machine, and fails with `does_not_fit` if none does. `variant` binds it anyway. A `variant` of the form `<provider>:<model>`, such as `openai:gpt-5-mini`, binds a chat role to a [cloud model](/concepts/cloud-models) a provider exposes; it needs `origin: admin` ([`remote_needs_admin`](/reference/errors#remote_needs_admin)). Optional: `keep_alive` (seconds idle before unloading), `origin` (`admin`, the default, or `auto`), and `acknowledge_reindex`, which an embedding role needs when its model changes to one with a different vector space.
+`model` picks the best variant that fits this machine, and fails with `does_not_fit` if none does. `variant` binds it anyway. A `variant` of the form `<provider>:<model>`, such as `openai:gpt-5-mini`, binds a role to a [cloud model](/concepts/cloud-models) a provider exposes, of the role's capability (a chat model, or a [worker's](#workers) image model); it needs `origin: admin` ([`remote_needs_admin`](/reference/errors#remote_needs_admin)). Optional: `keep_alive` (seconds idle before unloading), `origin` (`admin`, the default, or `auto`), and `acknowledge_reindex`, which an embedding role needs when its model changes to one with a different vector space.
 
 **`POST /providers`** adds a [cloud provider](/concepts/cloud-models), and saves it only if it answers with its model list:
 
@@ -151,7 +152,7 @@ A slot has `role` and `capability`, and optionally `features`, `required` and `t
 {"kind": "openai_compatible", "name": "Workstation", "base_url": "http://192.168.1.30:8000/v1", "api_key": "…"}
 ```
 
-`kind` is `openai`, `gemini`, `openrouter`, `anthropic` or `openai_compatible`. `base_url`, up to and including the API version, is required for `openai_compatible` ([`base_url_required`](/reference/errors#base_url_required)); the other kinds have their own and refuse one ([`base_url_fixed`](/reference/errors#base_url_fixed)). It answers `201` with `provider` and `available`, every model the provider lists. The key is never returned: a provider has `has_key`, `private` (its URL is on this machine or a private network) and `status` (`ok`, `key_rejected` or `unreachable`). `PATCH` takes `name`, `base_url` (`openai_compatible` only) and `api_key` (empty removes it); a new URL or key is kept only once the provider answers with it. A new `base_url` needs the `api_key` in the same request ([`provider_key_required`](/reference/errors#provider_key_required)): a saved key is only sent where it was entered for.
+`kind` is `openai`, `gemini`, `openrouter`, `anthropic`, `openai_compatible` or `bloom`, a [worker](#workers). `base_url`, up to and including the API version, is required for `openai_compatible`, and the worker's address for `bloom` ([`base_url_required`](/reference/errors#base_url_required)); the other kinds have their own and refuse one ([`base_url_fixed`](/reference/errors#base_url_fixed)). It answers `201` with `provider` and `available`, every model the provider lists. The key is never returned: a provider has `has_key`, `private` (its URL is on this machine or a private network) and `status` (`ok`, `key_rejected`, `unreachable`, or `incompatible` for a worker updated to another version since it was added). `PATCH` takes `name`, `base_url` (`openai_compatible` and `bloom` only) and `api_key` (empty removes it); a new URL or key is kept only once the provider answers with it. A new `base_url` needs the `api_key` in the same request ([`provider_key_required`](/reference/errors#provider_key_required)): a saved key is only sent where it was entered for.
 
 **`DELETE /providers/{provider_id}`** removes a provider and its key. Each role bound to one of its models is unbound, and a system role is bound at once to the local model Bloom would choose, if that model is downloaded; nothing is downloaded. Core then re-plans the enabled modules whose roles it unbound.
 
@@ -161,7 +162,17 @@ A slot has `role` and `capability`, and optionally `features`, `required` and `t
 {"models": [{"model": "Qwen/Qwen3-8B", "features": ["tools", "reasoning"], "context": 32768}]}
 ```
 
-`features` are `tools`, `reasoning`, `vision` and `json_schema`; `name` and `context` are optional.
+`features` are `tools`, `reasoning`, `vision` and `json_schema`; `name` and `context` are optional. A worker's models are its own: features, family and image settings come from its catalog, and only `name` is kept from the request; one it does not offer is `404` [`provider_model_not_found`](/reference/errors#provider_model_not_found). One it offered before and no longer has stays as it was, so that the others save in one step.
+
+### Workers [#workers]
+
+A provider of kind `bloom` is another Bloom's model manager, run alone on a machine with a GPU: see [Run a GPU worker](/run/cloud/bloom-worker). Adding or testing one asks its `GET /catalog` with its `BLOOM_MODELS_TOKEN` as the key; the catalog's `api`, the version of this API it speaks, must be this manager's, or it is refused with `409` [`worker_incompatible`](/reference/errors#worker_incompatible), which says which side to update. An address that does not answer as a model manager is `502` [`not_a_worker`](/reference/errors#not_a_worker). The worker offers each downloaded variant of its image models as `<provider>:<variant>`, with `capability` `image`, its `family` and its `image` settings; a role's plan carries them in `remote`, and core and the modules read them there as they read a local model's.
+
+A role bound to a worker's model sends `POST /v1/images/generations` and `POST /v1/images/graph` to the worker: checked here by the same schemas first, then forwarded as they came, with `X-Bloom-Variant: <variant>` naming the model to draw with and `X-Bloom-Api` the version of this API the request was written for; a worker of another version refuses it with `409` [`worker_incompatible`](/reference/errors#worker_incompatible) before it reads the body, and the provider is marked `incompatible`. A worker takes the variant header only for an image variant of its own catalog ([`variant_not_found`](/reference/errors#variant_not_found) otherwise, and never a provider's model, so workers do not chain), and draws with its own LoRAs and limits. Its answers and events come back one for one, only `variant` renamed `<provider>:<variant>`; its refusals keep its own `code`, `detail`, `node` and `errors`, its token cut out. A model it no longer has is `409` [`worker_model_missing`](/reference/errors#worker_model_missing). Its answers are read as this manager's own: at most what its pictures can weigh (one picture to a line of a stream), within the queue's wait and half an hour (a refusal within 30 seconds), each picture opened as a PNG within the area this manager draws the model at, sizes and seeds in range, and only known events; anything else is `502` [`provider_error`](/reference/errors#provider_error), whatever its content type said. One it never sent, such as a worker that cannot be reached or refused the token, is `provider_unreachable` or `provider_key_rejected`, and a stream broken midway ends with an `error` event whose `code` is `provider_unreachable`. Core never forwards an `X-Bloom-*` header from its callers, so only this manager names the variant. Nothing is loaded here for a worker's model, and none of this machine's memory is counted for it.
+
+**`GET /providers/{provider_id}/library/entries`** lists the worker's library, as its own `GET /library/entries` does; core offers a module the entries made for its slot's model's family. Any other kind of provider is `400` [`provider_has_no_library`](/reference/errors#provider_has_no_library). Core does not offer this path to clients; it calls it for a module.
+
+`BLOOM_MODELS_PULL`, variant ids separated by commas, downloads each at start that is not downloaded yet, as `POST /downloads` would; an id the catalog does not have stops the manager at start, naming it.
 
 **`POST /downloads`** takes `{"variant": "<id>"}` and answers `202` with the download. It is idempotent: a download already running for that variant is returned.
 
@@ -331,7 +342,7 @@ Streaming chat answers pass through as the engine sends them.
 
 A role bound to a cloud model skips the scheduler: the request goes to its provider with only an allow-listed set of fields, a stream always asks for usage, and reasoning text comes back as `reasoning_content`. The provider's failures are `provider_*` problems; see [Cloud providers](/reference/errors#cloud-providers). A stream that fails midway ends with an `error` event, `{"error": {"code": …, "message": …}}`, and no `data: [DONE]`: only `[DONE]` means the answer is whole. A client that disconnects closes the provider's stream.
 
-Core sends `X-Bloom-Local-Only` with the role of a request when that role is a `local_only` module slot; a role it names is never sent to a provider, and fails with `409` [`slot_local_only`](/reference/errors#slot_local_only) if it is bound to one. The manager does not follow a provider's redirects ([`provider_error`](/reference/errors#provider_error)), and resolves and checks its address again at every request.
+Core sends `X-Bloom-Local-Only` with the role of a request when that role is a `local_only` module slot; a role it names is never sent to a provider or a worker, and fails with `409` [`slot_local_only`](/reference/errors#slot_local_only) if it is bound to one. The manager does not follow a provider's redirects ([`provider_error`](/reference/errors#provider_error)), and resolves and checks its address again at every request.
 
 ## Next
 

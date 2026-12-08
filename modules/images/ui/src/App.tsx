@@ -3,7 +3,14 @@
  * bottom. A picture opens large at the route `/g/<id>`.
  */
 
-import {Advanced, Art, Popover, PopoverAnchor, useAdvanced} from '@bloom/ui';
+import {
+  Advanced,
+  Art,
+  LeavesMachine,
+  Popover,
+  PopoverAnchor,
+  useAdvanced,
+} from '@bloom/ui';
 import {BloomBridgeError} from '@bloom/ui/bridge';
 import {Composer, ComposerDock, ModelChip, usePhoneWidth} from '@bloom/ui/chat';
 import type {SlotModels} from '@bloom/ui/protocol';
@@ -43,7 +50,8 @@ import {
 
 const SLOT = 'painter';
 
-function EmptyGallery() {
+/** The first view; `elsewhere` names the provider that draws, if remote. */
+function EmptyGallery({elsewhere}: {elsewhere?: string}) {
   return (
     <Art
       scene="images"
@@ -51,8 +59,10 @@ function EmptyGallery() {
     >
       <h2 className="text-xl font-medium md:text-2xl">What should we make?</h2>
       <p className="mt-2 max-w-md text-balance opacity-80">
-        Describe a picture below. It is made here, on this machine, and only you
-        see it.
+        Describe a picture below.{' '}
+        {elsewhere
+          ? `It is drawn by ${elsewhere}, and only you see it here.`
+          : 'It is made here, on this machine, and only you see it.'}
       </p>
     </Art>
   );
@@ -143,6 +153,12 @@ export function App() {
   const current = pictureOf(useRoute());
   const [generations, setGenerations] = useState<Generation[]>();
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  // The draft as it is now, for what finishes after an await: a model
+  // change must not undo what was typed while the change was saved.
+  const latest = useRef(draft);
+  useEffect(() => {
+    latest.current = draft;
+  });
   const [sending, setSending] = useState(false);
   // What the painter's model takes, and who may change it: Advanced only,
   // so they are asked for only there.
@@ -161,11 +177,16 @@ export function App() {
     });
   }, [bloom, refresh]);
 
+  // Simple needs the slot's model too: to say when pictures leave this
+  // machine.
+  useEffect(() => {
+    bloom.slotModels?.(SLOT).then(setModels, () => setModels(undefined));
+  }, [bloom]);
+
   useEffect(() => {
     if (!advanced) return;
     getPainter().then(setPainter, () => setPainter(null));
-    bloom.slotModels?.(SLOT).then(setModels, () => setModels(undefined));
-  }, [bloom, advanced]);
+  }, [advanced]);
 
   // Follow pictures while they develop.
   const developing = generations?.some(g => g.status === 'generating') ?? false;
@@ -241,7 +262,7 @@ export function App() {
       setModels(await bloom.setSlotModel?.(SLOT, variant));
       const next = await getPainter();
       setPainter(next);
-      setDraft(fitted(draft, next));
+      setDraft(fitted(latest.current, next));
     } catch (error) {
       // Kept the model it had: nothing to say.
       if (error instanceof BloomBridgeError && error.code === 'cancelled') {
@@ -329,7 +350,7 @@ export function App() {
       <main className="h-full overflow-y-auto">
         <div className="mx-auto w-full max-w-6xl p-4 pb-64 sm:p-(--space-page) sm:pb-64">
           {generations.length === 0 ? (
-            <EmptyGallery />
+            <EmptyGallery elsewhere={models?.current?.remote?.provider} />
           ) : (
             <Gallery generations={generations} actions={actions} />
           )}
@@ -347,6 +368,15 @@ export function App() {
                 placeholder="Describe a picture"
                 label="Describe a picture"
                 disabled={sending}
+                // Consent is never Advanced-only: both modes say it.
+                note={
+                  models?.current?.remote && (
+                    <LeavesMachine
+                      provider={models.current.remote.provider}
+                      host={models.current.remote.host}
+                    />
+                  )
+                }
                 attachments={
                   advanced &&
                   (fitShown || draft.init_image || draft.ref_images.length)

@@ -494,6 +494,40 @@ def test_module_learns_the_loras_its_slot_model_takes(
     assert [lora["id"] for lora in seen["loras"]] == loras
 
 
+def test_a_slot_a_worker_serves_takes_the_workers_model_and_library(
+    admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_models, "worker_family", "sdxl")
+
+    plan = admin.get(f"{_PROBE}/plan").json()
+    seen = admin.get("/api/modules/probe/loras").json()
+
+    slot = plan["slots"][0]
+    assert slot["model_name"] == "SDXL"
+    assert slot["image"] == {
+        **slot["image"],
+        "size": 1024,
+        "steps": 20,
+        "max_steps": 50,
+    }
+    assert slot["remote"]["kind"] == "bloom"
+    assert seen["family"] == "sdxl"
+    assert [lora["id"] for lora in seen["loras"]] == ["worker-watercolour"]
+
+
+def test_a_worker_family_this_bloom_does_not_know_takes_no_loras(
+    admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A newer worker may name a family this Bloom's table lacks.
+    monkeypatch.setattr(fake_models, "worker_family", "sd9-turbo")
+
+    response = admin.get("/api/modules/probe/loras")
+
+    assert response.is_success, response.text
+    assert response.json()["supported"] is False
+    assert response.json()["loras"] == []
+
+
 def test_module_without_models_permission_is_not_told_its_models(
     admin: httpx.Client, monkeypatch: pytest.MonkeyPatch
 ) -> None:

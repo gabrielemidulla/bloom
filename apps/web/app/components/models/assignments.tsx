@@ -107,13 +107,15 @@ function AssignmentRow({
   const slot = slotId.replaceAll('.', ' ').replaceAll('_', ' ');
   const reindex = role.capability === 'embed';
   const localOnly = module?.models.find(m => m.slot === slotId)?.local_only;
-  // Cloud models answer chat only, and never a slot that stays local.
-  const cloud =
-    role.capability === 'chat' && !localOnly
-      ? providers.flatMap(provider =>
-          provider.models.map(model => ({provider, model})),
-        )
-      : [];
+  // Models elsewhere (cloud chat, a Bloom worker's pictures) never answer
+  // a slot that stays local.
+  const cloud = localOnly
+    ? []
+    : providers.flatMap(provider =>
+        provider.models
+          .filter(model => model.capability === role.capability)
+          .map(model => ({provider, model})),
+      );
   const remote = role.binding?.remote ?? null;
 
   async function change(value: string) {

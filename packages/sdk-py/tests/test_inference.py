@@ -361,10 +361,18 @@ async def test_image_says_what_the_slot_model_can_do(
         "variant": "sdxs-512-q8",
         "image": image,
     }
+    # A worker draws the second; its model is told apart by the worker.
+    worker = {
+        **slot,
+        "slot": "sketcher",
+        "model": None,
+        "variant": "gpu:sdxs-512-q8",
+        "remote": {"provider_name": "GPU box"},
+    }
     core.on(
         "GET",
         "/module/models",
-        lambda _: httpx.Response(200, json={"slots": [slot]}),
+        lambda _: httpx.Response(200, json={"slots": [slot, worker]}),
     )
 
     assert await module.models.image("painter") == {
@@ -372,7 +380,9 @@ async def test_image_says_what_the_slot_model_can_do(
         "model": "sdxs-512",
         "model_name": "SDXS",
         "variant": "sdxs-512-q8",
+        "provider": None,
     }
+    assert (await module.models.image("sketcher"))["provider"] == "GPU box"
     assert await module.models.image("writer") is None
 
 

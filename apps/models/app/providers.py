@@ -1,11 +1,13 @@
-"""Cloud providers: chat models that answer outside this machine.
+"""Providers: models that answer outside this machine.
 
 A provider is an OpenAI-compatible chat completions API: OpenAI, Gemini,
 OpenRouter, Anthropic (through its OpenAI SDK compatibility, for now) or any
 other server (vLLM, llama.cpp, Ollama, on Runpod, Modal or a box of one's
-own). Its models are bound to roles like catalog variants, but nothing runs
-here: a request goes straight to the provider, outside the scheduler and its
-memory ledger, and resolution never picks one by itself.
+own); or a Bloom worker, another Bloom's model manager run alone on a
+machine with a GPU, whose downloaded image models draw for this one. Its
+models are bound to roles like catalog variants, but nothing runs here: a
+request goes straight to the provider, outside the scheduler and its memory
+ledger, and resolution never picks one by itself.
 
 What is sent is decided here, per kind: only an allow-list of request
 fields, so nothing turns on a provider's own tools that fetch the web or
@@ -31,12 +33,24 @@ from cryptography.hazmat.primitives.ciphers import aead
 import httpx
 import pydantic
 
+from app import catalog
+from app import library
 from app import problems
 from app import state
 
+# The version of this API that one Bloom asks of another it uses as a
+# worker, given in `GET /catalog`: it moves on when what one sends the
+# other, or reads of it, changes.
+API_VERSION = 1
 _NONCE_BYTES = 12
 # Generous reads: a model may think for minutes before its first token.
 TIMEOUT = httpx.Timeout(10, read=600)
+# What a model list, a worker's catalog or its library may weigh, and how
+# long it may take whole: OpenRouter's list, the largest, is a few MB. A
+# larger or slower one would hold this process's memory, and every local
+# model's with it.
+_LIST_BYTES = 16 * 2**20
+_LIST_SECONDS = 60
 
 BASE_URLS = {
     state.Kind.OPENAI: "https://api.openai.com/v1",
@@ -50,7 +64,15 @@ NAMES = {
     state.Kind.OPENROUTER: "OpenRouter",
     state.Kind.ANTHROPIC: "Anthropic",
     state.Kind.OPENAI_COMPATIBLE: "Your server",
+    state.Kind.BLOOM: "Bloom worker",
 }
+
+
+def secret(kind: state.Kind) -> str:
+    """What a provider's secret is called: a worker's is its token."""
+    return "token" if kind == state.Kind.BLOOM else "key"
+
+
 # Features a model of each kind is assumed to have until someone says
 # otherwise: tools are near universal at the large providers; a server of
 # one's own needs flags for them (vLLM's --enable-auto-tool-choice).
@@ -103,8 +125,11 @@ class Remote(pydantic.BaseModel):
         host: Where requests go, e.g. `api.openai.com`.
         logo: A `BrandLogo` name of `@bloom/ui`, or `cloud` for a neutral
             mark (a provider whose terms allow no logo, or an unknown one).
+        capability: What it does: `chat`, or `image` for a worker's model.
         features: Its declared abilities.
         context: Its context window, in tokens, if known.
+        family: A worker's image model: the family whose LoRAs it takes.
+        image: A worker's image model: what it can do.
     """
 
     provider: str
@@ -114,8 +139,11 @@ class Remote(pydantic.BaseModel):
     name: str
     host: str
     logo: str
+    capability: catalog.Capability = catalog.Capability.CHAT
     features: list[str]
     context: int | None = None
+    family: str | None = None
+    image: catalog.ImageDefaults | None = None
 
 
 def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
@@ -128,8 +156,11 @@ def remote(provider: state.Provider, model: state.RemoteModel) -> Remote:
         name=model.name,
         host=host(provider.base_url),
         logo=logo(provider.kind, provider.base_url),
+        capability=model.capability,
         features=model.features,
         context=model.context,
+        family=model.family,
+        image=model.image,
     )
 
 
@@ -142,9 +173,9 @@ def logo(kind: state.Kind, base_url: str) -> str:
     """Returns the mark shown for a provider.
 
     Each kind with an address of its own shows its maker's mark. A server
-    of one's own shows its host's mark when it is a known one.
+    of one's own, or a worker, shows its host's mark when it is a known one.
     """
-    if kind != state.Kind.OPENAI_COMPATIBLE:
+    if kind not in (state.Kind.OPENAI_COMPATIBLE, state.Kind.BLOOM):
         return kind.value
     name = host(base_url)
     if name.endswith((".runpod.ai", ".runpod.net")):
@@ -188,13 +219,14 @@ def decrypt(secret_key: str, provider: state.Provider, blob: bytes) -> str:
             blob[:_NONCE_BYTES], blob[_NONCE_BYTES:], _bound_to(provider)
         )
     except Exception:
+        word = secret(provider.kind)
         raise problems.ProblemError(
             409,
             "provider_key_unreadable",
-            "Key cannot be read",
-            f"{provider.name}'s key was saved under another "
-            "BLOOM_SECRET_KEY, or for another address. Enter the key again "
-            "on the provider's page.",
+            f"{word.capitalize()} cannot be read",
+            f"{provider.name}'s {word} was saved under another "
+            f"BLOOM_SECRET_KEY, or for another address. Enter the {word} "
+            "again on the provider's page.",
         ) from None
     return plain.decode()
 
@@ -312,10 +344,14 @@ async def list_models(
     listed where the list says which they are: OpenRouter's and Gemini's
     (its native list, as its OpenAI one does not say).
 
+    A worker lists its downloaded image models (`worker_models`).
+
     Raises:
         problems.ProblemError: The provider is unreachable, refused the
             key, or answered something that is not a model list.
     """
+    if provider.kind == state.Kind.BLOOM:
+        return await worker_models(client, provider, api_key)
     sent = headers(provider.kind, api_key)
     if provider.kind == state.Kind.OPENROUTER:
         await _get(client, provider, f"{provider.base_url}/key", sent, api_key)
@@ -350,6 +386,217 @@ async def list_models(
         model_id = model_id.removeprefix("models/")
         found[model_id] = _listed(provider.kind, model_id, entry)
     return sorted(found.values(), key=lambda model: model.model)
+
+
+class _WorkerVariant(pydantic.BaseModel):
+    # A catalog id, as this Bloom's: it goes back in a header.
+    id: catalog.Id
+    downloaded: bool
+
+
+class _WorkerModel(pydantic.BaseModel):
+    """A model of a worker's catalog, as far as this Bloom reads it."""
+
+    id: catalog.Id
+    name: str
+    capability: str
+    features: list[str] = []
+    family: str | None = None
+    image: catalog.ImageDefaults | None = None
+    variants: list[_WorkerVariant]
+
+
+async def worker_models(
+    client: httpx.AsyncClient,
+    provider: state.Provider,
+    api_key: str | None,
+) -> list[state.RemoteModel]:
+    """Asks a worker for its downloaded image models, which tests the key.
+
+    Its `GET /catalog` says that it is a Bloom model manager and which
+    version of this API it speaks; one of another version is refused,
+    saying which side to update. Each downloaded variant of an image model
+    is offered with the family and the settings its catalog declares.
+
+    Raises:
+        problems.ProblemError: It is unreachable, refused the key, is not
+            a Bloom model manager, or speaks another version of the API.
+    """
+    try:
+        body = await _get(
+            client,
+            provider,
+            f"{provider.base_url}/catalog",
+            headers(provider.kind, api_key),
+            api_key,
+        )
+    except problems.ProblemError as error:
+        # Any server answers a path it lacks with a 404, which a chat
+        # provider would mean as an unknown model.
+        if error.problem.code != "provider_model_not_found":
+            raise
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("models"), list):
+        raise problems.ProblemError(
+            502,
+            "not_a_worker",
+            "Not a Bloom worker",
+            f"{provider.name} did not answer as a Bloom model manager. Give "
+            "the address of the worker's models service, e.g. "
+            "https://gpu.example.com:4101, without /v1.",
+        )
+    api = body.get("api")
+    if api != API_VERSION:
+        newer = isinstance(api, int) and api > API_VERSION
+        raise problems.ProblemError(
+            409,
+            "worker_incompatible",
+            "Versions differ",
+            f"{provider.name} runs "
+            + ("a newer" if newer else "an older")
+            + " Bloom than this one, which cannot draw through it. "
+            + (
+                "Update this Bloom, then add the worker again."
+                if newer
+                else "Update the worker to this Bloom's version, then add "
+                "it again."
+            ),
+        )
+    try:
+        models = pydantic.TypeAdapter(list[_WorkerModel]).validate_python(
+            body["models"]
+        )
+    except pydantic.ValidationError:
+        raise problems.ProblemError(
+            502,
+            "provider_unexpected",
+            "Catalog unreadable",
+            f"{provider.name}'s catalog could not be read, though it "
+            "speaks this Bloom's version. Update both to the same release.",
+        ) from None
+    offered = []
+    for model in models:
+        if model.capability != catalog.Capability.IMAGE or not model.image:
+            continue
+        downloaded = [v for v in model.variants if v.downloaded]
+        offered += [
+            state.RemoteModel(
+                model=variant.id,
+                # Two builds of a model are told apart, as local ones are.
+                name=f"{model.name} · {_build(model.id, variant.id)}"
+                if len(downloaded) > 1
+                else model.name,
+                capability=catalog.Capability.IMAGE,
+                features=model.features,
+                family=model.family,
+                image=model.image,
+            )
+            for variant in downloaded
+        ]
+    return sorted(offered, key=lambda found: found.model)
+
+
+def _build(model_id: str, variant_id: str) -> str:
+    """A variant's own part of its id, such as `q8_0`."""
+    return variant_id.removeprefix(model_id).strip("-._") or variant_id
+
+
+async def worker_library(
+    client: httpx.AsyncClient,
+    provider: state.Provider,
+    api_key: str | None,
+) -> list[library.LibraryEntryOut]:
+    """Asks a worker for its library: the LoRAs its models draw with.
+
+    Its admin fills it, under its own content settings.
+
+    Raises:
+        problems.ProblemError: It is unreachable, refused the key, or
+            answered something that is not a library.
+    """
+    body = await _get(
+        client,
+        provider,
+        f"{provider.base_url}/library/entries",
+        headers(provider.kind, api_key),
+        api_key,
+    )
+    try:
+        return pydantic.TypeAdapter(
+            list[library.LibraryEntryOut]
+        ).validate_python(body)
+    except pydantic.ValidationError:
+        raise problems.ProblemError(
+            502,
+            "provider_unexpected",
+            "Library unreadable",
+            f"{provider.name}'s library could not be read. Update it and "
+            "this Bloom to the same release.",
+        ) from None
+
+
+# What a worker answers when the model it was asked for is not there:
+# nothing this Bloom's Models page can download.
+_MISSING = frozenset(
+    {"model_not_downloaded", "variant_not_in_catalog", "variant_not_found"}
+)
+
+
+def worker_problem(
+    provider: state.Provider,
+    model: state.RemoteModel,
+    reply: httpx.Response,
+    content: bytes,
+    api_key: str | None,
+) -> problems.ProblemError:
+    """A worker's refusal: its own problem document, as it said it.
+
+    What it says of a picture (a setting its model lacks, a graph it cannot
+    draw, its memory) is for the person as it is, with its code and node,
+    its token cut out. A model it no longer has is said as such
+    (`worker_model_missing`): it is the worker's to download. A refused
+    token, a redirect or an answer that is no problem document is told as
+    any provider's (`refusal`).
+    """
+    try:
+        found = problems.Problem.model_validate_json(content)
+    except pydantic.ValidationError:
+        found = None
+    if (
+        found is None
+        or reply.status_code == http.HTTPStatus.UNAUTHORIZED
+        or reply.status_code < http.HTTPStatus.BAD_REQUEST
+    ):
+        return refusal(provider, reply, content, api_key)
+    if found.code in _MISSING:
+        return problems.ProblemError(
+            409,
+            "worker_model_missing",
+            "Not on the worker",
+            f"{provider.name} no longer has {model.name} downloaded. "
+            "Download it there again (BLOOM_MODELS_PULL) and test "
+            f"{provider.name} in Models › Providers, or bind the role to "
+            "another model.",
+        )
+
+    def cut(text: str) -> str:
+        return text.replace(api_key, "[token]") if api_key else text
+
+    retry = reply.headers.get("retry-after")
+    error = problems.ProblemError(
+        reply.status_code,
+        found.code,
+        cut(found.title),
+        cut(found.detail),
+        {"Retry-After": retry} if retry else None,
+        node=found.node,
+    )
+    error.problem.errors = (
+        [e.model_copy(update={"message": cut(e.message)}) for e in found.errors]
+        if found.errors
+        else None
+    )
+    return error
 
 
 def _chats(kind: state.Kind, entry: dict[str, Any]) -> bool:
@@ -411,22 +658,59 @@ async def _get(
     params: dict[str, str] | None = None,
 ) -> object:
     await check_base_url(provider.base_url)
+    request = client.build_request(
+        "GET", url, headers=sent, params=params, timeout=TIMEOUT
+    )
     try:
-        reply = await client.get(
-            url,
-            headers=sent,
-            params=params,
-            timeout=TIMEOUT,
-            follow_redirects=False,
-        )
-    except httpx.HTTPError as error:
+        async with asyncio.timeout(_LIST_SECONDS):
+            reply = await client.send(
+                request, stream=True, follow_redirects=False
+            )
+            try:
+                content = await read(provider, reply, _LIST_BYTES)
+            finally:
+                await reply.aclose()
+    except (httpx.HTTPError, TimeoutError) as error:
         raise unreachable(provider, error) from None
     if not reply.is_success:
-        raise refusal(provider, reply, reply.content, api_key)
+        raise refusal(provider, reply, content, api_key)
     try:
-        return reply.json()
+        return json.loads(content)
     except ValueError:
         return None
+
+
+async def read(
+    provider: state.Provider, reply: httpx.Response, limit: int
+) -> bytes:
+    """Reads a provider's answer whole, refusing one larger than `limit`.
+
+    Raises:
+        problems.ProblemError: The answer is larger (`provider_error`).
+        httpx.HTTPError: It broke off.
+    """
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in reply.aiter_bytes():
+        size += len(chunk)
+        if size > limit:
+            raise unexpected(
+                provider, f"sent an answer larger than {limit // 2**20} MB."
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def unexpected(provider: state.Provider, said: str) -> problems.ProblemError:
+    """The problem for an answer Bloom cannot use; `said` says what came."""
+    return problems.ProblemError(
+        502,
+        "provider_error",
+        "Unexpected answer",
+        f"{provider.name} {said} Bloom did not use it. Check that it runs "
+        "as it should (a Bloom worker, this Bloom's release), then try "
+        "again.",
+    )
 
 
 def prepare(
@@ -521,7 +805,7 @@ def unreachable(
     """The problem for a provider that did not answer."""
     what = (
         "took too long to answer"
-        if isinstance(error, httpx.TimeoutException)
+        if isinstance(error, httpx.TimeoutException | TimeoutError)
         else "could not be reached"
     )
     return problems.ProblemError(
@@ -548,7 +832,7 @@ def refusal(
     organisations and moderation too.
     """
     status = reply.status_code
-    said = message(content, api_key)
+    said = message(content, api_key, secret(provider.kind))
     quoted = f' It said: "{said}"' if said else ""
     name = provider.name
     if reply.is_redirect or status < http.HTTPStatus.BAD_REQUEST:
@@ -561,12 +845,17 @@ def refusal(
             "not follow. Use the final address as the base URL.",
         )
     if status == http.HTTPStatus.UNAUTHORIZED:
+        # A worker's key is the token it was started with.
+        worker = provider.kind == state.Kind.BLOOM
         return problems.ProblemError(
             502,
             "provider_key_rejected",
-            "Key refused",
-            f"{name} refused the API key.{quoted} Enter a valid key on the "
-            "provider's page in Models › Providers.",
+            "Token refused" if worker else "Key refused",
+            f"{name} refused the token.{quoted} Enter its BLOOM_MODELS_TOKEN "
+            "on its page in Models › Providers."
+            if worker
+            else f"{name} refused the API key.{quoted} Enter a valid key on "
+            "the provider's page in Models › Providers.",
         )
     if status == http.HTTPStatus.TOO_MANY_REQUESTS:
         return problems.ProblemError(
@@ -625,6 +914,7 @@ def record(
         status = {
             "provider_key_rejected": "key_rejected",
             "provider_unreachable": "unreachable",
+            "worker_incompatible": "incompatible",
         }.get(error.problem.code)
         detail = error.problem.detail
         if status is None:
@@ -634,8 +924,11 @@ def record(
     )
 
 
-def message(content: bytes, api_key: str | None) -> str:
-    """Pulls a provider's error message out of its answer, key removed."""
+def message(content: bytes, api_key: str | None, word: str) -> str:
+    """Pulls a provider's error message out of its answer, key removed.
+
+    The key is replaced by `[word]`, what the provider calls it.
+    """
     try:
         body = json.loads(content)
     except ValueError:
@@ -647,5 +940,5 @@ def message(content: bytes, api_key: str | None) -> str:
         body = error.get("message", "") if isinstance(error, dict) else error
     text = " ".join(str(body).split())
     if api_key:
-        text = text.replace(api_key, "[key]")
+        text = text.replace(api_key, f"[{word}]")
     return text[:300]

@@ -592,7 +592,7 @@ class ModuleSlotPlan(pydantic.BaseModel):
             already), `tier` (the module's preference that fits) or
             `default` (the system default for its capability).
         model: Catalog model id, if a local model serves it.
-        model_name: Display name of that model.
+        model_name: Display name of that model, or of the provider's.
         variant: Catalog variant id (quantization, format).
         remote: The cloud provider's model, if one answers: what the
             module sends it leaves this machine.
@@ -604,8 +604,9 @@ class ModuleSlotPlan(pydantic.BaseModel):
         license: License of the model.
         shared_with: Other roles bound to the same variant, which share
             its loaded instance.
-        image: What its image model can do, for image slots: the
-            settings a request may change, and their ranges.
+        image: What its image model can do, for image slots (a worker's
+            as the worker declares it): the settings a request may change,
+            and their ranges.
         reason: Why this model, or why none, for people.
     """
 

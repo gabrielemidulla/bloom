@@ -50,30 +50,43 @@ DROP TABLE IF EXISTS measurements;
 
 
 class Kind(enum.StrEnum):
-    """Kinds of cloud provider; each speaks OpenAI's chat completions."""
+    """Kinds of provider.
+
+    Each speaks OpenAI's chat completions, except `bloom`: another Bloom's
+    model manager run alone as a worker, which draws pictures here.
+    """
 
     OPENAI = "openai"
     GEMINI = "gemini"
     OPENROUTER = "openrouter"
     ANTHROPIC = "anthropic"
     OPENAI_COMPATIBLE = "openai_compatible"
+    BLOOM = "bloom"
 
 
 class RemoteModel(pydantic.BaseModel):
     """A provider's model that roles may be bound to.
 
     Attributes:
-        model: The provider's id for it, sent upstream as `model`.
+        model: The provider's id for it, sent upstream as `model`; a
+            worker's catalog variant id.
         name: Its name for people.
+        capability: What it does: `chat`, or `image` for a worker's model.
         features: Abilities, as catalog models declare them (`tools`,
             `reasoning`, `vision`, `json_schema`).
         context: Longest context it takes, in tokens, if known.
+        family: A worker's image model: its family, whose LoRAs it takes.
+        image: A worker's image model: what it can do, as its catalog
+            declares it.
     """
 
     model: str
     name: str
+    capability: catalog.Capability = catalog.Capability.CHAT
     features: list[str] = []
     context: int | None = None
+    family: str | None = None
+    image: catalog.ImageDefaults | None = None
 
 
 class Provider(pydantic.BaseModel):
@@ -86,8 +99,9 @@ class Provider(pydantic.BaseModel):
         name: Its name for people.
         base_url: Base URL up to and including the API version.
         private: Whether the URL is on this machine or a private network.
-        status: `ok`, `key_rejected` (the provider refused the key) or
-            `unreachable`, as of the last request or test.
+        status: `ok`, `key_rejected` (the provider refused the key),
+            `unreachable` or `incompatible` (a worker of another release),
+            as of the last request or test.
         status_detail: The provider's own words for a failure.
         checked_at: When the status was last learnt.
         models: The models it offers to roles.
@@ -98,7 +112,7 @@ class Provider(pydantic.BaseModel):
     name: str
     base_url: str
     private: bool = False
-    status: Literal["ok", "key_rejected", "unreachable"] = "ok"
+    status: Literal["ok", "key_rejected", "unreachable", "incompatible"] = "ok"
     status_detail: str | None = None
     checked_at: datetime.datetime | None = None
     models: list[RemoteModel] = []

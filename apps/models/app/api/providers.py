@@ -1,4 +1,4 @@
-"""Provider endpoints: cloud providers and the models they offer to roles."""
+"""Provider endpoints: providers, workers among them, and their models."""
 
 import datetime
 import re
@@ -6,6 +6,7 @@ from typing import Annotated
 
 import fastapi
 
+from app import library
 from app import problems
 from app import providers
 from app import runtime
@@ -35,8 +36,10 @@ async def create_provider(
 
     Nothing is saved if the provider cannot be reached or refuses the key.
     It offers no model to roles until some are chosen with
-    `PUT /providers/{id}/models`. Only `openai_compatible` takes a base
-    URL; the others have their provider's.
+    `PUT /providers/{id}/models`. Only `openai_compatible` and `bloom`
+    take a base URL; the others have their provider's. A `bloom` worker
+    is saved only once its catalog says it is a Bloom model manager
+    speaking this one's version (`not_a_worker`, `worker_incompatible`).
     """
     fixed = providers.BASE_URLS.get(body.kind)
     if fixed and body.base_url:
@@ -47,7 +50,9 @@ async def create_provider(
             400,
             "base_url_required",
             "Base URL required",
-            "Give the server's base URL, up to and including /v1.",
+            "Give the worker's address, e.g. https://gpu.example.com:4101."
+            if body.kind == state.Kind.BLOOM
+            else "Give the server's base URL, up to and including /v1.",
         )
     name = (body.name or "").strip() or providers.NAMES[body.kind]
     provider = state.Provider(
@@ -92,15 +97,16 @@ async def update_provider(
             else rt.api_key(provider)
         )
         if body.base_url is not None:
-            if provider.kind != state.Kind.OPENAI_COMPATIBLE:
+            if provider.kind in providers.BASE_URLS:
                 raise _fixed(provider.kind)
             if body.api_key is None and api_key:
+                word = providers.secret(provider.kind)
                 raise problems.ProblemError(
                     400,
                     "provider_key_required",
-                    "Key required",
-                    f"Enter {provider.name}'s key again with the new "
-                    "address: a saved key is only sent where it was "
+                    f"{word.capitalize()} required",
+                    f"Enter {provider.name}'s {word} again with the new "
+                    f"address: a saved {word} is only sent where it was "
                     "entered for.",
                 )
             provider.base_url = body.base_url.rstrip("/")
@@ -168,7 +174,8 @@ async def test_provider(
     """Asks the provider for its models, which also tests its key.
 
     The provider's status records the outcome: `key_rejected` or
-    `unreachable` when it fails, `ok` again when it answers.
+    `unreachable` when it fails, `ok` again when it answers. A worker's
+    models it offers take what its catalog says of them now.
     """
     provider = _get(rt, provider_id)
     try:
@@ -179,18 +186,42 @@ async def test_provider(
         providers.record(rt.state, provider, error)
         raise
     providers.record(rt.state, provider, None)
-    return _check(rt, _get(rt, provider_id), available)
+    provider = _get(rt, provider_id)
+    if provider.kind == state.Kind.BLOOM:
+        listed = {model.model: model for model in available}
+        provider.models = [
+            _named(listed[model.model], model.name)
+            if model.model in listed
+            else model
+            for model in provider.models
+        ]
+        rt.state.put_provider(provider)
+    return _check(rt, provider, available)
 
 
-@router.put("/{provider_id}/models", responses=problems.responses(404, 409))
-def set_provider_models(
+@router.put("/{provider_id}/models", responses=_ERRORS)
+async def set_provider_models(
     provider_id: _Id, body: schemas.ProviderModelsIn, rt: deps.Runtime
 ) -> schemas.ProviderOut:
     """Chooses the models a provider offers to roles, with their features.
 
     A model a role is bound to stays offered until that role is changed.
+    A worker's models are its downloaded image models, asked of it now:
+    their features, family and settings are what its catalog says, not
+    the request's. One it offered and no longer has stays as it was, so
+    that the others can be saved; a role bound to it is told so when it
+    draws (`worker_model_missing`).
     """
     provider = _get(rt, provider_id)
+    listed: dict[str, state.RemoteModel] | None = None
+    if provider.kind == state.Kind.BLOOM:
+        found = await providers.list_models(
+            rt.client, provider, rt.api_key(provider)
+        )
+        listed = {model.model: model for model in found}
+        # What changed while the worker was asked is kept.
+        provider = _get(rt, provider_id)
+    offered = {model.model: model for model in provider.models}
     roles = _roles(rt)
     kept = {model.model for model in body.models}
     for model in provider.models:
@@ -203,17 +234,64 @@ def set_provider_models(
                 f"{model.name} answers for {', '.join(bound)}. Bind those "
                 "roles to another model first.",
             )
-    provider.models = [
-        state.RemoteModel(
-            model=model.model,
-            name=(model.name or "").strip() or model.model,
-            features=sorted(set(model.features)),
-            context=model.context,
-        )
-        for model in body.models
-    ]
+    chosen = []
+    for model in body.models:
+        if listed is None:
+            chosen.append(
+                state.RemoteModel(
+                    model=model.model,
+                    name=(model.name or "").strip() or model.model,
+                    features=sorted(set(model.features)),
+                    context=model.context,
+                )
+            )
+        elif model.model in listed:
+            chosen.append(_named(listed[model.model], model.name))
+        elif model.model in offered:
+            chosen.append(_named(offered[model.model], model.name))
+        else:
+            raise problems.ProblemError(
+                404,
+                "provider_model_not_found",
+                "Model not found",
+                f"{provider.name} has no downloaded image model "
+                f"{model.model!r}. Download it on the worker (for instance "
+                "with BLOOM_MODELS_PULL), then test the provider.",
+            )
+    provider.models = chosen
     rt.state.put_provider(provider)
     return _out(rt, provider, roles)
+
+
+@router.get("/{provider_id}/library/entries", responses=_ERRORS)
+async def list_worker_library_entries(
+    provider_id: _Id, rt: deps.Runtime
+) -> list[library.LibraryEntryOut]:
+    """Lists a worker's library: the LoRAs its image models draw with.
+
+    The worker's admin fills it, under the worker's own content settings;
+    a role bound to one of its models draws with these, by id.
+    """
+    provider = _get(rt, provider_id)
+    if provider.kind != state.Kind.BLOOM:
+        raise problems.ProblemError(
+            400,
+            "provider_has_no_library",
+            "No library",
+            f"{provider.name} is not a Bloom worker, so it has no library.",
+        )
+    try:
+        return await providers.worker_library(
+            rt.client, provider, rt.api_key(provider)
+        )
+    except problems.ProblemError as error:
+        providers.record(rt.state, provider, error)
+        raise
+
+
+def _named(model: state.RemoteModel, name: str | None) -> state.RemoteModel:
+    """A worker's model under the name an admin gave it, if any."""
+    return model.model_copy(update={"name": (name or "").strip() or model.name})
 
 
 def _get(rt: runtime.Runtime, provider_id: str) -> state.Provider:
@@ -286,8 +364,11 @@ def _model_out(
         variant=variant,
         model=model.model,
         name=model.name,
+        capability=model.capability,
         features=model.features,
         context=model.context,
+        family=model.family,
+        image=model.image,
         exposed=exposed,
         roles=roles.get(variant, []),
     )

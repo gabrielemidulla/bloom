@@ -138,7 +138,7 @@ Before enabling, Bloom dry-runs resolution. Installing a module returns the plan
 | `slots[].source` | Why this model: `admin`, `binding`, `tier` or `default`. |
 | `slots[].device` | Where it would load, such as `cuda:0` or `cpu`. |
 | `slots[].shared_with` | Other roles bound to the same variant. |
-| `slots[].remote` | The [cloud model](/concepts/cloud-models) that answers, or null: with its `provider`, `provider_name`, `host`, `model` and `name`, among others. What the slot is sent then leaves this machine. |
+| `slots[].remote` | The [cloud model](/concepts/cloud-models) that answers, or null: with its `provider`, `provider_name`, `host`, `model` and `name`, among others, and for a [GPU worker's](/run/cloud/bloom-worker) image model its `family` and `image` settings. What the slot is sent then leaves this machine. |
 | `slots[].reason` | A sentence for people. |
 
 ## What happens on a weak machine
