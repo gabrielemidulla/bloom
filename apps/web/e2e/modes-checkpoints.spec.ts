@@ -45,9 +45,10 @@ test('Find switches to checkpoints, which have their own families', async ({
   await expect(
     filters.getByRole('button', {name: 'FLUX.2 klein 4B'}),
   ).toHaveCount(0);
-  await expect(
-    page.getByText('Only SDXL and SD 1.5 checkpoints for now', {exact: false}),
-  ).toBeVisible();
+  await page.getByRole('button', {name: 'About families'}).click();
+  const hint = page.getByRole('dialog', {name: 'About families'});
+  await expect(hint).toContainText('text encoders and VAE');
+  await expect(hint).toContainText('FLUX.2 klein 4B');
 });
 
 test('Hugging Face says checkpoints are found on Civitai', async ({page}) => {

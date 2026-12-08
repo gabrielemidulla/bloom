@@ -88,3 +88,16 @@ void test('a page with nothing new did not grow the results', () => {
   assert.equal(cardsOf([{items: [card('1')]}, {items: []}]).grew, false);
   assert.equal(cardsOf([{items: []}]).grew, false);
 });
+
+void test('a link’s ratings are trimmed to the ceiling, and all is none', () => {
+  const rating = (query: string, ceiling: 'pg13' | 'r' | 'x' | 'xxx') =>
+    readFind(new URLSearchParams(query), false, ceiling).rating;
+  assert.deepEqual(rating('rating=r,xxx', 'x'), ['r']);
+  assert.deepEqual(rating('rating=xxx,pg13', 'xxx'), ['pg13', 'xxx']);
+  // Only what the ceiling allows, or all of it: nothing narrows.
+  assert.equal(rating('rating=xxx', 'r'), undefined);
+  assert.equal(rating('rating=pg13,r', 'r'), undefined);
+  assert.equal(rating('rating=pg13', 'pg13'), undefined);
+  // Hugging Face rates nothing.
+  assert.equal(rating('source=hf&rating=pg13', 'xxx'), undefined);
+});

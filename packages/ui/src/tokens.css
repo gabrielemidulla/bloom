@@ -34,6 +34,9 @@
   /* State: the only colour in the system */
   --destructive: oklch(0.55 0.22 27);
   --success: oklch(0.56 0.15 150);
+  /* A filled success badge: white text at 5.1:1 (WCAG AA for small text). */
+  --success-solid: oklch(0.52 0.14 150);
+  --success-solid-foreground: oklch(1 0 0);
   --warning: oklch(0.62 0.14 70);
 
   /*
@@ -134,6 +137,9 @@
 
   --destructive: oklch(0.68 0.2 25);
   --success: oklch(0.74 0.17 150);
+  /* As light: the lighter success green would not hold white text. */
+  --success-solid: oklch(0.52 0.14 150);
+  --success-solid-foreground: oklch(1 0 0);
   --warning: oklch(0.8 0.14 80);
 
   --socket-text: oklch(0.77 0.11 190);
