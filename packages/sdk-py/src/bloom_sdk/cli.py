@@ -68,7 +68,7 @@ def _author() -> str:
 def render(
     module_id: str, sdk_source: str, ui_source: str, author: str
 ) -> dict[str, str]:
-    """Renders the module template: `hello`, under another name.
+    """Renders the module template under a module's name.
 
     Args:
         module_id: The module id.

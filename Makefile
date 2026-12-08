@@ -3,11 +3,11 @@
 # starts one on port 54329.
 
 PYTHON_PROJECTS := apps/core apps/models packages/sdk-py
-MODULES := modules/chat modules/hello modules/images modules/lab modules/voice
+MODULES := modules/chat modules/images modules/lab modules/voice
 
-.PHONY: ci install lint lint-python lint-node test sandbox-test web e2e docs api api-client compose workflows images db
+.PHONY: ci install lint lint-python lint-node test sandbox-test web template e2e docs api api-client compose workflows images db
 
-ci: lint test sandbox-test web e2e api-client docs compose workflows
+ci: lint test sandbox-test web template e2e api-client docs compose workflows
 
 install:
 	for p in $(PYTHON_PROJECTS); do (cd $$p && uv sync --locked) || exit 1; done
@@ -42,6 +42,23 @@ web:
 	pnpm --recursive typecheck
 	pnpm --recursive test
 	pnpm --recursive build
+
+# The SDK's module template, scaffolded by `bloom-module new` where a
+# first-party module lives and checked as one: tests, ruff, the client and
+# build `bloom-module gen` makes, typecheck and lint. Needs `make web`
+# (@bloom/ui built). The module and its lockfile entry go away after.
+TEMPLATE_CHECK := $(CURDIR)/modules/template-check
+template:
+	cp pnpm-lock.yaml $(TEMPLATE_CHECK).lock
+	trap 'cd $(CURDIR); rm -rf $(TEMPLATE_CHECK); \
+		mv $(TEMPLATE_CHECK).lock pnpm-lock.yaml; \
+		pnpm install --frozen-lockfile --offline >/dev/null' EXIT; set -e; \
+	(cd modules && uv run --project ../packages/sdk-py bloom-module new template-check >/dev/null); \
+	pnpm install --no-frozen-lockfile --prefer-offline; \
+	cd $(TEMPLATE_CHECK); \
+	uv run pytest; uv run ruff check .; uv run ruff format --check .; \
+	uv run bloom-module gen; uv run bloom-module check .; \
+	pnpm --dir ui typecheck; pnpm --dir ui lint
 
 # The dashboard's e2e suite, both modes, against a Bloom of its own with a
 # stand-in model manager (apps/web/e2e/stack.sh). Needs `make web` and

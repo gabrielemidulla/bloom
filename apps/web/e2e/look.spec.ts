@@ -28,7 +28,7 @@ test('a view has one filled button at most', async ({page}) => {
     ['/settings?tab=assistant', 'Ask first'],
     ['/settings?tab=tools', 'Cursor'],
     ['/models?tab=library', 'Tiny'],
-    ['/modules', 'Hello'],
+    ['/modules', 'Assistant'],
   ]) {
     await page.goto(path);
     await expect(page.getByText(shown).first()).toBeVisible();

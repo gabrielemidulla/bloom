@@ -282,7 +282,7 @@ def test_code_is_fetched_over_https_only(admin: httpx.Client) -> None:
 
 
 def test_first_party_modules_work_sandboxed(admin: httpx.Client) -> None:
-    for module_id in ("hello", "chat", "voice"):
+    for module_id in ("chat", "voice"):
         response = admin.post(f"/api/v1/modules/{module_id}/enable")
         assert response.json()["status"] == "running", conftest.logs(
             admin, module_id
@@ -294,8 +294,6 @@ def test_first_party_modules_work_sandboxed(admin: httpx.Client) -> None:
         audio.setframerate(16000)
         audio.writeframes(b"\0\0" * 16000)
 
-    greeting = admin.get("/api/modules/hello/hello").json()
-    poem = admin.post("/api/modules/hello/poem", json={"topic": "walls"})
     made = admin.post("/api/modules/chat/conversations", json={}).json()
     chat = f"/api/modules/chat/conversations/{made['id']}"
     sent = admin.post(f"{chat}/messages", json={"content": "Hello"})
@@ -332,8 +330,6 @@ def test_first_party_modules_work_sandboxed(admin: httpx.Client) -> None:
         time.sleep(0.5)
     audio = admin.get(f"/api/modules/voice/notes/{note['id']}/audio")
 
-    assert greeting == {"message": "Hello, Ada!"}
-    assert poem.json() == {"text": "model=hello.writer"}
     assert sent.status_code == httpx.codes.ACCEPTED
     assert '"type":"done"' in reply, reply[-500:]
     assert "model=chat.assistant" in reply
