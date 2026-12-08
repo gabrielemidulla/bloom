@@ -97,6 +97,8 @@ LEVELS = {"pg13": 0b11, "r": 0b111, "x": 0b1111, "xxx": 0b11111}
 _PG = 1
 _PG13 = 0b11
 _R = 4
+_XXX = 0b10000
+_XXX_MASK = 0b11111
 # The bits each level a search may ask for adds: PG-13 brings PG.
 _RATING = {"pg13": _PG13, "r": _R, "x": 0b1000, "xxx": 0b10000}
 _LEVEL_NAMES = {"pg13": "PG-13", "r": "R", "x": "X", "xxx": "XXX"}
@@ -1028,7 +1030,7 @@ class Library:
         ceiling, `mask`, to the levels a search asked for, by the most
         mature level the result has.
         """
-        level = _rated(model.get("nsfwLevel"))
+        level = _listed(model.get("nsfwLevel"))
         if level & ~mask or (model.get("minor") and level & ~_PG13):
             return None
         if wanted is not None and not _top(level) & wanted:
@@ -1138,8 +1140,8 @@ class Library:
         main = next((f for f in files if f.get("primary")), None) or (
             files[0] if files else {}
         )
-        level = _rated(model.get("nsfwLevel")) | int(
-            version.get("nsfwLevel") or 0
+        level = _listed(
+            _rated(model.get("nsfwLevel")) | int(version.get("nsfwLevel") or 0)
         )
         stats = model.get("stats") or {}
         offer = LibraryOffer(
@@ -2505,6 +2507,16 @@ def _top(level: int) -> int:
 def _rated(level: object) -> int:
     """A Civitai level; one not rated yet (0 or none) counts as R."""
     return int(level or 0) or _R
+
+
+def _listed(level: object) -> int:
+    """A Civitai model's level, its bit past XXX counted as XXX.
+
+    Civitai sets that bit on every model its maker marks mature and still
+    lists the model; only a picture carrying it is never shown.
+    """
+    rated = _rated(level)
+    return rated & _XXX_MASK | (_XXX if rated & ~_XXX_MASK else 0)
 
 
 def _hf_level(tags: list[str]) -> int:

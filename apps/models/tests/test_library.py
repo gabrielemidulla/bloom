@@ -573,6 +573,21 @@ def test_a_rating_counts_what_is_not_rated_yet_as_r(
     assert len(_names(client, "r")) == len(sources.search["items"])
 
 
+def test_a_model_its_maker_marked_mature_counts_as_xxx(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    # Civitai gives such a model 60: R, X, XXX and a bit past them.
+    for model in sources.search["items"]:
+        model["nsfwLevel"] = 60
+        model["poi"] = False
+
+    _settings(client, max_level="x")
+    assert _names(client) == []
+    _settings(client, max_level="xxx")
+    assert _names(client, "x") == []
+    assert len(_names(client, "xxx")) == len(sources.search["items"])
+
+
 def test_a_rating_narrows_every_page_a_search_asks_for(
     client: testclient.TestClient, sources: Sources
 ) -> None:
