@@ -5,11 +5,12 @@
 @source not '../dist';
 
 /* The canvas on Bloom's tokens, which follow the theme themselves: the
-   frame under the cards, grey lines, the foreground when chosen. */
+   frame under the cards, a grid of dots that reads without being loud, grey
+   lines, the foreground when chosen. */
 .react-flow,
 .dark .react-flow {
   --xy-background-color: var(--frame);
-  --xy-background-pattern-color: var(--border);
+  --xy-background-pattern-color: var(--input);
   --xy-edge-stroke: var(--muted-foreground);
   --xy-edge-stroke-selected: var(--foreground);
   --xy-edge-stroke-width: 1.5;

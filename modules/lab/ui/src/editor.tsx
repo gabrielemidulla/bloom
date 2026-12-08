@@ -23,6 +23,7 @@ import {usePhoneWidth} from '@bloom/ui/chat';
 import {useBloom} from '@bloom/ui/react';
 import {
   Background,
+  BackgroundVariant,
   type Edge,
   getViewportForBounds,
   type IsValidConnection,
@@ -35,6 +36,7 @@ import {
   useNodesInitialized,
   useReactFlow,
   type Viewport,
+  type XYPosition,
 } from '@xyflow/react';
 import {
   CircleHelpIcon,
@@ -559,6 +561,8 @@ function Canvas({
   const view = useRunView(run);
   const [problems, setProblems] = useState<Record<string, Problem[]>>({});
   const [adding, setAdding] = useState(false);
+  // Where a node chosen from the menu goes, when the canvas was clicked.
+  const addAt = useRef<XYPosition | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [results, setResults] = useState(false);
@@ -709,13 +713,25 @@ function Canvas({
     }
   }
 
+  /** Opens the menu of nodes, to add one where the canvas was clicked. */
+  function openMenuAt(event: React.MouseEvent | MouseEvent) {
+    event.preventDefault();
+    addAt.current = flow.screenToFlowPosition({
+      x: event.clientX,
+      y: event.clientY,
+    });
+    setAdding(true);
+  }
+
   function add(type: NodeType) {
     setAdding(false);
+    // Where the canvas was clicked, its corner at the pointer, as in
+    // ComfyUI. Else on the canvas, a third of the way down its middle, or
+    // under the list of steps, below the lowest node; staggered so nodes
+    // added one after another do not hide each other.
     const crowd = (Object.keys(doc.nodes ?? {}).length % 5) * STAGGER;
-    // On the canvas, a third of the way down its middle; under the list of
-    // steps, below the lowest node.
     const area = box.current?.getBoundingClientRect();
-    const at = graph
+    const middle = graph
       ? flow.screenToFlowPosition({
           x: (area?.left ?? 0) + (area?.width ?? 0) / 2,
           y: (area?.top ?? 0) + (area?.height ?? 0) / 3,
@@ -727,12 +743,13 @@ function Canvas({
             ...Object.values(doc.nodes ?? {}).map(node => node.ui?.y ?? 0),
           ),
         };
+    const at = addAt.current ?? {
+      x: middle.x - NODE_WIDTH / 2 + crowd,
+      y: middle.y + crowd,
+    };
     let made = '';
     change(now => {
-      const [next, nodeId] = addNode(now, type, {
-        x: at.x - NODE_WIDTH / 2 + crowd,
-        y: at.y + crowd,
-      });
+      const [next, nodeId] = addNode(now, type, at);
       made = nodeId;
       return next;
     });
@@ -742,8 +759,10 @@ function Canvas({
           ? `.react-flow__node[data-id="${made}"]`
           : `[data-step="${made}"]`,
       );
-      added?.scrollIntoView({block: 'nearest'});
-      added?.focus();
+      // The canvas pans itself: scrolling it as a page would shift what
+      // it draws from where it takes pointers.
+      if (!graph) added?.scrollIntoView({block: 'nearest'});
+      added?.focus({preventScroll: graph});
     });
   }
 
@@ -943,21 +962,24 @@ function Canvas({
               {!phone && 'Results'}
             </Button>
           )}
+          <Button
+            variant="secondary"
+            size={phone ? 'icon' : 'default'}
+            aria-label="Add a node"
+            onClick={() => {
+              addAt.current = null;
+              setAdding(true);
+            }}
+          >
+            <PlusIcon />
+            {!phone && 'Add a node'}
+          </Button>
           <AddNode
             types={types}
             open={adding}
             onOpenChange={setAdding}
             onAdd={add}
-          >
-            <Button
-              variant="secondary"
-              size={phone ? 'icon' : 'default'}
-              aria-label="Add a node"
-            >
-              <PlusIcon />
-              {!phone && 'Add a node'}
-            </Button>
-          </AddNode>
+          />
           {!phone && runButton}
         </header>
         <div ref={box} className="relative min-h-0 flex-1 bg-frame">
@@ -1065,6 +1087,16 @@ function Canvas({
                   );
                 }}
                 isValidConnection={isValidConnection}
+                // As in ComfyUI, right-click or double-click on the empty
+                // canvas opens the menu of nodes, to add one there.
+                onPaneContextMenu={openMenuAt}
+                onDoubleClick={event => {
+                  const target = event.target as Element;
+                  if (target.classList.contains('react-flow__pane')) {
+                    openMenuAt(event);
+                  }
+                }}
+                zoomOnDoubleClick={false}
                 deleteKeyCode={['Backspace', 'Delete']}
                 minZoom={MIN_ZOOM}
                 maxZoom={MAX_ZOOM}
@@ -1076,7 +1108,11 @@ function Canvas({
                     'Press Enter or Space to select a connection, Delete to remove it.',
                 }}
               >
-                <Background gap={STAGGER} size={1.5} />
+                <Background
+                  variant={BackgroundVariant.Dots}
+                  gap={STAGGER}
+                  size={1.5}
+                />
                 <Placement box={box} />
                 <Zoom />
               </ReactFlow>

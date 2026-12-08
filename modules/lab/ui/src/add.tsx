@@ -1,122 +1,311 @@
-import {Input, Popover, PopoverContent, PopoverTrigger} from '@bloom/ui';
-import {useState} from 'react';
+import {
+  Button,
+  cn,
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogPanel,
+  DialogTitle,
+  Segmented,
+} from '@bloom/ui';
+import {usePhoneWidth} from '@bloom/ui/chat';
+import {SearchIcon, XIcon} from 'lucide-react';
+import {useEffect, useId, useRef, useState} from 'react';
 
 import type {NodeType} from './api';
+import {find, type NodeSet} from './palette';
 
-const CATEGORIES: NodeType['category'][] = [
-  'Models',
-  'Text',
-  'Numbers',
-  'Pictures',
-  'Masks',
-  'Sampling',
-];
+const SETS = [
+  {value: 'simple', label: 'Simple'},
+  {value: 'advanced', label: 'Advanced'},
+] as const;
+
+const NAME: Record<NodeSet, string> = {simple: 'Simple', advanced: 'Advanced'};
+
+// The set last chosen, for the next time the menu opens on this page.
+let lastSet: NodeSet = 'simple';
+
+/** A node's colour in the menu: what it gives, as its wires show it. */
+function Dot({socket}: {socket?: string | null}) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'size-2.5 shrink-0 rounded-full',
+        !socket && 'bg-muted-foreground/40',
+      )}
+      style={socket ? {backgroundColor: `var(--socket-${socket})`} : undefined}
+    />
+  );
+}
 
 /**
- * The searchable menu of node types. Typing filters by name and what a
- * node does; the arrows move through what is left, Enter adds.
+ * The menu of node types, as in ComfyUI: a search, the nodes of one set
+ * grouped by category, and what the highlighted one does. The arrows move
+ * the highlight, Enter adds, Tab switches between Simple and Advanced.
  */
 export function AddNode({
   types,
   open,
   onOpenChange,
   onAdd,
-  children,
 }: {
   types: NodeType[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onAdd: (type: NodeType) => void;
-  /** The trigger. */
-  children: React.ReactNode;
 }) {
+  const phone = usePhoneWidth(document.documentElement);
   const [query, setQuery] = useState('');
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = types
-    .filter(type =>
-      words.every(word =>
-        // ComfyUI's names find its nodes too: KSampler, CLIPTextEncode.
-        `${type.title} ${type.description} ${type.category} ${(type.aliases ?? []).join(' ')}`
-          .toLowerCase()
-          .includes(word),
-      ),
-    )
-    .sort(
-      (a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category),
-    );
-  // Enter adds the node named so, or else the first one shown.
-  const best =
-    found.find(type =>
-      type.title.toLowerCase().startsWith(query.trim().toLowerCase()),
-    ) ?? found[0];
+  const [set, setSet] = useState<NodeSet>(lastSet);
+  // The row the pointer or the arrows chose; until then, the best match.
+  const [picked, setPicked] = useState<string | null>(null);
+  const added = useRef(false);
+  const search = useRef<HTMLInputElement>(null);
+  const id = useId();
+  const found = find(types, query, set);
+  const at = found.rows.findIndex(type => type.type === picked);
+  const active = at < 0 ? found.best : at;
+  const highlighted = found.rows[active];
+  const other: NodeSet = set === 'simple' ? 'advanced' : 'simple';
 
-  function onKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    const options = [
-      ...event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]'),
-    ];
-    if (!options.length) return;
-    event.preventDefault();
-    const at = options.indexOf(document.activeElement as HTMLElement);
-    const step = event.key === 'ArrowDown' ? 1 : -1;
-    const next = at < 0 ? (step > 0 ? 0 : options.length - 1) : at + step;
-    options[(next + options.length) % options.length].focus();
+  useEffect(() => {
+    if (!highlighted) return;
+    document
+      .getElementById(`${id}-${highlighted.type}`)
+      ?.scrollIntoView({block: 'nearest'});
+  }, [id, highlighted]);
+
+  function choose(next: NodeSet) {
+    lastSet = next;
+    setSet(next);
+    setPicked(null);
+    // Typing goes on in the search after a click; the arrows on the
+    // switch move its own focus after this.
+    search.current?.focus();
   }
 
+  function add(type: NodeType) {
+    added.current = true;
+    onAdd(type);
+  }
+
+  function onKeyDown(event: React.KeyboardEvent) {
+    const count = found.rows.length;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!count) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      setPicked(found.rows[(active + step + count) % count].type);
+    } else if (event.key === 'Enter' && highlighted) {
+      event.preventDefault();
+      add(highlighted);
+    } else if (event.key === 'Tab') {
+      // Two sets: forward and back both reach the other one.
+      event.preventDefault();
+      choose(other);
+    }
+  }
+
+  const switcher = found.elsewhere > 0 && (
+    <button
+      type="button"
+      onClick={() => choose(other)}
+      className={cn(
+        'mx-1 mt-2 rounded-full px-3 py-1.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:bg-accent hover:text-foreground',
+        found.rows.length ? 'self-start' : 'self-center',
+      )}
+    >
+      {found.elsewhere} more in {NAME[other]}
+    </button>
+  );
+
   return (
-    <Popover
+    <Dialog
       open={open}
       onOpenChange={next => {
         onOpenChange(next);
-        if (!next) setQuery('');
+        if (next) return;
+        setQuery('');
+        setPicked(null);
       }}
     >
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent align="end" className="w-80 p-2" onKeyDown={onKeyDown}>
-        <Input
-          aria-label="Find a node"
-          placeholder="Find a node"
-          value={query}
-          autoFocus
-          onChange={event => setQuery(event.target.value)}
-          onKeyDown={event => {
-            if (event.key === 'Enter' && best) onAdd(best);
-          }}
-        />
-        <div role="listbox" aria-label="Nodes" className="mt-2 flex flex-col">
-          {found.length === 0 && (
-            <p className="px-3 py-6 text-center text-muted-foreground">
-              No node does that yet.
-            </p>
+      <DialogPanel
+        aria-describedby={`${id}-about`}
+        onOpenAutoFocus={() => {
+          added.current = false;
+        }}
+        // The node just added takes the focus, not the button that opened
+        // the menu.
+        onCloseAutoFocus={event => added.current && event.preventDefault()}
+        className={cn(
+          'fixed z-50 flex flex-col overflow-hidden border bg-popover shadow-lg outline-none data-[state=closed]:motion-exit data-[state=open]:motion-enter',
+          phone
+            ? 'inset-0 data-[state=open]:slide-in-from-bottom-4'
+            : 'top-1/2 left-1/2 h-[min(32.5rem,calc(100dvh-4rem))] w-[calc(100%-4rem)] max-w-190 -translate-1/2 rounded-2xl data-[state=closed]:zoom-out-[0.98] data-[state=open]:zoom-in-[0.98]',
+        )}
+      >
+        <DialogTitle className="sr-only">Add a node</DialogTitle>
+        <DialogDescription id={`${id}-about`} className="sr-only">
+          Type to find a node. The arrows move through the list, Enter adds the
+          one highlighted, Tab switches between Simple and Advanced nodes.
+        </DialogDescription>
+        <div
+          className={cn(
+            'flex shrink-0 gap-3 border-b px-4',
+            phone
+              ? 'flex-col pt-[env(safe-area-inset-top)] pb-3'
+              : 'items-center',
           )}
-          {CATEGORIES.map(category => {
-            const inCategory = found.filter(type => type.category === category);
-            if (!inCategory.length) return null;
-            return (
-              <div key={category} role="group" aria-label={category}>
-                <p className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground">
-                  {category}
-                </p>
-                {inCategory.map(type => (
-                  <button
-                    key={type.type}
-                    type="button"
-                    role="option"
-                    aria-selected={false}
-                    className="flex w-full flex-col rounded-(--radius-item) px-3 py-2 text-left outline-none transition-colors duration-(--duration-fast) hover:bg-accent focus-visible:bg-accent"
-                    onClick={() => onAdd(type)}
-                  >
-                    <span className="font-medium">{type.title}</span>
-                    <span className="text-caption text-muted-foreground">
-                      {type.description}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            );
-          })}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <SearchIcon className="size-4 shrink-0 text-muted-foreground" />
+            <input
+              ref={search}
+              autoFocus
+              aria-label="Find a node"
+              placeholder="Find a node"
+              value={query}
+              onChange={event => {
+                setQuery(event.target.value);
+                setPicked(null);
+              }}
+              onKeyDown={onKeyDown}
+              role="combobox"
+              aria-expanded
+              aria-controls={`${id}-list`}
+              aria-activedescendant={
+                highlighted ? `${id}-${highlighted.type}` : undefined
+              }
+              className="h-14 min-w-0 flex-1 bg-transparent text-body outline-none placeholder:text-muted-foreground"
+            />
+            {/* A phone has no Escape, and the menu covers the canvas. */}
+            {phone && (
+              <DialogClose asChild>
+                <Button variant="ghost" size="icon" aria-label="Close">
+                  <XIcon />
+                </Button>
+              </DialogClose>
+            )}
+          </div>
+          <Segmented
+            aria-label="Nodes"
+            options={SETS}
+            value={set}
+            onChange={choose}
+            className="sm:w-52"
+          />
         </div>
-      </PopoverContent>
-    </Popover>
+        <div className="flex min-h-0 flex-1">
+          <div
+            className={cn(
+              'flex min-h-0 flex-col overflow-y-auto p-2',
+              phone ? 'flex-1' : 'w-70 shrink-0 border-r',
+            )}
+          >
+            <div
+              id={`${id}-list`}
+              role="listbox"
+              aria-label={`${NAME[set]} nodes`}
+            >
+              {found.groups.map(group => (
+                <div
+                  key={group.category}
+                  role="group"
+                  aria-labelledby={`${id}-${group.category}`}
+                >
+                  <p
+                    id={`${id}-${group.category}`}
+                    className="px-3 pt-3 pb-1.5 text-xs font-medium text-muted-foreground"
+                  >
+                    {group.category}
+                  </p>
+                  {group.types.map(type => (
+                    <div
+                      key={type.type}
+                      id={`${id}-${type.type}`}
+                      role="option"
+                      aria-selected={type === highlighted}
+                      onMouseMove={() => setPicked(type.type)}
+                      onClick={() => add(type)}
+                      className={cn(
+                        'flex cursor-pointer gap-3 rounded-lg px-3 transition-colors duration-(--duration-fast) ease-out',
+                        phone ? 'items-baseline py-2.5' : 'h-9 items-center',
+                        type === highlighted && 'bg-accent',
+                      )}
+                    >
+                      <Dot socket={type.outputs?.[0]?.type} />
+                      {phone ? (
+                        <span className="flex min-w-0 flex-col">
+                          <span className="font-medium">{type.title}</span>
+                          <span className="text-caption text-muted-foreground">
+                            {type.description}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="truncate">{type.title}</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            {found.rows.length === 0 && (
+              <p className="px-3 pt-8 pb-2 text-center text-muted-foreground">
+                {found.elsewhere
+                  ? `No ${set} node does that.`
+                  : 'No node does that yet.'}
+              </p>
+            )}
+            {switcher}
+          </div>
+          {!phone && (
+            <div className="min-w-0 flex-1 overflow-y-auto p-6">
+              {highlighted && <About type={highlighted} />}
+            </div>
+          )}
+        </div>
+      </DialogPanel>
+    </Dialog>
+  );
+}
+
+/** What a node does, takes and gives. */
+function About({type}: {type: NodeType}) {
+  const takes = (type.inputs ?? []).filter(input => input.type);
+  const gives = type.outputs ?? [];
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-1.5">
+        <h3 className="text-lg font-semibold tracking-tight">{type.title}</h3>
+        <p className="text-muted-foreground">{type.description}</p>
+      </div>
+      {[
+        {label: 'Takes', sockets: takes},
+        {label: 'Gives', sockets: gives},
+      ].map(
+        ({label, sockets}) =>
+          sockets.length > 0 && (
+            <div key={label} className="flex flex-col gap-1.5">
+              <p className="text-xs font-medium text-muted-foreground">
+                {label}
+              </p>
+              <ul className="flex flex-col gap-1">
+                {sockets.map(socket => (
+                  <li key={socket.name} className="flex items-center gap-2.5">
+                    <Dot socket={socket.type} />
+                    {socket.label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ),
+      )}
+      {type.aliases && type.aliases.length > 0 && (
+        <p className="text-caption text-muted-foreground">
+          ComfyUI: {type.aliases.join(', ')}
+        </p>
+      )}
+    </div>
   );
 }

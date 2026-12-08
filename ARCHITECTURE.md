@@ -683,7 +683,9 @@ first-party module with no private doors: its model nodes use its own slots
   inputs change, with a step that rewrites a node of the version before;
   a workflow is migrated when it is read or saved, so the code only ever
   sees current nodes. Each type lists ComfyUI's class names as `aliases`
-  for the menu's search.
+  for the menu's search, and the classic nodes are `advanced`: the menu
+  (the button, or a right-click or double-click on the canvas, as in
+  ComfyUI) lists them apart from the rest, never in one list.
 - **The Lab's own limits** are only what it holds or decodes itself, each
   refused with a sentence that says what to do: 200 nodes and a million
   characters a workflow, 20,000 characters a text literal (`too_large`,

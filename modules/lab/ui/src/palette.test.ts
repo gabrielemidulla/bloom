@@ -1,0 +1,92 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+
+import type {NodeType} from './api/index.ts';
+import {CATEGORIES, find, setOf} from './palette.ts';
+
+// The Lab's own node types, as `/node-types` serves them.
+const SERVED = JSON.parse(
+  readFileSync(new URL('testdata/node-types.json', import.meta.url), 'utf8'),
+) as NodeType[];
+
+const titles = (types: NodeType[]) => types.map(type => type.title);
+
+void test('the two sets are apart, and together are every node', () => {
+  const simple = find(SERVED, '', 'simple').rows;
+  const advanced = find(SERVED, '', 'advanced').rows;
+
+  assert.ok(titles(advanced).includes('KSampler'));
+  assert.ok(!titles(simple).includes('KSampler'));
+  assert.ok(titles(simple).includes('Generate image'));
+  assert.ok(advanced.every(type => type.type.startsWith('sd.')));
+  assert.ok(simple.every(type => !type.type.startsWith('sd.')));
+  assert.equal(simple.length + advanced.length, SERVED.length);
+});
+
+void test('nodes are grouped in the order of categories, with no empty group', () => {
+  const {groups, rows} = find(SERVED, '', 'simple');
+
+  const order = groups.map(group => CATEGORIES.indexOf(group.category));
+  assert.deepEqual(
+    order,
+    [...order].sort((a, b) => a - b),
+  );
+  assert.ok(groups.every(group => group.types.length > 0));
+  assert.ok(!groups.some(group => group.category === 'Sampling'));
+  assert.deepEqual(
+    rows,
+    groups.flatMap(group => group.types),
+  );
+});
+
+void test('a search keeps its groups', () => {
+  const {groups} = find(SERVED, 'mask', 'simple');
+
+  assert.ok(groups.length > 1);
+  assert.ok(
+    groups.every(group =>
+      group.types.every(type =>
+        `${type.title} ${type.description} ${type.category} ${(type.aliases ?? []).join(' ')}`
+          .toLowerCase()
+          .includes('mask'),
+      ),
+    ),
+  );
+});
+
+void test("ComfyUI's names find its nodes, in their own set", () => {
+  const simple = find(SERVED, 'KSampler', 'simple');
+  const advanced = find(SERVED, 'KSampler', 'advanced');
+
+  assert.deepEqual(simple.rows, []);
+  assert.equal(simple.elsewhere, advanced.rows.length);
+  assert.equal(advanced.rows[advanced.best].title, 'KSampler');
+  assert.equal(advanced.elsewhere, 0);
+});
+
+void test('every word must match, in any field', () => {
+  const {rows} = find(SERVED, 'grow MASK', 'simple');
+
+  assert.deepEqual(titles(rows), ['Grow Mask']);
+});
+
+void test('the node named so is the best, else the first listed', () => {
+  const named = find(SERVED, 'chat', 'simple');
+  assert.equal(named.rows[named.best].title, 'Chat');
+
+  const described = find(SERVED, 'outpainting', 'simple');
+  assert.equal(described.best, 0);
+
+  const none = find(SERVED, 'nothing does this', 'simple');
+  assert.deepEqual(none, {groups: [], rows: [], best: 0, elsewhere: 0});
+});
+
+void test('with nothing typed, nothing is counted in the other set', () => {
+  assert.equal(find(SERVED, '  ', 'simple').elsewhere, 0);
+});
+
+void test('a type says its set', () => {
+  assert.equal(setOf({...SERVED[0], advanced: true}), 'advanced');
+  assert.equal(setOf({...SERVED[0], advanced: false}), 'simple');
+});

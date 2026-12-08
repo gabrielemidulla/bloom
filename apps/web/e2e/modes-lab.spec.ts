@@ -123,7 +123,7 @@ test('nodes are added, wired and undone from the keyboard', async ({
   const add = lab.getByRole('button', {name: 'Add a node'});
   for (const name of ['Text', 'Chat']) {
     await add.click();
-    await lab.getByRole('textbox', {name: 'Find a node'}).fill(name);
+    await lab.getByRole('combobox', {name: 'Find a node'}).fill(name);
     await page.keyboard.press('Enter');
   }
   const text = lab.getByRole('group', {name: 'Text “text”'});
@@ -162,6 +162,81 @@ test('nodes are added, wired and undone from the keyboard', async ({
   ).toBeVisible();
 });
 
+test('the menu of nodes keeps Simple and Advanced apart', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  const lab = await openLab(page);
+  await lab.getByRole('button', {name: 'New workflow'}).click();
+  await expect(lab.getByText('Nothing here yet')).toBeVisible();
+
+  await lab.getByRole('button', {name: 'Add a node'}).click();
+  const menu = lab.getByRole('dialog', {name: 'Add a node'});
+  const find = menu.getByRole('combobox', {name: 'Find a node'});
+  await expect(find).toBeFocused();
+  const simple = menu.getByRole('listbox', {name: 'Simple nodes'});
+  await expect(simple.getByRole('option', {name: 'Chat'})).toBeVisible();
+  await expect(simple.getByRole('option', {name: 'KSampler'})).toHaveCount(0);
+  // Tab switches the set and stays in the search.
+  await page.keyboard.press('Tab');
+  const advanced = menu.getByRole('listbox', {name: 'Advanced nodes'});
+  await expect(advanced.getByRole('option', {name: 'KSampler'})).toBeVisible();
+  await expect(advanced.getByRole('option', {name: 'Chat'})).toHaveCount(0);
+  await expect(find).toBeFocused();
+
+  // A ComfyUI name under Simple says where its node is.
+  await page.keyboard.press('Tab');
+  await find.fill('KSampler');
+  await expect(menu.getByText('No simple node does that.')).toBeVisible();
+  await menu.getByRole('button', {name: /^\d+ more in Advanced$/}).click();
+  await expect(
+    advanced.getByRole('option', {name: 'KSampler', selected: true}),
+  ).toBeVisible();
+  // Beside the list, what the highlighted node does and is in ComfyUI.
+  await expect(menu.getByRole('heading', {name: 'KSampler'})).toBeVisible();
+  await expect(menu.getByText('ComfyUI: KSampler')).toBeVisible();
+  await expect(find).toBeFocused();
+
+  // The arrows move the highlight, round the ends; Enter adds it.
+  await page.keyboard.press('Tab');
+  await find.fill('');
+  await expect(simple.getByRole('option', {selected: true})).toHaveText('Chat');
+  await page.keyboard.press('ArrowUp');
+  await expect(simple.getByRole('option', {selected: true})).toHaveText(
+    'Convert Mask to Image',
+  );
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await expect(simple.getByRole('option', {selected: true})).toHaveText(
+    'Generate image',
+  );
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(0);
+  await expect(
+    lab.getByRole('group', {name: 'Generate image “generate_image”'}),
+  ).toBeVisible();
+
+  // Right-click on the canvas opens it too, and the node goes there.
+  const pane = lab.locator('.react-flow__pane');
+  const box = await pane.boundingBox();
+  const at = {x: 40, y: Math.round((box?.height ?? 400) - 160)};
+  await pane.click({button: 'right', position: at});
+  await expect(menu).toBeVisible();
+  await find.fill('Text');
+  await page.keyboard.press('Enter');
+  const text = lab.locator('.react-flow__node[data-id="text"]');
+  const placed = await text.boundingBox();
+  expect(Math.abs((placed?.x ?? 0) - ((box?.x ?? 0) + at.x))).toBeLessThan(2);
+  expect(Math.abs((placed?.y ?? 0) - ((box?.y ?? 0) + at.y))).toBeLessThan(2);
+
+  // So does a double-click, as in ComfyUI; Escape closes it.
+  await pane.dblclick({position: {x: at.x, y: 40}});
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+});
+
 /** The id of the picture a node drew in its workflow's last run. */
 async function drawn(page: Page, node: string): Promise<string> {
   const [{id}] = (await (
@@ -196,12 +271,14 @@ test('Generate image converts to classic nodes that draw the same', async ({
   await lab.getByRole('button', {name: 'New workflow'}).click();
   const add = lab.getByRole('button', {name: 'Add a node'});
   await add.click();
-  // ComfyUI's names find its nodes.
-  await lab.getByRole('textbox', {name: 'Find a node'}).fill('CLIPTextEncode');
+  // ComfyUI's names find its nodes, among the Advanced ones.
+  await lab.getByRole('combobox', {name: 'Find a node'}).fill('CLIPTextEncode');
+  await lab.getByRole('button', {name: /more in Advanced$/}).click();
   await expect(
     lab.getByRole('option', {name: /^CLIP Text Encode/}),
   ).toBeVisible();
-  await lab.getByRole('textbox', {name: 'Find a node'}).fill('Generate image');
+  await page.keyboard.press('Tab');
+  await lab.getByRole('combobox', {name: 'Find a node'}).fill('Generate image');
   await page.keyboard.press('Enter');
   const draw = lab.getByRole('group', {
     name: 'Generate image “generate_image”',
@@ -368,7 +445,7 @@ test('a hires fix draws in two passes, and masks have their own socket', async (
 
   // The mask nodes are found by ComfyUI's names, under Masks.
   await lab.getByRole('button', {name: 'Add a node'}).click();
-  await lab.getByRole('textbox', {name: 'Find a node'}).fill('GrowMask');
+  await lab.getByRole('combobox', {name: 'Find a node'}).fill('GrowMask');
   await expect(lab.getByRole('group', {name: 'Masks'})).toBeVisible();
   await page.keyboard.press('Enter');
   const grow = lab.getByRole('group', {name: 'Grow Mask “grow_mask”'});
@@ -508,7 +585,9 @@ test.describe('LoRAs', () => {
     const add = lab.getByRole('button', {name: 'Add a node'});
     for (const name of names) {
       await add.click();
-      await lab.getByRole('textbox', {name: 'Find a node'}).fill(name);
+      // The menu keeps its set; these are all Advanced.
+      await lab.getByRole('radio', {name: 'Advanced'}).click();
+      await lab.getByRole('combobox', {name: 'Find a node'}).fill(name);
       await page.keyboard.press('Enter');
     }
   }
