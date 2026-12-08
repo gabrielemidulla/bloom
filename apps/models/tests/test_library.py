@@ -525,7 +525,7 @@ def test_search_shows_more_up_to_the_admins_ceiling(
     assert "Detail Tweaker XL" in names
     assert not any(name.startswith("Hands XL") for name in names)  # XXX
     assert any(c["name"].startswith("Hands XL") for c in xxx["items"])
-    assert "nsfw" not in sources.requests[0].url.params
+    assert sources.requests[0].url.params["nsfw"] == "true"
 
 
 def _names(client: testclient.TestClient, *rating: str) -> list[str]:
@@ -558,7 +558,7 @@ def test_a_rating_narrows_the_search_by_each_results_most_mature_level(
     assert sources.requests[0].url.params["nsfw"] == "false"
     sources.requests.clear()
     _names(client, "pg13", "r")
-    assert "nsfw" not in sources.requests[0].url.params
+    assert sources.requests[0].url.params["nsfw"] == "true"
 
 
 def test_a_rating_counts_what_is_not_rated_yet_as_r(
