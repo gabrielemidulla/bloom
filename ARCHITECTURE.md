@@ -1113,7 +1113,15 @@ model by rebinding the slot (for everyone, with `models:choose`). A
 aspect kept, beyond it; sides are multiples of 16. With `stream: true` the
 answer is server-sent events: `image_generation.progress` (`progress` from
 0 to 1, `stage`), one `image_generation.completed` per image, or `error`
-(`code`, `detail`). The instance is busy for the whole generation, which
+(`code`, `detail`). With `previews: true` as well (off by default, so a
+caller that does not show them pays nothing) the engine is asked for a
+projection of each step's latent to colour (`sd-server`'s `proj`, nearly
+free), and the stream carries `image_generation.preview` (`pass`, `step`,
+`total_steps`, a WebP of at most 256 pixels a side): only the latest at
+each poll, each step once, made small here off the event loop; one that
+cannot be read is dropped, never an error. A worker's previews are checked
+as its pictures are (a WebP within that size and 64 KiB), with room for
+them in its stream's bound. The instance is busy for the whole generation, which
 the manager drives through `sd-server`'s job API and cancels when its
 client goes away. `notes` (on the answer and on each `completed` event)
 say what the pictures gave up: the instance's notes, `restarted` when

@@ -4,6 +4,7 @@ import asyncio
 import base64
 from collections.abc import AsyncIterator, Callable
 import dataclasses
+import io
 import json
 import pathlib
 import threading
@@ -12,12 +13,14 @@ import types
 
 from fastapi import testclient
 import httpx
+from PIL import Image
 import pytest
 
 from app import catalog
 from app import config
 from app import hardware
 from app import ledger
+from app import pictures
 from app import resolve
 from app import store
 from app.engines import process
@@ -247,6 +250,7 @@ def test_generation_returns_pictures_with_their_seeds(
             "tiled": False,
             # The scheduler the catalog names, so the answer can say it.
             "inputs": sdcpp.Inputs(scheduler="discrete"),
+            "previews": False,
         }
     ]
     assert body["notes"] == []
@@ -300,6 +304,81 @@ def test_generation_streams_progress_then_pictures(
     assert events[2]["seed"] == 1
     assert events[2]["size"] == "512x512"
     assert client.get("/loaded").json()[0]["busy"] == 0
+
+
+def _events(client: testclient.TestClient, body: dict) -> list[dict]:
+    with client.stream("POST", "/v1/images/generations", json=body) as answer:
+        return [
+            json.loads(line.removeprefix("data: "))
+            for line in answer.iter_lines()
+            if line
+        ]
+
+
+def test_previews_come_while_it_samples_as_small_webps(
+    client: testclient.TestClient, engine: conftest.FakeEngine
+) -> None:
+    _bind(client, "image.default", "painter-q4")
+
+    events = _events(client, {**_IMAGE, "stream": True, "previews": True})
+
+    assert engine.generations[0]["previews"] is True
+    assert [e["type"] for e in events] == [
+        "image_generation.progress",
+        "image_generation.progress",
+        "image_generation.preview",
+        "image_generation.completed",
+    ]
+    preview = events[2]
+    assert {k: v for k, v in preview.items() if k != "b64_json"} == {
+        "type": "image_generation.preview",
+        "pass": 1,
+        "step": 1,
+        "total_steps": 2,
+        "output_format": "webp",
+    }
+    with Image.open(io.BytesIO(base64.b64decode(preview["b64_json"]))) as shown:
+        assert shown.format == "WEBP"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {**_IMAGE, "stream": True},
+        # Only a stream can carry them.
+        {**_IMAGE, "previews": True},
+    ],
+)
+def test_no_previews_unless_a_stream_asks_for_them(
+    client: testclient.TestClient, engine: conftest.FakeEngine, body: dict
+) -> None:
+    _bind(client, "image.default", "painter-q4")
+
+    if body.get("stream"):
+        kinds = {event["type"] for event in _events(client, body)}
+        assert "image_generation.preview" not in kinds
+    else:
+        assert client.post("/v1/images/generations", json=body).is_success
+
+    assert engine.generations[0]["previews"] is False
+
+
+def test_a_preview_is_made_at_most_256_pixels_a_side() -> None:
+    out = io.BytesIO()
+    Image.new("RGB", (1024, 512), "teal").save(out, format="PNG")
+
+    made = pictures.preview(base64.b64encode(out.getvalue()).decode())
+
+    assert made is not None
+    with Image.open(io.BytesIO(base64.b64decode(made))) as shown:
+        assert (shown.format, shown.size) == ("WEBP", (256, 128))
+
+
+@pytest.mark.parametrize(
+    "sent", ["not base64!", base64.b64encode(b"x").decode()]
+)
+def test_a_preview_that_cannot_be_read_is_dropped(sent: str) -> None:
+    assert pictures.preview(sent) is None
 
 
 def test_failed_generation_is_a_problem(
@@ -577,6 +656,94 @@ def test_sdcpp_reports_progress_and_returns_pictures_in_order(
             "vae_tiling_params": {"enabled": True},
         }
     ]
+
+
+def _preview(sampling: int, step: int) -> dict:
+    return {
+        "pass": sampling,
+        "step": step,
+        "total_steps": 4,
+        "b64_json": f"{sampling}.{step}",
+    }
+
+
+def _generating(preview: dict) -> dict:
+    return {
+        "status": "generating",
+        "progress": {"stage": "sampling", "completed": 1, "total": 4},
+        "preview": preview,
+    }
+
+
+def test_sdcpp_asks_for_previews_and_yields_each_step_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sdcpp, "_POLL", 0)
+    server = _Server(
+        [
+            _generating(_preview(1, 1)),
+            # The same preview, seen again by the next poll.
+            _generating(_preview(1, 1)),
+            _generating(_preview(1, 2)),
+            _generating(_preview(2, 2)),
+            {"status": "completed", "result": {"images": []}},
+        ]
+    )
+
+    events = asyncio.run(
+        _collect(
+            _engine(server).generate(
+                _Handle(),
+                prompt="a fox",
+                width=64,
+                height=64,
+                seed=3,
+                steps=4,
+                n=1,
+                tiled=False,
+                previews=True,
+            )
+        )
+    )
+
+    assert server.submitted[0]["preview"] == "proj"
+    assert server.submitted[0]["preview_interval"] == 1
+    assert [e["preview"] for e in events if "preview" in e] == [
+        _preview(1, 1),
+        _preview(1, 2),
+        _preview(2, 2),
+    ]
+
+
+def test_sdcpp_without_previews_asks_for_none_and_yields_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sdcpp, "_POLL", 0)
+    server = _Server(
+        [
+            _generating(_preview(1, 1)),
+            {"status": "completed", "result": {"images": []}},
+        ]
+    )
+
+    events = asyncio.run(
+        _collect(
+            _engine(server).generate(
+                _Handle(),
+                prompt="a fox",
+                width=64,
+                height=64,
+                seed=3,
+                steps=4,
+                n=1,
+                tiled=False,
+            )
+        )
+    )
+
+    assert "preview" not in server.submitted[0]
+    assert "preview_interval" not in server.submitted[0]
+    assert not any("preview" in event for event in events)
 
 
 @pytest.mark.parametrize(

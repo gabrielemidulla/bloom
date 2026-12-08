@@ -39,6 +39,10 @@ API_HEADER = "X-Bloom-Api"
 _BYTES_PER_PIXEL = 11
 # Beyond the pictures: progress events, notes, field names.
 _SLACK = 2**20
+# A picture's previews, when asked for: one a step of each of its two
+# passes at most (100 steps each), each a small WebP and its fields.
+_PREVIEWS = 2 * 100
+_PREVIEW_EVENT_BYTES = pictures.PREVIEW_BYTES + 256
 # A refusal is a short document, sent at once.
 _PROBLEM_BYTES = 2**20
 _PROBLEM_SECONDS = 30
@@ -51,6 +55,17 @@ class _Progress(pydantic.BaseModel):
     type: Literal["image_generation.progress"]
     progress: Annotated[float, pydantic.Field(ge=0, le=1)]
     stage: str | None = None
+
+
+class _Preview(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(serialize_by_alias=True)
+
+    type: Literal["image_generation.preview"]
+    pass_: Annotated[int, pydantic.Field(alias="pass", ge=1, le=8)]
+    step: Annotated[int, pydantic.Field(ge=0, le=1000)]
+    total_steps: Annotated[int, pydantic.Field(ge=0, le=1000)]
+    b64_json: Annotated[str, pydantic.Field(max_length=pictures.PREVIEW_BYTES)]
+    output_format: Literal["webp"]
 
 
 class _Completed(schemas.ImageOut, schemas.ImageRecipe):
@@ -69,7 +84,7 @@ class _Failed(pydantic.BaseModel):
 
 _EVENT = pydantic.TypeAdapter(
     Annotated[
-        _Progress | _Completed | _Failed,
+        _Progress | _Preview | _Completed | _Failed,
         pydantic.Field(discriminator="type"),
     ]
 )
@@ -148,7 +163,10 @@ async def draw(
         providers.record(rt.state, provider, None)
     # Its own answer says what it is; its headers are not trusted for it.
     kind = reply.headers.get("content-type", "").split(";")[0].strip()
-    limit = _limit(model, getattr(body, "n", 1))
+    count = getattr(body, "n", 1)
+    limit = _limit(model, count)
+    if getattr(body, "previews", False):
+        limit += count * _PREVIEWS * _PREVIEW_EVENT_BYTES
     if getattr(body, "stream", False):
         if kind != "text/event-stream":
             await reply.aclose()
@@ -239,6 +257,24 @@ def _check_png(
         )
 
 
+def _check_preview(provider: state.Provider, sent: str) -> None:
+    """Refuses a preview that is not a WebP Bloom could have made."""
+    try:
+        data = base64.b64decode(sent, validate=True)
+        with Image.open(io.BytesIO(data), formats=("WEBP",)) as picture:
+            width, height = picture.size
+    except (binascii.Error, ValueError, OSError, Image.DecompressionBombError):
+        raise providers.unexpected(
+            provider, "sent a preview that is no WebP."
+        ) from None
+    if max(width, height) > pictures.PREVIEW_SIDE:
+        raise providers.unexpected(
+            provider,
+            f"sent a preview of {width} × {height}, larger than Bloom "
+            "makes them.",
+        )
+
+
 async def _events(
     provider: state.Provider,
     model: state.RemoteModel,
@@ -319,7 +355,9 @@ def _event(
         raise providers.unexpected(
             provider, "sent an event Bloom does not know."
         ) from None
-    if isinstance(event, _Completed):
+    if isinstance(event, _Preview):
+        _check_preview(provider, event.b64_json)
+    elif isinstance(event, _Completed):
         _check_png(provider, model, event.b64_json)
         event = event.model_copy(update={"variant": variant})
     elif isinstance(event, _Failed):

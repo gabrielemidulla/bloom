@@ -459,13 +459,25 @@ class FakeEngine:
     async def generate(
         self, handle: FakeHandle, **request: object
     ) -> AsyncIterator[dict]:
-        """Draws `n` one-byte "pictures" after two progress events."""
+        """Draws `n` tiny pictures after two progress events.
+
+        With `previews`, a preview of the latent comes with the second.
+        """
         del handle
         self.generations.append(request)
         yield {"progress": 0.0, "stage": "preparing"}
         while self.gate is not None and not self.gate.is_set():
             await asyncio.sleep(0.01)
         yield {"progress": 0.5, "stage": "sampling"}
+        if request.get("previews"):
+            yield {
+                "preview": {
+                    "pass": 1,
+                    "step": 1,
+                    "total_steps": 2,
+                    "b64_json": PICTURE,
+                }
+            }
         if self.failure:
             raise sdcpp.GenerationError(self.failure)
         yield {"images": [PICTURE] * int(request["n"])}

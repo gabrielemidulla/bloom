@@ -204,6 +204,17 @@ picture = await app.models.generate_image(
 path.write_bytes(picture.data)
 ```
 
+To let people watch it come along, pass `on_preview`: it gets an `ImagePreview` (a small WebP of the picture so far) at most once a sampling step. Show the latest and drop the rest; the finished picture replaces it.
+
+```python
+from bloom_sdk import inference
+
+async def show(preview: inference.ImagePreview) -> None:
+    latest[job_id] = preview.data  # A WebP, at most 256 pixels a side.
+
+picture = await app.models.generate_image("painter", prompt, on_preview=show)
+```
+
 A picture is one request on the same memory ledger as chat: it may unload idle models, waits in the same queue, and fails with `queue_full` when the queue is long. Keep the `seed` it returns, so people can make it again.
 
 Models differ in what else they take: steps, guidance, a negative prompt, samplers, a starting picture, reference pictures. `models.image` says what the slot's model [declares](/reference/model-catalog#image-features); show only those controls, as a setting the model does not declare fails with `feature_unsupported`:
