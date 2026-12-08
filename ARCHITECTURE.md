@@ -643,15 +643,30 @@ first-party module with no private doors: its model nodes use its own slots
   the module: Text, Template (each `{field}` of its text becomes an input;
   a field may not be named as a declared input), Number, Seed (fixed, or
   drawn at each run), Picture (one the person uploaded), Resize (fit, fill
-  by cropping, or stretch), Save to gallery and Preview; and ComfyUI's
-  picture and mask nodes under its names, inputs and ranges, done in
-  numpy as ComfyUI does them (`ops.py`, pure and tested against it):
-  Crop Image, Upscale Image By, Invert Image Colors, Blend Images, Pad
-  Image for Outpainting, and in category Masks Create Solid Mask, Invert
-  Mask, Grow Mask, Feather Mask, Combine Masks, Threshold Mask and
-  Convert Image to Mask and back. A **mask** is its own socket (`mask`,
+  by cropping, or stretch), Save to gallery and Preview; and picture and
+  mask steps with ComfyUI's inputs and ranges, done in numpy as ComfyUI
+  does them (`ops.py`, pure and tested against it), under plain names:
+  Crop, Scale, Invert colours, Blend, Extend canvas, and in category
+  Masks Blank mask, Invert mask, Grow or shrink mask, Soften mask edge,
+  Combine masks, Sharpen mask, Mask from picture and Picture from mask.
+  A **mask** is its own socket (`mask`,
   the `socket-mask` token), kept as a one-channel PNG like a picture;
   only a mask feeds a mask.
+- **Twins.** Each simple picture, mask and value node has ComfyUI's
+  node as an advanced twin, its own type `comfy.<ComfyUI's class name in
+  snake case>`, in ComfyUI's sections Image, Mask and Utilities, with
+  ComfyUI's display name, input and output names, defaults and widget
+  order: Load Image, Save Image, Preview Image, Upscale Image (By), Crop
+  Image, Invert Image Colors, Blend Images, Pad Image for Outpainting,
+  Create Solid Mask, Invert, Grow and Feather Mask, Combine Masks,
+  Threshold Mask, Convert Image to Mask and back, Text (Multiline or not),
+  Int and Float. It is declared from its simple node with what ComfyUI
+  names otherwise (`workflow.TWINS`), and runs as that node's op, its
+  inputs, choices and outputs renamed: never a second copy. What ComfyUI
+  does that the op cannot (Load Image's mask from transparency, Save
+  Image's file name, Upscale Image's method) is left out, never faked.
+  Template, Seed and the model nodes have no twin. A simple node keeps
+  its own name only; ComfyUI's names are its twin's.
 - **Classic nodes** (in ComfyUI's menu sections Loaders, Conditioning,
   Sampling and Latent; Advanced only, as the whole Lab
   is) are ComfyUI's core image pipeline under its display names, with
@@ -662,7 +677,8 @@ first-party module with no private doors: its model nodes use its own slots
   VAE Encode (for Inpainting), Set Latent Noise Mask, Upscale Latent (By),
   CLIP Set Last Layer, Model Sampling SD3, AuraFlow and Flux, Flux
   Guidance and VAE Decode. Starters build text to image, a hires fix
-  and an inpaint from them.
+  and an inpaint from them and the twins, so they read as ComfyUI
+  throughout.
   Their sockets `model`, `clip`, `vae`, `conditioning` and `latent` are
   **handles**: they name values inside one model manager call and are
   never data, never in `run_events` or the cache. A VAE Decode and the
@@ -686,12 +702,14 @@ first-party module with no private doors: its model nodes use its own slots
   or references, whose seed output feeds nothing, into the classic chain
   that draws the same picture (guidance a Flux Guidance on each
   prompt); it keeps the node's id on the VAE Decode, so what took its
-  picture still does.
+  picture still does, and a Save to gallery or Preview it fed becomes
+  its twin.
 - **Node types are versioned.** A type's `version` moves on when its
   inputs change, with a step that rewrites a node of the version before;
   a workflow is migrated when it is read or saved, so the code only ever
-  sees current nodes. Each type lists ComfyUI's class names as `aliases`
-  for the menu's search, and the classic nodes are `advanced`: the menu
+  sees current nodes. Each of ComfyUI's nodes lists its class names as
+  `aliases` for the menu's search, and they are `advanced` (`sd.*`, the
+  nodes of a model manager call, and `comfy.*`, the twins): the menu
   (the button, or a right-click or double-click on the canvas, as in
   ComfyUI) lists them apart from the rest, never in one list.
 - **The Lab's own limits** are only what it holds or decodes itself, each

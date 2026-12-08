@@ -202,12 +202,31 @@ class OutputSpec(pydantic.BaseModel):
     type: Socket
 
 
+# Where the menu lists a node: the Lab's own sections, then ComfyUI's.
+Category = Literal[
+    "Text",
+    "Numbers",
+    "Pictures",
+    "Masks",
+    "Models",
+    "Loaders",
+    "Conditioning",
+    "Sampling",
+    "Latent",
+    "Image",
+    "Mask",
+    "Utilities",
+]
+
+
 class NodeType(pydantic.BaseModel):
     """What a node of this type takes, makes and means.
 
     Attributes:
         type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
-            `sd.*` for ComfyUI's classic nodes.
+            `sd.*` for ComfyUI's classic nodes, which run in a model
+            manager call, and `comfy.*` for ComfyUI's picture, mask and
+            value nodes, each run as the Lab op it is the twin of.
         version: Its current version.
         title: Its name for people.
         category: Where the menu lists it.
@@ -226,17 +245,7 @@ class NodeType(pydantic.BaseModel):
     type: str
     version: int = 1
     title: str
-    category: Literal[
-        "Text",
-        "Numbers",
-        "Pictures",
-        "Masks",
-        "Models",
-        "Loaders",
-        "Conditioning",
-        "Sampling",
-        "Latent",
-    ]
+    category: Category
     description: str
     inputs: list[InputSpec] = []
     outputs: list[OutputSpec] = []
@@ -256,8 +265,8 @@ class NodeType(pydantic.BaseModel):
     @pydantic.computed_field
     @property
     def advanced(self) -> bool:
-        """It is one of ComfyUI's classic nodes, which the menu lists apart."""
-        return self.type.startswith("sd.")
+        """It is one of ComfyUI's nodes, which the menu lists apart."""
+        return self.type.startswith(("sd.", "comfy."))
 
 
 def _number(
@@ -443,7 +452,6 @@ NODE_TYPES: list[NodeType] = [
             )
         ],
         outputs=[OutputSpec(name="image", label="Picture", type="image")],
-        aliases=["Load Image", "LoadImage"],
     ),
     NodeType(
         type="lab.resize",
@@ -487,7 +495,6 @@ NODE_TYPES: list[NodeType] = [
             ),
         ],
         outputs=[OutputSpec(name="image", label="Picture", type="image")],
-        aliases=["Upscale Image", "ImageScale"],
     ),
     NodeType(
         type="lab.save_image",
@@ -500,7 +507,6 @@ NODE_TYPES: list[NodeType] = [
                 name="images", label="Picture", type="image", required=True
             )
         ],
-        aliases=["Save Image", "SaveImage"],
     ),
     NodeType(
         type="lab.preview_image",
@@ -512,16 +518,15 @@ NODE_TYPES: list[NodeType] = [
                 name="images", label="Picture", type="image", required=True
             )
         ],
-        aliases=["Preview Image", "PreviewImage"],
     ),
     NodeType(
         type="lab.crop",
         cached=True,
-        title="Crop Image",
+        title="Crop",
         category="Pictures",
         description=(
-            "A part of a picture: its size, from its top-left corner. What "
-            "runs off the picture is left out."
+            "Cuts out part of a picture: a size, from a corner at X and Y. "
+            "What runs off the picture is left out."
         ),
         inputs=[
             _picture_in("image"),
@@ -531,14 +536,16 @@ NODE_TYPES: list[NodeType] = [
             _whole("y", "Y", 0, 0),
         ],
         outputs=[_PICTURE_OUT],
-        aliases=["ImageCrop", "Trim"],
     ),
     NodeType(
         type="lab.scale_by",
         cached=True,
-        title="Upscale Image By",
+        title="Scale",
         category="Pictures",
-        description="A picture with each side times a factor, rounded.",
+        description=(
+            "Makes a picture bigger or smaller by a factor: 2 is twice as "
+            "wide and high."
+        ),
         inputs=[
             _picture_in("image"),
             InputSpec(
@@ -557,27 +564,24 @@ NODE_TYPES: list[NodeType] = [
             ),
         ],
         outputs=[_PICTURE_OUT],
-        aliases=["ImageScaleBy", "Scale By"],
     ),
     NodeType(
         type="lab.invert",
         cached=True,
-        title="Invert Image Colors",
+        title="Invert colours",
         category="Pictures",
-        description="A picture's negative: each colour turned around.",
+        description="Turns a picture into its negative: dark becomes light.",
         inputs=[_picture_in("image")],
         outputs=[_PICTURE_OUT],
-        aliases=["ImageInvert", "Image Invert"],
     ),
     NodeType(
         type="lab.blend",
         cached=True,
-        title="Blend Images",
+        title="Blend",
         category="Pictures",
         description=(
-            "The second picture over the first, part of the way. A second "
-            "of another size is fitted to the first's, cropped from the "
-            "centre."
+            "Lays one picture over another, part of the way. One of another "
+            "size is fitted to the first, cropped from the centre."
         ),
         inputs=[
             InputSpec(
@@ -607,16 +611,15 @@ NODE_TYPES: list[NodeType] = [
             ),
         ],
         outputs=[_PICTURE_OUT],
-        aliases=["ImageBlend", "Mix images"],
     ),
     NodeType(
         type="lab.pad_for_outpaint",
         cached=True,
-        title="Pad Image for Outpainting",
+        title="Extend canvas",
         category="Pictures",
         description=(
-            "Grey margins around a picture, and a mask over them to paint "
-            "them in, feathered into the picture."
+            "Adds grey margins around a picture, and a mask over them, so "
+            "a model can paint the picture out into them."
         ),
         inputs=[
             _picture_in("image"),
@@ -627,14 +630,13 @@ NODE_TYPES: list[NodeType] = [
             _whole("feathering", "Feather", 40, 0),
         ],
         outputs=[_PICTURE_OUT, _MASK_OUT],
-        aliases=["ImagePadForOutpaint", "Outpaint"],
     ),
     NodeType(
         type="lab.solid_mask",
         cached=True,
-        title="Create Solid Mask",
+        title="Blank mask",
         category="Masks",
-        description="A mask of one value everywhere: 1 is white, 0 black.",
+        description="A mask of one shade everywhere: 1 is white, 0 black.",
         inputs=[
             InputSpec(
                 name="value",
@@ -647,26 +649,24 @@ NODE_TYPES: list[NodeType] = [
             _whole("height", "Height", 512, 1),
         ],
         outputs=[_MASK_OUT],
-        aliases=["SolidMask", "Solid Mask"],
     ),
     NodeType(
         type="lab.invert_mask",
         cached=True,
-        title="Invert Mask",
+        title="Invert mask",
         category="Masks",
-        description="A mask turned around: white becomes black.",
+        description="Turns a mask around: white becomes black, black white.",
         inputs=[_mask_in("mask")],
         outputs=[_MASK_OUT],
-        aliases=["InvertMask", "Reverse mask"],
     ),
     NodeType(
         type="lab.grow_mask",
         cached=True,
-        title="Grow Mask",
+        title="Grow or shrink mask",
         category="Masks",
         description=(
-            "A mask grown by some pixels, or shrunk when negative; with "
-            "tapered corners it grows round rather than square."
+            "Grows a mask by some pixels, or shrinks it by a negative "
+            "number; tapered, its corners stay round."
         ),
         inputs=[
             _mask_in("mask"),
@@ -693,14 +693,13 @@ NODE_TYPES: list[NodeType] = [
             ),
         ],
         outputs=[_MASK_OUT],
-        aliases=["GrowMask", "Expand mask", "Shrink mask"],
     ),
     NodeType(
         type="lab.feather_mask",
         cached=True,
-        title="Feather Mask",
+        title="Soften mask edge",
         category="Masks",
-        description="A mask fading to black over some pixels at each edge.",
+        description="Fades a mask to black over some pixels at each edge.",
         inputs=[
             _mask_in("mask"),
             _whole("left", "Left", 0, 0),
@@ -709,16 +708,15 @@ NODE_TYPES: list[NodeType] = [
             _whole("bottom", "Bottom", 0, 0),
         ],
         outputs=[_MASK_OUT],
-        aliases=["FeatherMask", "Soft edge mask"],
     ),
     NodeType(
         type="lab.composite_masks",
         cached=True,
-        title="Combine Masks",
+        title="Combine masks",
         category="Masks",
         description=(
-            "A mask placed on another and combined with what is under it; "
-            "the result is the size of the one under."
+            "Lays one mask on another and combines them: added, multiplied "
+            "or cut out. The result is the size of the one under."
         ),
         inputs=[
             _mask_in("destination", "Under"),
@@ -734,14 +732,16 @@ NODE_TYPES: list[NodeType] = [
             ),
         ],
         outputs=[_MASK_OUT],
-        aliases=["MaskComposite", "Mask Composite"],
     ),
     NodeType(
         type="lab.threshold_mask",
         cached=True,
-        title="Threshold Mask",
+        title="Sharpen mask",
         category="Masks",
-        description="A mask made black and white: white above a value.",
+        description=(
+            "Makes a mask only black and white: white where it is lighter "
+            "than a value."
+        ),
         inputs=[
             _mask_in("mask"),
             InputSpec(
@@ -753,14 +753,13 @@ NODE_TYPES: list[NodeType] = [
             ),
         ],
         outputs=[_MASK_OUT],
-        aliases=["ThresholdMask", "Binary mask"],
     ),
     NodeType(
         type="lab.image_to_mask",
         cached=True,
-        title="Convert Image to Mask",
+        title="Mask from picture",
         category="Masks",
-        description="One of a picture's colours, as a mask.",
+        description="Makes a mask of a picture: of its red, green or blue.",
         inputs=[
             _picture_in("image"),
             InputSpec(
@@ -770,17 +769,15 @@ NODE_TYPES: list[NodeType] = [
             ),
         ],
         outputs=[_MASK_OUT],
-        aliases=["ImageToMask", "Image To Mask"],
     ),
     NodeType(
         type="lab.mask_to_image",
         cached=True,
-        title="Convert Mask to Image",
+        title="Picture from mask",
         category="Masks",
-        description="A mask as a grey picture.",
+        description="Shows a mask as a black and white picture.",
         inputs=[_mask_in("mask")],
         outputs=[_PICTURE_OUT],
-        aliases=["MaskToImage", "Mask To Image"],
     ),
     NodeType(
         type="model.chat",
@@ -1095,7 +1092,7 @@ NODE_TYPES: list[NodeType] = [
         description="A picture as a latent, for a KSampler to start from.",
         inputs=[
             InputSpec(
-                name="pixels", label="Picture", type="image", required=True
+                name="pixels", label="Pixels", type="image", required=True
             ),
             InputSpec(name="vae", label="VAE", type="vae", required=True),
         ],
@@ -1112,7 +1109,7 @@ NODE_TYPES: list[NodeType] = [
         ),
         inputs=[
             InputSpec(
-                name="pixels", label="Picture", type="image", required=True
+                name="pixels", label="Pixels", type="image", required=True
             ),
             InputSpec(name="vae", label="VAE", type="vae", required=True),
             _mask_in("mask"),
@@ -1313,11 +1310,273 @@ NODE_TYPES: list[NodeType] = [
             ),
             InputSpec(name="vae", label="VAE", type="vae", required=True),
         ],
-        outputs=[OutputSpec(name="image", label="Picture", type="image")],
+        outputs=[OutputSpec(name="image", label="Image", type="image")],
         slot="painter",
         aliases=["VAEDecode"],
     ),
 ]
+
+
+@dataclasses.dataclass(frozen=True)
+class Twin:
+    """How one of ComfyUI's nodes runs: as the Lab op of a simple node.
+
+    Attributes:
+        of: The simple node's type.
+        inputs: The simple node's name of each input ComfyUI names
+            otherwise, by ComfyUI's name.
+        outputs: ComfyUI's name of each output the simple node names
+            otherwise, by the simple node's name.
+        choices: What each of ComfyUI's choices means to the simple node,
+            by input (ComfyUI's name) and value.
+        of_version: The simple node's version the twin was made from.
+    """
+
+    of: str
+    inputs: dict[str, str] = dataclasses.field(default_factory=dict)
+    outputs: dict[str, str] = dataclasses.field(default_factory=dict)
+    choices: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+    of_version: int = 1
+
+
+def _label(name: str) -> str:
+    """ComfyUI's name of a socket or widget as a label: `scale_by`, Scale by."""
+    return name.replace("_", " ").capitalize()
+
+
+def _twin(
+    twin: Twin, fields: dict[str, Field] | None = None, **changes: object
+) -> tuple[NodeType, Twin]:
+    """One of ComfyUI's nodes, as the twin of a simple node.
+
+    It is its own type, so a node keeps the name it was added under, with
+    ComfyUI's names for it and its sockets, and runs as the simple node.
+
+    Args:
+        twin: How it runs.
+        fields: Fields ComfyUI sets otherwise, by ComfyUI's input name.
+        **changes: What it is otherwise: its `type` (`comfy.` and ComfyUI's
+            class name in snake case), `title` (ComfyUI's display name),
+            `category` (ComfyUI's menu section), `aliases` (ComfyUI's
+            class name and the names its search knows) and, where the
+            simple node's would not say, `description`.
+
+    Returns:
+        Its type, and how it runs.
+    """
+    simple = next(spec for spec in NODE_TYPES if spec.type == twin.of)
+    named = {mine: theirs for theirs, mine in twin.inputs.items()}
+
+    def input_(each: InputSpec) -> dict[str, object]:
+        name = named.get(each.name, each.name)
+        field = (fields or {}).get(name, each.field)
+        return {
+            **each.model_dump(),
+            "name": name,
+            "label": _label(name),
+            "field": field,
+        }
+
+    def output(each: OutputSpec) -> dict[str, object]:
+        name = twin.outputs.get(each.name, each.name)
+        return {**each.model_dump(), "name": name, "label": _label(name)}
+
+    # A twin starts at version 1 whatever its simple node's is: it takes the
+    # simple node's inputs as they are now, so a migration of the simple node
+    # needs one of the twin's too (`of_version` and a test hold the two).
+    spec = NodeType.model_validate(
+        {
+            **simple.model_dump(),
+            "version": 1,
+            "inputs": [input_(each) for each in simple.inputs],
+            "outputs": [output(each) for each in simple.outputs],
+            **changes,
+        }
+    )
+    return spec, twin
+
+
+# ComfyUI's text primitives run without a value, as empty text.
+_EMPTY = {"default": "", "max_length": MAX_TEXT}
+_TWINS = [
+    _twin(
+        Twin("lab.picture", inputs={"image": "picture"}),
+        type="comfy.load_image",
+        title="Load Image",
+        category="Image",
+        aliases=["LoadImage"],
+    ),
+    _twin(
+        Twin("lab.save_image", of_version=2),
+        type="comfy.save_image",
+        title="Save Image",
+        category="Image",
+        aliases=["SaveImage"],
+    ),
+    _twin(
+        Twin("lab.preview_image"),
+        type="comfy.preview_image",
+        title="Preview Image",
+        category="Image",
+        aliases=["PreviewImage"],
+    ),
+    _twin(
+        Twin(
+            "lab.resize",
+            inputs={"crop": "mode"},
+            choices={"crop": {"disabled": "stretch", "center": "fill"}},
+        ),
+        fields={
+            "width": _number(16, 4096, integer=True, default=512),
+            "height": _number(16, 4096, integer=True, default=512),
+            "crop": _choice("disabled", "center"),
+        },
+        type="comfy.image_scale",
+        title="Upscale Image",
+        category="Image",
+        aliases=["ImageScale"],
+        description=(
+            "A picture made a given size: stretched to it, or first cropped "
+            "from the centre to its shape."
+        ),
+    ),
+    _twin(
+        Twin("lab.scale_by"),
+        type="comfy.image_scale_by",
+        title="Upscale Image By",
+        category="Image",
+        aliases=["ImageScaleBy", "Scale By"],
+        description="A picture with each side times a factor, rounded.",
+    ),
+    _twin(
+        Twin("lab.crop"),
+        type="comfy.image_crop",
+        title="Crop Image",
+        category="Image",
+        aliases=["ImageCrop", "Trim"],
+        description=(
+            "A part of a picture: its size, from its top-left corner. What "
+            "runs off the picture is left out."
+        ),
+    ),
+    _twin(
+        Twin("lab.invert"),
+        type="comfy.image_invert",
+        title="Invert Image Colors",
+        category="Image",
+        aliases=["ImageInvert", "Image Invert"],
+    ),
+    _twin(
+        Twin("lab.blend"),
+        type="comfy.image_blend",
+        title="Blend Images",
+        category="Image",
+        aliases=["ImageBlend", "Mix images"],
+    ),
+    _twin(
+        Twin("lab.pad_for_outpaint"),
+        type="comfy.image_pad_for_outpaint",
+        title="Pad Image for Outpainting",
+        category="Image",
+        aliases=["ImagePadForOutpaint", "Outpaint"],
+    ),
+    _twin(
+        Twin("lab.solid_mask"),
+        type="comfy.solid_mask",
+        title="Create Solid Mask",
+        category="Mask",
+        aliases=["SolidMask", "Solid Mask"],
+    ),
+    _twin(
+        Twin("lab.invert_mask"),
+        type="comfy.invert_mask",
+        title="Invert Mask",
+        category="Mask",
+        aliases=["InvertMask", "Reverse mask"],
+    ),
+    _twin(
+        Twin("lab.grow_mask"),
+        type="comfy.grow_mask",
+        title="Grow Mask",
+        category="Mask",
+        aliases=["GrowMask", "Expand mask", "Shrink mask"],
+    ),
+    _twin(
+        Twin("lab.feather_mask"),
+        type="comfy.feather_mask",
+        title="Feather Mask",
+        category="Mask",
+        aliases=["FeatherMask", "Soft edge mask"],
+    ),
+    _twin(
+        Twin("lab.composite_masks"),
+        type="comfy.mask_composite",
+        title="Combine Masks",
+        category="Mask",
+        aliases=["MaskComposite", "Mask Composite"],
+    ),
+    _twin(
+        Twin("lab.threshold_mask"),
+        type="comfy.threshold_mask",
+        title="Threshold Mask",
+        category="Mask",
+        aliases=["ThresholdMask", "Binary mask"],
+    ),
+    _twin(
+        Twin("lab.image_to_mask"),
+        type="comfy.image_to_mask",
+        title="Convert Image to Mask",
+        category="Mask",
+        aliases=["ImageToMask", "Image To Mask"],
+    ),
+    _twin(
+        Twin("lab.mask_to_image"),
+        type="comfy.mask_to_image",
+        title="Convert Mask to Image",
+        category="Mask",
+        aliases=["MaskToImage", "Mask To Image"],
+    ),
+    _twin(
+        Twin("lab.text", inputs={"value": "text"}, outputs={"text": "string"}),
+        fields={"value": Field(kind="text", **_EMPTY)},
+        type="comfy.primitive_string",
+        title="Text",
+        category="Utilities",
+        aliases=["PrimitiveString", "String"],
+        description="A line of text you write.",
+    ),
+    _twin(
+        Twin("lab.text", inputs={"value": "text"}, outputs={"text": "string"}),
+        fields={
+            "value": Field(
+                kind="long_text", placeholder="Write something", **_EMPTY
+            )
+        },
+        type="comfy.primitive_string_multiline",
+        title="Text (Multiline)",
+        category="Utilities",
+        aliases=["PrimitiveStringMultiline", "String (Multiline)"],
+    ),
+    _twin(
+        Twin("lab.number", outputs={"number": "int"}),
+        fields={"value": _number(integer=True, default=0)},
+        type="comfy.primitive_int",
+        title="Int",
+        category="Utilities",
+        aliases=["PrimitiveInt"],
+        description="A whole number you choose.",
+    ),
+    _twin(
+        Twin("lab.number", outputs={"number": "float"}),
+        type="comfy.primitive_float",
+        title="Float",
+        category="Utilities",
+        aliases=["PrimitiveFloat"],
+    ),
+]
+NODE_TYPES.extend(spec for spec, _ in _TWINS)
+# How each of ComfyUI's picture, mask and value nodes runs, by its type.
+TWINS: dict[str, Twin] = {spec.type: twin for spec, twin in _TWINS}
 TYPES: dict[str, NodeType] = {spec.type: spec for spec in NODE_TYPES}
 # The step from each version of a type to the next, by type and version:
 # a workflow saved before is read as if made now.

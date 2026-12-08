@@ -379,11 +379,15 @@ export function makeRoom(
   return places;
 }
 
+/** A picture node, simple or ComfyUI's, and what makes a mask of one. */
+const PICTURE = new Set(['lab.picture', 'comfy.load_image']);
+const TO_MASK = new Set(['lab.image_to_mask', 'comfy.image_to_mask']);
+
 /**
  * What a node is for, where two of a kind need telling apart: the side of
- * a KSampler a CLIP Text Encode feeds, or `mask` for a Picture that only
- * becomes a mask. Null for another node, or one that is for neither or
- * both.
+ * a KSampler a CLIP Text Encode feeds, or `mask` for a Picture or Load
+ * Image that only becomes a mask. Null for another node, or one that is
+ * for neither or both.
  */
 export function role(
   doc: WorkflowIn,
@@ -391,9 +395,9 @@ export function role(
 ): 'positive' | 'negative' | 'mask' | null {
   const type = doc.nodes?.[id]?.type;
   const fed = wires(doc).filter(({from}) => from === id);
-  if (type === 'lab.picture') {
+  if (PICTURE.has(type ?? '')) {
     return fed.length > 0 &&
-      fed.every(({to}) => doc.nodes?.[to]?.type === 'lab.image_to_mask')
+      fed.every(({to}) => TO_MASK.has(doc.nodes?.[to]?.type ?? ''))
       ? 'mask'
       : null;
   }
@@ -465,10 +469,21 @@ function partId(doc: WorkflowIn, node: string, part: string): string {
 }
 
 /**
+ * The simple nodes that take a picture as it is, by their ComfyUI twins,
+ * which take it by the same name.
+ */
+const TWIN: Record<string, string | undefined> = {
+  'lab.save_image': 'comfy.save_image',
+  'lab.preview_image': 'comfy.preview_image',
+};
+
+/**
  * A Generate image as the classic nodes that draw the same picture for
  * the same seed: Load Checkpoint, two CLIP Text Encodes, Empty Latent
  * Image and KSampler, into a VAE Decode that keeps its id, so what took
- * its picture still does. What it feeds moves right to make room.
+ * its picture still does; a Save to gallery or Preview it fed becomes its
+ * ComfyUI twin, so the graph reads as ComfyUI. What it feeds moves right
+ * to make room.
  */
 export function toClassic(
   doc: WorkflowIn,
@@ -562,6 +577,17 @@ export function toClassic(
     samples: link('sampler', 'latent'),
     vae: link('checkpoint', 'vae'),
   });
+  for (const {to} of wires(doc).filter(wire => wire.from === id)) {
+    const taker = next.nodes![to];
+    const twin = TWIN[taker.type];
+    if (twin) {
+      next = withNode(next, to, {
+        ...taker,
+        type: twin,
+        version: types.get(twin)?.version ?? 1,
+      });
+    }
+  }
   return next;
 }
 

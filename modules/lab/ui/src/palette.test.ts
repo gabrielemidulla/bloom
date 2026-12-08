@@ -19,8 +19,13 @@ void test('the two sets are apart, and together are every node', () => {
   assert.ok(titles(advanced).includes('KSampler'));
   assert.ok(!titles(simple).includes('KSampler'));
   assert.ok(titles(simple).includes('Generate image'));
-  assert.ok(advanced.every(type => type.type.startsWith('sd.')));
-  assert.ok(simple.every(type => !type.type.startsWith('sd.')));
+  assert.ok(titles(simple).includes('Picture'));
+  assert.ok(!titles(simple).includes('Load Image'));
+  assert.ok(titles(advanced).includes('Load Image'));
+  assert.ok(!titles(advanced).includes('Picture'));
+  const comfy = /^(sd|comfy)\./;
+  assert.ok(advanced.every(type => comfy.test(type.type)));
+  assert.ok(simple.every(type => !comfy.test(type.type)));
   assert.equal(simple.length + advanced.length, SERVED.length);
 });
 
@@ -40,12 +45,20 @@ void test('nodes are grouped in the order of categories, with no empty group', (
   );
 });
 
-void test("the classic nodes are in ComfyUI's sections", () => {
+void test("ComfyUI's nodes are in its sections", () => {
   const {groups} = find(SERVED, '', 'advanced');
 
   assert.deepEqual(
     groups.map(group => group.category),
-    ['Loaders', 'Conditioning', 'Sampling', 'Latent'],
+    [
+      'Loaders',
+      'Conditioning',
+      'Sampling',
+      'Latent',
+      'Image',
+      'Mask',
+      'Utilities',
+    ],
   );
   const section = (title: string) =>
     groups.find(group => group.types.some(type => type.title === title))
@@ -54,6 +67,16 @@ void test("the classic nodes are in ComfyUI's sections", () => {
   assert.equal(section('CLIP Text Encode'), 'Conditioning');
   assert.equal(section('KSampler'), 'Sampling');
   assert.equal(section('VAE Decode'), 'Latent');
+  assert.equal(section('Load Image'), 'Image');
+  assert.equal(section('Grow Mask'), 'Mask');
+  assert.equal(section('Int'), 'Utilities');
+});
+
+void test('the simple set keeps its own sections', () => {
+  assert.deepEqual(
+    find(SERVED, '', 'simple').groups.map(group => group.category),
+    ['Models', 'Text', 'Numbers', 'Pictures', 'Masks'],
+  );
 });
 
 void test('a search keeps its groups', () => {
@@ -71,6 +94,21 @@ void test('a search keeps its groups', () => {
   );
 });
 
+void test("ComfyUI's names find its twins, never the simple nodes", () => {
+  for (const name of ['LoadImage', 'GrowMask', 'ImagePadForOutpaint']) {
+    const simple = find(SERVED, name, 'simple');
+    const advanced = find(SERVED, name, 'advanced');
+
+    assert.deepEqual(simple.rows, [], name);
+    assert.equal(simple.elsewhere, advanced.rows.length, name);
+    assert.ok(advanced.rows.length > 0, name);
+  }
+  const load = find(SERVED, 'LoadImage', 'advanced');
+  assert.equal(load.rows[load.best].title, 'Load Image');
+  const picture = find(SERVED, 'Picture', 'simple');
+  assert.equal(picture.rows[picture.best].title, 'Picture');
+});
+
 void test("ComfyUI's names find its nodes, in their own set", () => {
   const simple = find(SERVED, 'KSampler', 'simple');
   const advanced = find(SERVED, 'KSampler', 'advanced');
@@ -84,7 +122,7 @@ void test("ComfyUI's names find its nodes, in their own set", () => {
 void test('every word must match, in any field', () => {
   const {rows} = find(SERVED, 'grow MASK', 'simple');
 
-  assert.deepEqual(titles(rows), ['Grow Mask']);
+  assert.deepEqual(titles(rows), ['Grow or shrink mask']);
 });
 
 void test('the node named so is the best, else the first listed', () => {

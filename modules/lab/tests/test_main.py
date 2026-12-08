@@ -113,6 +113,27 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
         "sd.model_sampling_flux",
         "sd.flux_guidance",
         "sd.vae_decode",
+        "comfy.load_image",
+        "comfy.save_image",
+        "comfy.preview_image",
+        "comfy.image_scale",
+        "comfy.image_scale_by",
+        "comfy.image_crop",
+        "comfy.image_invert",
+        "comfy.image_blend",
+        "comfy.image_pad_for_outpaint",
+        "comfy.solid_mask",
+        "comfy.invert_mask",
+        "comfy.grow_mask",
+        "comfy.feather_mask",
+        "comfy.mask_composite",
+        "comfy.threshold_mask",
+        "comfy.image_to_mask",
+        "comfy.mask_to_image",
+        "comfy.primitive_string",
+        "comfy.primitive_string_multiline",
+        "comfy.primitive_int",
+        "comfy.primitive_float",
     }
     assert "KSampler" in types["sd.sampler"]["aliases"]
     draw = types["model.generate_image"]
@@ -138,6 +159,22 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
     # The menu lists the classic nodes apart.
     assert lora["advanced"] is True
     assert draw["advanced"] is False
+
+    # Each simple picture node has its twin among ComfyUI's, under its name
+    # and section; ComfyUI's names find the twin alone.
+    picture, load = types["lab.picture"], types["comfy.load_image"]
+    assert (picture["title"], picture["category"]) == ("Picture", "Pictures")
+    assert (load["title"], load["category"]) == ("Load Image", "Image")
+    assert (picture["advanced"], load["advanced"]) == (False, True)
+    assert picture["aliases"] == []
+    assert load["aliases"] == ["LoadImage"]
+    assert [i["name"] for i in load["inputs"]] == ["image"]
+    mask = types["comfy.grow_mask"]
+    assert (mask["title"], mask["category"]) == ("Grow Mask", "Mask")
+    assert types["lab.grow_mask"]["title"] == "Grow or shrink mask"
+    number = types["comfy.primitive_int"]
+    assert (number["title"], number["category"]) == ("Int", "Utilities")
+    assert [o["name"] for o in number["outputs"]] == ["int"]
 
 
 def test_loras_are_the_painters(core: testing.FakeCore) -> None:
