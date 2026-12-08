@@ -23,9 +23,12 @@ import {
   Badge,
   BrandLogo,
   Button,
+  Checkbox,
   Chip,
   cn,
+  InfoHint,
   Input,
+  ModelMark,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -46,6 +49,8 @@ import {useDebounced} from '~/components/chats';
 import {
   cardsOf,
   type Kind,
+  type Level,
+  levelsUpTo,
   type LoraType,
   type Period,
   readFind,
@@ -677,14 +682,112 @@ function TextFilter({
   );
 }
 
+/** How each rating is named. */
+const LEVEL_NAMES: Record<Level, string> = {
+  pg13: 'PG-13',
+  r: 'R',
+  x: 'X',
+  xxx: 'XXX',
+};
+
+/**
+ * Ratings to narrow a Civitai search to, as boxes for those the admin's
+ * ceiling allows: those above it are not offered. One always stays ticked.
+ */
+function RatingFilter({
+  allowed,
+  chosen,
+  onChange,
+}: {
+  allowed: Level[];
+  chosen: Level[];
+  onChange: (rating: Level[]) => void;
+}) {
+  return (
+    <fieldset className="space-y-2">
+      <legend className="mb-2 text-sm font-medium">Rating</legend>
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
+        {allowed.map(level => {
+          const on = chosen.includes(level);
+          const last = on && chosen.length === 1;
+          return (
+            <label
+              key={level}
+              className="flex items-center gap-2 text-sm has-disabled:text-muted-foreground"
+            >
+              <Checkbox
+                checked={on}
+                disabled={last}
+                onCheckedChange={next =>
+                  onChange(
+                    allowed.filter(each =>
+                      each === level ? next === true : chosen.includes(each),
+                    ),
+                  )
+                }
+              />
+              {LEVEL_NAMES[level]}
+            </label>
+          );
+        })}
+      </div>
+      <p className="text-caption text-muted-foreground">
+        PG-13 includes PG; what Civitai hasn’t rated counts as R. One stays
+        ticked.
+      </p>
+    </fieldset>
+  );
+}
+
+/**
+ * The families Bloom does not take this kind for yet, and why, behind an
+ * "i" at the end of the family chips; nothing when it takes every family.
+ */
+function FamiliesHint({
+  kind,
+  families,
+}: {
+  kind: Kind;
+  families: Array<{
+    id: string;
+    name: string;
+    why_not?: string | null;
+    why_no_checkpoints?: string | null;
+  }>;
+}) {
+  if (families.length === 0) return null;
+  return (
+    <InfoHint about="families">
+      <p className="mb-2">
+        {kind === 'checkpoint'
+          ? 'Bloom adds checkpoints that hold the whole model in one file: its text encoders and VAE too. Not yet for:'
+          : 'Not yet for:'}
+      </p>
+      <ul className="space-y-1.5">
+        {families.map(each => {
+          const why =
+            kind === 'checkpoint' ? each.why_no_checkpoints : each.why_not;
+          return (
+            <li key={each.id}>
+              <span className="font-medium text-foreground">{each.name}</span>
+              {why && <span className="text-muted-foreground"> · {why}</span>}
+            </li>
+          );
+        })}
+      </ul>
+    </InfoHint>
+  );
+}
+
 /**
  * The search as the address keeps it, so it can be shared and outlives a
  * reload: `kind`, `source`, `q`, `family`, `sort`, `period`, `tag`,
- * `creator` and `type`, read as `readFind` says.
+ * `creator`, `type` and `rating`, read as `readFind` says, within the
+ * admin's `ceiling`.
  */
-function useFindParams() {
+function useFindParams(ceiling: Level | undefined) {
   const [params, setParams] = useSearchParams();
-  const read = readFind(params, useAdvanced());
+  const read = readFind(params, useAdvanced(), ceiling);
   function set(change: Record<string, string | undefined>) {
     setParams(
       previous => {
@@ -709,6 +812,7 @@ const CLEARED = {
   tag: undefined,
   creator: undefined,
   type: undefined,
+  rating: undefined,
 };
 
 /**
@@ -722,7 +826,8 @@ export function FindTab() {
   const settings = useLibrarySettings().data;
   const imports = useLibraryImports().data ?? [];
   const entries = useLibraryEntries().data;
-  const [asked, set] = useFindParams();
+  const ceiling = settings?.max_level ?? undefined;
+  const [asked, set] = useFindParams(ceiling);
   const {kind, source, family} = asked;
   const noun = NOUNS[kind];
   const checkpoints = kind === 'checkpoint';
@@ -747,8 +852,11 @@ export function FindTab() {
   const takes = (each: (typeof families)[number]) =>
     checkpoints ? !!each.checkpoints : each.loras;
   const usable = families.filter(takes);
-  const unusable = checkpoints ? [] : families.filter(each => !each.loras);
+  const unusable = families.filter(each => !takes(each));
   const civitai = source === 'civitai';
+  const allowed = ceiling ? levelsUpTo(ceiling) : [];
+  // One rating alone would be nothing to choose.
+  const rates = civitai && allowed.length > 1;
   // Hugging Face lists no checkpoint Bloom could tell is one.
   const unsearchable = checkpoints && !civitai;
   // Running ones, and failures not since tried again: the list is newest
@@ -792,8 +900,9 @@ export function FindTab() {
     tag: asked.tag,
     creator: asked.creator,
     lora_type: asked.type,
+    rating: asked.rating,
   };
-  const narrowed = [asked.tag, asked.creator, asked.type].filter(
+  const narrowed = [asked.tag, asked.creator, asked.type, asked.rating].filter(
     Boolean,
   ).length;
   const filtered = narrowed > 0 || !!family || !!asked.sort || !!asked.period;
@@ -814,7 +923,7 @@ export function FindTab() {
     <>
       <Chip pressed={showAdded} onClick={() => setShowAdded(value => !value)}>
         {showAdded ? <CheckIcon /> : <LibraryBigIcon />}
-        Added
+        <span className="max-sm:sr-only">Added</span>
         {entries && (
           <span className="text-muted-foreground tabular-nums">
             {entries.length}
@@ -853,19 +962,27 @@ export function FindTab() {
               className="rounded-full pl-10"
             />
           </div>
-          <Segmented
-            aria-label="Kind"
-            options={KIND_OPTIONS}
-            value={kind}
-            // Another kind has its own families and filters.
-            onChange={next =>
-              change({
-                kind: next === 'checkpoint' ? next : undefined,
-                family: undefined,
-                type: undefined,
-              })
-            }
-          />
+          {/* On a phone the toggles share the kind's row, leaving the
+              families a row of their own. */}
+          <div className="flex items-center gap-1.5 sm:contents">
+            <Segmented
+              aria-label="Kind"
+              options={KIND_OPTIONS}
+              value={kind}
+              // Another kind has its own families and filters.
+              onChange={next =>
+                change({
+                  kind: next === 'checkpoint' ? next : undefined,
+                  family: undefined,
+                  type: undefined,
+                })
+              }
+              className="max-sm:min-w-0 max-sm:flex-1"
+            />
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:order-last">
+              {toggles}
+            </div>
+          </div>
           <Segmented
             aria-label="Source"
             options={SOURCE_OPTIONS}
@@ -874,14 +991,12 @@ export function FindTab() {
               change({source: next === 'hf' ? next : undefined})
             }
           />
-          <div className="ml-auto flex items-center gap-1.5 max-sm:hidden">
-            {toggles}
-          </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           {/* Nothing to order or narrow where there is nothing to search. */}
           {!unsearchable && (
-            <div className="flex flex-wrap items-center gap-1.5">
+            // Never wrapped: the chips beside it give way instead.
+            <div className="flex shrink-0 items-center gap-1.5">
               <FilterSelect
                 label="Sort"
                 value={asked.sort ?? 'downloads'}
@@ -961,6 +1076,20 @@ export function FindTab() {
                       </div>
                     </Advanced>
                   )}
+                  {rates && (
+                    <RatingFilter
+                      allowed={allowed}
+                      chosen={asked.rating ?? allowed}
+                      onChange={rating =>
+                        change({
+                          rating:
+                            rating.length < allowed.length
+                              ? rating.join(',')
+                              : undefined,
+                        })
+                      }
+                    />
+                  )}
                 </PopoverContent>
               </Popover>
               {filtered && (
@@ -979,48 +1108,45 @@ export function FindTab() {
             </div>
           )}
           <div
-            role="toolbar"
-            aria-label={`Filter ${noun}`}
             className={cn(
-              'flex min-w-0 items-center gap-1.5 max-sm:-mx-(--space-page) max-sm:-my-1.5 max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] max-sm:[scrollbar-width:none]',
+              'flex min-w-0 flex-1 items-center gap-1.5',
               !unsearchable && 'sm:border-l sm:pl-3',
             )}
           >
             {!unsearchable && (
-              <Chip
-                pressed={!family}
-                onClick={() => change({family: undefined})}
+              // However many families, one row that scrolls inside the
+              // page, fading at its ends; the chips are buttons, so the
+              // keyboard reaches each and scrolls it into view.
+              <div
+                role="toolbar"
+                aria-label={`Filter ${noun}`}
+                className="-my-1.5 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto px-1 py-1.5 [mask-image:linear-gradient(to_right,transparent,black_0.5rem,black_calc(100%-1.5rem),transparent)] pr-6 [scrollbar-width:none]"
               >
-                All
-              </Chip>
-            )}
-            {!unsearchable &&
-              usable.map(each => (
                 <Chip
-                  key={each.id}
-                  pressed={family === each.id}
-                  onClick={() => change({family: each.id})}
+                  pressed={!family}
+                  onClick={() => change({family: undefined})}
                 >
-                  {each.name}
+                  All
                 </Chip>
-              ))}
-            <span className="flex items-center gap-1.5 pl-2 sm:hidden">
-              {toggles}
-            </span>
+                {usable.map(each => (
+                  <Chip
+                    key={each.id}
+                    pressed={family === each.id}
+                    onClick={() => change({family: each.id})}
+                    className="pl-1.5 [&_[data-mark]_svg]:size-full"
+                  >
+                    <ModelMark
+                      model={{logo: each.logo, name: each.name}}
+                      size={20}
+                    />
+                    {each.name}
+                  </Chip>
+                ))}
+              </div>
+            )}
+            {!unsearchable && <FamiliesHint kind={kind} families={unusable} />}
           </div>
         </div>
-        {unusable.map(each => (
-          <p key={each.id} className="text-caption text-muted-foreground">
-            No LoRAs for {each.name} yet. {each.why_not}
-          </p>
-        ))}
-        {checkpoints && !unsearchable && usable.length > 0 && (
-          <p className="text-caption text-muted-foreground">
-            Only {usable.map(each => each.name).join(' and ')} checkpoints for
-            now, in one file with their text encoders and VAE. Other families’
-            checkpoints mostly hold the diffusion model alone.
-          </p>
-        )}
       </div>
       {showAdded ? (
         <Added imports={pending} />
@@ -1045,11 +1171,15 @@ export function FindTab() {
               }
             />
           ) : (
-            <Results
-              filters={filters}
-              onOpen={setOpen}
-              onClear={filtered || asked.q ? () => clear(true) : undefined}
-            />
+            // Not before the settings: a link's ratings are read within
+            // their ceiling, and the search would be asked twice.
+            settings && (
+              <Results
+                filters={filters}
+                onOpen={setOpen}
+                onClear={filtered || asked.q ? () => clear(true) : undefined}
+              />
+            )
           )}
         </div>
       )}

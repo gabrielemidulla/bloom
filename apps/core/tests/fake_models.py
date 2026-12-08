@@ -856,6 +856,8 @@ _settings: dict[str, Any] = {
             "name": "FLUX.2 klein 4B",
             "loras": True,
             "logo": "bfl",
+            "why_no_checkpoints": "Its checkpoints on Civitai mostly hold "
+            "the diffusion model alone.",
         },
         {
             "id": "flux2-klein-9b",
