@@ -1185,7 +1185,9 @@ handles never leave the request; Bloom's engine reads no workflow and no
 node ever becomes engine source.
 
 **The library** (`app/library.py`, Models › Find in the dashboard) holds
-LoRAs found on Civitai or Hugging Face. Search and an offer show, before
+LoRAs found on Civitai or Hugging Face, and single-file checkpoints found
+on Civitai (`kind`: `lora` or `checkpoint`; Hugging Face marks no file as
+a whole checkpoint, so asking it for one is `filter_unsupported`). Search and an offer show, before
 anything downloads, the name, creator, licence in words, the disk it
 costs and leaves free, the family and the trigger words, or why Bloom
 refuses it. Search sorts and filters as each source can without a key
@@ -1226,12 +1228,32 @@ source's size, checks its SHA-256, reads only the safetensors header and
 decides the family from its own tensor names (90% of its layers must
 match an installed variant, `lora_incompatible` otherwise); it is then an
 entry, `<data>/catalog/added/<id>.yaml`, deleted unless a picture uses it
-(`in_use`). The Civitai key and Hugging Face token are admin-entered,
+(`in_use`). A checkpoint (`app/checkpoint.py`) is taken for SD 1.5 and
+SDXL (Pony, Illustrious and NoobAI are SDXL) when its one file holds the
+diffusion model, text encoders and VAE; the header decides, and the
+source's claim is only shown beside it. Inpainting, pix2pix, refiner and
+v-prediction files and a diffusion model alone are
+`checkpoint_unsupported`, SD 2 and other families `family_unsupported`,
+a header of nothing Bloom knows `checkpoint_unrecognized`, and a family
+with no measured catalog model `family_unmeasured`. Its offer adds the
+settings it draws with (`image`: ComfyUI's defaults for the family, with
+low steps and CFG for a distilled base such as Lightning or Turbo) and,
+for SDXL, the shared fp16-fix VAE it downloads first (`vae_bytes`),
+unless the admin asks, in Advanced, for the checkpoint's own
+(`own_vae`). It is then also a catalog model with `origin` (`source`,
+`url`, `entry`), assignable like any image model: its memory is its
+family's measured model's, with the overhead × 1.25, always tiling
+(`min_mb`), until its own first three plain pictures teach it: then
+max(prior, learned + 10%). Deleting it is refused while a role is
+assigned to it or it is loaded (`in_use`, saying where), and a variant
+whose file has gone is `entry_file_missing`. The Civitai key and Hugging Face token are admin-entered,
 write-only, encrypted with `BLOOM_SECRET_KEY`, and sent only to their own
 host, never across a redirect. A source's 429 is `source_rate_limited`
 with its `Retry-After`. Families (`family` on a catalog model) that take
-LoRAs: SDXL, FLUX.1, FLUX.2 klein 4B and 9B, Z-Image, Qwen-Image and
-Chroma; SD 1.x (no catalog model), SDXS and SD 3 do not, and say why.
+LoRAs: SD 1.5, SDXL, FLUX.1, FLUX.2 klein 4B and 9B, Z-Image, Qwen-Image
+and Chroma; SDXS and SD 3 do not, and say why. SD 1.5 and SDXL take
+checkpoints (`checkpoints`); the others say why not
+(`why_no_checkpoints`): their files mostly hold the diffusion model alone.
 
 Images and graphs take `loras: [{id, strength}]` (at most 8): the manager
 hard-links each entry's blob into the instance's own `--lora-model-dir` for
@@ -1344,8 +1366,8 @@ web-only; that is the part that must be right now.
 ## Deferred, on purpose
 
 Masks drawn in Images (the API takes them), LoRAs in Images' composer,
-LoRAs with different model and text-encoder strengths, importing
-checkpoints, choosing an image
+LoRAs with different model and text-encoder strengths, checkpoints from
+Hugging Face and of families other than SD 1.5 and SDXL, choosing an image
 model per request rather than per slot, splitting a model over
 several GPUs, AMD/Intel GPU support, a module registry and signing,
 module-to-module calls other than through tools, home-screen widgets,
