@@ -5,6 +5,7 @@ import {
   CircleSlashIcon,
   CopyIcon,
   EyeOffIcon,
+  KeyRoundIcon,
   PlusIcon,
   RotateCwIcon,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import {
   Advanced,
   Art,
   Badge,
+  BrandLogo,
   Button,
   cn,
   DialogDescription,
@@ -32,7 +34,7 @@ import {
   useLibraryOffer,
 } from '~/data/queries';
 import type {LibraryCard, LibraryImport, LibraryOffer} from '~/data/types';
-import {formatBytes} from '~/lib/format';
+import {formatBytes, formatCount, formatDate} from '~/lib/format';
 
 export const SOURCES = {civitai: 'Civitai', hf: 'Hugging Face'} as const;
 
@@ -177,8 +179,75 @@ function Fact({label, children}: {label: string; children: React.ReactNode}) {
   );
 }
 
+/** Where each source makes the key Bloom asks for. */
+export const KEY_PAGES = {
+  civitai: {
+    url: 'https://civitai.com/user/account',
+    where: 'Civitai › Account settings › API keys',
+  },
+  hf: {
+    url: 'https://huggingface.co/settings/tokens',
+    where: 'Hugging Face › Settings › Access tokens, a Read token',
+  },
+} as const;
+
+/**
+ * A file the source gives only with a key: what to do, for an admin the
+ * way to the key field and to where the key is made.
+ */
+function KeyNeeded({
+  offer,
+  onSettings,
+}: {
+  offer: LibraryOffer;
+  onSettings: () => void;
+}) {
+  const manage = useCan('models:manage');
+  const source = SOURCES[offer.source];
+  const page = KEY_PAGES[offer.source];
+  return (
+    <div className="space-y-3 motion-enter">
+      <div className="flex gap-3 rounded-(--radius-item) bg-muted px-4 py-3">
+        <KeyRoundIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+        <div className="min-w-0 break-words">
+          <p className="font-medium">A {source} key is needed</p>
+          <p className="text-caption text-muted-foreground">
+            {offer.refusal!.detail}
+          </p>
+        </div>
+      </div>
+      {manage ? (
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Button className="sm:flex-1" onClick={onSettings}>
+            <KeyRoundIcon />
+            Add a key
+          </Button>
+          <Button variant="secondary" className="sm:flex-1" asChild>
+            <a href={page.url} target="_blank" rel="noreferrer">
+              Make one on {source}
+              <ArrowUpRightIcon />
+            </a>
+          </Button>
+        </div>
+      ) : (
+        <p className="text-caption text-muted-foreground">
+          Ask an admin to add a {source} key to Bloom.
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Where the person stands with this LoRA, and the one thing to do. */
-function Action({offer, found}: {offer: LibraryOffer; found?: LibraryImport}) {
+function Action({
+  offer,
+  found,
+  onSettings,
+}: {
+  offer: LibraryOffer;
+  found?: LibraryImport;
+  onSettings: () => void;
+}) {
   const manage = useCan('models:manage');
   const add = useAddLora();
   const source = SOURCES[offer.source];
@@ -208,9 +277,12 @@ function Action({offer, found}: {offer: LibraryOffer; found?: LibraryImport}) {
       </p>
     );
   }
+  if (offer.refusal?.code === 'key_required') {
+    return <KeyNeeded offer={offer} onSettings={onSettings} />;
+  }
   if (offer.refusal) {
     return (
-      <div className="flex gap-3 rounded-xl bg-muted px-4 py-3 motion-enter">
+      <div className="flex gap-3 rounded-(--radius-item) bg-muted px-4 py-3 motion-enter">
         <CircleSlashIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 break-words">
           <p className="font-medium">Bloom can’t add this</p>
@@ -240,7 +312,7 @@ function Action({offer, found}: {offer: LibraryOffer; found?: LibraryImport}) {
       {failed && (
         <div
           role="alert"
-          className="flex gap-3 rounded-xl bg-destructive/10 px-4 py-3 text-destructive motion-enter"
+          className="flex gap-3 rounded-(--radius-item) bg-destructive/10 px-4 py-3 text-destructive motion-enter"
         >
           <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 break-words">
@@ -275,9 +347,11 @@ function CopyWord({word}: {word: string}) {
 function OfferBody({
   offer,
   found,
+  onSettings,
 }: {
   offer: LibraryOffer;
   found?: LibraryImport;
+  onSettings: () => void;
 }) {
   const source = SOURCES[offer.source];
   const after = offer.disk_free_after_bytes;
@@ -331,13 +405,42 @@ function OfferBody({
               )}
             </Fact>
           )}
+          {typeof offer.downloads === 'number' && (
+            <Fact
+              label={
+                offer.source === 'hf' ? 'Downloads last month' : 'Downloads'
+              }
+            >
+              <span className="tabular-nums">
+                {formatCount(offer.downloads, true)}
+              </span>
+            </Fact>
+          )}
+          {typeof offer.likes === 'number' && (
+            <Fact label="Likes">
+              <span className="tabular-nums">
+                {formatCount(offer.likes, true)}
+              </span>
+            </Fact>
+          )}
+          {offer.updated_at && (
+            <Fact label={offer.source === 'hf' ? 'Updated' : 'Published'}>
+              <time dateTime={offer.updated_at}>
+                {formatDate(offer.updated_at)}
+              </time>
+            </Fact>
+          )}
           <Fact label="Source">
             <a
               href={offer.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 underline-offset-4 hover:underline [&_svg]:size-3.5"
+              className="inline-flex items-center gap-1.5 underline-offset-4 hover:underline [&>svg]:size-3.5"
             >
+              <BrandLogo
+                name={offer.source === 'hf' ? 'huggingface' : 'civitai'}
+                size={20}
+              />
               {source}
               <ArrowUpRightIcon />
             </a>
@@ -375,7 +478,7 @@ function OfferBody({
         )}
       </div>
       <div className="sticky bottom-0 mt-auto border-t bg-popover p-6">
-        <Action offer={offer} found={found} />
+        <Action offer={offer} found={found} onSettings={onSettings} />
       </div>
     </>
   );
@@ -385,9 +488,12 @@ function OfferBody({
 export function LoraSheet({
   card,
   onClose,
+  onSettings,
 }: {
   card?: LibraryCard;
   onClose: () => void;
+  /** Opens the library's settings, where an admin enters keys. */
+  onSettings: () => void;
 }) {
   const offer = useLibraryOffer(card);
   const found = importOf(
@@ -412,7 +518,7 @@ export function LoraSheet({
               <Skeleton className="h-4 w-40" />
             </div>
             <LoraPicture card={card} className={PICTURE} />
-            <Skeleton className="h-32 rounded-xl" />
+            <Skeleton className="h-32 rounded-(--radius-item)" />
           </div>
         ) : offer.isError ? (
           <div className="flex flex-col gap-4 p-6">
@@ -429,7 +535,7 @@ export function LoraSheet({
             </Button>
           </div>
         ) : (
-          <OfferBody offer={offer.data} found={found} />
+          <OfferBody offer={offer.data} found={found} onSettings={onSettings} />
         ))}
     </SidePanel>
   );

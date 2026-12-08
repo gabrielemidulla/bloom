@@ -392,22 +392,17 @@ export const useDeleteProvider = () =>
 
 const LIBRARY: QueryKey = ['models', 'library'];
 
-export interface LibraryFilters {
-  source: LibraryCard['source'];
-  q: string;
-  family?: string;
-}
+/** A search of the library: what is unset is left to the source. */
+export type LibraryFilters = Omit<
+  NonNullable<Parameters<typeof api.modelsSearchLibrary>[0]>,
+  'cursor'
+>;
 
-export const useLibrarySearch = ({source, q, family}: LibraryFilters) =>
+export const useLibrarySearch = (filters: LibraryFilters) =>
   useInfiniteQuery({
-    queryKey: [...LIBRARY, 'search', {source, q, family}],
+    queryKey: [...LIBRARY, 'search', filters],
     queryFn: ({pageParam}) =>
-      api.modelsSearchLibrary({
-        source,
-        q: q || undefined,
-        family,
-        cursor: pageParam,
-      }),
+      api.modelsSearchLibrary({...filters, cursor: pageParam}),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: page => page.next ?? undefined,
     // The last results stay while a search types on.

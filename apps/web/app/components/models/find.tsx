@@ -1,30 +1,57 @@
 import {
   CheckIcon,
   CircleAlertIcon,
+  DownloadIcon,
+  HeartIcon,
+  KeyRoundIcon,
   LibraryBigIcon,
+  ListFilterIcon,
   SearchIcon,
   SearchXIcon,
   SettingsIcon,
+  ThumbsUpIcon,
   Trash2Icon,
+  XIcon,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
+import {useSearchParams} from 'react-router';
 import {toast} from 'sonner';
 
 import {
   Advanced,
   Art,
   Badge,
+  BrandLogo,
   Button,
   Chip,
+  cn,
   Input,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Progress,
   Segmented,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Skeleton,
   Tooltip,
+  useAdvanced,
   useConfirm,
 } from '@bloom/ui';
 import {EmptyState, ErrorState, SectionLabel} from '@bloom/ui/page';
 import {useDebounced} from '~/components/chats';
+import {
+  cardsOf,
+  type LoraType,
+  type Period,
+  readFind,
+  type Sort,
+  SORTS_OF,
+  type Source,
+} from '~/components/models/find-params';
 import {
   importOf,
   importProgress,
@@ -36,6 +63,7 @@ import {
 import {LoraSettings} from '~/components/models/lora-settings';
 import {SkeletonRows} from '~/components/models/parts';
 import {
+  type LibraryFilters,
   useCan,
   useDeleteLora,
   useLibraryEntries,
@@ -45,17 +73,45 @@ import {
 } from '~/data/queries';
 import type {LibraryCard, LibraryEntry, LibraryImport} from '~/data/types';
 import {ApiError} from '~/data/types';
-import {formatBytes} from '~/lib/format';
-
-type Source = LibraryCard['source'];
+import {formatBytes, formatCount, formatRelative} from '~/lib/format';
 
 const SOURCE_OPTIONS = (Object.keys(SOURCES) as Source[]).map(value => ({
   value,
   label: SOURCES[value],
+  icon: <BrandLogo name={value === 'hf' ? 'huggingface' : value} size={20} />,
 }));
+
+const SORTS: Record<Sort, string> = {
+  downloads: 'Most downloaded',
+  likes: 'Most liked',
+  trending: 'Trending',
+  newest: 'Newest',
+  updated: 'Recently updated',
+};
+// Civitai only: Hugging Face counts downloads over the last 30 days.
+const PERIODS: Record<Period, string> = {
+  all: 'All time',
+  year: 'This year',
+  month: 'This month',
+  week: 'This week',
+  day: 'Today',
+};
+// Civitai only: Hugging Face does not tell kinds of LoRA apart.
+const TYPES: Array<{value: LoraType | 'any'; label: string}> = [
+  {value: 'any', label: 'Any'},
+  {value: 'lora', label: 'LoRA'},
+  {value: 'locon', label: 'LoCon'},
+  {value: 'dora', label: 'DoRA'},
+];
 
 // Each search reaches Civitai or Hugging Face: wait for a pause in typing.
 const SEARCH_DELAY_MS = 400;
+// How far below the last card the next page starts loading.
+const AHEAD = '800px';
+// What a source takes as a tag or an account: letters, digits and a few
+// marks; anything else is dropped as it is typed.
+const TAG = /[^\p{L}\p{N}_ .-]/gu;
+const ACCOUNT = /[^\p{L}\p{N}_.-]/gu;
 
 const GRID = 'grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 lg:grid-cols-4';
 
@@ -64,6 +120,64 @@ const facts = (card: {family_name?: string | null; bytes?: number | null}) =>
   [card.family_name, typeof card.bytes === 'number' && formatBytes(card.bytes)]
     .filter(Boolean)
     .join(' · ');
+
+/** A count at a glance, said in full to a screen reader. */
+function Stat({
+  icon: Icon,
+  count,
+  what,
+}: {
+  icon: typeof DownloadIcon;
+  count: number;
+  what: string;
+}) {
+  const said = `${formatCount(count, true)} ${what}`;
+  return (
+    <span className="inline-flex items-center gap-1" title={said}>
+      <Icon aria-hidden className="size-3.5" />
+      <span aria-hidden>{formatCount(count)}</span>
+      <span className="sr-only">{said}</span>
+    </span>
+  );
+}
+
+/** Downloads, likes and when it last changed, as the source counts them. */
+function CardStats({card}: {card: LibraryCard}) {
+  const hf = card.source === 'hf';
+  const stats = [
+    typeof card.downloads === 'number' && (
+      <Stat
+        key="downloads"
+        icon={DownloadIcon}
+        count={card.downloads}
+        what={hf ? 'downloads last month' : 'downloads'}
+      />
+    ),
+    typeof card.likes === 'number' && (
+      <Stat
+        key="likes"
+        icon={hf ? HeartIcon : ThumbsUpIcon}
+        count={card.likes}
+        what="likes"
+      />
+    ),
+    card.updated_at && (
+      <time
+        key="when"
+        dateTime={card.updated_at}
+        className="truncate max-sm:hidden"
+      >
+        {formatRelative(card.updated_at)}
+      </time>
+    ),
+  ].filter(Boolean);
+  if (!stats.length) return null;
+  return (
+    <p className="flex min-w-0 items-center gap-3 text-caption text-muted-foreground tabular-nums">
+      {stats}
+    </p>
+  );
+}
 
 function ResultCard({card, onOpen}: {card: LibraryCard; onOpen: () => void}) {
   return (
@@ -92,6 +206,7 @@ function ResultCard({card, onOpen}: {card: LibraryCard; onOpen: () => void}) {
         <p className="truncate text-caption text-muted-foreground">
           {[card.creator, facts(card)].filter(Boolean).join(' · ')}
         </p>
+        <CardStats card={card} />
         <TriggerWords words={card.trained_words} limit={2} />
       </div>
     </li>
@@ -128,20 +243,69 @@ function SearchProblem({error, retry}: {error: Error; retry: () => void}) {
   );
 }
 
+/**
+ * The next page, loaded as it comes into view while pages keep adding
+ * cards; a button too, for the keyboard, for a browser that does not say
+ * what is in view, and after a page that added nothing, so a source that
+ * keeps sending empty pages is not asked again and again unseen.
+ */
+function LoadMore({
+  loading,
+  auto,
+  label = 'Load more',
+  onLoad,
+}: {
+  loading: boolean;
+  auto: boolean;
+  label?: string;
+  onLoad: () => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const load = useRef(onLoad);
+  load.current = onLoad;
+  useEffect(() => {
+    const node = ref.current;
+    if (
+      !node ||
+      loading ||
+      !auto ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
+      return;
+    }
+    // The page scrolls inside the layout, not the window: only with it as
+    // the root does the margin reach below what is shown.
+    let root = node.parentElement;
+    while (root && !/auto|scroll/.test(getComputedStyle(root).overflowY)) {
+      root = root.parentElement;
+    }
+    const observer = new IntersectionObserver(
+      ([entry]) => entry.isIntersecting && load.current(),
+      {root, rootMargin: AHEAD},
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [loading, auto]);
+  return (
+    <div ref={ref} className="flex justify-center">
+      <Button variant="secondary" disabled={loading} onClick={onLoad}>
+        {loading ? 'Loading' : label}
+      </Button>
+    </div>
+  );
+}
+
 function Results({
-  source,
-  q,
-  family,
+  filters,
   onOpen,
   onClear,
 }: {
-  source: Source;
-  q: string;
-  family?: string;
+  filters: LibraryFilters;
   onOpen: (card: LibraryCard) => void;
-  onClear: () => void;
+  /** Clears the search and its filters, when any is set. */
+  onClear?: () => void;
 }) {
-  const search = useLibrarySearch({source, q, family});
+  const search = useLibrarySearch(filters);
   if (search.isPending) return <GridSkeleton />;
   // A page after the first that fails keeps the ones shown.
   if (search.isError && !search.isFetchNextPageError) {
@@ -149,15 +313,32 @@ function Results({
       <SearchProblem error={search.error} retry={() => void search.refetch()} />
     );
   }
-  const cards = search.data.pages.flatMap(page => page.items);
-  if (!cards.length) {
+  const {cards, grew} = cardsOf(search.data.pages);
+  const more = search.hasNextPage && !search.isFetchNextPageError;
+  if (!cards.length && more) {
+    // Nothing Bloom can use yet, but the source has more to look through.
+    return (
+      <div className="space-y-4 py-10 text-center">
+        <p className="text-muted-foreground">
+          Nothing Bloom can use on {SOURCES[filters.source!]} so far.
+        </p>
+        <LoadMore
+          loading={search.isFetching}
+          auto={false}
+          label="Keep looking"
+          onLoad={() => void search.fetchNextPage()}
+        />
+      </div>
+    );
+  }
+  if (!cards.length && !search.isFetchNextPageError) {
     return (
       <EmptyState
         icon={<SearchXIcon />}
         title="No LoRAs match"
-        description={`${SOURCES[source]} has none Bloom can use for this search.`}
+        description={`${SOURCES[filters.source!]} has none Bloom can use for this search.`}
         action={
-          (q || family) && (
+          onClear && (
             <Button variant="ghost" onClick={onClear}>
               Clear search
             </Button>
@@ -183,17 +364,65 @@ function Results({
           retry={() => void search.fetchNextPage()}
         />
       )}
-      {search.hasNextPage && !search.isFetchNextPageError && (
-        <div className="flex justify-center">
-          <Button
-            variant="secondary"
-            disabled={search.isFetchingNextPage}
-            onClick={() => void search.fetchNextPage()}
-          >
-            {search.isFetchingNextPage ? 'Loading' : 'More'}
-          </Button>
-        </div>
+      {more && (
+        <LoadMore
+          loading={search.isFetching}
+          auto={grew}
+          onLoad={() => void search.fetchNextPage()}
+        />
       )}
+    </div>
+  );
+}
+
+// Kept for the tab's session: the hint is not worth seeing again until
+// the next visit.
+const HINT_DISMISSED = 'bloom.find.civitai-key-hint';
+
+/**
+ * For an admin with no Civitai key: Civitai lets many of its files go
+ * only to people signed in, which a card cannot say until it is opened.
+ */
+function KeyHint({onAdd}: {onAdd: () => void}) {
+  const [shown, setShown] = useState(() => {
+    try {
+      return sessionStorage.getItem(HINT_DISMISSED) === null;
+    } catch {
+      return true;
+    }
+  });
+  if (!shown) return null;
+  function dismiss() {
+    setShown(false);
+    try {
+      sessionStorage.setItem(HINT_DISMISSED, '1');
+    } catch {
+      // Without storage it comes back on the next visit, no more.
+    }
+  }
+  // Its own margin, not the page's gap: it belongs to the results below.
+  return (
+    <div className="mb-4 flex items-start gap-2 text-caption text-muted-foreground">
+      <KeyRoundIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <p className="min-w-0">
+        Many Civitai LoRAs can only be added with a Civitai key.{' '}
+        <button
+          type="button"
+          onClick={onAdd}
+          className="font-medium text-foreground underline-offset-4 hover:underline"
+        >
+          Add a key
+        </button>
+      </p>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Hide this hint"
+        className="-my-1.5 ml-auto"
+        onClick={dismiss}
+      >
+        <XIcon />
+      </Button>
     </div>
   );
 }
@@ -236,6 +465,7 @@ function EntryRow({entry}: {entry: LibraryEntry}) {
   const manage = useCan('models:manage');
   const remove = useDeleteLora();
   const confirm = useConfirm();
+  const source = entry.origin.source;
 
   async function ask() {
     const sure = await confirm({
@@ -269,19 +499,27 @@ function EntryRow({entry}: {entry: LibraryEntry}) {
             </Badge>
           )}
         </p>
-        <p className="truncate text-caption text-muted-foreground">
-          {[entry.creator, facts(entry)].filter(Boolean).join(' · ')}
-          <Advanced>
-            {entry.covers && (
-              <span>
-                {' '}
-                · changes the{' '}
-                {entry.covers
-                  .map(part => (part === 'model' ? 'model' : 'text encoder'))
-                  .join(' and ')}
-              </span>
-            )}
-          </Advanced>
+        <p className="flex min-w-0 items-center gap-1.5 text-caption text-muted-foreground">
+          <BrandLogo
+            name={source === 'hf' ? 'huggingface' : source}
+            size={20}
+          />
+          <span className="truncate">
+            {[SOURCES[source], entry.creator, facts(entry)]
+              .filter(Boolean)
+              .join(' · ')}
+            <Advanced>
+              {entry.covers && (
+                <span>
+                  {' '}
+                  · changes the{' '}
+                  {entry.covers
+                    .map(part => (part === 'model' ? 'model' : 'text encoder'))
+                    .join(' and ')}
+                </span>
+              )}
+            </Advanced>
+          </span>
         </p>
         <TriggerWords words={entry.trained_words} />
       </div>
@@ -336,6 +574,109 @@ function Added({imports}: {imports: LibraryImport[]}) {
   );
 }
 
+/** A compact select beside the search, as Activity's filters are. */
+function FilterSelect<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+  className,
+}: {
+  label: string;
+  value: T;
+  options: Array<[T, string]>;
+  onChange: (value: T) => void;
+  className?: string;
+}) {
+  return (
+    <Select value={value} onValueChange={next => onChange(next as T)}>
+      <SelectTrigger
+        aria-label={label}
+        className={cn('h-9 w-auto shrink-0 rounded-full', className)}
+      >
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map(([option, words]) => (
+          <SelectItem key={option} value={option}>
+            {words}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** A filter typed in the Filters panel, with what it takes. */
+function TextFilter({
+  id,
+  label,
+  hint,
+  value,
+  drop,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  hint: string;
+  value: string;
+  drop: RegExp;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="space-y-1.5">
+      <label htmlFor={id} className="block text-sm font-medium">
+        {label}
+      </label>
+      <Input
+        id={id}
+        value={value}
+        maxLength={64}
+        autoComplete="off"
+        aria-describedby={`${id}-hint`}
+        onChange={event => onChange(event.target.value.replace(drop, ''))}
+      />
+      <p id={`${id}-hint`} className="text-caption text-muted-foreground">
+        {hint}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The search as the address keeps it, so it can be shared and outlives a
+ * reload: `source`, `q`, `family`, `sort`, `period`, `tag`, `creator` and
+ * `type`, read as `readFind` says.
+ */
+function useFindParams() {
+  const [params, setParams] = useSearchParams();
+  const read = readFind(params, useAdvanced());
+  function set(change: Record<string, string | undefined>) {
+    setParams(
+      previous => {
+        const next = new URLSearchParams(previous);
+        for (const [name, value] of Object.entries(change)) {
+          if (value) next.set(name, value);
+          else next.delete(name);
+        }
+        return next;
+      },
+      {replace: true},
+    );
+  }
+  return [read, set] as const;
+}
+
+// What "Clear filters" unsets: all but the source and the words.
+const CLEARED = {
+  family: undefined,
+  sort: undefined,
+  period: undefined,
+  tag: undefined,
+  creator: undefined,
+  type: undefined,
+};
+
 /**
  * LoRAs to find on Civitai and Hugging Face, and the library they are
  * added to. Anyone who sees models may look; adding takes `models:manage`.
@@ -345,16 +686,29 @@ export function FindTab() {
   const settings = useLibrarySettings().data;
   const imports = useLibraryImports().data ?? [];
   const entries = useLibraryEntries().data;
-  const [source, setSource] = useState<Source>('civitai');
-  const [query, setQuery] = useState('');
+  const [asked, set] = useFindParams();
+  const {source, family} = asked;
+  // Typed here, and in the address once typing pauses.
+  const [query, setQuery] = useState(asked.q ?? '');
+  const [tag, setTag] = useState(asked.tag ?? '');
+  const [creator, setCreator] = useState(asked.creator ?? '');
   const q = useDebounced(query.trim(), SEARCH_DELAY_MS);
-  const [family, setFamily] = useState<string>();
+  // A tag starts with a letter or digit: what comes before is dropped.
+  const typedTag = useDebounced(
+    tag.replace(/^[ .-]+/, '').trim(),
+    SEARCH_DELAY_MS,
+  );
+  const typedCreator = useDebounced(creator.trim(), SEARCH_DELAY_MS);
+  // What typing last put in the address, to tell it from a change made
+  // elsewhere (back, a link) that the fields then follow.
+  const written = useRef({q: asked.q, tag: asked.tag, creator: asked.creator});
   const [showAdded, setShowAdded] = useState(false);
   const [open, setOpen] = useState<LibraryCard>();
   const [editing, setEditing] = useState(false);
   const families = settings?.families ?? [];
   const usable = families.filter(each => each.loras);
   const unusable = families.filter(each => !each.loras);
+  const civitai = source === 'civitai';
   // Running ones, and failures not since tried again: the list is newest
   // first, so a version's first import is its latest.
   const pending = imports.filter(
@@ -364,6 +718,53 @@ export function FindTab() {
         importOf(imports, {source: found.source, id: found.version}) === found),
   );
   const running = pending.filter(found => found.status === 'running').length;
+
+  useEffect(() => {
+    const typed = {
+      q: q || undefined,
+      tag: typedTag || undefined,
+      creator: typedCreator || undefined,
+    };
+    written.current = typed;
+    set(typed);
+    // Not on `set`: it changes with the address, which this sets.
+  }, [q, typedTag, typedCreator]);
+
+  useEffect(() => {
+    if (asked.q !== written.current.q) setQuery(asked.q ?? '');
+    if (asked.tag !== written.current.tag) setTag(asked.tag ?? '');
+    if (asked.creator !== written.current.creator) {
+      setCreator(asked.creator ?? '');
+    }
+    written.current = {q: asked.q, tag: asked.tag, creator: asked.creator};
+  }, [asked.q, asked.tag, asked.creator]);
+
+  const filters: LibraryFilters = {
+    source,
+    q: asked.q,
+    family,
+    sort: asked.sort,
+    period: asked.period,
+    tag: asked.tag,
+    creator: asked.creator,
+    lora_type: asked.type,
+  };
+  const narrowed = [asked.tag, asked.creator, asked.type].filter(
+    Boolean,
+  ).length;
+  const filtered = narrowed > 0 || !!family || !!asked.sort || !!asked.period;
+
+  function change(next: Record<string, string | undefined>) {
+    set(next);
+    setShowAdded(false);
+  }
+
+  function clear(words: boolean) {
+    setTag('');
+    setCreator('');
+    if (words) setQuery('');
+    change({...CLEARED, ...(words ? {q: undefined} : {})});
+  }
 
   const toggles = (
     <>
@@ -399,6 +800,7 @@ export function FindTab() {
               type="search"
               aria-label="Search LoRAs"
               placeholder="Search LoRAs"
+              maxLength={100}
               value={query}
               onChange={event => {
                 setQuery(event.target.value);
@@ -411,44 +813,132 @@ export function FindTab() {
             aria-label="Source"
             options={SOURCE_OPTIONS}
             value={source}
-            onChange={next => {
-              setSource(next);
-              setShowAdded(false);
-            }}
+            onChange={next =>
+              change({source: next === 'hf' ? next : undefined})
+            }
           />
           <div className="ml-auto flex items-center gap-1.5 max-sm:hidden">
             {toggles}
           </div>
         </div>
-        <div
-          role="toolbar"
-          aria-label="Filter LoRAs"
-          className="flex items-center gap-1.5 max-sm:-mx-(--space-page) max-sm:-my-1.5 max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] max-sm:[scrollbar-width:none]"
-        >
-          <Chip
-            pressed={!family}
-            onClick={() => {
-              setFamily(undefined);
-              setShowAdded(false);
-            }}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <FilterSelect
+              label="Sort"
+              value={asked.sort ?? 'downloads'}
+              options={SORTS_OF[source].map(sort => [sort, SORTS[sort]])}
+              onChange={sort =>
+                change({sort: sort === 'downloads' ? undefined : sort})
+              }
+              className="max-sm:flex-1"
+            />
+            {civitai && (
+              <FilterSelect
+                label="Period"
+                value={asked.period ?? 'all'}
+                options={Object.entries(PERIODS) as Array<[Period, string]>}
+                onChange={period =>
+                  change({period: period === 'all' ? undefined : period})
+                }
+              />
+            )}
+            <Popover>
+              <Tooltip label="Filters">
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size={narrowed ? 'sm' : 'icon-sm'}
+                    aria-label={
+                      narrowed ? `Filters, ${narrowed} set` : 'Filters'
+                    }
+                    className="shrink-0"
+                  >
+                    <ListFilterIcon />
+                    {narrowed > 0 && (
+                      <span className="tabular-nums">{narrowed}</span>
+                    )}
+                  </Button>
+                </PopoverTrigger>
+              </Tooltip>
+              <PopoverContent align="start" className="w-80 space-y-5">
+                <TextFilter
+                  id="find-tag"
+                  label="Tag"
+                  hint={`Only LoRAs ${SOURCES[source]} tags so, such as “style”.`}
+                  value={tag}
+                  drop={TAG}
+                  onChange={setTag}
+                />
+                <TextFilter
+                  id="find-creator"
+                  label="Creator"
+                  hint={
+                    civitai
+                      ? 'Only LoRAs by this Civitai username.'
+                      : 'Only LoRAs by this Hugging Face account or organisation.'
+                  }
+                  value={creator}
+                  drop={ACCOUNT}
+                  onChange={setCreator}
+                />
+                {civitai && (
+                  <Advanced>
+                    <div className="space-y-1.5">
+                      <span
+                        id="find-type"
+                        className="block text-sm font-medium"
+                      >
+                        Kind of LoRA
+                      </span>
+                      <Segmented
+                        aria-labelledby="find-type"
+                        options={TYPES}
+                        value={asked.type ?? 'any'}
+                        onChange={type =>
+                          change({type: type === 'any' ? undefined : type})
+                        }
+                        className="sm:w-full"
+                      />
+                    </div>
+                  </Advanced>
+                )}
+              </PopoverContent>
+            </Popover>
+            {filtered && (
+              // On a phone an icon, so the filters stay on one row.
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label="Clear filters"
+                className="shrink-0 max-sm:size-8 max-sm:px-0"
+                onClick={() => clear(false)}
+              >
+                <XIcon className="sm:hidden" />
+                <span className="max-sm:hidden">Clear filters</span>
+              </Button>
+            )}
+          </div>
+          <div
+            role="toolbar"
+            aria-label="Filter LoRAs"
+            className="flex min-w-0 items-center gap-1.5 max-sm:-mx-(--space-page) max-sm:-my-1.5 max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] max-sm:[scrollbar-width:none] sm:border-l sm:pl-3"
           >
-            All
-          </Chip>
-          {usable.map(each => (
-            <Chip
-              key={each.id}
-              pressed={family === each.id}
-              onClick={() => {
-                setFamily(each.id);
-                setShowAdded(false);
-              }}
-            >
-              {each.name}
+            <Chip pressed={!family} onClick={() => change({family: undefined})}>
+              All
             </Chip>
-          ))}
-          <span className="flex items-center gap-1.5 pl-2 sm:hidden">
-            {toggles}
-          </span>
+            {usable.map(each => (
+              <Chip
+                key={each.id}
+                pressed={family === each.id}
+                onClick={() => change({family: each.id})}
+              >
+                {each.name}
+              </Chip>
+            ))}
+            <span className="flex items-center gap-1.5 pl-2 sm:hidden">
+              {toggles}
+            </span>
+          </div>
         </div>
         {unusable.map(each => (
           <p key={each.id} className="text-caption text-muted-foreground">
@@ -461,19 +951,24 @@ export function FindTab() {
       ) : (
         <div className="space-y-8">
           {running > 0 && <Imports imports={pending} />}
+          {civitai && manage && settings && !settings.civitai_key && (
+            <KeyHint onAdd={() => setEditing(true)} />
+          )}
           <Results
-            source={source}
-            q={q}
-            family={family}
+            filters={filters}
             onOpen={setOpen}
-            onClear={() => {
-              setQuery('');
-              setFamily(undefined);
-            }}
+            onClear={filtered || asked.q ? () => clear(true) : undefined}
           />
         </div>
       )}
-      <LoraSheet card={open} onClose={() => setOpen(undefined)} />
+      <LoraSheet
+        card={open}
+        onClose={() => setOpen(undefined)}
+        onSettings={() => {
+          setOpen(undefined);
+          setEditing(true);
+        }}
+      />
       {manage && <LoraSettings open={editing} onOpenChange={setEditing} />}
     </>
   );

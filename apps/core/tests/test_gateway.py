@@ -229,6 +229,63 @@ def test_library_search_sends_only_the_filters_given(
     assert too_long.status_code == httpx.codes.UNPROCESSABLE_ENTITY
 
 
+def test_library_search_passes_on_its_order_and_filters(
+    member: httpx.Client,
+) -> None:
+    fake_models.searches.clear()
+
+    found = member.get(
+        f"{_LIBRARY}/search",
+        params={
+            "sort": "likes",
+            "period": "week",
+            "tag": "style",
+            "creator": "lumen",
+            "lora_type": "locon",
+        },
+    )
+
+    assert fake_models.searches == [
+        "source=civitai&sort=likes&period=week&tag=style&creator=lumen"
+        "&lora_type=locon"
+    ]
+    card = found.json()["items"][0]
+    assert card["name"] == "Film Grain"
+    assert (card["downloads"], card["likes"]) == (215_870, 12_455)
+    assert card["updated_at"].startswith("2025-06-18")
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"sort": "Most Downloaded"},
+        {"period": "forever"},
+        {"lora_type": "checkpoint"},
+        {"tag": "a&nsfw=true"},
+        {"creator": "x" * 65},
+        {"browsingLevel": "31"},
+    ],
+)
+def test_library_search_forwards_nothing_unchecked(
+    member: httpx.Client, params: dict[str, str]
+) -> None:
+    fake_models.searches.clear()
+
+    response = member.get(f"{_LIBRARY}/search", params=params)
+
+    assert response.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+    assert fake_models.searches == []
+
+
+def test_library_search_says_what_a_source_cannot_do(
+    member: httpx.Client,
+) -> None:
+    response = member.get(f"{_LIBRARY}/search", params={"sort": "updated"})
+
+    assert response.status_code == httpx.codes.BAD_REQUEST
+    assert response.json()["code"] == "filter_unsupported"
+
+
 def test_library_rate_limits_pass_through_with_retry_after(
     member: httpx.Client,
 ) -> None:

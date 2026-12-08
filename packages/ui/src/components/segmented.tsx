@@ -1,4 +1,5 @@
 import type {LucideIcon} from 'lucide-react';
+import {isValidElement} from 'react';
 
 import {cn} from '../cn';
 
@@ -12,6 +13,7 @@ const STEP: Record<string, number> = {
 /**
  * One of a few choices, side by side in a pill: a theme, a mode. 280 px,
  * the full width on a phone. A radio group: one tab stop, the arrows choose.
+ * An option's icon is a Lucide icon, or an element such as a `BrandLogo`.
  */
 function Segmented<T extends string>({
   options,
@@ -20,7 +22,11 @@ function Segmented<T extends string>({
   className,
   ...props
 }: {
-  options: ReadonlyArray<{value: T; label: string; icon?: LucideIcon}>;
+  options: ReadonlyArray<{
+    value: T;
+    label: string;
+    icon?: LucideIcon | React.ReactElement;
+  }>;
   value: T;
   onChange: (value: T) => void;
   className?: string;
@@ -51,12 +57,14 @@ function Segmented<T extends string>({
           tabIndex={value === option.value ? 0 : -1}
           onClick={() => value !== option.value && onChange(option.value)}
           className={cn(
-            'hit-area flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-caption text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:text-foreground [&_svg]:size-4',
+            'hit-area flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-caption text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:text-foreground [&>svg]:size-4',
             value === option.value &&
               'bg-background font-medium text-foreground shadow-xs',
           )}
         >
-          {option.icon && <option.icon aria-hidden />}
+          {isValidElement(option.icon)
+            ? option.icon
+            : option.icon && <option.icon aria-hidden />}
           {option.label}
         </button>
       ))}
