@@ -1794,7 +1794,7 @@ def test_a_lora_is_held_from_deletion_while_its_request_waits(
     async def acquire(*args: object, **kwargs: object) -> object:
         del args, kwargs  # Unused.
         try:
-            rt.library.delete(entry, set())
+            await rt.library.delete(entry, set())
         except problems.ProblemError as error:
             waiting.append(error.problem.code)
         raise problems.ProblemError(503, "insufficient_memory", "No", "No.")
@@ -1824,8 +1824,9 @@ def test_a_lora_is_held_from_deletion_while_its_pictures_are_fitted(
 
     def deleting(*args: object) -> object:
         # An admin deletes it as the request's pictures decode.
+        # Pictures decode in a thread, which has no event loop of its own.
         try:
-            rt.library.delete(entry, set())
+            asyncio.run(rt.library.delete(entry, set()))
         except problems.ProblemError as error:
             refused.append(error.problem.code)
         return fit_pictures(*args)
@@ -2087,6 +2088,28 @@ def test_a_checkpoint_offer_says_how_it_draws_and_what_it_costs(
     )
 
 
+def test_a_pruned_checkpoint_is_added_from_its_primary_file(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    # Older versions on Civitai call their primary file "Pruned Model".
+    found = _checkpoint(sources, file={"type": "Pruned Model"})
+    _checkpoint_page(sources)
+    sources.search["items"][0]["modelVersions"][0]["files"][0]["type"] = (
+        "Pruned Model"
+    )
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+    done = _add(client, "civitai", found)
+    found_by_search = client.get(
+        "/library/search", params={"kind": "checkpoint"}
+    )
+
+    assert offer["refusal"] is None
+    assert offer["bytes"] == len(loras.checkpoint("checkpoint-sdxl"))
+    assert done["status"] == "completed", done
+    assert len(found_by_search.json()["items"]) == 1
+
+
 def test_a_distilled_checkpoint_offer_starts_at_few_steps(
     client: testclient.TestClient, sources: Sources
 ) -> None:
@@ -2315,7 +2338,7 @@ def test_a_checkpoint_learns_its_first_pictures_peak(
 
     for held in (3000, 9000, 4000):
         assert rt.library.learning(entry_id)
-        rt.library.learn(entry_id, held)
+        asyncio.run(rt.library.learn(entry_id, held))
 
     assert not rt.library.learning(entry_id)
     memory = rt.catalog.models[entry_id].variants[0].memory

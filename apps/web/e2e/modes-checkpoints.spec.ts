@@ -103,6 +103,19 @@ test('a checkpoint Bloom can’t add says why in place of Add', async ({
   ).toHaveCount(0);
 });
 
+test('a checkpoint’s steps and CFG are in Advanced only', async ({
+  page,
+  mode,
+}) => {
+  await openCheckpoints(page);
+  await card(page, 'Illustrious Dream').click();
+  const sheet = page.getByRole('dialog');
+  await expect(sheet.getByText('1024 px', {exact: false})).toBeVisible();
+  await expect(sheet.getByText(/· \d+ steps · CFG/)).toHaveCount(
+    {simple: 0, advanced: 1}[mode],
+  );
+});
+
 test('drawing with a checkpoint’s own VAE is offered in Advanced only', async ({
   page,
   mode,

@@ -1,6 +1,5 @@
 """Library endpoints: finding LoRAs and checkpoints, and adding them."""
 
-import asyncio
 from typing import Annotated
 
 import fastapi
@@ -93,8 +92,7 @@ async def delete_library_entry(
     In use: a picture is being drawn with it, or, for a checkpoint, a role
     is assigned to it or it is loaded.
     """
-    keep = storage.catalog_files(rt)
-    await asyncio.to_thread(rt.library.delete, entry_id, keep)
+    await rt.library.delete(entry_id, storage.catalog_files(rt))
 
 
 @router.get("/settings")

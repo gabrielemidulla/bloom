@@ -13,6 +13,8 @@ that Bloom does not run yet, which is refused rather than run wrongly:
 - v-prediction (a `v_pred` or `edm_vpred` marker, or the file's own
   `modelspec.prediction_type`), often with a zero-terminal-SNR schedule
   (`ztsnr`) the engine at the pin does not have;
+- Playground v2.5's EDM schedule and latent scale (`edm_mean`,
+  `edm_std`);
 - a file without its text encoders or VAE (a diffusion model alone);
 - SD 2.x (1,024-wide cross-attention), a family Bloom has no model of.
 
@@ -23,8 +25,10 @@ Pony, Illustrious and NoobAI's makers recommend. Both take the prompt from
 the layer ComfyUI does (SD 1.5 the last, SDXL the penultimate, which is
 "CLIP skip 2" for Pony and Illustrious). A distilled checkpoint, as its
 source's base model says (Lightning, Hyper, LCM), starts at a few steps
-and low CFG; others the source cannot tell apart (Turbo, DMD2) start as
-any, and a request may lower both.
+and low CFG, and only an LCM one offers the `lcm` sampler. Civitai's own
+"SDXL Turbo" base is not offered: Turbo was distilled at 512 pixels with
+no guidance, and was never drawn with here. A Turbo or DMD2 merge filed
+under a plain base starts as any, and a request may lower both.
 
 What it needs (`memory`) before it was ever drawn with is its family's
 measured curated model scaled: weights are its files, overhead is that
@@ -156,6 +160,12 @@ def detect(header: tensors.Header) -> Detected:  # noqa: PLR0911 (one per kind)
             "It predicts velocity (v-prediction), which Bloom's engine "
             "does not run correctly yet.",
         )
+    if "edm_mean" in names or "edm_std" in names:
+        return _unsupported(
+            family,
+            "It draws on the EDM schedule with its own latent scale "
+            "(Playground v2.5), which Bloom's engine does not run yet.",
+        )
     if not all(
         any(name.startswith(prefix) for name in names)
         for prefix in (*_ENCODERS[family], _VAE)
@@ -195,7 +205,6 @@ _SD1 = catalog.ImageDefaults(
         "dpm++2mv2",
         "ipndm",
         "ipndm_v",
-        "lcm",
         "ddim_trailing",
         "tcd",
         "lms",
@@ -244,17 +253,25 @@ def profile(family: str, base_model: str | None) -> catalog.ImageDefaults:
         family: `sd1` or `sdxl`, as its tensors say.
         base_model: The base model its source names: a distilled one
             starts at 8 steps, CFG 2, on the `sgm_uniform` schedule.
+
+    Returns:
+        Its settings: ComfyUI's for the family, or a distilled start.
     """
     image = PROFILES[family]
     sampler = _DISTILLED.get(base_model or "")
     if sampler is None:
         return image
+    # `lcm` needs a model distilled for it, so only such a one offers it.
+    samplers = list(image.samplers or [])
+    if sampler not in samplers:
+        samplers.append(sampler)
     return image.model_copy(
         update={
             "steps": 8,
             "max_steps": 16,
             "cfg_scale": 2,
             "max_cfg_scale": 4,
+            "samplers": samplers,
             "sampler": sampler,
             "scheduler": "sgm_uniform",
         }
@@ -299,7 +316,7 @@ def memory(
         # Never past the whole want: a far smaller file needs less.
         min_mb=min(prior.min_mb, weights + overhead) if prior.min_mb else None,
         ram_mb=ram,
-        min_ram_mb=least_ram if prior.min_mb is not None else None,
+        min_ram_mb=least_ram,
     )
 
 

@@ -142,10 +142,11 @@ Kind = Literal["lora", "checkpoint"]
 Level = Literal["pg13", "r", "x", "xxx"]
 # Civitai's model types that are LoRAs, as its API names them.
 _LORA_TYPES = ("LORA", "LoCon", "DoRA")
-# Civitai's type of a checkpoint, of its primary file, and its kinds of
-# checkpoint that draw from a prompt alone (`baseModelType`).
+# Civitai's type of a checkpoint, of a primary file that holds a whole one
+# (older versions call theirs "Pruned Model"), and its kinds of checkpoint
+# that draw from a prompt alone (`baseModelType`).
 _CHECKPOINT = "Checkpoint"
-_WHOLE_FILE = "Model"
+_WHOLE_FILE = ("Model", "Pruned Model")
 _STANDARD = (None, "Standard")
 Sort = Literal["downloads", "likes", "trending", "newest", "updated"]
 Period = Literal["all", "year", "month", "week", "day"]
@@ -615,10 +616,6 @@ class Library:
         self._imports: dict[str, _Running] = {}
         # Each running import's blobs, kept from storage's reclaim.
         self._importing: dict[str, set[str]] = {}
-        # One download of a blob at a time: imports share the SDXL VAE.
-        self._writing: collections.defaultdict[str, asyncio.Lock] = (
-            collections.defaultdict(asyncio.Lock)
-        )
         self._thumbnails: dict[str, tuple[str, int]] = {}
         self._encoded: dict[tuple[str, bool], bytes] = {}
         self._decoding = asyncio.Semaphore(_DECODES)
@@ -772,8 +769,17 @@ class Library:
         prior = self._prior(family)
         if prior is None or family != "sdxl":
             return None
-        return next(
+        vae = next(
             (f for f in prior.source.files if f.component == "vae"), None
+        )
+        if vae is None or vae.hf_repo is not None:
+            return vae
+        # Copied into a model of its own, it names the repository it is in.
+        return vae.model_copy(
+            update={
+                "hf_repo": prior.source.hf_repo,
+                "revision": prior.source.revision,
+            }
         )
 
     def _put(self, entry: LibraryEntry) -> None:
@@ -1044,7 +1050,7 @@ class Library:
             )
             if kind == "checkpoint" and (
                 version.get("baseModelType") not in _STANDARD
-                or main.get("type") != _WHOLE_FILE
+                or main.get("type") not in _WHOLE_FILE
                 or (main.get("metadata") or {}).get("format") != "SafeTensor"
             ):
                 continue
@@ -1655,7 +1661,7 @@ class Library:
             size: Its size, as the source says; past it, it is refused.
             done: What the import downloaded before this file.
         """
-        async with self._writing[sha256]:
+        async with self._store.writing(sha256):
             await self._download_once(record, source, url, sha256, size, done)
 
     async def _download_once(
@@ -1788,7 +1794,7 @@ class Library:
             trained_on=offer.trained_on,
         )
         self._write(entry)
-        self._shapes[entry.id] = shape
+        self._shapes[entry.sha256] = shape
         return entry
 
     def _checkpoint(
@@ -1807,8 +1813,16 @@ class Library:
         shared VAE on disk (its source named another family), it draws
         with its own.
         """
-        found = checkpoint.detect(header)
         claimed = offer.trained_on or offer.family_name or "another model"
+        if header.format != "safetensors":
+            raise _FailedError(
+                "checkpoint_unsupported",
+                f"Its file is {header.format.upper()}, which holds a "
+                "diffusion model alone. Bloom adds checkpoints as one "
+                f"SafeTensors file with their text encoders and VAE. (Its "
+                f"page says {claimed}.)",
+            )
+        found = checkpoint.detect(header)
         if found.code is not None:
             raise _FailedError(
                 found.code, f"{found.detail} (Its page says {claimed}.)"
@@ -1893,7 +1907,7 @@ class Library:
             and entry.learned_pictures < checkpoint.LEARN_PICTURES
         )
 
-    def learn(self, entry_id: str, held_mb: int) -> None:
+    async def learn(self, entry_id: str, held_mb: int) -> None:
         """Keeps what a checkpoint held drawing a picture at a full grant.
 
         Its want never drops below the most it was seen to hold plus 10%
@@ -1908,9 +1922,9 @@ class Library:
                 "learned_pictures": entry.learned_pictures + 1,
             }
         )
-        self._write(entry)
         self.entries[entry.id] = entry
         self._put(entry)
+        await asyncio.to_thread(self._write, entry)
 
     @contextlib.contextmanager
     def hold(self, entry_ids: list[str]) -> Iterator[None]:
@@ -1921,8 +1935,11 @@ class Library:
         finally:
             self._holds.subtract(entry_ids)
 
-    def delete(self, entry_id: str, keep_files: set[str]) -> int:
+    async def delete(self, entry_id: str, keep_files: set[str]) -> int:
         """Deletes an entry and its file, unless something else uses it.
+
+        The entry and its catalog model go on the event loop, where
+        everything else reads them; only the files go in a thread.
 
         Args:
             entry_id: The entry.
@@ -1969,17 +1986,24 @@ class Library:
                 f"A picture is being drawn with {entry.name}. Try again "
                 "when it is done.",
             )
-        (self.directory / f"{entry_id}.yaml").unlink(missing_ok=True)
         del self.entries[entry_id]
         self._catalog.drop(entry_id)
-        shutil.rmtree(self._store.models / entry_id, ignore_errors=True)
+        self._bases.pop(entry_id, None)
         self._fits = {
             key: fit
             for key, fit in self._fits.items()
-            if key[0] != entry.sha256
+            if entry.sha256 != key[0] and entry_id != key[1]
         }
         others = {e.sha256 for e in self.entries.values()} | keep_files
-        if entry.sha256 in others:
+        return await asyncio.to_thread(
+            self._remove, entry, entry.sha256 not in others
+        )
+
+    def _remove(self, entry: LibraryEntry, blob_too: bool) -> int:
+        """Removes a deleted entry's files; the bytes its blob freed."""
+        (self.directory / f"{entry.id}.yaml").unlink(missing_ok=True)
+        shutil.rmtree(self._store.models / entry.id, ignore_errors=True)
+        if not blob_too:
             return 0
         blob = self._store.blob(entry.sha256)
         try:
@@ -2423,7 +2447,7 @@ def _checkpoint_refusal(
             detail=f"It is {what}. Bloom adds checkpoints that draw from a "
             "prompt.",
         )
-    if main.get("type") != _WHOLE_FILE:
+    if main.get("type") not in _WHOLE_FILE:
         return LibraryRefusal(
             code="checkpoint_unsupported",
             detail="Its file holds the diffusion model alone, without the "
