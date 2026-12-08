@@ -246,6 +246,22 @@ def test_a_node_keeps_no_unknown_layout() -> None:
         )
 
 
+def test_a_node_keeps_its_pictures_hidden_and_says_so_only_then() -> None:
+    hidden = workflow.Node.model_validate(
+        {"type": "lab.text", "ui": {"x": 1, "y": 2, "pictures_hidden": True}}
+    )
+    shown = workflow.Node.model_validate(
+        {"type": "lab.text", "ui": {"pictures_hidden": False}}
+    )
+
+    assert hidden.model_dump()["ui"] == {
+        "x": 1,
+        "y": 2,
+        "pictures_hidden": True,
+    }
+    assert shown.model_dump()["ui"] == {"x": 0, "y": 0}
+
+
 def test_node_ids_are_names() -> None:
     found = _workflow(**{"Big Node": {"type": "lab.text"}})
 

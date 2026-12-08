@@ -31,6 +31,7 @@ import {useBloom} from '@bloom/ui/react';
 import {
   ArrowUpRightIcon,
   CheckIcon,
+  ChevronDownIcon,
   CloudIcon,
   CopyIcon,
   DicesIcon,
@@ -54,9 +55,10 @@ import {
   useState,
 } from 'react';
 
-import type {InputSpec, Link, Node, NodeType, Painter} from './api';
+import type {InputSpec, Link, Node, NodeType, Painter, Preview} from './api';
 import {
   connect,
+  drawnAspect,
   inputsOf,
   isLink,
   limits,
@@ -64,14 +66,18 @@ import {
   role as roleOf,
   refusal,
   setInput,
+  setPicturesHidden,
   type Socket,
   supported,
   unconvertible,
   type Value,
 } from './graph';
 import {useLab} from './lab';
-import {Picture} from './picture';
-import type {NodeRun} from './run';
+import {Picture, Shown} from './picture';
+import type {NodeRun, Outputs} from './run';
+
+/** A picture a node made, as a run's outputs hold it. */
+type Made = Extract<Outputs[string], {type: 'image'}>;
 
 /** Whether a value is set: neither null nor left out. */
 function given<T>(value: T | null | undefined): value is T {
@@ -889,6 +895,187 @@ function Status({run, type}: {run: NodeRun | undefined; type: NodeType}) {
   }
 }
 
+// Nodes that sample a picture, and preview it while they do.
+const SAMPLING = new Set(['sd.sampler', 'model.generate_image']);
+
+/** A picture a node shows under itself. */
+interface Framed {
+  /** Which of its outputs, or `preview`. */
+  name: string;
+  label: string;
+  /** What it is, for people: `picture` or `mask`. */
+  kind: string;
+  picture?: Made;
+  preview?: Preview;
+}
+
+/**
+ * The pictures a node shows of a run: those it made, or the latest preview
+ * of the one it samples. A node that loads a picture shows it in its field
+ * instead, and a Preview the picture it is given.
+ */
+function framed(
+  type: NodeType,
+  data: Node,
+  run: NodeRun,
+  made: (link: Link) => Made | undefined,
+): Framed[] {
+  if (type.inputs?.some(input => input.field?.kind === 'picture')) return [];
+  const outputs = {...run.outputs};
+  const shown = data.inputs?.images;
+  if (type.type.endsWith('.preview_image') && isLink(shown)) {
+    const picture = made(shown);
+    if (picture) outputs.images = picture;
+  }
+  const pictures = Object.entries(outputs).flatMap(([name, output]) => {
+    if (output.type !== 'image') return [];
+    const spec = type.outputs?.find(each => each.name === name);
+    const kind = spec?.type === 'mask' ? 'mask' : 'picture';
+    return [{name, label: spec?.label ?? 'Picture', kind, picture: output}];
+  });
+  if (pictures.length > 0) return pictures;
+  return run.preview
+    ? [
+        {
+          name: 'preview',
+          label: 'Preview',
+          kind: 'picture',
+          preview: run.preview,
+        },
+      ]
+    : [];
+}
+
+/**
+ * What a node shows under its fields: the pictures it made, or the one it
+ * samples coming along, at the node's width with its proportions. Once a
+ * node is known to show one its place is kept, so the canvas does not
+ * jump: through the next run, dimmed, until it shows anew, and from the
+ * moment it starts sampling. A chevron folds them away, saved with the
+ * workflow.
+ */
+function Pictures({
+  node,
+  type,
+  data,
+  run,
+}: {
+  node: string;
+  type: NodeType;
+  data: Node;
+  run: NodeRun | undefined;
+}) {
+  const lab = useLab();
+  const made = (link: Link) => {
+    const output = lab.run?.nodes[link.from]?.outputs?.[link.output];
+    return output?.type === 'image' ? output : undefined;
+  };
+  const before = lab.run?.before[node];
+  const now = run ? framed(type, data, run, made) : [];
+  const ended = ['failed', 'skipped', 'cancelled'].includes(run?.state ?? '');
+  const stale = now.length === 0 && !ended && before !== undefined;
+  const frames = stale ? framed(type, data, before, made) : now;
+  const sampling =
+    SAMPLING.has(type.type) &&
+    (run?.state === 'running' || run?.state === 'waiting');
+  if (frames.length === 0 && !sampling) return null;
+
+  const aspect = SAMPLING.has(type.type)
+    ? drawnAspect(lab.doc, node, lab.types, made)
+    : 1;
+  const hidden = data.ui?.pictures_hidden === true;
+  const [first] = frames;
+  const title =
+    frames.length > 0
+      ? frames.map(each => each.label).join(' and ')
+      : 'Preview';
+  const detail = stale
+    ? 'Last run'
+    : first?.preview
+      ? `Step ${first.preview.step} of ${first.preview.total_steps}`
+      : first?.picture && frames.length === 1
+        ? `${first.picture.width} × ${first.picture.height}`
+        : !first
+          ? 'Waiting for the first step'
+          : null;
+  const frame = (each: Framed) => {
+    const style = {
+      aspectRatio: each.picture
+        ? each.picture.width / each.picture.height
+        : aspect,
+    };
+    const box =
+      'block max-h-64 w-full overflow-hidden rounded-(--radius-item) bg-muted';
+    if (each.picture) {
+      const {id, width, height} = each.picture;
+      return (
+        <button
+          key={each.name}
+          type="button"
+          style={style}
+          className={cn('nodrag', box)}
+          aria-label={`Open the ${each.kind} of “${node}”, ${width} × ${height}`}
+          onClick={() => lab.view(id)}
+        >
+          <Picture id={id} alt="" className="size-full" />
+        </button>
+      );
+    }
+    return (
+      <div key={each.name} style={style} className={box}>
+        {each.preview && (
+          <Shown
+            src={each.preview.data}
+            alt={`Preview of “${node}”, step ${each.preview.step} of ${each.preview.total_steps}`}
+            className="size-full object-contain"
+          />
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <section
+      aria-label={`Pictures of “${node}”`}
+      className="flex flex-col gap-2"
+    >
+      <div className="-my-1 flex min-h-7 items-center gap-2 text-caption text-muted-foreground">
+        <span className="font-medium text-foreground">{title}</span>
+        {detail && <span className="min-w-0 flex-1 truncate">{detail}</span>}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="nodrag ml-auto"
+          aria-expanded={!hidden}
+          aria-label={`${hidden ? 'Show' : 'Hide'} the pictures of “${node}”`}
+          onClick={() =>
+            lab.change(doc => setPicturesHidden(doc, node, !hidden))
+          }
+        >
+          <ChevronDownIcon
+            className={cn(
+              'transition-transform duration-(--duration-fast) ease-out',
+              hidden && '-rotate-90',
+            )}
+          />
+        </Button>
+      </div>
+      {!hidden && (
+        <div
+          className={cn(
+            'flex flex-col gap-2 transition-opacity duration-(--duration-fast) ease-out',
+            stale && 'opacity-50',
+          )}
+        >
+          {frames.length > 0
+            ? frames.map(frame)
+            : frame({name: 'preview', label: 'Preview', kind: 'picture'})}
+        </div>
+      )}
+    </section>
+  );
+}
+
 /** What the node made in the run, or is making. */
 function Made({
   node,
@@ -902,16 +1089,15 @@ function Made({
   run: NodeRun | undefined;
 }) {
   const lab = useLab();
-  if (!run) return null;
-  const outputs = {...run.outputs};
-  // A preview shows the picture it is given, as the node that made it has it.
-  const shown = data.inputs?.images;
-  const preview =
-    type.type === 'lab.preview_image' || type.type === 'comfy.preview_image';
-  if (preview && isLink(shown)) {
-    const made = lab.run?.nodes[shown.from]?.outputs?.[shown.output];
-    if (made) outputs.images = made;
+  const pictures = <Pictures node={node} type={type} data={data} run={run} />;
+  if (!run) {
+    return (
+      <div className="flex flex-col gap-2 border-t px-4 py-3 empty:hidden">
+        {pictures}
+      </div>
+    );
   }
+  const outputs = {...run.outputs};
   const text =
     run.state === 'running'
       ? run.text
@@ -924,9 +1110,6 @@ function Made({
     outputs.seed?.type === 'number'
       ? outputs.seed.value
       : null;
-  const pictures = Object.values(outputs).flatMap(output =>
-    output.type === 'image' ? [output] : [],
-  );
   // Generate image and KSampler alike say the seed they drew.
   const seed =
     (type.type === 'model.generate_image' || type.type === 'sd.sampler') &&
@@ -949,17 +1132,7 @@ function Made({
           This run: <span className="font-mono">{drawn}</span>
         </p>
       )}
-      {pictures.map(picture => (
-        <button
-          key={picture.id}
-          type="button"
-          className="nodrag overflow-hidden rounded-(--radius-item) bg-muted"
-          aria-label={`Open the picture of “${node}”, ${picture.width} × ${picture.height}`}
-          onClick={() => lab.view(picture.id)}
-        >
-          <Picture id={picture.id} alt="" className="max-h-64 w-full" />
-        </button>
-      ))}
+      {pictures}
       {seed !== null && (
         <p className="flex min-h-7 items-center gap-2 text-caption text-muted-foreground">
           <span>

@@ -1224,7 +1224,7 @@
             "default": {}
           },
           "ui": {
-            "$ref": "#/components/schemas/Position",
+            "$ref": "#/components/schemas/NodeUi",
             "default": {
               "x": 0.0,
               "y": 0.0
@@ -1237,7 +1237,7 @@
           "type"
         ],
         "title": "Node",
-        "description": "A node of a workflow.\n\nAttributes:\n    type: Its type, e.g. `model.chat`; see `GET /node-types`.\n    version: The version of its type it was made with.\n    inputs: Its inputs by name: a literal, or a link to an output.\n    ui: Where it sits on the canvas."
+        "description": "A node of a workflow.\n\nAttributes:\n    type: Its type, e.g. `model.chat`; see `GET /node-types`.\n    version: The version of its type it was made with.\n    inputs: Its inputs by name: a literal, or a link to an output.\n    ui: Where it sits on the canvas, and how."
       },
       "NodeEvent": {
         "properties": {
@@ -1285,6 +1285,16 @@
               }
             ],
             "title": "Text"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Preview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "outputs": {
             "anyOf": [
@@ -1349,7 +1359,7 @@
           "state"
         ],
         "title": "NodeEvent",
-        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes.\n    outputs: What it made, once `done` or `cached`.\n    notes: What its model gave up or changed to make it, once `done`,\n        for people: a hires fix drawn smaller than asked, say.\n    error: Why it failed."
+        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes.\n    preview: The picture so far, while it samples one: live only.\n    outputs: What it made, once `done` or `cached`.\n    notes: What its model gave up or changed to make it, once `done`,\n        for people: a hires fix drawn smaller than asked, say.\n    error: Why it failed."
       },
       "NodeType": {
         "properties": {
@@ -1462,6 +1472,29 @@
         ],
         "title": "NodeType",
         "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,\n        `sd.*` for ComfyUI's classic nodes, which run in a model\n        manager call, and `comfy.*` for ComfyUI's picture, mask and\n        value nodes, each run as the Lab op it is the twin of.\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's for its nodes.\n    cached: Its result is kept, and reused while what it takes is the\n        same; the rest cost less than a lookup, or act each time.\n    seeded: It is asked again each run unless given a seed."
+      },
+      "NodeUi": {
+        "properties": {
+          "x": {
+            "type": "number",
+            "title": "X",
+            "default": 0
+          },
+          "y": {
+            "type": "number",
+            "title": "Y",
+            "default": 0
+          },
+          "pictures_hidden": {
+            "type": "boolean",
+            "title": "Pictures Hidden",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "NodeUi",
+        "description": "How a node sits on the canvas.\n\nAttributes:\n    x: Where, in canvas pixels.\n    y: Where, in canvas pixels.\n    pictures_hidden: Whether the pictures it shows under itself, what\n        it made and its previews, are folded away. Left out when\n        False."
       },
       "NumberOutput": {
         "properties": {
@@ -1729,23 +1762,29 @@
         "title": "PictureIn",
         "description": "A picture to upload.\n\nAttributes:\n    data: A PNG, JPEG or WebP, in base64 or as a `data:` URL."
       },
-      "Position": {
+      "Preview": {
         "properties": {
-          "x": {
-            "type": "number",
-            "title": "X",
-            "default": 0
+          "data": {
+            "type": "string",
+            "title": "Data"
           },
-          "y": {
-            "type": "number",
-            "title": "Y",
-            "default": 0
+          "step": {
+            "type": "integer",
+            "title": "Step"
+          },
+          "total_steps": {
+            "type": "integer",
+            "title": "Total Steps"
           }
         },
-        "additionalProperties": false,
         "type": "object",
-        "title": "Position",
-        "description": "Where a node sits on the canvas, in canvas pixels."
+        "required": [
+          "data",
+          "step",
+          "total_steps"
+        ],
+        "title": "Preview",
+        "description": "A look at a picture while a node samples it; never saved.\n\nAttributes:\n    data: A `data:` URL of a small WebP, at most 256 pixels a side.\n    step: The sampling step it shows.\n    total_steps: The steps of the node's pass."
       },
       "Problem": {
         "properties": {

@@ -619,8 +619,8 @@ first-party module with no private doors: its model nodes use its own slots
 - **Workflows** are the person's items, saved as Bloom's own versioned
   JSON: `{"bloom_workflow": 1, "name", "nodes": {<id>: {"type", "version",
   "inputs": {<name>: <literal> | {"from": <node>, "output": <name>}},
-  "ui": {"x", "y"}}}}`. Inputs go by name, never by position; node ids are
-  stable names. Saving checks the shape and answers `invalid_workflow` with
+  "ui": {"x", "y", "pictures_hidden"?}}}}`. Inputs go by name, never by
+  position; node ids are stable names. Saving checks the shape and answers `invalid_workflow` with
   `errors[{node, input, code, detail}]` (`invalid_node_id`,
   `unknown_node_type`, `unknown_input`, `unknown_output`, `missing_node`,
   `invalid_value`, `type_mismatch`, `cycle`, `too_large`); running also
@@ -751,7 +751,10 @@ first-party module with no private doors: its model nodes use its own slots
   for people, `skipped`, `cancelled`; with its outputs), served as SSE with
   `seq` ids and replayed after `after` or `Last-Event-ID`; the stream of a
   run that has ended ends after the replay. Progress (a fraction, a chat's
-  text so far) comes live, without an id, and is not kept. It has the
+  text so far, a sampling picture's preview from the manager, on the
+  Generate image or the KSampler of the pass it comes from) comes live,
+  without an id, and is not kept. Each node that made a picture or a mask
+  shows it under itself; a node folded into a segment has none. It has the
   shape of a conversation's log, so a platform run store can replace it
   without changing the Lab's API.
 - **Media stays inside the Lab.** Pictures (uploads, results, the gallery)

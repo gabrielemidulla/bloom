@@ -201,10 +201,12 @@ function useHistory(initial: WorkflowIn) {
 /**
  * A run as its log tells it, from the start: what a run did is read again
  * on opening, and a dropped stream resumes after the last saved event.
+ * A run started here keeps what the one before showed, until it shows anew.
  */
 function useRunView(run: Run | null): RunView | null {
   const bloom = useBloom();
   const [view, setView] = useState<RunView | null>(null);
+  const last = useRef<RunView | null>(null);
   const id = run?.id;
   const state = run?.state;
   useEffect(() => {
@@ -214,7 +216,8 @@ function useRunView(run: Run | null): RunView | null {
     }
     let left = false;
     let reading: AbortController | undefined;
-    let current = started(state);
+    let current = started(state, last.current);
+    last.current = current;
     setView(current);
 
     async function follow() {
@@ -235,6 +238,7 @@ function useRunView(run: Run | null): RunView | null {
             for await (const entry of readEntries(response)) {
               wait = RECONNECT_MS;
               current = apply(current, entry);
+              last.current = current;
               setView(current);
             }
           }

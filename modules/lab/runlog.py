@@ -1,9 +1,10 @@
 """A run's events: saved in order, handed to readers as they happen.
 
 The log has the shape of a conversation's in the Assistant: `seq` from 1,
-replay after a `seq`, then the live tail. Progress is live only: a reader
-gets the latest of each node's when it joins, and the saved event that
-ends the node replaces it.
+replay after a `seq`, then the live tail. Progress, and the preview of a
+picture being sampled, are live only, never saved: a reader gets the
+latest of each node's when it joins, and the node's next saved event
+replaces it.
 """
 
 import asyncio
@@ -73,6 +74,20 @@ Output = Annotated[
 ]
 
 
+class Preview(pydantic.BaseModel):
+    """A look at a picture while a node samples it; never saved.
+
+    Attributes:
+        data: A `data:` URL of a small WebP, at most 256 pixels a side.
+        step: The sampling step it shows.
+        total_steps: The steps of the node's pass.
+    """
+
+    data: str
+    step: int
+    total_steps: int
+
+
 class RunEvent(pydantic.BaseModel):
     """The run moved on.
 
@@ -97,6 +112,7 @@ class NodeEvent(pydantic.BaseModel):
             failed).
         progress: How far it is, from 0 to 1, when it says.
         text: The text it has written so far, while a model writes.
+        preview: The picture so far, while it samples one: live only.
         outputs: What it made, once `done` or `cached`.
         notes: What its model gave up or changed to make it, once `done`,
             for people: a hires fix drawn smaller than asked, say.
@@ -108,6 +124,7 @@ class NodeEvent(pydantic.BaseModel):
     state: NodeState
     progress: float | None = None
     text: str | None = None
+    preview: Preview | None = None
     outputs: dict[str, Output] | None = None
     notes: list[str] | None = None
     error: Failure | None = None
@@ -179,9 +196,23 @@ class Log:
             return entry
 
     def tell(self, event: NodeEvent) -> None:
-        """Hands readers a node's progress, without saving it."""
+        """Hands readers a node's progress or preview, without saving it.
+
+        A reader who joins later gets the latest of each at once.
+        """
         entry = Entry(seq=self.last, at=now(), live=True, event=event)
-        self.progress[event.node] = entry
+        before = self.progress.get(event.node)
+        kept = entry
+        if before is not None:
+            told = {
+                name: value
+                for name in ("progress", "text", "preview")
+                if (value := getattr(event, name)) is not None
+            }
+            kept = entry.model_copy(
+                update={"event": before.event.model_copy(update=told)}
+            )
+        self.progress[event.node] = kept
         self._publish(entry)
 
     def _publish(self, entry: Entry | None) -> None:

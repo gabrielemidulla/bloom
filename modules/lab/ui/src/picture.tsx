@@ -46,7 +46,7 @@ export function Picture({
 }) {
   const url = useFile(`/pictures/${id}${full ? '' : '/thumbnail'}`);
   return url ? (
-    <img src={url} alt={alt} className={cn('object-contain', className)} />
+    <Shown src={url} alt={alt} className={cn('object-contain', className)} />
   ) : (
     <span
       role="img"
@@ -58,6 +58,32 @@ export function Picture({
     >
       <ImageIcon className="size-5" />
     </span>
+  );
+}
+
+/** An image that fades in once decoded, never blocking what is drawn. */
+export function Shown({
+  src,
+  alt,
+  className,
+}: {
+  src: string;
+  alt: string;
+  className?: string;
+}) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <img
+      src={src}
+      alt={alt}
+      decoding="async"
+      onLoad={() => setLoaded(true)}
+      className={cn(
+        'transition-opacity duration-(--duration-fast) ease-out',
+        loaded ? 'opacity-100' : 'opacity-0',
+        className,
+      )}
+    />
   );
 }
 
