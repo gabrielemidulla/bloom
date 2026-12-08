@@ -283,7 +283,9 @@ test("each simple picture node has ComfyUI's twin in Advanced", async ({
 
   // Picture is Simple's alone, Load Image Advanced's.
   await menu.getByRole('radio', {name: 'Simple'}).click();
-  await expect(simple.getByRole('option', {name: 'Picture'})).toBeVisible();
+  await expect(
+    simple.getByRole('option', {name: 'Picture', exact: true}),
+  ).toBeVisible();
   await expect(simple.getByRole('option', {name: 'Load Image'})).toHaveCount(0);
   // ComfyUI's name in Simple finds nothing there, and says where it is.
   await find.fill('LoadImage');
@@ -293,7 +295,9 @@ test("each simple picture node has ComfyUI's twin in Advanced", async ({
     advanced.getByRole('option', {name: 'Load Image', selected: true}),
   ).toBeVisible();
   await find.fill('');
-  await expect(advanced.getByRole('option', {name: 'Picture'})).toHaveCount(0);
+  await expect(
+    advanced.getByRole('option', {name: 'Picture', exact: true}),
+  ).toHaveCount(0);
   for (const section of ['Image', 'Mask', 'Utilities']) {
     await expect(
       advanced.getByRole('group', {name: section, exact: true}),
