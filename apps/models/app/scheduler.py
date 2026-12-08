@@ -713,6 +713,7 @@ class Scheduler:
             # It holds more in place for this request.
             instance.spec, instance.placement = decided.spec, decided.placement
             instance.reserved_mb = decided.grant_mb
+            instance.room_for = decided.room_for
         if decided.notes:
             instance.notes = (
                 *(n for n in instance.notes if n.code != "cpu"),
