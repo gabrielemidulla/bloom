@@ -51,6 +51,7 @@ import {
   type ReactNode,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -63,16 +64,20 @@ import {
   isLink,
   limits,
   loraOffer,
+  outputType,
   role as roleOf,
   refusal,
   setInput,
   setPicturesHidden,
   type Socket,
+  source,
   supported,
   unconvertible,
   type Value,
 } from './graph';
+import {Comparer} from './comparer';
 import {useLab} from './lab';
+import {type Output, type Shown as ShownValue, shownValues} from './made';
 import {Picture, Shown} from './picture';
 import type {NodeRun, Outputs} from './run';
 
@@ -89,7 +94,10 @@ const FOLD = 6;
 
 /** A socket type's colour, as a `--socket` its marks and wires read. */
 export function socketColour(type: Socket): CSSProperties {
-  return {'--socket': `var(--socket-${type})`} as CSSProperties;
+  // A Reroute nothing feeds yet carries anything, in no colour of its own.
+  const colour =
+    type === 'any' ? 'var(--muted-foreground)' : `var(--socket-${type})`;
+  return {'--socket': colour} as CSSProperties;
 }
 
 // A socket's colour says what it carries, its shape says it again without
@@ -106,6 +114,7 @@ const SHAPE: Record<Socket, string> = {
   vae: HANDLE,
   conditioning: HANDLE,
   latent: HANDLE,
+  any: 'rounded-full',
 };
 
 /** A socket's mark off the canvas: in the legend and a step's from-line. */
@@ -726,18 +735,21 @@ function NumberField({
 /** Where a wired input on a step of the list takes its value from. */
 function From({link}: {link: Link}) {
   const {doc, types} = useLab();
-  const source = types.get(doc.nodes?.[link.from]?.type ?? '');
-  const output = source?.outputs?.find(each => each.name === link.output);
+  const carries = outputType(doc, types, link);
+  // Through any Reroutes, the node it comes from.
+  const from = source(doc, types, link) ?? link;
+  const node = types.get(doc.nodes?.[from.from]?.type ?? '');
+  const output = node?.outputs?.find(each => each.name === from.output);
   // Two CLIP Text Encodes, or Pictures, are told apart by what they are
   // for, first, as their headers tell them apart.
-  const side = roleOf(doc, link.from);
+  const side = roleOf(doc, from.from);
   const said =
-    (source?.title ?? 'A missing node') +
+    (node?.title ?? 'A missing node') +
     (side ? ` (${ROLE[side].label})` : '') +
     (output ? ` · ${output.label}` : '');
   return (
     <span className="flex min-w-0 flex-1 items-center justify-end gap-1.5 text-caption text-muted-foreground">
-      {output && <SocketMark type={output.type} />}
+      {carries && <SocketMark type={carries} />}
       <span className="truncate" title={said}>
         {said}
       </span>
@@ -946,14 +958,173 @@ function framed(
     : [];
 }
 
+/** What a node shows of one run: pictures, texts and numbers, or two. */
+interface Showing {
+  frames: Framed[];
+  values: ShownValue[];
+  /** An Image Comparer's two pictures, `image_a` and `image_b`. */
+  compared: [Made, Made] | null;
+}
+
+const COMPARER = 'comfy.rgthree.image_comparer';
+
+/** What a node shows of a run, reading what it is given with `read`. */
+function showing(
+  type: NodeType,
+  data: Node,
+  run: NodeRun,
+  read: (link: Link) => Output | undefined,
+): Showing {
+  const made = (link: Link) => {
+    const output = read(link);
+    return output?.type === 'image' ? output : undefined;
+  };
+  let compared: [Made, Made] | null = null;
+  if (type.type === COMPARER) {
+    const [a, b] = ['image_a', 'image_b'].map(name => {
+      const link = data.inputs?.[name];
+      return isLink(link) ? made(link) : undefined;
+    });
+    if (a && b) compared = [a, b];
+  }
+  return {
+    frames: framed(type, data, run, made),
+    values: shownValues(type, data, run.outputs, read),
+    compared,
+  };
+}
+
+function empty(shown: Showing): boolean {
+  return !shown.frames.length && !shown.values.length && !shown.compared;
+}
+
+// A text shows on one line beside its label when it is this short.
+const SHORT = 32;
+// A text shows this many lines until it is opened.
+const CLAMP = 'line-clamp-4';
+
+/** Copies a text, and says so for a moment. */
+function CopyButton({text, label}: {text: string; label: string}) {
+  const bloom = useBloom();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className={cn('nodrag -my-1 shrink-0', QUIET)}
+      aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
+      onClick={() =>
+        copyText(text).then(
+          () => setCopied(true),
+          () =>
+            bloom.toast(
+              'The page may not copy here. Select the text and copy it.',
+              'error',
+            ),
+        )
+      }
+    >
+      {copied ? <CheckIcon /> : <CopyIcon />}
+    </Button>
+  );
+}
+
 /**
- * What a node shows under its fields: the pictures it made, or the one it
- * samples coming along, at the node's width with its proportions. A node
- * that showed one keeps it through the next run, dimmed, until it shows
- * anew or settles, so the canvas does not jump; a new picture comes in
- * over what was there. A chevron folds them away, saved with the workflow.
+ * A text or number a node made, on a line with its label: a number in
+ * figures of one width; a text beside it when short, else under it, cut
+ * to a few lines that open with Show all, with a button that copies it.
  */
-function Pictures({
+function ValueRow({node, value}: {node: string; value: ShownValue}) {
+  const [open, setOpen] = useState(false);
+  const [over, setOver] = useState(false);
+  const body = useRef<HTMLParagraphElement>(null);
+  const id = useId();
+  const block =
+    value.kind === 'text' &&
+    (value.text.length > SHORT || value.text.includes('\n'));
+  useLayoutEffect(() => {
+    const at = body.current;
+    if (!at || open) return;
+    setOver(at.scrollHeight > at.clientHeight + 1);
+  }, [value.text, open]);
+  const what = `the ${value.label.toLowerCase()} of “${node}”`;
+  const label = (
+    <span className="min-w-0 shrink-0 text-muted-foreground">
+      {value.label}
+    </span>
+  );
+  if (!block) {
+    return (
+      <div className="group/row flex min-h-7 items-center gap-2">
+        {label}
+        <span
+          className={cn(
+            'ml-auto min-w-0 truncate text-right select-text',
+            value.kind === 'number' && 'tabular-nums',
+            value.text === '' && 'text-muted-foreground italic',
+          )}
+          title={value.text}
+        >
+          {value.text === '' ? 'Empty' : value.text}
+        </span>
+        {value.kind === 'text' && value.text !== '' && (
+          <CopyButton text={value.text} label={what} />
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="group/row flex flex-col gap-1">
+      <div className="flex min-h-7 items-center gap-2">
+        {label}
+        <span className="ml-auto" />
+        <CopyButton text={value.text} label={what} />
+      </div>
+      <p
+        id={id}
+        ref={body}
+        className={cn(
+          'nodrag cursor-text whitespace-pre-wrap select-text',
+          open ? 'nowheel max-h-64 overflow-y-auto' : CLAMP,
+        )}
+      >
+        {value.text}
+      </p>
+      {(over || open) && (
+        <button
+          type="button"
+          className="nodrag self-start text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          aria-expanded={open}
+          aria-controls={id}
+          onClick={() => setOpen(now => !now)}
+        >
+          {open ? 'Show less' : 'Show all'}
+        </button>
+      )}
+      {value.length && (
+        <p className="text-muted-foreground">
+          The first {value.text.length.toLocaleString('en')} of{' '}
+          {value.length.toLocaleString('en')} characters.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * What a node shows under its fields of a run: the pictures it made, or
+ * the one it samples coming along, at the node's width with its
+ * proportions, and its texts and numbers. A node that showed something
+ * keeps it through the next run, dimmed, until it shows anew or settles,
+ * so the canvas does not jump; a new picture comes in over what was
+ * there. A chevron folds it all away, saved with the workflow.
+ */
+function Results({
   node,
   type,
   data,
@@ -966,30 +1137,42 @@ function Pictures({
 }) {
   const lab = useLab();
   const id = useId();
+  // What a node is given, through any Reroutes on its way.
+  const reader =
+    (nodes: Record<string, NodeRun> | undefined) => (link: Link) => {
+      const found = source(lab.doc, lab.types, link);
+      return found ? nodes?.[found.from]?.outputs?.[found.output] : undefined;
+    };
+  const read = reader(lab.run?.nodes);
+  const before = lab.run?.before[node];
+  const kept = reader({...lab.run?.before, ...lab.run?.nodes});
+  const now = run ? showing(type, data, run, read) : null;
+  const settled = run && run.state !== 'running' && run.state !== 'waiting';
+  const stale = (!now || empty(now)) && !settled && before !== undefined;
+  const shown = stale ? showing(type, data, before, kept) : now;
+  if (!shown || empty(shown)) return null;
+  const {frames, values, compared} = shown;
+  // What each frame showed before, for its new picture to come in over.
+  const under = before ? showing(type, data, before, kept).frames : [];
   const made = (link: Link) => {
-    const output = lab.run?.nodes[link.from]?.outputs?.[link.output];
+    const output = read(link);
     return output?.type === 'image' ? output : undefined;
   };
-  const before = lab.run?.before[node];
-  const now = run ? framed(type, data, run, made) : [];
-  const settled = run && run.state !== 'running' && run.state !== 'waiting';
-  const stale = now.length === 0 && !settled && before !== undefined;
-  const frames = stale ? framed(type, data, before, made) : now;
-  if (frames.length === 0) return null;
-  // What each frame showed before, for its new picture to come in over.
-  const under = before ? framed(type, data, before, made) : [];
-
   const aspect = SAMPLING.has(type.type)
     ? drawnAspect(lab.doc, node, lab.types, made)
     : 1;
   const hidden = data.ui?.pictures_hidden === true;
   const [first] = frames;
-  const title = frames.map(each => each.label).join(' and ');
+  const title = compared
+    ? 'Image b and Image a'
+    : frames.length
+      ? frames.map(each => each.label).join(' and ')
+      : 'Results';
   const detail = stale
     ? 'Last run'
-    : first.preview
+    : first?.preview
       ? `Step ${first.preview.step} of ${first.preview.total_steps}`
-      : first.picture && frames.length === 1
+      : first?.picture && frames.length === 1
         ? `${first.picture.width} × ${first.picture.height}`
         : null;
   const frame = (each: Framed, index: number) => {
@@ -1043,7 +1226,7 @@ function Pictures({
 
   return (
     <section
-      aria-label={`Pictures of “${node}”`}
+      aria-label={`Results of “${node}”`}
       className="flex flex-col gap-2"
     >
       <div className="-my-1 flex min-h-7 items-center gap-2 text-caption text-muted-foreground">
@@ -1055,7 +1238,7 @@ function Pictures({
           className="nodrag ml-auto"
           aria-expanded={!hidden}
           aria-controls={id}
-          aria-label={`${hidden ? 'Show' : 'Hide'} the pictures of “${node}”`}
+          aria-label={`${hidden ? 'Show' : 'Hide'} what “${node}” made`}
           onClick={() => lab.keep(doc => setPicturesHidden(doc, node, !hidden))}
         >
           <ChevronDownIcon
@@ -1074,7 +1257,30 @@ function Pictures({
           stale && 'opacity-50',
         )}
       >
-        {!hidden && frames.map(frame)}
+        {!hidden && (
+          <>
+            {frames.map(frame)}
+            {compared && (
+              <Comparer
+                node={node}
+                a={compared[0]}
+                b={compared[1]}
+                onOpen={lab.view}
+              />
+            )}
+            {values.length > 0 && (
+              <div
+                role="group"
+                aria-label={`Text and numbers of “${node}”`}
+                className="flex flex-col gap-1 text-caption"
+              >
+                {values.map(value => (
+                  <ValueRow key={value.name} node={node} value={value} />
+                ))}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </section>
   );
@@ -1093,21 +1299,17 @@ function Made({
   run: NodeRun | undefined;
 }) {
   const lab = useLab();
-  const pictures = <Pictures node={node} type={type} data={data} run={run} />;
+  const results = <Results node={node} type={type} data={data} run={run} />;
   if (!run) {
     return (
       <div className="flex flex-col gap-2 border-t px-4 py-3 empty:hidden">
-        {pictures}
+        {results}
       </div>
     );
   }
   const outputs = {...run.outputs};
-  const text =
-    run.state === 'running'
-      ? run.text
-      : type.type === 'model.chat' || type.type === 'lab.template'
-        ? outputs.text?.type === 'text' && outputs.text.value
-        : null;
+  // A chat's answer as it is written; once made, it is one of the results.
+  const text = run.state === 'running' ? run.text : null;
   const drawn =
     type.type === 'lab.seed' &&
     !given(data.inputs?.seed) &&
@@ -1136,7 +1338,7 @@ function Made({
           This run: <span className="font-mono">{drawn}</span>
         </p>
       )}
-      {pictures}
+      {results}
       {seed !== null && (
         <p className="flex min-h-7 items-center gap-2 text-caption text-muted-foreground">
           <span>
@@ -1183,6 +1385,98 @@ const ROLE = {
  * A node: on the canvas with its sockets, or as a step of the phone's list
  * without them, where each wired input says where it takes from.
  */
+/**
+ * A Reroute on the canvas: a pill with a socket in and one out, in the
+ * colour of what it passes on, to lead a wire around the graph. It takes
+ * no settings, and it is no step of a run.
+ */
+function Reroute({
+  id,
+  type,
+  selected,
+}: {
+  id: string;
+  type: NodeType;
+  selected: boolean;
+}) {
+  const lab = useLab();
+  const wired = isLink(lab.doc.nodes?.[id]?.inputs?.input);
+  const carries =
+    outputType(lab.doc, lab.types, {from: id, output: 'output'}) ?? 'any';
+  const linked = Object.values(lab.doc.nodes ?? {}).some(other =>
+    Object.values(other.inputs ?? {}).some(
+      value => isLink(value) && value.from === id,
+    ),
+  );
+  const problems = lab.problems[id] ?? [];
+  const [input] = type.inputs ?? [];
+  return (
+    <div
+      className={cn(
+        'group/row relative flex h-9 w-14 items-center justify-center rounded-full border bg-card text-card-foreground shadow-(--shadow-raised) transition-colors duration-(--duration-fast) ease-out',
+        selected && 'border-input',
+        problems.length > 0 && 'border-destructive',
+      )}
+    >
+      <Socket
+        kind="target"
+        name="input"
+        type={carries}
+        label="Input in"
+        connected={wired}
+      />
+      {!wired && input && <ConnectMenu node={id} input={input} quiet />}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={cn('nodrag', QUIET)}
+            aria-label={`More for “${id}”`}
+          >
+            <EllipsisIcon />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="center">
+          <DropdownMenuLabel className="font-mono text-caption font-normal text-muted-foreground">
+            {id}
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => lab.duplicate(id)}>
+            <CopyIcon />
+            Duplicate
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => lab.remove(id)}
+          >
+            <Trash2Icon />
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Socket
+        kind="source"
+        name="output"
+        type={carries}
+        label="Output out"
+        connected={linked}
+      />
+      {problems.length > 0 && (
+        <ul
+          role="alert"
+          className="absolute top-full left-1/2 mt-2 flex w-56 -translate-x-1/2 flex-col gap-1 text-center text-caption text-destructive"
+        >
+          {problems.map(problem => (
+            <li key={`${problem.input}.${problem.code}`}>{problem.detail}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function NodeCard({
   id,
   selected = false,
@@ -1197,6 +1491,9 @@ export function NodeCard({
   const data = lab.doc.nodes?.[id];
   const type = data && lab.types.get(data.type);
   if (!data || !type) return null;
+  if (type.passes_on && sockets) {
+    return <Reroute id={id} type={type} selected={selected} />;
+  }
   const run = lab.run?.nodes[id];
   const problems = lab.problems[id] ?? [];
   // Of sockets alike (the reference pictures), the set ones and one more.
@@ -1297,7 +1594,7 @@ export function NodeCard({
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             {/* It runs in the call of the VAE Decode it feeds. */}
-            {!type.folded && (
+            {!type.folded && !type.passes_on && (
               <DropdownMenuItem onSelect={() => lab.runTo(id)}>
                 <PlayIcon />
                 Run to here

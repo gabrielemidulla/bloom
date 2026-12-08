@@ -41,7 +41,9 @@ def _data_url(width: int = 64, height: int = 48, kind: str = "PNG") -> str:
 
 def test_every_node_that_runs_on_its_own_has_its_run() -> None:
     assert set(nodes.RUNS) == {
-        spec.type for spec in workflow.NODE_TYPES if not spec.folded
+        spec.type
+        for spec in workflow.NODE_TYPES
+        if not spec.folded and not spec.passes_on
     }
 
 
@@ -134,6 +136,7 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
         "comfy.primitive_string_multiline",
         "comfy.primitive_int",
         "comfy.primitive_float",
+        "comfy.reroute",
         "comfy.essentials.simple_math",
         "comfy.essentials.get_image_size",
         "comfy.essentials.image_resize",
@@ -149,6 +152,7 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
         "comfy.custom_scripts.math_expression",
         "comfy.custom_scripts.constrain_image",
         "comfy.custom_scripts.string_function",
+        "comfy.custom_scripts.show_text",
         "comfy.was.image_blank",
         "comfy.was.image_levels_adjustment",
         "comfy.was.image_filter_adjustments",
@@ -158,6 +162,8 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
         "comfy.kjnodes.grow_mask_with_blur",
         "comfy.kjnodes.color_match_v2",
         "comfy.kjnodes.image_concatenate",
+        "comfy.rgthree.display_any",
+        "comfy.rgthree.image_comparer",
     }
     # A pack's node says its pack, and is found by the pack's class name.
     resize = types["comfy.essentials.image_resize"]

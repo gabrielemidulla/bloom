@@ -28,6 +28,9 @@ _READER_BACKLOG = 1000
 # How far behind a reader may be and still be handed previews: each is up
 # to 64 KiB, so a stalled reader holds at most half a megabyte of them.
 _PREVIEWS_BEHIND = 8
+# The most characters of a node's text an event carries, made or being
+# written: its first, which the page shows under the node.
+SHOWN_TEXT = 10_000
 
 
 class Failure(pydantic.BaseModel):
@@ -43,10 +46,20 @@ class Failure(pydantic.BaseModel):
 
 
 class TextOutput(pydantic.BaseModel):
-    """Text a node made."""
+    """Text a node made.
+
+    Attributes:
+        value: The text; in an event, at most its first `SHOWN_TEXT`
+            characters.
+        length: Its whole length, when an event has only its start: the
+            nodes it feeds get all of it.
+    """
 
     type: Literal["text"] = "text"
     value: str
+    length: int | None = pydantic.Field(
+        default=None, exclude_if=lambda length: length is None
+    )
 
 
 class NumberOutput(pydantic.BaseModel):
@@ -75,6 +88,28 @@ Output = Annotated[
     TextOutput | NumberOutput | ImageOutput,
     pydantic.Field(discriminator="type"),
 ]
+
+
+def shown(outputs: dict[str, Output]) -> dict[str, Output]:
+    """Outputs as an event carries them: text cut to `SHOWN_TEXT`.
+
+    A node's text may be up to `workflow.MAX_MADE_TEXT` characters, and a
+    run has up to 200 nodes: its log, and each page that follows it,
+    holds only what a person reads under a node.
+    """
+    return {
+        name: (
+            output.model_copy(
+                update={
+                    "value": output.value[:SHOWN_TEXT],
+                    "length": len(output.value),
+                }
+            )
+            if isinstance(output, TextOutput) and len(output.value) > SHOWN_TEXT
+            else output
+        )
+        for name, output in outputs.items()
+    }
 
 
 class Preview(pydantic.BaseModel):
@@ -114,9 +149,11 @@ class NodeEvent(pydantic.BaseModel):
             inputs), `failed`, `cancelled`, or `skipped` (a node it needs
             failed).
         progress: How far it is, from 0 to 1, when it says.
-        text: The text it has written so far, while a model writes.
+        text: The text it has written so far, while a model writes: at
+            most its first `SHOWN_TEXT` characters.
         preview: The picture so far, while it samples one: live only.
-        outputs: What it made, once `done` or `cached`.
+        outputs: What it made, once `done` or `cached`; its text cut as
+            `shown` cuts it.
         notes: What its model gave up or changed to make it, once `done`,
             for people: a hires fix drawn smaller than asked, say.
         error: Why it failed.
@@ -131,6 +168,18 @@ class NodeEvent(pydantic.BaseModel):
     outputs: dict[str, Output] | None = None
     notes: list[str] | None = None
     error: Failure | None = None
+
+    @pydantic.field_validator("text")
+    @classmethod
+    def _cut_text(cls, text: str | None) -> str | None:
+        return text and text[:SHOWN_TEXT]
+
+    @pydantic.field_validator("outputs")
+    @classmethod
+    def _cut_outputs(
+        cls, outputs: dict[str, Output] | None
+    ) -> dict[str, Output] | None:
+        return outputs and shown(outputs)
 
 
 Event = Annotated[RunEvent | NodeEvent, pydantic.Field(discriminator="type")]

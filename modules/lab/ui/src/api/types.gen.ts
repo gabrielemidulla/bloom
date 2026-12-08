@@ -223,7 +223,7 @@ export type InputSpec = {
     /**
      * Type
      */
-    type?: 'text' | 'number' | 'image' | 'mask' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | null;
+    type?: 'text' | 'number' | 'image' | 'mask' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | 'any' | null;
     field?: Field | null;
     /**
      * Required
@@ -401,9 +401,11 @@ export type Node = {
  * inputs), `failed`, `cancelled`, or `skipped` (a node it needs
  * failed).
  * progress: How far it is, from 0 to 1, when it says.
- * text: The text it has written so far, while a model writes.
+ * text: The text it has written so far, while a model writes: at
+ * most its first `SHOWN_TEXT` characters.
  * preview: The picture so far, while it samples one: live only.
- * outputs: What it made, once `done` or `cached`.
+ * outputs: What it made, once `done` or `cached`; its text cut as
+ * `shown` cuts it.
  * notes: What its model gave up or changed to make it, once `done`,
  * for people: a hires fix drawn smaller than asked, say.
  * error: Why it failed.
@@ -475,6 +477,8 @@ export type NodeEvent = {
  * cached: Its result is kept, and reused while what it takes is the
  * same; the rest cost less than a lookup, or act each time.
  * seeded: It is asked again each run unless given a seed.
+ * passes_on: It gives what it is given, as it is: a Reroute. It is
+ * no step of a run, which takes from what feeds it instead.
  */
 export type NodeType = {
     /**
@@ -492,7 +496,7 @@ export type NodeType = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities' | 'Custom Scripts' | 'Essentials' | 'KJNodes' | 'WAS Suite';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities' | 'Custom Scripts' | 'Essentials' | 'KJNodes' | 'rgthree' | 'WAS Suite';
     /**
      * Description
      */
@@ -529,6 +533,10 @@ export type NodeType = {
      * Seeded
      */
     seeded?: boolean;
+    /**
+     * Passes On
+     */
+    passes_on?: boolean;
     /**
      * Folded
      *
@@ -603,7 +611,7 @@ export type OutputSpec = {
     /**
      * Type
      */
-    type: 'text' | 'number' | 'image' | 'mask' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent';
+    type: 'text' | 'number' | 'image' | 'mask' | 'model' | 'clip' | 'vae' | 'conditioning' | 'latent' | 'any';
 };
 
 /**
@@ -923,6 +931,12 @@ export type Starter = {
  * TextOutput
  *
  * Text a node made.
+ *
+ * Attributes:
+ * value: The text; in an event, at most its first `SHOWN_TEXT`
+ * characters.
+ * length: Its whole length, when an event has only its start: the
+ * nodes it feeds get all of it.
  */
 export type TextOutput = {
     /**
@@ -933,6 +947,10 @@ export type TextOutput = {
      * Value
      */
     value: string;
+    /**
+     * Length
+     */
+    length?: number | null;
 };
 
 /**
@@ -1122,6 +1140,8 @@ export type WorkflowUpdate = {
  * cached: Its result is kept, and reused while what it takes is the
  * same; the rest cost less than a lookup, or act each time.
  * seeded: It is asked again each run unless given a seed.
+ * passes_on: It gives what it is given, as it is: a Reroute. It is
+ * no step of a run, which takes from what feeds it instead.
  */
 export type NodeTypeWritable = {
     /**
@@ -1139,7 +1159,7 @@ export type NodeTypeWritable = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities' | 'Custom Scripts' | 'Essentials' | 'KJNodes' | 'WAS Suite';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities' | 'Custom Scripts' | 'Essentials' | 'KJNodes' | 'rgthree' | 'WAS Suite';
     /**
      * Description
      */
@@ -1176,6 +1196,10 @@ export type NodeTypeWritable = {
      * Seeded
      */
     seeded?: boolean;
+    /**
+     * Passes On
+     */
+    passes_on?: boolean;
 };
 
 export type ListNodeTypesData = {

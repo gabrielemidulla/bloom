@@ -86,6 +86,8 @@ import {
   makeRoom,
   move,
   order,
+  outputType,
+  passesOn,
   refusal,
   removeNodes,
   setInput,
@@ -827,10 +829,9 @@ function Canvas({
 
   const edges: Edge[] = wires(doc).map(wire => {
     const edgeId = `${wire.to}.${wire.input}`;
+    // Through a Reroute, what it passes on.
     const type =
-      byType
-        .get(doc.nodes?.[wire.from]?.type ?? '')
-        ?.outputs?.find(output => output.name === wire.output)?.type ?? 'text';
+      outputType(doc, byType, {from: wire.from, output: wire.output}) ?? 'text';
     const selected = selectedEdges.has(edgeId);
     return {
       id: edgeId,
@@ -1011,16 +1012,19 @@ function Canvas({
               aria-label="Steps, in the order a run takes them"
               className="flex h-full flex-col gap-3 overflow-y-auto p-4"
             >
-              {order(doc).map(nodeId => (
-                <li
-                  key={nodeId}
-                  data-step={nodeId}
-                  tabIndex={-1}
-                  className="rounded-(--radius-card) outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <NodeCard id={nodeId} sockets={false} />
-                </li>
-              ))}
+              {/* A Reroute is no step: its wire's end names what feeds it. */}
+              {order(doc)
+                .filter(nodeId => !passesOn(doc, byType, nodeId))
+                .map(nodeId => (
+                  <li
+                    key={nodeId}
+                    data-step={nodeId}
+                    tabIndex={-1}
+                    className="rounded-(--radius-card) outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <NodeCard id={nodeId} sockets={false} />
+                  </li>
+                ))}
             </ol>
           ) : (
             painterKnown && (
