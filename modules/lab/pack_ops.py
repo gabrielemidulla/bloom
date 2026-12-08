@@ -10,6 +10,7 @@ the Lab refuses a picture too large before it makes it.
 
 from collections.abc import Callable
 import dataclasses
+import functools
 import math
 from typing import Literal
 
@@ -17,18 +18,26 @@ import numpy as np
 from PIL import Image
 from PIL import ImageEnhance
 from PIL import ImageFilter
+from PIL import ImageOps
 
 import ops
+import workflow
 
 Array = np.ndarray
 # A part of a picture: its left, top, right and bottom edges.
 Box = tuple[int, int, int, int]
-# ComfyUI's largest side, which Image Resize grows a side left at 0 to.
-MAX_RESOLUTION = 16384
 # Where a mask is cut in two, as the packs cut it.
 _HALF_WAY = 0.5
 # How far a cubic reaches, in input pixels, before it is widened.
 _CUBIC_REACH = 2
+# Above this many taps a blur goes through the Fourier transform, and
+# by blocks of this many columns.
+_FEW_TAPS = 31
+_BLOCK = 512
+# Sharpening goes by strips of this many rows.
+_ROWS = 128
+# A colour variance below this is none: 8-bit pictures have far more.
+_NO_SPREAD = 1e-14
 
 
 def _floats(picture: Image.Image) -> Array:
@@ -98,9 +107,13 @@ def resize_plan(
         # As the pack, a side left at 0 is free only when the picture is
         # smaller than the other side asks.
         if not width:
-            width = MAX_RESOLUTION if old_height < height else old_width
+            width = (
+                workflow.MAX_RESOLUTION if old_height < height else old_width
+            )
         if not height:
-            height = MAX_RESOLUTION if old_width < width else old_height
+            height = (
+                workflow.MAX_RESOLUTION if old_width < width else old_height
+            )
         ratio = min(width / old_width, height / old_height)
         new = round(old_width * ratio), round(old_height * ratio)
         if method == "pad":
@@ -376,20 +389,31 @@ def contrast_adaptive_sharpening(
     contrast of its 3 × 3 neighbourhood is already high; `amount` from 0
     to 1 sharpens more.
     """
-    values = np.pad(_floats(picture), ((1, 1), (1, 1), (0, 0)))
-    height, width = picture.height, picture.width
+    eight = np.pad(np.asarray(picture), ((1, 1), (1, 1), (0, 0)))
+    width = picture.width
+    out = np.empty((picture.height, width, 3), np.uint8)
+    # By strips of rows, so each step's floats stay small.
+    for top in range(0, picture.height, _ROWS):
+        height = min(_ROWS, picture.height - top)
+        values = _floats(eight[top : top + height + 2])
 
-    def at(row: int, col: int) -> Array:
-        return values[row : row + height, col : col + width]
+        def at(row: int, col: int, values=values, height=height) -> Array:
+            return values[row : row + height, col : col + width]
 
-    cross = [at(0, 1), at(1, 0), at(1, 1), at(1, 2), at(2, 1)]
-    corners = [at(0, 0), at(0, 2), at(2, 0), at(2, 2)]
-    low = np.minimum.reduce(cross) + np.minimum.reduce(corners)
-    high = np.maximum.reduce(cross) + np.maximum.reduce(corners)
-    strength = np.sqrt(np.minimum(low, 2 - high) / (high + np.float32(1e-5)))
-    weight = -strength * np.float32(amount * (1 / 5 - 1 / 8) + 1 / 8)
-    neighbours = at(0, 1) + at(1, 0) + at(1, 2) + at(2, 1)
-    return _picture((neighbours * weight + at(1, 1)) / (1 + 4 * weight))
+        cross = [at(0, 1), at(1, 0), at(1, 1), at(1, 2), at(2, 1)]
+        corners = [at(0, 0), at(0, 2), at(2, 0), at(2, 2)]
+        low = functools.reduce(np.minimum, cross)
+        low += functools.reduce(np.minimum, corners)
+        high = functools.reduce(np.maximum, cross)
+        high += functools.reduce(np.maximum, corners)
+        strength = np.sqrt(
+            np.minimum(low, 2 - high) / (high + np.float32(1e-5))
+        )
+        weight = -strength * np.float32(amount * (1 / 5 - 1 / 8) + 1 / 8)
+        neighbours = at(0, 1) + at(1, 0) + at(1, 2) + at(2, 1)
+        sharpened = (neighbours * weight + at(1, 1)) / (1 + 4 * weight)
+        out[top : top + height] = np.asarray(_picture(sharpened))
+    return Image.fromarray(out)
 
 
 def gaussian_blur(values: Array, size: int) -> Array:
@@ -407,13 +431,39 @@ def gaussian_blur(values: Array, size: int) -> Array:
     taps = (taps / taps.sum()).astype(np.float32)
     for axis in (0, 1):
         moved = np.moveaxis(values, axis, 0)
-        length = moved.shape[0]
         padded = np.pad(moved, [(half, half), (0, 0)], mode="reflect")
-        blurred = np.zeros_like(moved)
-        for tap, weight in enumerate(taps):
-            blurred += weight * padded[tap : tap + length]
+        blurred = (_by_taps if size <= _FEW_TAPS else _by_spectrum)(
+            padded, taps, moved.shape[0]
+        )
         values = np.moveaxis(blurred, 0, axis)
     return values
+
+
+def _by_taps(padded: Array, taps: Array, length: int) -> Array:
+    """Symmetric taps along the first axis, one at a time."""
+    blurred = np.zeros((length, *padded.shape[1:]), np.float32)
+    for tap, weight in enumerate(taps):
+        blurred += weight * padded[tap : tap + length]
+    return blurred
+
+
+def _by_spectrum(padded: Array, taps: Array, length: int) -> Array:
+    """The same, through the Fourier transform: as fast for any size.
+
+    It differs from tap by tap only in rounding. Columns go a block at a
+    time, so its complex values stay small.
+    """
+    reach = padded.shape[0] + len(taps) - 1
+    kernel = np.fft.rfft(taps.astype(np.float64), reach)[:, None]
+    blurred = np.empty((length, padded.shape[1]), np.float32)
+    start = len(taps) - 1
+    for column in range(0, padded.shape[1], _BLOCK):
+        block = padded[:, column : column + _BLOCK]
+        spread = np.fft.irfft(
+            np.fft.rfft(block, reach, axis=0) * kernel, reach, axis=0
+        )
+        blurred[:, column : column + _BLOCK] = spread[start : start + length]
+    return blurred
 
 
 def _extreme(values: Array, size: int, largest: bool) -> Array:
@@ -588,6 +638,14 @@ def constrain_plan(
     return (wide, high), (left, top, right, top + min(high, largest[1]))
 
 
+def constrain(
+    picture: Image.Image, size: tuple[int, int], box: Box | None
+) -> Image.Image:
+    """Constrain Image: a picture resized by Lanczos, then cut if planned."""
+    made = picture.resize(size, Image.Resampling.LANCZOS)
+    return made.crop(box) if box else made
+
+
 # WAS Node Suite.
 
 
@@ -683,42 +741,57 @@ def fill_holes(mask: Array) -> Array:
     """The pixels above 0, and the holes they close, as a boolean mask.
 
     A hole is what of the rest is not connected to the edge, side to side
-    or up and down, as scipy's `binary_fill_holes`. Reach spreads from
-    the edge along whole runs of open pixels, by rows and then columns,
-    until it spreads no further.
+    or up and down, as scipy's `binary_fill_holes`. The open runs along
+    rows are joined where they touch up and down, and those on the edge
+    to the outside (run 0), by union–find: each round hooks one root to
+    the lesser and then flattens every path, so the work grows with the
+    pixels however winding the open part is.
     """
-    filled = mask > 0
-    open_ = ~filled
-    reach = open_.copy()
-    reach[1:-1, 1:-1] = False
+    open_ = mask <= 0
+    runs = _run_ids(open_)
+    up, down = runs[:-1].ravel(), runs[1:].ravel()
+    both = (up > 0) & (down > 0)
+    first, second = up[both], down[both]
+    # A pair of runs touches along many columns: one edge is enough.
+    new = np.ones(first.size, bool)
+    new[1:] = (first[1:] != first[:-1]) | (second[1:] != second[:-1])
+    edge = np.concatenate([runs[0], runs[-1], runs[:, 0], runs[:, -1]])
+    edge = edge[edge > 0]
+    first = np.concatenate([first[new], edge])
+    second = np.concatenate([second[new], np.zeros_like(edge)])
+    root = np.arange(int(runs.max()) + 1)
     while True:
-        before = int(reach.sum())
-        for flip in (False, True):
-            runs = _run_ids(open_.T if flip else open_)
-            reached = reach.T if flip else reach
-            touched = np.zeros(runs.max() + 1, bool)
-            touched[runs[reached & (runs > 0)]] = True
-            touched[0] = False
-            spread = touched[runs]
-            reach = spread.T if flip else spread
-        if int(reach.sum()) == before:
-            return ~reach
+        one, other = root[first], root[second]
+        apart = one != other
+        if not apart.any():
+            return ~(open_ & (root[runs] == 0))
+        np.minimum.at(
+            root, np.maximum(one, other)[apart], np.minimum(one, other)[apart]
+        )
+        while not np.array_equal(grand := root[root], root):
+            root = grand
 
 
 def grow_mask_with_blur(
-    grown: Image.Image, fill: bool, blur_radius: float
-) -> Image.Image:
-    """Grow Mask With Blur's last steps: holes filled, then blurred.
+    grown: Image.Image, flip: bool, fill: bool, blur_radius: float
+) -> tuple[Image.Image, Image.Image]:
+    """Grow Mask With Blur's last steps: flipped, holes filled, blurred.
 
-    Filling makes the mask black and white first, as the pack does; the
-    blur is Pillow's Gaussian.
+    The mask comes grown already (shrunk, when it is to be flipped).
+    Filling makes it black and white first, as the pack does; the blur is
+    Pillow's Gaussian.
+
+    Returns:
+        The mask, and its inverse.
     """
+    if flip:
+        grown = ImageOps.invert(grown)
     if fill:
         filled = fill_holes(np.asarray(grown))
         grown = Image.fromarray(filled.astype(np.uint8) * 255)
     if blur_radius:
         grown = grown.filter(ImageFilter.GaussianBlur(blur_radius))
-    return grown
+    return grown, ImageOps.invert(grown)
 
 
 def _histogram_match(values: Array, reference: Array) -> Array:
@@ -744,10 +817,30 @@ def _hm(values: Array, reference: Array) -> Array:
 
 
 def _root(matrix: Array, power: float) -> Array:
-    """A symmetric matrix to a power, its negative eigenvalues as 0."""
+    """A symmetric matrix to a power, its negative eigenvalues as 0.
+
+    To a negative power, a direction with no spread stays 0 rather than
+    growing without bound: a flat picture would otherwise turn its
+    rounding into colours.
+    """
     values, vectors = np.linalg.eigh(matrix)
     values = np.maximum(values, 0) + np.finfo(np.float64).eps
-    return (vectors * values**power) @ vectors.T
+    if power < 0:
+        flat = values < _NO_SPREAD
+        values = np.where(flat, 0, np.where(flat, 1, values) ** power)
+    else:
+        values = values**power
+    return (vectors * values) @ vectors.T
+
+
+def _covariance(values: Array) -> Array:
+    """The colours' covariance; none for a single pixel, as it has no spread.
+
+    A colour with no spread maps every colour to the other's mean.
+    """
+    if len(values) < 2:  # noqa: PLR2004 (a spread needs two)
+        return np.zeros((values.shape[1],) * 2)
+    return np.cov(values, rowvar=False)
 
 
 def _mkl(values: Array, reference: Array) -> Array:
@@ -756,8 +849,7 @@ def _mkl(values: Array, reference: Array) -> Array:
     T = Σ^-½ (Σ^½ Σr Σ^½)^½ Σ^-½, the linear map that takes one Gaussian
     to the other moving its colours the least, about the means.
     """
-    mine = np.cov(values, rowvar=False)
-    theirs = np.cov(reference, rowvar=False)
+    mine, theirs = _covariance(values), _covariance(reference)
     half = _root(mine, 0.5)
     inverse = _root(mine, -0.5)
     transfer = inverse @ _root(half @ theirs @ half, 0.5) @ inverse

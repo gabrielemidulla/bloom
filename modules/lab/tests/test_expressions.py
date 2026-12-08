@@ -1,5 +1,6 @@
 """Tests of the expressions a person types: worked out, never executed."""
 
+import math
 import time
 
 import pytest
@@ -84,11 +85,11 @@ _REFUSED = [
     ("min(a)", "min takes 2 or more arguments"),
     ("1 / 0", "divides by zero"),
     ("a ^ b", "this operator is not one it takes"),
-    ("9 ** 9 ** 9", "larger than 2^63"),
-    ("2 ** 64", "larger than 2^63"),
+    ("9 ** 9 ** 9", "past 2^63 − 1"),
+    ("2 ** 64", "past 2^63 − 1"),
     ("10.0 ** 400", "cannot be worked out"),
     ("1e999", "too large to hold"),
-    ("99999999999999999999", "larger than 2^63"),
+    ("99999999999999999999", "past 2^63 − 1"),
     ("(-8) ** 0.5", "other than a real number"),
     ("round(a, 10 ** 9)", "round takes a whole number of places"),
     ("-" * 500 + "1", "nests deeper than 32 levels"),
@@ -120,7 +121,7 @@ def test_anything_else_is_refused_saying_which_part(
         ("1 << -1", "A shift is by 0 to 63 places"),
         ("c & 1", "0.5 is not a whole number"),
         ("sqrt(-1)", "sqrt takes a number of 0 or more"),
-        ("int(1e300)", "larger than 2^63"),
+        ("int(1e300)", "past 2^63 − 1"),
         ("iif(1, 2)", "iif takes 3 arguments"),
         ("randomint(1, 6)", "the functions it knows are"),
         ("Node.widget", "no parts such as .width"),
@@ -142,6 +143,35 @@ def test_a_name_not_connected_is_said() -> None:
     assert refused.value.detail == (
         "Math Expression does not understand “b”: connect a number to b."
     )
+
+
+@pytest.mark.parametrize("given", [math.nan, math.inf, -math.inf])
+def test_a_name_that_is_not_a_finite_number_is_refused(given: float) -> None:
+    with pytest.raises(expressions.ExpressionError) as refused:
+        expressions.evaluate(_SIMPLE, "a + 1", {"a": given, "b": 0, "c": 0})
+
+    assert "Use smaller numbers" in refused.value.detail or (
+        "not a number" in refused.value.detail
+    )
+
+
+def test_a_whole_number_fits_a_signed_64_bits() -> None:
+    most = expressions.MAX_WHOLE
+
+    assert expressions.evaluate(_MATH, f"{most}", _NAMES) == 2**63 - 1
+    assert expressions.evaluate(_MATH, f"-{most} - 1", _NAMES) == -(2**63)
+    with pytest.raises(expressions.ExpressionError):
+        expressions.evaluate(_MATH, "2 ** 63", _NAMES)
+
+
+def test_any_line_break_is_a_space_and_the_part_refused_is_quoted() -> None:
+    assert expressions.evaluate(_MATH, "a\r\n+ b\r+ c", _NAMES) == sum(
+        _NAMES.values()
+    )
+    with pytest.raises(expressions.ExpressionError) as refused:
+        expressions.evaluate(_MATH, "a +\r\nd", _NAMES)
+
+    assert "does not understand “d”" in refused.value.detail
 
 
 def test_nothing_typed_is_executed(tmp_path, monkeypatch) -> None:

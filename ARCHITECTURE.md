@@ -685,7 +685,15 @@ first-party module with no private doors: its model nodes use its own slots
   size (`expressions.py`), and text is found as written, never as a
   regular expression. Nodes that need a model, choose between branches,
   only arrange the canvas, or need fonts (Draw Text) or a mask carried
-  through a model (Inpaint Crop and Stitch) are not built.
+  through a model (Inpaint Crop and Stitch) are not built. Their steps
+  run off the event loop and in time that grows with the pixels, never
+  with how winding a mask is (holes are filled by union–find over runs)
+  or how wide a blur is (wide ones go through the Fourier transform).
+- **A linked number is checked as a typed one.** Before a node runs,
+  a number a link gives into a number field is cut to whole for a whole
+  field and then held to the field's range and to being finite, failing
+  the node with `invalid_value` otherwise: a typed value is checked when
+  the workflow is saved, a linked one only exists at run time.
 - **Classic nodes** (in ComfyUI's menu sections Loaders, Conditioning,
   Sampling and Latent; Advanced only, as the whole Lab
   is) are ComfyUI's core image pipeline under its display names, with

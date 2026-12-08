@@ -16,8 +16,9 @@ import operator
 # The most characters an expression may have, and the deepest it may nest.
 MAX_LENGTH = 1000
 MAX_DEPTH = 32
-# The largest whole number an expression may reach, and so a shift.
-MAX_WHOLE = 2**63
+# The largest whole number an expression may reach, a signed 64-bit
+# one's, and so the most a shift may move.
+MAX_WHOLE = 2**63 - 1
 _MAX_SHIFT = 63
 # The most decimal places `round` takes, either way.
 _MAX_PLACES = 15
@@ -105,8 +106,10 @@ def evaluate(
         )
     if not text.strip():
         raise ExpressionError("Write an expression, such as a + b.")
+    # A line break of any kind is a space, so an expression may wrap.
+    text = " ".join(text.splitlines())
     try:
-        tree = ast.parse(text.replace("\n", " "), mode="eval")
+        tree = ast.parse(text, mode="eval")
     except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
         raise ExpressionError(
             f"{grammar.title} cannot read “{_short(text)}”. Check its "
@@ -138,13 +141,18 @@ def _bounded(value: object) -> Number:
     if isinstance(value, bool):
         return int(value)
     if isinstance(value, int):
-        if abs(value) > MAX_WHOLE:
+        if not -MAX_WHOLE - 1 <= value <= MAX_WHOLE:
             raise ExpressionError(
-                f"This expression reaches a number larger than 2^63 "
+                f"This expression reaches a whole number past 2^63 − 1 "
                 f"({MAX_WHOLE:,}). Use smaller numbers."
             )
         return value
     if isinstance(value, float):
+        if math.isnan(value):
+            raise ExpressionError(
+                "This expression reaches something that is not a number, "
+                "such as infinity less infinity. Check what feeds a, b and c."
+            )
         if math.isinf(value):
             raise ExpressionError(
                 "This expression reaches a number too large to hold. Use "
@@ -176,7 +184,7 @@ def _power(base: Number, exponent: Number) -> Number:
         and exponent * (abs(base).bit_length() - 1) > _MAX_SHIFT
     ):
         raise ExpressionError(
-            f"{base} ** {exponent} is larger than 2^63. Use smaller numbers."
+            f"{base} ** {exponent} is past 2^63 − 1. Use smaller numbers."
         )
     return base**exponent
 

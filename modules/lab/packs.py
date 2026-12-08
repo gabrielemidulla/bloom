@@ -17,7 +17,6 @@ import re
 from PIL import Image
 
 import expressions
-import media
 import nodes
 import pack_ops
 import runlog
@@ -28,6 +27,8 @@ _CUSTOM_SCRIPTS = "ComfyUI-Custom-Scripts"
 _WAS = "WAS Node Suite"
 _KJNODES = "ComfyUI-KJNodes"
 _MAX = workflow.MAX_RESOLUTION
+# What to do when a step would make a picture 0 pixels wide or high.
+_LARGER = "Change its sizes or position."
 
 
 def _label(name: str) -> str:
@@ -97,7 +98,9 @@ def _toggle(name: str, default: bool) -> workflow.InputSpec:
     )
 
 
-def _text(name: str, default: str = "", *, long: bool = False):
+def _text(
+    name: str, default: str = "", *, long: bool = False
+) -> workflow.InputSpec:
     return workflow.InputSpec(
         name=name,
         label=_label(name),
@@ -572,51 +575,10 @@ NODE_TYPES: list[workflow.NodeType] = [
 ]
 
 
-async def _open(
-    context: nodes.Context, picture: runlog.ImageOutput
-) -> Image.Image:
-    return await asyncio.to_thread(media.read, context.app.data_dir, picture.id)
-
-
-async def _open_mask(
-    context: nodes.Context, mask: runlog.ImageOutput
-) -> Image.Image:
-    return (await _open(context, mask)).convert("L")
-
-
-async def _keep(
-    context: nodes.Context, picture: Image.Image
-) -> runlog.ImageOutput:
-    kept = await asyncio.to_thread(media.keep, context.app.data_dir, picture)
-    await media.hold(context.app.db, context.user_id, kept)
-    return runlog.ImageOutput(id=kept.id, width=kept.width, height=kept.height)
-
-
-def _number(value: float) -> runlog.NumberOutput:
-    return runlog.NumberOutput(value=value)
-
-
 def _text_out(value: str) -> runlog.TextOutput:
     if len(value) > workflow.MAX_MADE_TEXT:
         raise nodes.too_long()
     return runlog.TextOutput(value=value)
-
-
-def _bounded(width: int, height: int) -> None:
-    """Refuses a picture over the Lab's pixels, or empty, before it is made."""
-    if min(width, height) < 1:
-        side = "wide" if width < 1 else "high"
-        raise nodes.NodeError(
-            "picture_too_small",
-            f"This would make a picture 0 pixels {side}. Change its sizes "
-            "or position.",
-        )
-    if width * height > media.MAX_PIXELS:
-        raise nodes.NodeError(
-            "picture_too_large",
-            f"This would make a picture of {width:,} × {height:,} pixels, "
-            f"and the Lab makes up to {media.MAX_PIXELS:,}. Make it smaller.",
-        )
 
 
 def _evaluate(
@@ -635,7 +597,11 @@ def _given(values: nodes.Values) -> dict[str, expressions.Number | None]:
     names: dict[str, expressions.Number | None] = {}
     for name in "abc":
         number = values[name]
-        if isinstance(number, float) and number.is_integer():
+        if (
+            isinstance(number, float)
+            and number.is_integer()
+            and abs(number) <= expressions.MAX_WHOLE
+        ):
             number = int(number)
         names[name] = number
     return names
@@ -645,7 +611,7 @@ async def _simple_math(_: nodes.Context, values: nodes.Values) -> nodes.Outputs:
     # What is not connected is 0, as in the pack.
     names = {k: 0 if v is None else v for k, v in _given(values).items()}
     found = _evaluate(expressions.SIMPLE_MATH, values["value"], names)
-    return {"int": _number(round(found)), "float": _number(found)}
+    return {"int": nodes.number(round(found)), "float": nodes.number(found)}
 
 
 async def _math_expression(
@@ -654,20 +620,23 @@ async def _math_expression(
     found = _evaluate(
         expressions.MATH_EXPRESSION, values["expression"], _given(values)
     )
-    return {"int": _number(int(found)), "float": _number(found)}
+    return {"int": nodes.number(int(found)), "float": nodes.number(found)}
 
 
 async def _get_image_size(
     _: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
     picture: runlog.ImageOutput = values["image"]
-    return {"width": _number(picture.width), "height": _number(picture.height)}
+    return {
+        "width": nodes.number(picture.width),
+        "height": nodes.number(picture.height),
+    }
 
 
 async def _image_resize(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    picture = await _open(context, values["image"])
+    picture = await nodes.read(context, values["image"])
     plan = pack_ops.resize_plan(
         picture.size,
         (values["width"], values["height"]),
@@ -676,23 +645,23 @@ async def _image_resize(
         values["multiple_of"],
     )
     if plan.apply:
-        _bounded(*plan.size)
-        _bounded(*plan.canvas)
+        nodes.bounded(*plan.size, _LARGER)
+        nodes.bounded(*plan.canvas, _LARGER)
     made = await asyncio.to_thread(
         pack_ops.image_resize, picture, plan, values["interpolation"]
     )
-    _bounded(*made.size)
+    nodes.bounded(*made.size, _LARGER)
     return {
-        "image": await _keep(context, made),
-        "width": _number(made.width),
-        "height": _number(made.height),
+        "image": await nodes.keep(context, made),
+        "width": nodes.number(made.width),
+        "height": nodes.number(made.height),
     }
 
 
 async def _image_crop(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    picture = await _open(context, values["image"])
+    picture = await nodes.read(context, values["image"])
     box = pack_ops.crop_box(
         picture.size,
         (values["width"], values["height"]),
@@ -706,27 +675,28 @@ async def _image_crop(
             "Nothing of the picture is inside this crop. Give it a width "
             "and height, and offsets that keep it on the picture.",
         )
+    made = await asyncio.to_thread(picture.crop, box)
     return {
-        "image": await _keep(context, picture.crop(box)),
-        "x": _number(left),
-        "y": _number(top),
+        "image": await nodes.keep(context, made),
+        "x": nodes.number(left),
+        "y": nodes.number(top),
     }
 
 
 async def _image_flip(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    picture = await _open(context, values["image"])
-    made = pack_ops.image_flip(picture, values["axis"])
-    return {"image": await _keep(context, made)}
+    picture = await nodes.read(context, values["image"])
+    made = await asyncio.to_thread(pack_ops.image_flip, picture, values["axis"])
+    return {"image": await nodes.keep(context, made)}
 
 
 async def _image_composite(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    destination = await _open(context, values["destination"])
-    source = await _open(context, values["source"])
-    mask = values["mask"] and await _open_mask(context, values["mask"])
+    destination = await nodes.read(context, values["destination"])
+    source = await nodes.read(context, values["source"])
+    mask = values["mask"] and await nodes.read_mask(context, values["mask"])
     made = await asyncio.to_thread(
         pack_ops.image_composite,
         destination,
@@ -735,14 +705,14 @@ async def _image_composite(
         values["y"] + values["offset_y"],
         mask,
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await nodes.keep(context, made)}
 
 
 async def _image_color_match(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    picture = await _open(context, values["image"])
-    reference = await _open(context, values["reference"])
+    picture = await nodes.read(context, values["image"])
+    reference = await nodes.read(context, values["reference"])
     mask = values["reference_mask"]
     made = await asyncio.to_thread(
         pack_ops.image_color_match,
@@ -750,33 +720,33 @@ async def _image_color_match(
         reference,
         values["color_space"],
         values["factor"],
-        mask and await _open_mask(context, mask),
+        mask and await nodes.read_mask(context, mask),
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await nodes.keep(context, made)}
 
 
 async def _image_cas(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    picture = await _open(context, values["image"])
+    picture = await nodes.read(context, values["image"])
     made = await asyncio.to_thread(
         pack_ops.contrast_adaptive_sharpening, picture, values["amount"]
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await nodes.keep(context, made)}
 
 
 async def _mask_blur(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    mask = await _open_mask(context, values["mask"])
+    mask = await nodes.read_mask(context, values["mask"])
     made = await asyncio.to_thread(pack_ops.mask_blur, mask, values["amount"])
-    return {"mask": await _keep(context, made)}
+    return {"mask": await nodes.keep(context, made)}
 
 
 async def _mask_fix(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    mask = await _open_mask(context, values["mask"])
+    mask = await nodes.read_mask(context, values["mask"])
     made = await asyncio.to_thread(
         pack_ops.mask_fix,
         mask,
@@ -786,20 +756,20 @@ async def _mask_fix(
         values["smooth"],
         values["blur"],
     )
-    return {"mask": await _keep(context, made)}
+    return {"mask": await nodes.keep(context, made)}
 
 
 async def _mask_bounding_box(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    mask = await _open_mask(context, values["mask"])
+    mask = await nodes.read_mask(context, values["mask"])
     picture = values["image_optional"]
     found = await asyncio.to_thread(
         pack_ops.mask_bounding_box,
         mask,
         values["padding"],
         values["blur"],
-        picture and await _open(context, picture),
+        picture and await nodes.read(context, picture),
     )
     if found is None:
         raise nodes.NodeError(
@@ -809,30 +779,30 @@ async def _mask_bounding_box(
         )
     cut, part, (left, top, right, bottom) = found
     return {
-        "mask": await _keep(context, cut),
-        "image": await _keep(context, part),
-        "x": _number(left),
-        "y": _number(top),
-        "width": _number(right - left),
-        "height": _number(bottom - top),
+        "mask": await nodes.keep(context, cut),
+        "image": await nodes.keep(context, part),
+        "x": nodes.number(left),
+        "y": nodes.number(top),
+        "width": nodes.number(right - left),
+        "height": nodes.number(bottom - top),
     }
 
 
 async def _mask_from_color(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    picture = await _open(context, values["image"])
+    picture = await nodes.read(context, values["image"])
     color = (values["red"], values["green"], values["blue"])
     made = await asyncio.to_thread(
         pack_ops.mask_from_color, picture, color, values["threshold"]
     )
-    return {"mask": await _keep(context, made)}
+    return {"mask": await nodes.keep(context, made)}
 
 
 async def _constrain_image(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    picture = await _open(context, values["images"])
+    picture = await nodes.read(context, values["images"])
     plan = pack_ops.constrain_plan(
         picture.size,
         (values["max_width"], values["max_height"]),
@@ -846,11 +816,9 @@ async def _constrain_image(
             "largest width and height.",
         )
     size, box = plan
-    _bounded(*size)
-    made = await asyncio.to_thread(
-        picture.resize, size, Image.Resampling.LANCZOS
-    )
-    return {"image": await _keep(context, made.crop(box) if box else made)}
+    nodes.bounded(*size, _LARGER)
+    made = await asyncio.to_thread(pack_ops.constrain, picture, size, box)
+    return {"image": await nodes.keep(context, made)}
 
 
 # Runs of spaces, and of commas, that tidying tags makes one.
@@ -888,10 +856,10 @@ async def _image_blank(
 ) -> nodes.Outputs:
     # The pack makes each side a multiple of 8, rounding down.
     width, height = values["width"] // 8 * 8, values["height"] // 8 * 8
-    _bounded(width, height)
+    nodes.bounded(width, height, _LARGER)
     color = (values["red"], values["green"], values["blue"])
-    made = Image.new("RGB", (width, height), color)
-    return {"image": await _keep(context, made)}
+    made = await asyncio.to_thread(Image.new, "RGB", (width, height), color)
+    return {"image": await nodes.keep(context, made)}
 
 
 async def _image_levels(
@@ -899,23 +867,23 @@ async def _image_levels(
 ) -> nodes.Outputs:
     black, mid = values["black_level"], values["mid_level"]
     white = values["white_level"]
-    if white <= black or (mid > black and mid >= white):
+    if max(black, mid) >= white:
         raise nodes.NodeError(
             "invalid_levels",
             "The white level must be above the black level, and the mid "
             "level below the white level. Change them.",
         )
-    picture = await _open(context, values["image"])
+    picture = await nodes.read(context, values["image"])
     made = await asyncio.to_thread(
         pack_ops.image_levels, picture, black, mid, white
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await nodes.keep(context, made)}
 
 
 async def _image_filters(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    picture = await _open(context, values["image"])
+    picture = await nodes.read(context, values["image"])
     made = await asyncio.to_thread(
         pack_ops.image_filters,
         picture,
@@ -928,16 +896,15 @@ async def _image_filters(
         values["edge_enhance"],
         values["detail_enhance"] == "true",
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await nodes.keep(context, made)}
 
 
 async def _text_concatenate(
     _: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    delimiter = values["delimiter"]
-    # The pack takes a typed \n for a line break.
-    if delimiter == "\\n":
-        delimiter = "\n"
+    # As the pack's current version: a typed \n is a line break and \t a
+    # tab, anywhere in the delimiter.
+    delimiter = values["delimiter"].replace("\\n", "\n").replace("\\t", "\t")
     texts = [values[f"text_{x}"] for x in "abcd"]
     if values["clean_whitespace"] == "true":
         texts = [text and text.strip() for text in texts]
@@ -958,9 +925,9 @@ async def _text_find_and_replace(
         raise nodes.too_long()
     return {
         "result_text": _text_out(text.replace(find, put)),
-        "replacement_count_number": _number(count),
-        "replacement_count_float": _number(count),
-        "replacement_count_int": _number(count),
+        "replacement_count_number": nodes.number(count),
+        "replacement_count_float": nodes.number(count),
+        "replacement_count_int": nodes.number(count),
     }
 
 
@@ -989,27 +956,24 @@ async def _grow_mask_with_blur(
             },
         )
         mask = grown["mask"]
-    made = await _open_mask(context, mask)
-    if flip:
-        made = made.point(lambda value: 255 - value)
-    made = await asyncio.to_thread(
+    made, inverted = await asyncio.to_thread(
         pack_ops.grow_mask_with_blur,
-        made,
+        await nodes.read_mask(context, mask),
+        flip,
         values["fill_holes"] == "true",
         values["blur_radius"],
     )
-    inverted = made.point(lambda value: 255 - value)
     return {
-        "mask": await _keep(context, made),
-        "mask_inverted": await _keep(context, inverted),
+        "mask": await nodes.keep(context, made),
+        "mask_inverted": await nodes.keep(context, inverted),
     }
 
 
 async def _color_match(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    target = await _open(context, values["image_target"])
-    reference = await _open(context, values["image_ref"])
+    target = await nodes.read(context, values["image_target"])
+    reference = await nodes.read(context, values["image_ref"])
     made = await asyncio.to_thread(
         pack_ops.color_match,
         target,
@@ -1017,24 +981,24 @@ async def _color_match(
         values["method"],
         values["strength"],
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await nodes.keep(context, made)}
 
 
 async def _image_concatenate(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
-    first = await _open(context, values["image1"])
-    second = await _open(context, values["image2"])
+    first = await nodes.read(context, values["image1"])
+    second = await nodes.read(context, values["image2"])
     plan = pack_ops.concatenate_plan(
         first.size,
         second.size,
         values["direction"],
         values["match_image_size"] == "true",
     )
-    _bounded(*plan.size)
-    _bounded(*plan.canvas)
+    nodes.bounded(*plan.size, _LARGER)
+    nodes.bounded(*plan.canvas, _LARGER)
     made = await asyncio.to_thread(pack_ops.concatenate, first, second, plan)
-    return {"image": await _keep(context, made)}
+    return {"image": await nodes.keep(context, made)}
 
 
 RUNS: dict[str, nodes.Run] = {

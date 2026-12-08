@@ -1,7 +1,13 @@
 """Tests of the node packs' steps on small pictures and masks."""
 
+from collections.abc import Callable
+import time
+from typing import Any
+
 import numpy as np
 from PIL import Image
+from PIL import ImageEnhance
+from PIL import ImageFilter
 import pytest
 
 import pack_ops
@@ -13,6 +19,11 @@ _DARK = 60
 _LIGHT = 160
 # How far a matched picture's mean may be from its reference's, per channel.
 _MEAN_OFF = 8
+# Seconds a step on a large picture may take, loosely.
+_QUICK = 5
+# How far two ways of the same sum may differ, and an 8-bit blend.
+_CLOSE = 1e-5
+_ROUNDED = 2
 
 
 def _grey(rows: list[list[int]]) -> Image.Image:
@@ -386,6 +397,87 @@ def test_image_filters_change_nothing_by_default() -> None:
     assert all(len(set(pixel)) == 1 for row in _pixels(grey) for pixel in row)
 
 
+_NOISE = Image.fromarray(
+    np.random.default_rng(6).integers(0, 256, (24, 20, 3), dtype=np.uint8)
+)
+
+
+@pytest.mark.parametrize(
+    ("setting", "as_the_pack"),
+    [
+        ("sharpness", lambda p: ImageEnhance.Sharpness(p).enhance(3)),
+        ("blur", lambda p: p.filter(ImageFilter.BLUR).filter(ImageFilter.BLUR)),
+        ("gaussian_blur", lambda p: p.filter(ImageFilter.GaussianBlur(1.5))),
+        (
+            "edge_enhance",
+            lambda p: Image.blend(
+                p, p.filter(ImageFilter.EDGE_ENHANCE_MORE), 1
+            ),
+        ),
+        ("detail_enhance", lambda p: p.filter(ImageFilter.DETAIL)),
+    ],
+)
+def test_image_filters_apply_pillows_filters(
+    setting: str, as_the_pack: Callable[[Image.Image], Image.Image]
+) -> None:
+    settings: dict[str, Any] = {
+        "brightness": 0,
+        "contrast": 1,
+        "saturation": 1,
+        "sharpness": 1,
+        "blur": 0,
+        "gaussian_blur": 0,
+        "edge_enhance": 0,
+        "detail_enhance": False,
+    }
+    settings[setting] = {
+        "sharpness": 3,
+        "blur": 2,
+        "gaussian_blur": 1.5,
+        "edge_enhance": 1,
+        "detail_enhance": True,
+    }[setting]
+
+    made = pack_ops.image_filters(_NOISE, **settings)
+
+    assert _pixels(made) == _pixels(as_the_pack(_NOISE))
+    assert _pixels(made) != _pixels(_NOISE)
+
+
+def test_edges_enhanced_partly_are_laid_over_the_picture() -> None:
+    made = pack_ops.image_filters(_NOISE, 0, 1, 1, 1, 0, 0, 0.5, False)
+    enhanced = np.asarray(_NOISE.filter(ImageFilter.EDGE_ENHANCE_MORE), int)
+
+    between = np.abs(np.asarray(made, int) * 2 - enhanced - np.asarray(_NOISE))
+    assert between.max() <= _ROUNDED
+
+
+def test_sharpening_by_strips_is_the_same_as_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    picture = Image.fromarray(
+        np.random.default_rng(7).integers(0, 256, (300, 40, 3), np.uint8)
+    )
+    strips = pack_ops.contrast_adaptive_sharpening(picture, 0.6)
+    monkeypatch.setattr(pack_ops, "_ROWS", 1000)
+
+    whole = pack_ops.contrast_adaptive_sharpening(picture, 0.6)
+
+    assert _pixels(strips) == _pixels(whole)
+
+
+def test_a_wide_blur_by_its_spectrum_is_the_same_as_tap_by_tap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    values = np.random.default_rng(8).random((90, 700)).astype(np.float32)
+    spectrum = pack_ops.gaussian_blur(values, 41)
+    monkeypatch.setattr(pack_ops, "_FEW_TAPS", 100)
+
+    taps = pack_ops.gaussian_blur(values, 41)
+
+    assert np.abs(spectrum - taps).max() < _CLOSE
+
+
 def test_holes_are_filled_and_the_outside_is_not() -> None:
     ring = np.zeros((7, 9), np.uint8)
     ring[1:6, 1:6] = 255
@@ -400,17 +492,67 @@ def test_holes_are_filled_and_the_outside_is_not() -> None:
     assert not filled[0].any()
 
 
+def _rings(size: int) -> np.ndarray:
+    """Walls in nested squares, each open on the side the last was not."""
+    walls = np.zeros((size, size), np.uint8)
+    for ring in range(1, size // 4):
+        low, high = 2 * ring, size - 1 - 2 * ring
+        walls[[low, high], low : high + 1] = 255
+        walls[low : high + 1, [low, high]] = 255
+        walls[low if ring % 2 else high, (low + high) // 2] = 0
+    return walls
+
+
+def test_a_winding_way_out_is_followed_in_time() -> None:
+    small = _rings(13)
+    walled = small.copy()
+    walled[2, 6] = 255
+
+    # The way in winds to the middle, so nothing is a hole...
+    assert not pack_ops.fill_holes(small)[6, 6]
+    # ...until its first door is shut.
+    assert pack_ops.fill_holes(walled)[6, 6]
+    # Following it took minutes at this size, a round for each turn.
+    large = _rings(4000)
+    started = time.monotonic()
+    filled = pack_ops.fill_holes(large)
+    assert time.monotonic() - started < _QUICK
+    assert not filled[2000, 2000]
+    assert filled.sum() == np.count_nonzero(large)
+
+
 def test_grow_mask_with_blur_fills_then_blurs() -> None:
     ring = np.zeros((9, 9), np.uint8)
     ring[2:7, 2:7] = 200
     ring[4, 4] = 0
 
-    filled = pack_ops.grow_mask_with_blur(Image.fromarray(ring), True, 0)
-    blurred = pack_ops.grow_mask_with_blur(Image.fromarray(ring), False, 1)
+    filled, _ = pack_ops.grow_mask_with_blur(
+        Image.fromarray(ring), False, True, 0
+    )
+    blurred, _ = pack_ops.grow_mask_with_blur(
+        Image.fromarray(ring), False, False, 1
+    )
 
     assert np.asarray(filled)[4, 4] == _WHITE
     assert set(np.unique(np.asarray(filled))) == {0, 255}
     assert 0 < np.asarray(blurred)[1, 4] < _WHITE
+
+
+@pytest.mark.parametrize("method", list(pack_ops.COLOR_MATCHES))
+@pytest.mark.parametrize(
+    ("target", "reference"), [((1, 1), (5, 5)), ((5, 5), (1, 1)), ((1, 1),) * 2]
+)
+def test_a_colour_with_no_spread_takes_the_others_colour(
+    method: str, target: tuple[int, int], reference: tuple[int, int]
+) -> None:
+    flat = Image.new("RGB", target, (10, 20, 30))
+    other = Image.new("RGB", reference, (200, 100, 50))
+
+    matched = pack_ops.color_match(flat, other, method, 1)
+
+    assert np.unique(np.asarray(matched).reshape(-1, 3), axis=0).tolist() == [
+        [200, 100, 50]
+    ]
 
 
 def test_color_match_methods_take_on_the_reference() -> None:

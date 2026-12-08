@@ -84,17 +84,20 @@ def _text(value: str) -> runlog.TextOutput:
     return runlog.TextOutput(value=value)
 
 
-def _number(value: float) -> runlog.NumberOutput:
+def number(value: float) -> runlog.NumberOutput:
+    """A number a node gives."""
     return runlog.NumberOutput(value=value)
 
 
-async def _keep(context: Context, picture: Image.Image) -> runlog.ImageOutput:
+async def keep(context: Context, picture: Image.Image) -> runlog.ImageOutput:
+    """Keeps a picture a node made, for the person whose run it is."""
     kept = await asyncio.to_thread(media.keep, context.app.data_dir, picture)
     await media.hold(context.app.db, context.user_id, kept)
     return runlog.ImageOutput(id=kept.id, width=kept.width, height=kept.height)
 
 
-async def _read(context: Context, picture: runlog.ImageOutput) -> Image.Image:
+async def read(context: Context, picture: runlog.ImageOutput) -> Image.Image:
+    """A picture a run kept."""
     return await asyncio.to_thread(media.read, context.app.data_dir, picture.id)
 
 
@@ -121,13 +124,13 @@ async def _template(_: Context, values: Values) -> Outputs:
 
 
 async def _number_node(_: Context, values: Values) -> Outputs:
-    return {"number": _number(values["value"])}
+    return {"number": number(values["value"])}
 
 
 async def _seed(_: Context, values: Values) -> Outputs:
     # A seed left empty is drawn before the run, so it is in the cache key
     # of what it feeds and shown on the node.
-    return {"seed": _number(values["seed"])}
+    return {"seed": number(values["seed"])}
 
 
 async def _picture(context: Context, values: Values) -> Outputs:
@@ -157,7 +160,7 @@ def _resized(
 
 
 async def _resize(context: Context, values: Values) -> Outputs:
-    picture = await _read(context, values["image"])
+    picture = await read(context, values["image"])
     made = await asyncio.to_thread(
         _resized,
         picture,
@@ -165,7 +168,7 @@ async def _resize(context: Context, values: Values) -> Outputs:
         int(values["height"]),
         values["mode"] or "fill",
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await keep(context, made)}
 
 
 # The most pixels Grow Mask's tapered canvas may have: a few times a
@@ -173,13 +176,19 @@ async def _resize(context: Context, values: Values) -> Outputs:
 _GROW_CANVAS = 4 * media.MAX_PIXELS
 
 
-def _bounded(width: int, height: int) -> None:
-    """Refuses to make a picture over `media.MAX_PIXELS`, before it does."""
+def bounded(width: int, height: int, larger: str = "Scale it by more.") -> None:
+    """Refuses to make a picture over `media.MAX_PIXELS`, before it does.
+
+    Args:
+        width: The picture's width, before it is made.
+        height: Its height.
+        larger: What to do when a side would be 0.
+    """
     if min(width, height) < 1:
         side = "wide" if width < 1 else "high"
         raise NodeError(
             "picture_too_small",
-            f"This would make a picture 0 pixels {side}. Scale it by more.",
+            f"This would make a picture 0 pixels {side}. {larger}",
         )
     if width * height > media.MAX_PIXELS:
         raise NodeError(
@@ -189,12 +198,13 @@ def _bounded(width: int, height: int) -> None:
         )
 
 
-async def _mask(context: Context, mask: runlog.ImageOutput) -> Image.Image:
-    return (await _read(context, mask)).convert("L")
+async def read_mask(context: Context, mask: runlog.ImageOutput) -> Image.Image:
+    """A mask a run kept, as one grey channel."""
+    return (await read(context, mask)).convert("L")
 
 
 async def _crop(context: Context, values: Values) -> Outputs:
-    picture = await _read(context, values["image"])
+    picture = await read(context, values["image"])
     made = await asyncio.to_thread(
         ops.crop_image,
         picture,
@@ -203,28 +213,28 @@ async def _crop(context: Context, values: Values) -> Outputs:
         values["x"],
         values["y"],
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await keep(context, made)}
 
 
 async def _scale_by(context: Context, values: Values) -> Outputs:
-    picture = await _read(context, values["image"])
+    picture = await read(context, values["image"])
     scale = values["scale_by"]
-    _bounded(round(picture.width * scale), round(picture.height * scale))
+    bounded(round(picture.width * scale), round(picture.height * scale))
     made = await asyncio.to_thread(
         ops.scale_by, picture, values["upscale_method"], scale
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await keep(context, made)}
 
 
 async def _invert(context: Context, values: Values) -> Outputs:
-    picture = await _read(context, values["image"])
+    picture = await read(context, values["image"])
     made = await asyncio.to_thread(ops.invert_image, picture)
-    return {"image": await _keep(context, made)}
+    return {"image": await keep(context, made)}
 
 
 async def _blend(context: Context, values: Values) -> Outputs:
-    first = await _read(context, values["image1"])
-    second = await _read(context, values["image2"])
+    first = await read(context, values["image1"])
+    second = await read(context, values["image2"])
     made = await asyncio.to_thread(
         ops.blend_images,
         first,
@@ -232,13 +242,13 @@ async def _blend(context: Context, values: Values) -> Outputs:
         values["blend_factor"],
         values["blend_mode"],
     )
-    return {"image": await _keep(context, made)}
+    return {"image": await keep(context, made)}
 
 
 async def _pad_for_outpaint(context: Context, values: Values) -> Outputs:
-    picture = await _read(context, values["image"])
+    picture = await read(context, values["image"])
     margins = tuple(values[side] for side in ("left", "top", "right", "bottom"))
-    _bounded(
+    bounded(
         picture.width + margins[0] + margins[2],
         picture.height + margins[1] + margins[3],
     )
@@ -246,30 +256,30 @@ async def _pad_for_outpaint(context: Context, values: Values) -> Outputs:
         ops.pad_for_outpaint, picture, margins, values["feathering"]
     )
     return {
-        "image": await _keep(context, padded),
-        "mask": await _keep(context, mask),
+        "image": await keep(context, padded),
+        "mask": await keep(context, mask),
     }
 
 
 async def _solid_mask(context: Context, values: Values) -> Outputs:
-    _bounded(values["width"], values["height"])
+    bounded(values["width"], values["height"])
     made = await asyncio.to_thread(
         ops.solid_mask,
         values["value"],
         values["width"],
         values["height"],
     )
-    return {"mask": await _keep(context, made)}
+    return {"mask": await keep(context, made)}
 
 
 async def _invert_mask(context: Context, values: Values) -> Outputs:
-    mask = await _mask(context, values["mask"])
+    mask = await read_mask(context, values["mask"])
     made = await asyncio.to_thread(ops.invert_mask, mask)
-    return {"mask": await _keep(context, made)}
+    return {"mask": await keep(context, made)}
 
 
 async def _grow_mask(context: Context, values: Values) -> Outputs:
-    mask = await _mask(context, values["mask"])
+    mask = await read_mask(context, values["mask"])
     tapered = values["tapered_corners"] != "false"
     steps = ops.grow_steps((mask.height, mask.width), values["expand"], tapered)
     # A tapered mask is grown on a canvas wider by `steps` each side, unless
@@ -289,19 +299,19 @@ async def _grow_mask(context: Context, values: Values) -> Outputs:
     made = await asyncio.to_thread(
         ops.grow_mask, mask, values["expand"], tapered
     )
-    return {"mask": await _keep(context, made)}
+    return {"mask": await keep(context, made)}
 
 
 async def _feather_mask(context: Context, values: Values) -> Outputs:
-    mask = await _mask(context, values["mask"])
+    mask = await read_mask(context, values["mask"])
     sides = [values[side] for side in ("left", "top", "right", "bottom")]
     made = await asyncio.to_thread(ops.feather_mask, mask, *sides)
-    return {"mask": await _keep(context, made)}
+    return {"mask": await keep(context, made)}
 
 
 async def _composite_masks(context: Context, values: Values) -> Outputs:
-    destination = await _mask(context, values["destination"])
-    source = await _mask(context, values["source"])
+    destination = await read_mask(context, values["destination"])
+    source = await read_mask(context, values["source"])
     made = await asyncio.to_thread(
         ops.composite_masks,
         destination,
@@ -310,27 +320,27 @@ async def _composite_masks(context: Context, values: Values) -> Outputs:
         values["y"],
         values["operation"],
     )
-    return {"mask": await _keep(context, made)}
+    return {"mask": await keep(context, made)}
 
 
 async def _threshold_mask(context: Context, values: Values) -> Outputs:
-    mask = await _mask(context, values["mask"])
+    mask = await read_mask(context, values["mask"])
     made = await asyncio.to_thread(ops.threshold_mask, mask, values["value"])
-    return {"mask": await _keep(context, made)}
+    return {"mask": await keep(context, made)}
 
 
 async def _image_to_mask(context: Context, values: Values) -> Outputs:
-    picture = await _read(context, values["image"])
+    picture = await read(context, values["image"])
     made = await asyncio.to_thread(
         ops.image_to_mask, picture, values["channel"]
     )
-    return {"mask": await _keep(context, made)}
+    return {"mask": await keep(context, made)}
 
 
 async def _mask_to_image(context: Context, values: Values) -> Outputs:
-    mask = await _mask(context, values["mask"])
+    mask = await read_mask(context, values["mask"])
     made = await asyncio.to_thread(ops.mask_to_image, mask)
-    return {"image": await _keep(context, made)}
+    return {"image": await keep(context, made)}
 
 
 async def _preview_image(_: Context, __: Values) -> Outputs:
@@ -394,7 +404,7 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
         size = f"{int(width or height)}x{int(height or width)}"
     pictures: dict[str, Any] = {}
     if values["init_image"] is not None:
-        start = await _read(context, values["init_image"])
+        start = await read(context, values["init_image"])
         pictures["init_image"] = await asyncio.to_thread(_png, start)
     references = [
         values[f"reference_{index}"]
@@ -403,7 +413,7 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
     ]
     if references:
         pictures["ref_images"] = [
-            await asyncio.to_thread(_png, await _read(context, each))
+            await asyncio.to_thread(_png, await read(context, each))
             for each in references
         ]
 
@@ -425,7 +435,7 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
     context.notes.extend(image.notes)
     return {
         "image": await _keep_drawn(context, image),
-        "seed": _number(image.seed),
+        "seed": number(image.seed),
     }
 
 
@@ -439,7 +449,7 @@ async def _keep_drawn(
             "invalid_image",
             "The model sent a picture the Lab cannot read. Run it again.",
         ) from e
-    return await _keep(context, picture)
+    return await keep(context, picture)
 
 
 async def _vae_decode(context: Context, values: Values) -> Outputs:
@@ -450,7 +460,7 @@ async def _vae_decode(context: Context, values: Values) -> Outputs:
         for name, value in each["inputs"].items():
             if isinstance(value, runlog.ImageOutput):
                 each["inputs"][name] = await asyncio.to_thread(
-                    _png, await _read(context, value)
+                    _png, await read(context, value)
                 )
     image = await context.app.models.generate_image_graph(
         "painter",

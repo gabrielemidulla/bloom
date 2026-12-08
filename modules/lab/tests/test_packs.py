@@ -1,6 +1,7 @@
 """Tests of the node packs' nodes, as a run runs them."""
 
 import pathlib
+import random
 from typing import Any
 
 from bloom_sdk import testing
@@ -320,7 +321,7 @@ def test_expressions_take_numbers_from_other_nodes(
                 "type": "comfy.essentials.simple_math",
                 "inputs": {"value": "9 ** 9 ** 9"},
             },
-            "9 ** 387420489 is larger than 2^63",
+            "9 ** 387420489 is past 2^63 − 1",
         ),
         (
             {
@@ -400,6 +401,64 @@ def test_text_nodes_join_replace_and_draw_lines(core: testing.FakeCore) -> None:
     # The same seed draws the same line.
     assert done["drawn"]["string"] == done["again"]["string"]
     assert done["drawn"]["string"]["value"] in {"one", "two", "three"}
+
+
+def _pack_line(text: str, seed: int) -> str:
+    """The line WAS's Text Random Line draws: Python's generator, seeded."""
+    drawn = random.Random()
+    drawn.seed(seed)
+    return drawn.choice(text.split("\n"))
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 5, _SEED])
+def test_text_random_line_draws_the_packs_line(
+    core: testing.FakeCore, seed: int
+) -> None:
+    # An empty line is a line, as in the pack: seed 1 draws it.
+    text = "one\n\ntwo\nthree"
+    nodes = {
+        "lines": {"type": "lab.text", "inputs": {"text": text}},
+        "drawn": {
+            "type": "comfy.was.text_random_line",
+            "inputs": {"text": _link("lines", "text"), "seed": seed},
+        },
+    }
+    with core.client() as client:
+        _, entries = _ran(client, nodes)
+
+    drawn = test_runs._done(entries)["drawn"]["string"]["value"]
+    assert drawn == _pack_line(text, seed)
+
+
+@pytest.mark.parametrize(
+    ("delimiter", "joined"),
+    [
+        ("\\n", "a\nb"),
+        (",\\n", "a,\nb"),
+        ("\\t|\\t", "a\t|\tb"),
+        ("\\n\\n", "a\n\nb"),
+        ("; ", "a; b"),
+    ],
+)
+def test_text_concatenate_takes_typed_breaks_anywhere(
+    core: testing.FakeCore, delimiter: str, joined: str
+) -> None:
+    nodes = {
+        "a": {"type": "lab.text", "inputs": {"text": "a"}},
+        "b": {"type": "lab.text", "inputs": {"text": "b"}},
+        "joined": {
+            "type": "comfy.was.text_concatenate",
+            "inputs": {
+                "delimiter": delimiter,
+                "text_a": _link("a", "text"),
+                "text_b": _link("b", "text"),
+            },
+        },
+    }
+    with core.client() as client:
+        _, entries = _ran(client, nodes)
+
+    assert test_runs._done(entries)["joined"]["string"]["value"] == joined
 
 
 def test_string_function_does_not_run_patterns(core: testing.FakeCore) -> None:
@@ -631,3 +690,87 @@ def test_the_reference_names_each_pack_node_in_its_packs_table() -> None:
         section = docs[docs.index(f"#### {spec.category} [#") :]
         table = section[: section.index("\n\n", section.index("| ---"))]
         assert f"| {spec.title} (`{spec.type}`) |" in table, spec.type
+
+
+@pytest.mark.parametrize(
+    ("value", "step", "into", "says"),
+    [
+        (
+            "4000",
+            "comfy.essentials.mask_blur",
+            "amount",
+            "Amount must be from 0 to 256. “math” gives it 4,000",
+        ),
+        (
+            "-1",
+            "comfy.essentials.mask_bounding_box",
+            "padding",
+            "Padding must be from 0 to 4,096. “math” gives it -1",
+        ),
+        (
+            # Cut to a whole 4,097 first, as a linked number always is.
+            "4097.5",
+            "comfy.was.image_blank",
+            "width",
+            "Width must be from 8 to 4,096. “math” gives it 4097.5",
+        ),
+        # The Lab's own nodes are held to their fields alike.
+        (
+            "1e6",
+            "lab.solid_mask",
+            "width",
+            "Width must be from 1 to 16,384. “math” gives it 1,000,000",
+        ),
+    ],
+)
+def test_a_linked_number_its_input_would_refuse_fails_the_node(
+    core: testing.FakeCore, value: str, step: str, into: str, says: str
+) -> None:
+    inputs: dict[str, Any] = {into: _link("math", "float")}
+    if any(each.name == "mask" for each in workflow.TYPES[step].inputs):
+        inputs["mask"] = _link("mask", "mask")
+    with core.client() as client:
+        photo = test_masks._upload(client, Image.new("RGB", (4, 4), "white"))
+        nodes = {
+            "photo": {"type": "lab.picture", "inputs": {"picture": photo}},
+            "mask": {
+                "type": "lab.image_to_mask",
+                "inputs": {"image": _link("photo", "image")},
+            },
+            "math": {
+                "type": "comfy.essentials.simple_math",
+                "inputs": {"value": value},
+            },
+            "step": {"type": step, "inputs": inputs},
+        }
+        run, entries = _ran(client, nodes)
+
+    assert run["state"] == "failed"
+    [failed] = [
+        e["event"]
+        for e in entries
+        if e["event"]["type"] == "node" and e["event"]["state"] == "failed"
+    ]
+    assert failed["node"] == "step"
+    assert failed["error"]["code"] == "invalid_value"
+    assert says in failed["error"]["detail"]
+
+
+def test_a_linked_number_is_cut_to_whole_for_a_whole_input(
+    core: testing.FakeCore,
+) -> None:
+    nodes = {
+        "math": {
+            "type": "comfy.essentials.simple_math",
+            "inputs": {"value": "4096.5"},
+        },
+        "blank": {
+            "type": "comfy.was.image_blank",
+            "inputs": {"width": _link("math", "float"), "height": 8},
+        },
+    }
+    with core.client() as client:
+        run, entries = _ran(client, nodes)
+
+    assert run["state"] == "done"
+    assert test_runs._done(entries)["blank"]["image"]["width"] == _MAX // 4
