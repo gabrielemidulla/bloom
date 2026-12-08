@@ -404,7 +404,7 @@ def test_a_delegation_ends_with_the_session(
     delegation = member.post(f"{_PROBE}/delegation").json()["delegation"]
     with orm.Session(db.get_engine()) as session:
         assert delegations.find(session, delegation, "probe") is not None
-        assert delegations.find(session, delegation, "hello") is None
+        assert delegations.find(session, delegation, "images") is None
 
     member.post("/api/v1/auth/logout")
     response = admin.post(
@@ -444,9 +444,9 @@ def test_a_role_limited_to_some_modules_cannot_open_others(
     role = admin.post(
         "/api/v1/roles",
         json={
-            "name": "Hello only",
+            "name": "Images only",
             "permissions": ["modules:read", "modules:use"],
-            "modules": ["hello"],
+            "modules": ["images"],
         },
     ).json()
     me = member.get("/api/v1/auth/me").json()
@@ -458,7 +458,7 @@ def test_a_role_limited_to_some_modules_cannot_open_others(
     token = member.post("/api/v1/modules/probe/ui-token")
     tools_seen = [t["name"] for t in member.get("/api/v1/tools").json()]
 
-    assert "hello" in listed
+    assert "images" in listed
     assert "probe" not in listed
     assert shown.status_code == httpx.codes.NOT_FOUND
     assert proxied.json()["code"] == "module_not_found"

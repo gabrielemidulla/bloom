@@ -4,7 +4,7 @@ Run one process: module processes are supervised in memory.
 """
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 import contextlib
 import json
 import logging
@@ -48,6 +48,13 @@ from app.api.v1 import tools as tools_api
 
 _logger = logging.getLogger(__name__)
 
+# First-party modules Bloom no longer ships. On an instance that had one,
+# core leaves it as uninstalled when it starts: disabled, approving nothing
+# (a module installed later under its id asks afresh), and with its model
+# roles unbound, which would otherwise hold their model and show in
+# Models › Assignments with no module. Its settings and data are kept.
+RETIRED_MODULES = frozenset({"hello"})
+
 _IDLE_CHECK_SECONDS = 5.0
 _RECONNECT_SECONDS = 5.0
 # Events after which a download no longer runs.
@@ -64,12 +71,16 @@ def _load_module_states(
     An enabled module without a user of its own gets one, and one enabled
     before its access was recorded is taken to be approved for its
     permissions and the default sandbox: anything more it asks for awaits
-    an admin.
+    an admin. A retired first-party module is left disabled, approving
+    nothing.
     """
     with orm.Session(db.get_engine(), expire_on_commit=False) as session:
         states = list(session.scalars(sqlalchemy.select(models.ModuleState)))
         for state in states:
             module = found.get(state.id)
+            if state.id in RETIRED_MODULES and module is None:
+                state.enabled, state.blocked_reason = False, None
+                state.approved_access = None
             if not state.enabled or module is None or not module.manifest:
                 continue
             if state.uid is None:
@@ -237,6 +248,7 @@ async def _lifespan(app: fastapi.FastAPI) -> AsyncIterator[None]:
         module_supervisor.set_enabled(
             state.id, state.enabled, state.blocked_reason
         )
+    module_supervisor.spawn(unbind_retired(models_client, found))
     for module in found.values():
         if module.manifest and module_supervisor.status(module.id)[0] not in (
             schemas.ModuleStatus.DISABLED,
@@ -282,6 +294,34 @@ async def _resume(
     except problems.ApiError as e:
         _logger.warning("Models of %s not checked: %s", module.id, e.detail)
     await module_supervisor.start_if_always_on(module)
+
+
+async def unbind_retired(
+    models_client: httpx.AsyncClient, installed: Collection[str]
+) -> None:
+    """Unbinds the model roles of retired first-party modules.
+
+    A module installed under a retired id keeps its roles. If the model
+    manager cannot be reached, the next start tries again.
+
+    Args:
+        models_client: A client for the model manager.
+        installed: The ids of the modules installed now.
+    """
+    retired = RETIRED_MODULES - set(installed)
+    try:
+        bound = pydantic.TypeAdapter(
+            list[manager_schemas.RoleOut]
+        ).validate_python(
+            await model_manager.call(models_client, "GET", "/roles")
+        )
+        for found in bound:
+            if not found.system and found.role.partition(".")[0] in retired:
+                await model_manager.call(
+                    models_client, "DELETE", f"/roles/{found.role}"
+                )
+    except problems.ApiError as e:
+        _logger.warning("Roles of retired modules kept: %s", e.detail)
 
 
 class _ModuleCalls:

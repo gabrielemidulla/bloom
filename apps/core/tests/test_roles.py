@@ -66,7 +66,7 @@ def test_roles_are_created_renamed_and_deleted(admin: httpx.Client) -> None:
     )
     renamed = admin.patch(
         f"/api/v1/roles/{role['id']}",
-        json={"name": "Watcher", "modules": ["hello"]},
+        json={"name": "Watcher", "modules": ["images"]},
     )
     deleted = admin.delete(f"/api/v1/roles/{role['id']}")
     missing = admin.delete(f"/api/v1/roles/{role['id']}")
@@ -75,7 +75,7 @@ def test_roles_are_created_renamed_and_deleted(admin: httpx.Client) -> None:
     assert taken.json()["code"] == "role_name_taken"
     assert unknown.status_code == httpx.codes.UNPROCESSABLE_ENTITY
     assert renamed.json()["name"] == "Watcher"
-    assert renamed.json()["modules"] == ["hello"]
+    assert renamed.json()["modules"] == ["images"]
     assert deleted.status_code == httpx.codes.NO_CONTENT
     assert missing.json()["code"] == "user_role_not_found"
 

@@ -1,4 +1,0 @@
-@import 'tailwindcss';
-@import '@bloom/ui/theme.css';
-/* A committed build is not a source: its classes would leak into the next. */
-@source not '../dist';
