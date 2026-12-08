@@ -83,6 +83,27 @@ def test_a_reroute_fed_by_nothing_feeds_anything_until_a_run() -> None:
     assert _problems(nodes, complete=True) == [("on", "input", "missing_input")]
 
 
+def test_a_reroute_that_leads_nowhere_is_left_out(
+    core: testing.FakeCore,
+) -> None:
+    nodes = {
+        "seven": _NUMBER,
+        "stray": _reroute(),
+        "after": _reroute(_link("stray", "output")),
+    }
+    with core.client() as client:
+        run, entries = test_runs._run(
+            client, test_runs._save(client, {"name": "R", "nodes": nodes})
+        )
+
+    assert _problems(nodes, complete=True) == []
+    assert run["state"] == "done"
+    assert test_runs._nodes(entries) == [
+        ("seven", "running"),
+        ("seven", "done"),
+    ]
+
+
 def test_a_loop_of_reroutes_is_a_cycle() -> None:
     nodes = {
         "one": _reroute(_link("two", "output")),
@@ -95,7 +116,16 @@ def test_a_loop_of_reroutes_is_a_cycle() -> None:
 def test_a_reroute_takes_no_value_set_on_it() -> None:
     nodes = {"on": {"type": "comfy.reroute", "inputs": {"input": "text"}}}
 
-    assert _problems(nodes) == [("on", "input", "invalid_value")]
+    [problem] = workflow.validate(
+        workflow.WorkflowIn.model_validate({"name": "R", "nodes": nodes}),
+        complete=False,
+    )
+    assert (problem.node, problem.input, problem.code) == (
+        "on",
+        "input",
+        "invalid_value",
+    )
+    assert problem.detail == "A Reroute takes only a wire. Connect its input."
 
 
 def test_a_reroute_is_no_step_of_a_run(core: testing.FakeCore) -> None:

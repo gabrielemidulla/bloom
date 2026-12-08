@@ -1,6 +1,7 @@
 /**
- * The Image Comparer: two pictures one over the other, the second left of
- * a slider that follows the pointer, as rgthree's "Slide" mode does.
+ * The Image Comparer: two pictures one over the other, the first left of
+ * a slider that follows the pointer and the second right of it, as
+ * rgthree's "Slide" mode does.
  */
 
 import {type PointerEvent, useRef, useState} from 'react';
@@ -45,7 +46,7 @@ export function Comparer({
         step={1}
         value={shown}
         aria-label={`Compare the pictures of “${node}”`}
-        aria-valuetext={`Image b to ${shown}%, image a from there`}
+        aria-valuetext={`Image a to ${shown}%, image b from there`}
         className="peer nodrag sr-only"
         onChange={event => setAt(Number(event.target.value))}
       />
@@ -70,15 +71,15 @@ export function Comparer({
           touch.current = null;
           if (dragged) return;
           const box = event.currentTarget.getBoundingClientRect();
-          const side = across(event.clientX, box.left, box.width) < at;
-          onOpen((side ? b : a).id);
+          const left = across(event.clientX, box.left, box.width) < at;
+          onOpen((left ? a : b).id);
         }}
         onPointerCancel={() => {
           touch.current = null;
         }}
       >
         <Picture
-          id={a.id}
+          id={b.id}
           alt=""
           quiet
           className="absolute inset-0 size-full"
@@ -88,7 +89,7 @@ export function Comparer({
           style={{clipPath: `inset(0 ${100 - at}% 0 0)`}}
         >
           <Picture
-            id={b.id}
+            id={a.id}
             alt=""
             quiet
             className="absolute inset-0 size-full"
@@ -103,13 +104,13 @@ export function Comparer({
           aria-hidden
           className="pointer-events-none absolute top-2 left-2 rounded-full bg-background/80 px-2 text-caption"
         >
-          Image b
+          Image a
         </span>
         <span
           aria-hidden
           className="pointer-events-none absolute top-2 right-2 rounded-full bg-background/80 px-2 text-caption"
         >
-          Image a
+          Image b
         </span>
       </div>
     </div>

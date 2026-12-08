@@ -4,9 +4,9 @@
  * the Image Comparer's slider is.
  */
 
-import type {Link, Node, NodeType} from './api/index.ts';
-import {isLink} from './graph.ts';
-import type {Outputs} from './run.ts';
+import type {Link, Node, NodeType, WorkflowIn} from './api/index.ts';
+import {isLink, source} from './graph.ts';
+import type {NodeRun, Outputs, RunView} from './run.ts';
 
 export type Output = Outputs[string];
 
@@ -20,6 +20,8 @@ export interface Shown {
   text: string;
   /** A text's whole length, when the run sent only its start. */
   length?: number;
+  /** A Display Any's input, which gives what it shows. */
+  link?: Link;
 }
 
 /** Nodes whose seed shows in a line of its own, with Keep or "This run". */
@@ -81,7 +83,8 @@ export function shownValues(
     const output = isLink(link) ? given(link) : undefined;
     const label =
       type.inputs?.find(each => each.name === display)?.label ?? display;
-    return output ? asShown(display, label, output) : [];
+    if (!output || !isLink(link)) return [];
+    return asShown(display, label, output).map(each => ({...each, link}));
   }
   return (type.outputs ?? []).flatMap(spec => {
     const output = outputs?.[spec.name];
@@ -90,6 +93,35 @@ export function shownValues(
     if (echoes(type, data, output)) return [];
     return asShown(spec.name, spec.label, output);
   });
+}
+
+/** What a node is given in `nodes`, through any Reroutes on its way. */
+export function reader(
+  doc: WorkflowIn,
+  types: Map<string, NodeType>,
+  nodes: Record<string, NodeRun> | undefined,
+): (link: Link) => Output | undefined {
+  return link => {
+    const found = source(doc, types, link);
+    return found ? nodes?.[found.from]?.outputs?.[found.output] : undefined;
+  };
+}
+
+/**
+ * What each node showed in the last run, for a node that shows it dimmed
+ * while a new run works: the last run's, over what the new one has made
+ * so far, so what it shows is all of one run.
+ */
+export function lastRun(view: RunView | null): Record<string, NodeRun> {
+  return {...view?.nodes, ...view?.before};
+}
+
+/**
+ * How many characters a text has, as the Lab counts them: by code point,
+ * so an emoji is one, not the two UTF-16 units of `length`.
+ */
+export function characters(text: string): number {
+  return Array.from(text).length;
 }
 
 /**

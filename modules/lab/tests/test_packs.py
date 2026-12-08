@@ -1,9 +1,11 @@
 """Tests of the node packs' nodes, as a run runs them."""
 
+import http
 import pathlib
 import random
 from typing import Any
 
+import bloom_sdk
 from bloom_sdk import testing
 from PIL import Image
 import pytest
@@ -600,9 +602,54 @@ def test_an_event_carries_the_start_of_a_long_text(
     assert done["count"]["result_text"]["length"] == len(long) - _SEVEN
 
 
+def test_the_whole_of_a_long_text_is_read_on_request(
+    core: testing.FakeCore,
+) -> None:
+    long = "a" * runlog.SHOWN_TEXT + "b" * _SEVEN
+    nodes = {
+        "long": {"type": "lab.text", "inputs": {"text": long}},
+        "seven": {"type": "lab.number", "inputs": {"value": _SEVEN}},
+    }
+    other = testing.headers(
+        bloom_sdk.UserInfo("u-2", "Grace Hopper", "grace@example.com", "member")
+    )
+    with core.client() as client:
+        run, _ = _ran(client, nodes)
+        path = f"/runs/{run['id']}/nodes/{{}}/outputs/{{}}/text"
+        whole = client.get(path.format("long", "text"))
+        number = client.get(path.format("seven", "number"))
+        missing = client.get(path.format("gone", "text"))
+        theirs = client.get(path.format("long", "text"), headers=other)
+
+    assert whole.status_code == http.HTTPStatus.OK
+    assert whole.json() == {"text": long}
+    assert {number.status_code, missing.status_code} == {
+        http.HTTPStatus.NOT_FOUND
+    }
+    assert number.json()["code"] == "output_not_found"
+    assert (theirs.status_code, theirs.json()["code"]) == (
+        http.HTTPStatus.NOT_FOUND,
+        "run_not_found",
+    )
+
+
 def test_live_text_is_cut_as_made_text_is() -> None:
-    event = runlog.NodeEvent(
+    def sent(event: runlog.NodeEvent) -> runlog.NodeEvent:
+        entry = runlog.Entry(seq=1, at=runlog.now(), event=event)
+        cut = runlog.sent(entry).event
+        assert isinstance(cut, runlog.NodeEvent)
+        return cut
+
+    live = runlog.NodeEvent(
         node="writer", state="running", text="x" * (runlog.SHOWN_TEXT + 1)
+    )
+    # Counted in characters, as Python and the page count them alike.
+    emoji = runlog.NodeEvent(
+        node="writer",
+        state="done",
+        outputs={
+            "text": runlog.TextOutput(value="🦊" * (runlog.SHOWN_TEXT + 1))
+        },
     )
     short = runlog.NodeEvent(
         node="writer",
@@ -610,8 +657,14 @@ def test_live_text_is_cut_as_made_text_is() -> None:
         outputs={"text": runlog.TextOutput(value="short")},
     )
 
-    assert len(event.text or "") == runlog.SHOWN_TEXT
-    assert short.model_dump(exclude_none=True)["outputs"] == {
+    assert len(sent(live).text or "") == runlog.SHOWN_TEXT
+    assert len(live.text or "") == runlog.SHOWN_TEXT + 1
+    cut = sent(emoji).model_dump()["outputs"]["text"]
+    assert (len(cut["value"]), cut["length"]) == (
+        runlog.SHOWN_TEXT,
+        runlog.SHOWN_TEXT + 1,
+    )
+    assert sent(short).model_dump(exclude_none=True)["outputs"] == {
         "text": {"type": "text", "value": "short"}
     }
 

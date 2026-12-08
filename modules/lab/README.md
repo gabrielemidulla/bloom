@@ -66,6 +66,7 @@ only.
 | `GET` | `/runs/{id}` | `get_run` | A run and its `state`. |
 | `GET` | `/runs/{id}/events` | `stream_run_events` | Server-sent events after `after` or `Last-Event-ID`, then live; ends with the run. |
 | `POST` | `/runs/{id}/cancel` | `cancel_run` | Stops it, waiting or working. |
+| `GET` | `/runs/{id}/nodes/{node}/outputs/{output}/text` | `get_output_text` | The whole text a node made in the run; `404 output_not_found` when it made none by that name. |
 | `POST` | `/pictures` | `upload_picture` | `{"data"}`, a PNG, JPEG or WebP in base64 or a `data:` URL. `201` with its `id`, `width`, `height`. |
 | `GET` | `/pictures/{id}` | `get_picture` | A picture of theirs, PNG. |
 | `GET` | `/pictures/{id}/thumbnail` | `get_picture_thumbnail` | The same, at most 512 pixels, WebP. |
@@ -112,9 +113,10 @@ on; the run then ends `failed`. A run that breaks outside any node ends
 
 Events: `run` with `state` and `error`, and `node` with `node`, `state`,
 `outputs` (`text`, `number`, or `image` with `id`, `width`, `height`) and
-`error`. An event carries at most the first 10,000 characters of a text
-(`runlog.SHOWN_TEXT`), with its whole `length` when cut; the nodes it
-feeds, and the cache, have it whole.
+`error`. The stream carries at most the first 10,000 characters of a
+text (`runlog.SHOWN_TEXT`), with its whole `length` in characters when
+cut; the nodes it feeds, the cache and the log have it whole, and
+`get_output_text` serves it, for the page's Show all and Copy.
 Progress (`progress`, a chat's `text` so far, and the `preview` of a
 picture as it samples, on its Generate image or KSampler) comes with
 `live: true` and no id, and is not kept. Each node shows under itself

@@ -236,7 +236,7 @@ function useRunView(run: Run | null, doc: WorkflowIn): RunView | null {
     let left = false;
     let reading: AbortController | undefined;
     const kept = new Set(Object.keys(nodes.current ?? {}));
-    let current = started(state, last.current, kept);
+    let current = started(id, state, last.current, kept);
     last.current = current;
     setView(current);
 

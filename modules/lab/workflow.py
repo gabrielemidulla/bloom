@@ -1873,7 +1873,10 @@ def _check_node(check: _Check, node_id: str, node: Node) -> None:
             _check_link(check, node_id, each, value)
         elif value is not None:
             _check_literal(check, node_id, each, value)
-    if check.complete:
+    # A Reroute that leads nowhere costs a run nothing, fed or not.
+    if check.complete and (
+        not spec.passes_on or _taken(check.workflow, node_id)
+    ):
         for each in inputs.values():
             if each.required and _unset(node.inputs.get(each.name), each):
                 check.add(
@@ -1883,6 +1886,24 @@ def _check_node(check: _Check, node_id: str, node: Node) -> None:
                     + (" connected." if each.field is None else "."),
                     each.name,
                 )
+
+
+def _taken(workflow: WorkflowIn, node_id: str) -> bool:
+    """Whether a node, not a Reroute, takes from a node through Reroutes."""
+    seen = {node_id}
+    ahead = [node_id]
+    while ahead:
+        at = ahead.pop()
+        for other_id, other in workflow.nodes.items():
+            if not any(link.from_ == at for _, link in links(other)):
+                continue
+            spec = TYPES.get(other.type)
+            if spec is None or not spec.passes_on:
+                return True
+            if other_id not in seen:
+                seen.add(other_id)
+                ahead.append(other_id)
+    return False
 
 
 def _unset(value: Value, spec: InputSpec) -> bool:
@@ -1969,7 +1990,9 @@ def _check_literal(
         check.add(node_id, "invalid_value", detail, spec.name)
 
     field = spec.field
-    if field is None:
+    if spec.type == "any":
+        bad("A Reroute takes only a wire. Connect its input.")
+    elif field is None:
         bad(f"{spec.label} must be connected to {_A[spec.type or 'text']}.")
     elif field.kind in ("text", "long_text", "choice", "lora"):
         if not isinstance(value, str):

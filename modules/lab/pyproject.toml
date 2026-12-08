@@ -8,6 +8,8 @@ dependencies = [
     "bloom-sdk>=0.1,<0.2",
     "numpy>=2.0",
     "pillow>=11.0",
+    # Field(exclude_if=...), which 2.11 accepts and ignores.
+    "pydantic>=2.12",
 ]
 
 [dependency-groups]

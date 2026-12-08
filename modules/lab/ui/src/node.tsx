@@ -56,7 +56,15 @@ import {
   useState,
 } from 'react';
 
-import type {InputSpec, Link, Node, NodeType, Painter, Preview} from './api';
+import {
+  getOutputText,
+  type InputSpec,
+  type Link,
+  type Node,
+  type NodeType,
+  type Painter,
+  type Preview,
+} from './api';
 import {
   connect,
   drawnAspect,
@@ -77,7 +85,14 @@ import {
 } from './graph';
 import {Comparer} from './comparer';
 import {useLab} from './lab';
-import {type Output, type Shown as ShownValue, shownValues} from './made';
+import {
+  characters,
+  lastRun,
+  type Output,
+  reader,
+  type Shown as ShownValue,
+  shownValues,
+} from './made';
 import {Picture, Shown} from './picture';
 import type {NodeRun, Outputs} from './run';
 
@@ -422,15 +437,24 @@ function Note({children, alert}: {children: ReactNode; alert?: boolean}) {
   );
 }
 
-/** A trigger word: a click copies it, to paste into a prompt. */
-function TriggerWord({word}: {word: string}) {
-  const bloom = useBloom();
+// How long a copy button says it copied.
+const COPIED_MS = 1500;
+
+/** Whether something was just copied, and the way to say it was. */
+function useCopied(): [boolean, () => void] {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
+    const timer = setTimeout(() => setCopied(false), COPIED_MS);
     return () => clearTimeout(timer);
   }, [copied]);
+  return [copied, () => setCopied(true)];
+}
+
+/** A trigger word: a click copies it, to paste into a prompt. */
+function TriggerWord({word}: {word: string}) {
+  const bloom = useBloom();
+  const [copied, setCopied] = useCopied();
   return (
     <button
       type="button"
@@ -439,7 +463,7 @@ function TriggerWord({word}: {word: string}) {
       className="nodrag inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background px-2.5 font-mono text-caption transition-colors duration-(--duration-fast) ease-out hover:bg-accent [&_svg]:size-3 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
       onClick={() =>
         copyText(word).then(
-          () => setCopied(true),
+          () => setCopied(),
           () =>
             bloom.toast(
               'The page may not copy here. Select the word and copy it.',
@@ -1003,15 +1027,16 @@ const SHORT = 32;
 // A text shows this many lines until it is opened.
 const CLAMP = 'line-clamp-4';
 
-/** Copies a text, and says so for a moment. */
-function CopyButton({text, label}: {text: string; label: string}) {
+/** Copies a text, all of it, and says so for a moment. */
+function CopyButton({
+  text,
+  label,
+}: {
+  text: () => Promise<string>;
+  label: string;
+}) {
   const bloom = useBloom();
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
+  const [copied, setCopied] = useCopied();
   return (
     <Button
       variant="ghost"
@@ -1019,14 +1044,16 @@ function CopyButton({text, label}: {text: string; label: string}) {
       className={cn('nodrag -my-1 shrink-0', QUIET)}
       aria-label={copied ? `Copied ${label}` : `Copy ${label}`}
       onClick={() =>
-        copyText(text).then(
-          () => setCopied(true),
-          () =>
-            bloom.toast(
-              'The page may not copy here. Select the text and copy it.',
-              'error',
-            ),
-        )
+        text()
+          .then(copyText)
+          .then(
+            () => setCopied(),
+            () =>
+              bloom.toast(
+                'The page may not copy here. Select the text and copy it.',
+                'error',
+              ),
+          )
       }
     >
       {copied ? <CheckIcon /> : <CopyIcon />}
@@ -1034,14 +1061,33 @@ function CopyButton({text, label}: {text: string; label: string}) {
   );
 }
 
+/** Where the whole of a text the run sent only the start of is kept. */
+interface Whole {
+  run_id: string;
+  node_id: string;
+  output: string;
+}
+
 /**
  * A text or number a node made, on a line with its label: a number in
  * figures of one width; a text beside it when short, else under it, cut
  * to a few lines that open with Show all, with a button that copies it.
+ * A text the run sent only the start of is asked for whole to be shown
+ * all or copied.
  */
-function ValueRow({node, value}: {node: string; value: ShownValue}) {
+function ValueRow({
+  node,
+  value,
+  whole,
+}: {
+  node: string;
+  value: ShownValue;
+  whole?: Whole;
+}) {
+  const bloom = useBloom();
   const [open, setOpen] = useState(false);
   const [over, setOver] = useState(false);
+  const [all, setAll] = useState<string | null>(null);
   const body = useRef<HTMLParagraphElement>(null);
   const id = useId();
   const block =
@@ -1052,6 +1098,25 @@ function ValueRow({node, value}: {node: string; value: ShownValue}) {
     if (!at || open) return;
     setOver(at.scrollHeight > at.clientHeight + 1);
   }, [value.text, open]);
+  const cut = whole !== undefined && value.length !== undefined;
+  const read = async (): Promise<string> => {
+    if (!cut || all !== null) return all ?? value.text;
+    const {text} = await getOutputText(whole);
+    setAll(text);
+    return text;
+  };
+  const toggle = () => {
+    if (open || !cut || all !== null) {
+      setOpen(now => !now);
+      return;
+    }
+    read().then(
+      () => setOpen(true),
+      () =>
+        bloom.toast('Could not read the rest of the text. Try again.', 'error'),
+    );
+  };
+  const text = open && all !== null ? all : value.text;
   const what = `the ${value.label.toLowerCase()} of “${node}”`;
   const label = (
     <span className="min-w-0 shrink-0 text-muted-foreground">
@@ -1073,7 +1138,7 @@ function ValueRow({node, value}: {node: string; value: ShownValue}) {
           {value.text === '' ? 'Empty' : value.text}
         </span>
         {value.kind === 'text' && value.text !== '' && (
-          <CopyButton text={value.text} label={what} />
+          <CopyButton text={read} label={what} />
         )}
       </div>
     );
@@ -1083,32 +1148,32 @@ function ValueRow({node, value}: {node: string; value: ShownValue}) {
       <div className="flex min-h-7 items-center gap-2">
         {label}
         <span className="ml-auto" />
-        <CopyButton text={value.text} label={what} />
+        <CopyButton text={read} label={what} />
       </div>
       <p
         id={id}
         ref={body}
         className={cn(
-          'nodrag cursor-text whitespace-pre-wrap select-text',
+          'nodrag cursor-text wrap-break-word whitespace-pre-wrap select-text',
           open ? 'nowheel max-h-64 overflow-y-auto' : CLAMP,
         )}
       >
-        {value.text}
+        {text}
       </p>
-      {(over || open) && (
+      {(over || open || cut) && (
         <button
           type="button"
           className="nodrag self-start text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           aria-expanded={open}
           aria-controls={id}
-          onClick={() => setOpen(now => !now)}
+          onClick={toggle}
         >
           {open ? 'Show less' : 'Show all'}
         </button>
       )}
-      {value.length && (
+      {value.length !== undefined && !(open && all !== null) && (
         <p className="text-muted-foreground">
-          The first {value.text.length.toLocaleString('en')} of{' '}
+          The first {characters(value.text).toLocaleString('en')} of{' '}
           {value.length.toLocaleString('en')} characters.
         </p>
       )}
@@ -1137,20 +1202,26 @@ function Results({
 }) {
   const lab = useLab();
   const id = useId();
-  // What a node is given, through any Reroutes on its way.
-  const reader =
-    (nodes: Record<string, NodeRun> | undefined) => (link: Link) => {
-      const found = source(lab.doc, lab.types, link);
-      return found ? nodes?.[found.from]?.outputs?.[found.output] : undefined;
-    };
-  const read = reader(lab.run?.nodes);
+  const read = reader(lab.doc, lab.types, lab.run?.nodes);
   const before = lab.run?.before[node];
-  const kept = reader({...lab.run?.before, ...lab.run?.nodes});
+  const last = lastRun(lab.run);
+  const kept = reader(lab.doc, lab.types, last);
   const now = run ? showing(type, data, run, read) : null;
   const settled = run && run.state !== 'running' && run.state !== 'waiting';
   const stale = (!now || empty(now)) && !settled && before !== undefined;
   const shown = stale ? showing(type, data, before, kept) : now;
   if (!shown || empty(shown)) return null;
+  // Where the whole of a cut text is: in the run of the node that made it.
+  const wholeOf = (value: ShownValue): Whole | undefined => {
+    if (value.length === undefined) return undefined;
+    const at = value.link
+      ? source(lab.doc, lab.types, value.link)
+      : {from: node, output: value.name};
+    const made = at && (stale ? last : lab.run?.nodes)?.[at.from]?.run;
+    return at && made
+      ? {run_id: made, node_id: at.from, output: at.output}
+      : undefined;
+  };
   const {frames, values, compared} = shown;
   // What each frame showed before, for its new picture to come in over.
   const under = before ? showing(type, data, before, kept).frames : [];
@@ -1164,7 +1235,7 @@ function Results({
   const hidden = data.ui?.pictures_hidden === true;
   const [first] = frames;
   const title = compared
-    ? 'Image b and Image a'
+    ? 'Image a and Image b'
     : frames.length
       ? frames.map(each => each.label).join(' and ')
       : 'Results';
@@ -1275,7 +1346,12 @@ function Results({
                 className="flex flex-col gap-1 text-caption"
               >
                 {values.map(value => (
-                  <ValueRow key={value.name} node={node} value={value} />
+                  <ValueRow
+                    key={value.name}
+                    node={node}
+                    value={value}
+                    whole={wholeOf(value)}
+                  />
                 ))}
               </div>
             )}
