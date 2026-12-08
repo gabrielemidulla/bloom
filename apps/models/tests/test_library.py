@@ -1121,6 +1121,25 @@ def test_a_picture_waiting_on_a_restart_for_other_loras_is_not_told_why(
     assert codes == {"loras": ["restarted"], "plain": []}
 
 
+def test_a_streamed_picture_names_its_loras(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    content = loras.lora("lora-sdxl")
+    entry = _add(client, "civitai", sources.add_civitai(content))["entry"]
+    _ready(client, "painter-xl-f16")
+
+    reply = _draw(client, loras=[{"id": entry, "strength": 0.7}], stream=True)
+
+    assert reply.status_code == 200, reply.text
+    events = [
+        json.loads(line.removeprefix("data: "))
+        for line in reply.text.splitlines()
+        if line.startswith("data: {")
+    ]
+    assert events[-1]["type"] == "image_generation.completed"
+    assert events[-1]["loras"] == [{"id": entry, "strength": 0.7}]
+
+
 def test_a_lora_is_priced_into_the_load(
     client: testclient.TestClient,
     sources: Sources,
