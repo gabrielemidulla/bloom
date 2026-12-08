@@ -4,7 +4,7 @@ Every probe degrades instead of failing: no NVIDIA driver means no GPUs, an
 unreadable cgroup means the host's RAM.
 """
 
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 import contextlib
 import dataclasses
 import logging
@@ -56,7 +56,7 @@ class Gpu(pydantic.BaseModel):
         index: NVML index, also the CUDA device index.
         name: Product name.
         total_mb: Total memory.
-        free_mb: Memory free when Bloom started.
+        free_mb: Memory free when it was read.
         reserved_mb: Memory its driver keeps for itself, which no program
             can have but every reading of what is used counts.
     """
@@ -96,7 +96,7 @@ class Hardware(pydantic.BaseModel):
         cpu_name: CPU model name, if the OS says.
         cpu_count: Logical CPUs available to this process.
         ram_total_mb: RAM, honouring a cgroup limit.
-        ram_available_mb: RAM available when Bloom started.
+        ram_available_mb: RAM available when it was read.
         gpus: NVIDIA GPUs.
         metal: Whether Apple Metal is available.
         overridden: Whether an admin override replaced detected values.
@@ -117,6 +117,36 @@ class Hardware(pydantic.BaseModel):
         """Returns the total memory of the largest GPU, 0 without one."""
         return max(
             (device.total_mb for device in self._gpu_devices()), default=0
+        )
+
+    def now(
+        self, read: Callable[[str, Collection[int]], Usage | None]
+    ) -> "Hardware":
+        """Reads what is free on this machine now.
+
+        Budgets stay as detected: they are sized for the empty machine. A
+        device that cannot be read keeps its reading from the start.
+
+        Args:
+            read: Reads what a device holds now, as `usage` does.
+
+        Returns:
+            This machine, with each GPU's free memory and the available
+            RAM as of now.
+        """
+        gpus = []
+        for gpu in self.gpus:
+            held = read(f"cuda:{gpu.index}", ())
+            free = gpu.free_mb if held is None else gpu.total_mb - held.used_mb
+            gpus.append(gpu.model_copy(update={"free_mb": max(0, free)}))
+        ram = read("cpu", ())
+        available = (
+            self.ram_available_mb
+            if ram is None
+            else max(0, self.ram_total_mb - ram.used_mb)
+        )
+        return self.model_copy(
+            update={"gpus": gpus, "ram_available_mb": available}
         )
 
     def _gpu_devices(self) -> list[Device]:

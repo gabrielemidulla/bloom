@@ -83,7 +83,7 @@ curl -b cookies.txt http://localhost:4100/api/v1/models/hardware
 }
 ```
 
-(`cpu_name` is also returned.) The dashboard's models page shows the same. `gpus` is empty when no GPU is visible to the container.
+(`cpu_name` is also returned.) `free_mb` and `ram_available_mb` are what is free now, whoever holds the rest; budgets do not move. The dashboard's models page shows the same. `gpus` is empty when no GPU is visible to the container.
 
 ## How much Bloom may use
 

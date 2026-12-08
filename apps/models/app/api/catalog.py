@@ -51,8 +51,8 @@ def _variant(
 
 @router.get("/hardware")
 def get_hardware(rt: deps.Runtime) -> hardware.Hardware:
-    """Describes this machine and the memory Bloom may use on each device."""
-    return rt.hardware
+    """Describes this machine, what is free on it now and Bloom's budgets."""
+    return rt.hardware.now(rt.usage)
 
 
 @router.post("/plan")

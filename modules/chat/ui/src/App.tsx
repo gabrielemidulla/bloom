@@ -109,6 +109,16 @@ function lastIndex<T>(items: T[], test: (item: T) => boolean): number {
   return -1;
 }
 
+/**
+ * Returns an id no one can guess. Not `crypto.randomUUID`: a browser only
+ * has it on https or localhost, and Bloom is often opened at a plain http
+ * address on the local network.
+ */
+function newId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
 /** A message on its way to the server, shown until its event arrives. */
 interface Sending {
   id: string;
@@ -388,7 +398,7 @@ export function App() {
       handedOver?: boolean;
     } = {},
   ) {
-    const id = crypto.randomUUID();
+    const id = newId();
     let conversation = current ?? made;
     setEditing(false);
     setSending(all => [...all, {id, text, conversation}]);

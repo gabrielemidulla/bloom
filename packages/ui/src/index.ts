@@ -1,6 +1,7 @@
 /** Bloom's components: shadcn/ui on Bloom's tokens. */
 
 export {cn} from './cn';
+export {copyText} from './copy';
 export * from './mode';
 export * from './components/art';
 export * from './components/avatar';

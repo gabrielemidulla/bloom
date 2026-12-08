@@ -2,6 +2,7 @@
 
 from fastapi import testclient
 
+from app import hardware
 from tests import conftest
 
 
@@ -56,6 +57,37 @@ def test_get_hardware_reports_devices(client: testclient.TestClient) -> None:
     assert [d["id"] for d in body["devices"]] == ["cuda:0", "cpu"]
     assert body["gpus"][0]["total_mb"] == 12288
     assert body["cpu_name"] == "Fake CPU"
+
+
+def test_get_hardware_reports_what_is_free_now(
+    client: testclient.TestClient,
+) -> None:
+    rt = client.app.state.runtime
+    used = {"cuda:0": 8481, "cpu": 9000}
+
+    def usage(device: str, pids: object) -> hardware.Usage | None:
+        del pids  # Unused.
+        return hardware.Usage(total_mb=1, used_mb=used[device], held_mb={})
+
+    rt.usage = usage
+
+    body = client.get("/hardware").json()
+
+    assert body["gpus"][0]["free_mb"] == 12288 - 8481
+    assert body["ram_available_mb"] == 32000 - 9000
+    assert body["devices"] == rt.hardware.model_dump()["devices"]
+
+
+def test_get_hardware_keeps_its_first_reading_of_a_device_it_cannot_read(
+    client: testclient.TestClient,
+) -> None:
+    rt = client.app.state.runtime
+    rt.usage = lambda device, pids: None
+
+    body = client.get("/hardware").json()
+
+    assert body["gpus"][0]["free_mb"] == rt.hardware.gpus[0].free_mb
+    assert body["ram_available_mb"] == rt.hardware.ram_available_mb
 
 
 def test_plan_slots_resolves_tiers_and_explains_misses(

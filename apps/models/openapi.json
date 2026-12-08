@@ -53,7 +53,7 @@
           "catalog"
         ],
         "summary": "Get Hardware",
-        "description": "Describes this machine and the memory Bloom may use on each device.",
+        "description": "Describes this machine, what is free on it now and Bloom's budgets.",
         "operationId": "get_hardware",
         "responses": {
           "200": {
@@ -4700,7 +4700,7 @@
           "free_mb"
         ],
         "title": "Gpu",
-        "description": "An NVIDIA GPU.\n\nAttributes:\n    index: NVML index, also the CUDA device index.\n    name: Product name.\n    total_mb: Total memory.\n    free_mb: Memory free when Bloom started.\n    reserved_mb: Memory its driver keeps for itself, which no program\n        can have but every reading of what is used counts."
+        "description": "An NVIDIA GPU.\n\nAttributes:\n    index: NVML index, also the CUDA device index.\n    name: Product name.\n    total_mb: Total memory.\n    free_mb: Memory free when it was read.\n    reserved_mb: Memory its driver keeps for itself, which no program\n        can have but every reading of what is used counts."
       },
       "HTTPValidationError": {
         "properties": {
@@ -4780,7 +4780,7 @@
           "devices"
         ],
         "title": "Hardware",
-        "description": "What this machine offers.\n\nAttributes:\n    platform: OS and architecture, e.g. `linux-x86_64`.\n    cpu_name: CPU model name, if the OS says.\n    cpu_count: Logical CPUs available to this process.\n    ram_total_mb: RAM, honouring a cgroup limit.\n    ram_available_mb: RAM available when Bloom started.\n    gpus: NVIDIA GPUs.\n    metal: Whether Apple Metal is available.\n    overridden: Whether an admin override replaced detected values.\n    devices: Devices with Bloom's memory budget on each."
+        "description": "What this machine offers.\n\nAttributes:\n    platform: OS and architecture, e.g. `linux-x86_64`.\n    cpu_name: CPU model name, if the OS says.\n    cpu_count: Logical CPUs available to this process.\n    ram_total_mb: RAM, honouring a cgroup limit.\n    ram_available_mb: RAM available when it was read.\n    gpus: NVIDIA GPUs.\n    metal: Whether Apple Metal is available.\n    overridden: Whether an admin override replaced detected values.\n    devices: Devices with Bloom's memory budget on each."
       },
       "Hires": {
         "properties": {

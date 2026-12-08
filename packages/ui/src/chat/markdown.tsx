@@ -11,6 +11,7 @@ import {CheckIcon, CopyIcon, WrapTextIcon} from 'lucide-react';
 import {Fragment, useState} from 'react';
 
 import {cn} from '../cn';
+import {copyText} from '../copy';
 import {Button} from '../components/button';
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
@@ -37,23 +38,6 @@ const INLINE = new RegExp(
     .map(pattern => (typeof pattern === 'string' ? pattern : pattern.source))
     .join('|'),
 );
-
-/** Copies text, falling back on the older way where the API is refused. */
-async function copyText(text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text);
-  } catch {
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.append(area);
-    area.select();
-    const copied = document.execCommand('copy');
-    area.remove();
-    if (!copied) throw new Error('Copying is not allowed here.');
-  }
-}
 
 /** A button that copies `text` and says so for a moment. */
 function CopyButton({

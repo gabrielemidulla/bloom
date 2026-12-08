@@ -214,3 +214,24 @@ test('a message sent to a chat deleted elsewhere says so', async ({page}) => {
   ).toBeVisible();
   await expect(chat.getByText('This chat is gone')).toBeVisible();
 });
+
+// Bloom is often opened at a plain http address on the local network,
+// where a browser has neither `crypto.randomUUID` nor a clipboard.
+test('a chat starts where the address is plain http', async ({page}) => {
+  await page.context().addInitScript(() => {
+    Object.defineProperty(crypto, 'randomUUID', {value: undefined});
+    Object.defineProperty(navigator, 'clipboard', {value: undefined});
+  });
+  const ask = await askBloom(page);
+
+  const word = `ferry${Date.now()}`;
+  await ask.fill(`Is the ${word} running?`);
+  await ask.press('Enter');
+
+  await page.waitForURL(/\/m\/chat\/c\/[0-9a-f]+$/);
+  const chat = page.frameLocator('iframe[title="Module"]');
+  await expect(chat.getByText(`Is the ${word} running?`)).toBeVisible();
+  // The chat kept it: it is there after a reload, not only on this page.
+  await page.reload();
+  await expect(chat.getByText(`Is the ${word} running?`)).toBeVisible();
+});

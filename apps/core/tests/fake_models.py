@@ -117,6 +117,12 @@ def _problem(status: int, code: str, detail: str) -> fastapi.Response:
     )
 
 
+@app.get("/healthz")
+def healthz() -> dict[str, str]:
+    """Says the manager is up."""
+    return {"status": "ok"}
+
+
 @app.get("/hardware")
 def hardware() -> dict[str, Any]:
     """Describes a small machine."""
