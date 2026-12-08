@@ -80,17 +80,6 @@ const SCENES = {
       [50, 104, 90, 26, '#0a1112'],
     ],
   },
-  hello: {
-    name: 'Garden, 9 a.m.',
-    story: 'Low morning sun through new leaves: the first hello.',
-    ground: '#e9eedb',
-    forms: [
-      [84, 10, 44, 34, '#fbf3cf'],
-      [18, 86, 62, 34, '#8fb58a', 18],
-      [70, 96, 50, 22, '#bcd3a6', -8],
-      [0, 30, 26, 40, '#cfe0c0'],
-    ],
-  },
   notes: {
     name: 'Ink settling',
     story: 'Ink sinking through water onto warm paper.',

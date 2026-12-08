@@ -2,7 +2,7 @@
 
 Chat completions are scripted by the last user message, so a test can catch
 the assistant at work: "story" streams about 50 words over some 20 seconds;
-"steps" reads the system's info; "turn off" asks to turn the Hello module
+"steps" reads the system's info; "turn off" asks to turn the Voice module
 off, a step that needs you; "reload" first loads again for some 10 seconds,
 saying why, as the manager does when another model took its memory.
 Anything else gets a short answer at once.
@@ -110,7 +110,7 @@ async def chat(body: dict[str, Any]) -> Any:
         elif "steps" in question and info and not called:
             yield _call(info, {})
         elif "turn off" in question and disable and disable not in called:
-            yield _call(disable, {"module_id": "hello"})
+            yield _call(disable, {"module_id": "voice"})
         elif "turn off" in question and not called:
             # Not offered at first: the assistant looks for it.
             yield _call("find_tools", {"query": "turn off a module"})

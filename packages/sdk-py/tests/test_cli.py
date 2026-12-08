@@ -64,20 +64,6 @@ def test_new_names_git_s_user_as_the_author(
     assert f'authors = [{{ name = "{author}" }}]' in pyproject
 
 
-def test_the_template_is_the_hello_module() -> None:
-    hello = pathlib.Path(__file__).parents[3] / "modules" / "hello"
-
-    files = cli.render(
-        "hello",
-        '{ path = "../../packages/sdk-py", editable = true }',
-        "workspace:*",
-        "Bloom team",
-    )
-
-    for path, text in files.items():
-        assert (hello / path).read_text() == text, path
-
-
 def _built(module: pathlib.Path) -> None:
     """Fakes a build of the module's UI, as `@bloom/ui/vite` records it."""
     dist = module / "ui" / "dist"

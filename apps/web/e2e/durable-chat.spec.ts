@@ -4,7 +4,7 @@ import {askBloom, expect, test} from './fixtures.ts';
 
 // Replies outlive the page. Needs a chat model slow enough to be caught at
 // work: `stack.sh` puts one behind BLOOM_MODELS_URL (models.py), which tells
-// a story of some 50 words over 20 s and asks to turn Hello off.
+// a story of some 50 words over 20 s and asks to turn Voice off.
 
 /** Asks from Home and lands in the new chat, whose page it returns. */
 async function ask(page: Page, text: string) {
@@ -89,14 +89,14 @@ test('a reply can be stopped and continued', async ({page}) => {
 });
 
 test('a step that needs approval says Needs you', async ({page, mode}) => {
-  const chat = await ask(page, 'Turn off the Hello module');
+  const chat = await ask(page, 'Turn off the Voice module');
   // Asked at once; closed undecided, the chat waits for you.
   const approval = page.getByRole('dialog').filter({hasText: 'Allow once'});
   await expect(approval).toBeVisible({timeout: 30_000});
   // Core names the module and says what the tool does, for people.
   await expect(
     approval.getByRole('heading', {
-      name: 'Bloom wants to disable module “Hello”',
+      name: 'Bloom wants to disable module “Voice”',
     }),
   ).toBeVisible();
   await expect(approval).toContainText('Turns a module off, until someone');

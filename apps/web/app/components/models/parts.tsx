@@ -125,7 +125,7 @@ export function useRoleOwners() {
 const ownerName = (owner: {id: string; module?: Module}) =>
   owner.module?.name ?? 'Defaults';
 
-/** Who uses a model, as people say it: "Assistant, Hello". */
+/** Who uses a model, as people say it: "Assistant, Voice". */
 export function ownerNames(owners: Array<{id: string; module?: Module}>) {
   return [...new Set(owners.map(ownerName))].join(', ');
 }

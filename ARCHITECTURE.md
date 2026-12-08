@@ -379,6 +379,13 @@ running → crashed → restart with backoff ×3 → failed
 disabled → uninstall (code + venv removed; data and roles kept unless purge)
 ```
 
+A first-party module Bloom stops shipping (`RETIRED_MODULES` in
+`apps/core/app/main.py`) is gone after an upgrade as if uninstalled: it is
+no longer listed, and its settings, user and data are kept. Unless a module
+is installed under its id, core leaves it disabled and approving nothing
+when it starts, so a module installed later under that id asks afresh, and
+unbinds its model roles, which nothing could use any more.
+
 A running module is idle once nobody has used it for `idle_timeout` and it
 has no call to core open: a model's answer, an approval being waited for,
 or `app.busy()` (the SDK holds `POST /module/busy` open while work runs in

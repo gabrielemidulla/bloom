@@ -64,6 +64,8 @@ from tests import fake_models  # noqa: E402
 main._IDLE_CHECK_SECONDS = 0.2
 
 CORE_URL = os.environ["BLOOM_CORE_URL"]
+# What core asked the fake model manager while it started.
+STARTUP_CALLS: list[tuple[str, str, object]] = []
 PASSWORD = "correct horse battery"
 
 
@@ -81,8 +83,26 @@ def servers() -> Iterator[None]:
     command.upgrade(alembic_config.Config("alembic.ini"), "head")
     with db.get_engine().begin() as connection:
         connection.execute(sqlalchemy.text("TRUNCATE modules"))
+        # Core starts as on an instance that had the retired Hello enabled.
+        connection.execute(
+            sqlalchemy.text(
+                "INSERT INTO modules (id, enabled, settings, approved_access) "
+                "VALUES ('hello', true, '{}', :approved)"
+            ),
+            {"approved": '{"permissions": ["models"]}'},
+        )
+    fake_models.bound["hello.writer"] = "tiny-q4"
     models = _serve(fake_models.app, _MODELS_PORT)
     core = _serve(main.app, _CORE_PORT)
+    # Retirement runs in the background once core has started.
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline and not any(
+        call[:2] == ("DELETE", "/roles/hello.writer")
+        for call in fake_models.calls
+    ):
+        time.sleep(0.05)
+    STARTUP_CALLS.extend(fake_models.calls)
+    del fake_models.bound["hello.writer"]
     yield
     core.should_exit = models.should_exit = True
     time.sleep(0.5)

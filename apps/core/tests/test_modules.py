@@ -4,22 +4,28 @@ They run the `probe` fixture module as a real process, installed from its
 local path; it calls core back for settings, models and events.
 """
 
-from collections.abc import Callable, Iterator
+import asyncio
+from collections.abc import Callable, Collection, Iterator
 import dataclasses
 import json
+import os
 import pathlib
 import subprocess
 import time
 
 import httpx
 import pytest
+from sqlalchemy import orm
 from websockets.sync import client as ws_client
 
+from app import db
 from app import main
 from app import manager_schemas
 from app import manifest
 from app import model_manager
+from app import models
 from app import registry
+from app import schemas
 from tests import conftest
 from tests import fake_models
 
@@ -43,9 +49,9 @@ def probe() -> Iterator[None]:
 def test_modules_lists_builtin_and_installed(member: httpx.Client) -> None:
     modules = {m["id"]: m for m in member.get("/api/v1/modules").json()}
 
-    assert modules["hello"]["builtin"] is True
-    assert modules["hello"]["has_ui"] is True
-    assert modules["hello"]["advanced"] is False
+    assert modules["images"]["builtin"] is True
+    assert modules["images"]["has_ui"] is True
+    assert modules["images"]["advanced"] is False
     assert modules["probe"]["builtin"] is False
     assert modules["probe"]["permissions"] == ["models", "events", "tools"]
     assert [s["slot"] for s in modules["probe"]["models"]] == [
@@ -363,7 +369,7 @@ def test_ui_token_works_only_for_its_module(
     bearer = {"Authorization": f"Bearer {minted['token']}"}
 
     own = client.get("/api/modules/probe/whoami", headers=bearer)
-    other = client.get("/api/modules/hello/hello", headers=bearer)
+    other = client.get("/api/modules/images/generations", headers=bearer)
     api = client.get("/api/v1/auth/me", headers=bearer)
     forged = client.get(
         "/api/modules/probe/whoami",
@@ -378,7 +384,7 @@ def test_ui_token_works_only_for_its_module(
 
 
 def test_ui_token_needs_an_enabled_module(admin: httpx.Client) -> None:
-    response = admin.post("/api/v1/modules/hello/ui-token")
+    response = admin.post("/api/v1/modules/images/ui-token")
 
     assert response.json()["code"] == "module_not_enabled"
 
@@ -681,9 +687,84 @@ def test_module_asking_for_more_access_waits_for_approval(
 
 
 def test_builtin_modules_cannot_be_uninstalled(admin: httpx.Client) -> None:
-    response = admin.delete("/api/v1/modules/hello")
+    response = admin.delete("/api/v1/modules/images")
 
     assert response.json()["code"] == "builtin_module"
+
+
+def test_core_starts_with_a_retired_module_as_if_uninstalled(
+    admin: httpx.Client, tmp_path: pathlib.Path
+) -> None:
+    # conftest starts core remembering Hello enabled and approved, with its
+    # model role bound, as on an instance that had it.
+    with orm.Session(db.get_engine()) as session:
+        retired = session.get(models.ModuleState, "hello")
+    unbound = [
+        path for method, path, _ in conftest.STARTUP_CALLS if method == "DELETE"
+    ]
+    status, _reason = main.app.state.supervisor.status("hello")
+    listed = [m["id"] for m in admin.get("/api/v1/modules").json()]
+    # A module of someone else's, installed later under the same id.
+    (tmp_path / "hello").mkdir()
+    (tmp_path / "hello" / "pyproject.toml").write_text(
+        '[project]\nname = "hello"\nversion = "0.1.0"\n'
+        'requires-python = ">=3.12"\ndependencies = []\n\n'
+        '[tool.bloom]\nmanifest = 1\nname = "Hello"\n'
+        'entrypoint = "main:app"\n'
+    )
+    installed = admin.post(
+        "/api/v1/modules", json={"source": str(tmp_path / "hello")}
+    )
+    try:
+        _wait_for(admin, "disabled", timeout=120, module_id="hello")
+        with orm.Session(db.get_engine()) as session:
+            again = session.get(models.ModuleState, "hello")
+    finally:
+        admin.delete("/api/v1/modules/hello", params={"purge": True})
+
+    assert retired is not None
+    assert (retired.enabled, retired.approved_access) == (False, None)
+    assert unbound == ["/roles/hello.writer"]
+    assert status == schemas.ModuleStatus.DISABLED
+    assert "hello" not in listed
+    assert installed.status_code == httpx.codes.ACCEPTED, installed.text
+    assert again is not None
+    assert (again.enabled, again.approved_access) == (False, None)
+
+
+def _unbind(models_url: str, installed: Collection[str]) -> list[str]:
+    """Runs the retirement of roles against `models_url`; returns deletes."""
+
+    async def unbind() -> None:
+        async with httpx.AsyncClient(
+            base_url=models_url,
+            headers={"Authorization": "Bearer models-secret"},
+        ) as client:
+            await main.unbind_retired(client, installed)
+
+    fake_models.calls.clear()
+    asyncio.run(unbind())
+    return [path for method, path, _ in fake_models.calls if method == "DELETE"]
+
+
+def test_retired_roles_wait_for_the_manager_and_spare_a_reinstall(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fake_models.bound.update(
+        {"hello.writer": "tiny-q4", "probe.writer": "tiny-q4"}
+    )
+    models_url = os.environ["BLOOM_MODELS_URL"]
+    try:
+        unreachable = _unbind("http://127.0.0.1:9", {"probe"})
+        next_start = _unbind(models_url, {"probe"})
+        reinstalled = _unbind(models_url, {"probe", "hello"})
+    finally:
+        fake_models.bound.clear()
+
+    assert unreachable == []
+    assert "Roles of retired modules kept" in caplog.text
+    assert next_start == ["/roles/hello.writer"]
+    assert reinstalled == []
 
 
 def test_items_are_listed_for_the_caller(member: httpx.Client) -> None:
@@ -748,9 +829,9 @@ def test_a_module_failing_on_its_items_is_a_bad_gateway(
 
 
 def test_items_need_a_module_that_lists_them(admin: httpx.Client) -> None:
-    hello = admin.get("/api/v1/modules/hello/items")
+    images = admin.get("/api/v1/modules/images/items")
 
-    assert hello.json()["code"] in ("no_items", "module_not_found")
+    assert images.json()["code"] in ("no_items", "module_not_found")
 
 
 def test_uninstall_removes_module(admin: httpx.Client) -> None:

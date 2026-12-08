@@ -106,7 +106,9 @@ test('the palette offers Install from Git in Advanced only', async ({
 
 test('the catalog installs from Git in Advanced only', async ({page, mode}) => {
   await page.goto('/modules');
-  await expect(page.getByRole('link', {name: /Hello/}).first()).toBeVisible();
+  await expect(
+    page.getByRole('link', {name: /Assistant/}).first(),
+  ).toBeVisible();
   await expect(
     page.getByRole('button', {name: 'Install from Git'}),
   ).toHaveCount(mode === 'advanced' ? 1 : 0);
@@ -122,9 +124,9 @@ test('a module page shows its machinery in Advanced only', async ({
   mode,
 }) => {
   const count = mode === 'advanced' ? 1 : 0;
-  await page.goto('/modules/hello');
+  await page.goto('/modules/chat');
   await expect(page.getByText('Made by', {exact: true})).toBeVisible();
-  // Source shows only for what was installed from somewhere: not Hello.
+  // Source shows only for what was installed from somewhere: not the Assistant.
   for (const fact of ['Version', 'Id']) {
     await expect(page.getByText(fact, {exact: true})).toHaveCount(count);
   }

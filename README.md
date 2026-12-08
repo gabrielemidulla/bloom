@@ -63,14 +63,14 @@ the `core` service, port 4100. Set `BLOOM_PUBLIC_URL` to that address.
 ```toml
 # pyproject.toml
 [project]
-name = "hello"
+name = "poems"
 version = "0.1.0"
 dependencies = ["bloom-sdk>=0.1,<0.2"]
 
 [tool.bloom]
 manifest = 1
-name = "Hello"
-icon = "hand"
+name = "Poems"
+icon = "feather"
 entrypoint = "main:app"
 permissions = ["models"]
 
@@ -83,7 +83,7 @@ capability = "chat"
 # main.py
 import bloom_sdk
 
-app = bloom_sdk.Module(title="Hello")
+app = bloom_sdk.Module(title="Poems")
 
 
 @app.post("/poem")
@@ -96,8 +96,9 @@ async def write_poem(topic: str, user: bloom_sdk.User) -> str:
 ```
 
 The module never names, downloads or loads a model: it asks for its `writer`
-slot, and Bloom decides which model that is on this machine. See
-[`modules/hello`](modules/hello) for the complete example, including a UI.
+slot, and Bloom decides which model that is on this machine.
+`bloom-module new` scaffolds a complete module, including a UI; see
+[Your first module](apps/docs/content/docs/build/first-module.mdx).
 
 ## How it fits together
 

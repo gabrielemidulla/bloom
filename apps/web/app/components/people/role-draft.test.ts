@@ -26,12 +26,12 @@ void test('a name with spaces around it is not a change', () => {
 void test('each permission and module counts once, and only they are sent', () => {
   let draft = togglePermission(saved, 'agent:use', true);
   draft = togglePermission(draft, 'modules:use', false);
-  draft = toggleModule(draft, 'hello', true, ['chat', 'voice', 'hello']);
+  draft = toggleModule(draft, 'images', true, ['chat', 'voice', 'images']);
   const {count, update} = changesOf(saved, draft);
   assert.equal(count, 3);
   assert.deepEqual(update, {
     permissions: ['agent:use', 'modules:read'],
-    modules: ['chat', 'hello', 'voice'],
+    modules: ['chat', 'images', 'voice'],
   });
 });
 
@@ -47,8 +47,8 @@ void test('turning a permission off and on again is no change', () => {
 void test('every module is one change either way', () => {
   const all = {...saved, modules: '*' as const};
   assert.deepEqual(changesOf(saved, all), {count: 1, update: {modules: '*'}});
-  const one = toggleModule(all, 'voice', false, ['chat', 'voice', 'hello']);
-  assert.deepEqual(one.modules, ['chat', 'hello']);
+  const one = toggleModule(all, 'voice', false, ['chat', 'voice', 'images']);
+  assert.deepEqual(one.modules, ['chat', 'images']);
   assert.equal(changesOf(all, one).count, 1);
 });
 

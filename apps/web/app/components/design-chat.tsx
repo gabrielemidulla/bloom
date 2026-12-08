@@ -20,7 +20,7 @@ const ANSWER = `Three modules run here:
 | Module | State |
 | --- | --- |
 | Assistant | running |
-| Hello | idle |
+| Voice | idle |
 
 To restart one from a script:
 
@@ -28,7 +28,7 @@ To restart one from a script:
 import httpx
 
 # An admin's access token, from Settings.
-httpx.post("http://bloom.local/api/v1/modules/hello/enable", headers=AUTH)
+httpx.post("http://bloom.local/api/v1/modules/voice/enable", headers=AUTH)
 \`\`\``;
 
 const STEPS: ToolCallView[] = [
@@ -38,7 +38,7 @@ const STEPS: ToolCallView[] = [
     name: 'core.list_modules',
     risk: 'read',
     status: 'ok',
-    summary: '[{"name": "Assistant"}, {"name": "Hello"}, {"name": "Voice"}]',
+    summary: '[{"name": "Assistant"}, {"name": "Voice"}, {"name": "Images"}]',
   },
   {
     id: '2',
@@ -46,7 +46,7 @@ const STEPS: ToolCallView[] = [
     name: 'core.get_module_logs',
     risk: 'read',
     status: 'running',
-    args: {module_id: 'hello'},
+    args: {module_id: 'voice'},
   },
   {
     id: '3',

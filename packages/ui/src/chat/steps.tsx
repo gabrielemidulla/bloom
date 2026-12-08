@@ -75,7 +75,7 @@ export function stepIntent(title: string): string {
 }
 
 /**
- * "Bloom wants to disable module “Hello”": what an approval is for, naming
+ * "Bloom wants to disable module “Voice”": what an approval is for, naming
  * what it changes (core's `target` of the call), so no one approves blind.
  */
 export function approvalTitle(title: string, target?: string | null): string {
@@ -107,7 +107,7 @@ const namesIn = (summary: string) =>
   [...summary.matchAll(/"(?:name|title)": ?"([^"]+)"/g)].map(match => match[1]);
 
 /**
- * A tool's result in a few words: "3 modules: Assistant, Hello, Voice" for
+ * A tool's result in a few words: "3 modules: Assistant, Images, Voice" for
  * "List Modules", "3 items: …" when the title names no plural.
  */
 function stepBrief(title: string, summary: string, data: unknown): string {

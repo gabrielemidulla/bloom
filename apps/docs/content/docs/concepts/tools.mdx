@@ -44,7 +44,7 @@ When you call a tool yourself, signed in, you act as yourself: your role decides
 
 ## Approvals
 
-A call that must be approved answers `202` with `status` `awaiting_approval` and `expires_at`, and core publishes the event `tool.approval_requested` to you. The call carries `target`, what it acts on in your words: a module, model or cloud provider by its name (`Hello`, not `hello`), a module's source by host and path (`github.com/you/module`), anything else by the argument that names it, on one line of at most 48 characters. Show that, never a name the model wrote. Then:
+A call that must be approved answers `202` with `status` `awaiting_approval` and `expires_at`, and core publishes the event `tool.approval_requested` to you. The call carries `target`, what it acts on in your words: a module, model or cloud provider by its name (`Assistant`, not `chat`), a module's source by host and path (`github.com/you/module`), anything else by the argument that names it, on one line of at most 48 characters. Show that, never a name the model wrote. Then:
 
 - `POST /api/v1/tools/calls/{id}/approve` runs it, as you, with the arguments it was asked with. They cannot change after it asked.
 - `POST /api/v1/tools/calls/{id}/deny` refuses it.
