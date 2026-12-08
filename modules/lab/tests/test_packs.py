@@ -9,6 +9,7 @@ from PIL import Image
 import pytest
 
 import packs
+import runlog
 from tests import test_masks
 from tests import test_runs
 import workflow
@@ -124,6 +125,7 @@ _FIELDS: dict[str, dict[str, tuple]] = {
         "text_b": ("",),
         "text_c": ("",),
     },
+    "comfy.custom_scripts.show_text": {},
     "comfy.was.image_blank": {
         "width": (512, 8, 4096),
         "height": (512, 8, 4096),
@@ -167,6 +169,8 @@ _FIELDS: dict[str, dict[str, tuple]] = {
         "direction": ("right", ["right", "down", "left", "up"]),
         "match_image_size": ("true", _YES_NO),
     },
+    "comfy.rgthree.display_any": {},
+    "comfy.rgthree.image_comparer": {},
 }
 
 
@@ -200,6 +204,7 @@ def test_each_pack_node_is_advanced_in_its_packs_section() -> None:
         "custom_scripts": ("Custom Scripts", "ComfyUI-Custom-Scripts"),
         "was": ("WAS Suite", "WAS Node Suite"),
         "kjnodes": ("KJNodes", "ComfyUI-KJNodes"),
+        "rgthree": ("rgthree", "rgthree-comfy"),
     }
     for spec in packs.NODE_TYPES:
         _, pack, _ = spec.type.split(".")
@@ -490,6 +495,125 @@ def test_text_past_the_most_a_node_makes_fails(core: testing.FakeCore) -> None:
 
     assert run["state"] == "failed"
     assert _failed(entries)["code"] == "text_too_long"
+
+
+def test_show_text_passes_on_what_it_shows(core: testing.FakeCore) -> None:
+    nodes = {
+        "words": {"type": "lab.text", "inputs": {"text": "a heron\nat dusk"}},
+        "seven": {"type": "lab.number", "inputs": {"value": _SEVEN}},
+        "shown": {
+            "type": "comfy.custom_scripts.show_text",
+            "inputs": {"text": _link("words", "text")},
+        },
+        "number": {
+            "type": "comfy.custom_scripts.show_text",
+            "inputs": {"text": _link("seven", "number")},
+        },
+        "on": {
+            "type": "comfy.was.text_concatenate",
+            "inputs": {
+                "text_a": _link("shown", "string"),
+                "text_b": _link("bang", "text"),
+            },
+        },
+        "bang": {"type": "lab.text", "inputs": {"text": "!"}},
+        "any": {
+            "type": "comfy.rgthree.display_any",
+            "inputs": {"source": _link("seven", "number")},
+        },
+    }
+    with core.client() as client:
+        run, entries = _ran(client, nodes)
+
+    done = test_runs._done(entries)
+    assert run["state"] == "done"
+    assert done["shown"]["string"]["value"] == "a heron\nat dusk"
+    assert done["number"]["string"]["value"] == str(_SEVEN)
+    assert done["on"]["string"]["value"] == "a heron\nat dusk, !"
+    # Display Any makes nothing: the canvas shows what feeds it.
+    assert done["any"] == {}
+
+
+def test_image_comparer_needs_both_pictures(core: testing.FakeCore) -> None:
+    gradient = Image.linear_gradient("L").resize((8, 8)).convert("RGB")
+    with core.client() as client:
+        photo = test_masks._upload(client, gradient)
+        nodes = {
+            "photo": {"type": "lab.picture", "inputs": {"picture": photo}},
+            "flip": {
+                "type": "comfy.essentials.image_flip",
+                "inputs": {"image": _link("photo", "image")},
+            },
+            "compare": {
+                "type": "comfy.rgthree.image_comparer",
+                "inputs": {
+                    "image_a": _link("photo", "image"),
+                    "image_b": _link("flip", "image"),
+                },
+            },
+        }
+        run, entries = _ran(client, nodes)
+        del nodes["compare"]["inputs"]["image_b"]
+        missing = test_runs._post_run(
+            client, test_runs._save(client, {"name": "One", "nodes": nodes})
+        )
+
+    assert run["state"] == "done"
+    assert test_runs._done(entries)["compare"] == {}
+    [problem] = missing.json()["errors"]
+    assert (problem["node"], problem["input"], problem["code"]) == (
+        "compare",
+        "image_b",
+        "missing_input",
+    )
+
+
+def test_an_event_carries_the_start_of_a_long_text(
+    core: testing.FakeCore,
+) -> None:
+    # Past what an event carries, within what a node may make.
+    long = "a" * (runlog.SHOWN_TEXT - 1) + "b" * _SEVEN + "c" * _SEVEN
+    nodes = {
+        "long": {"type": "lab.text", "inputs": {"text": long}},
+        "shown": {
+            "type": "comfy.custom_scripts.show_text",
+            "inputs": {"text": _link("long", "text")},
+        },
+        "count": {
+            "type": "comfy.was.text_find_and_replace",
+            "inputs": {"text": _link("shown", "string"), "find": "c"},
+        },
+    }
+    with core.client() as client:
+        run, entries = _ran(client, nodes)
+
+    done = test_runs._done(entries)
+    assert run["state"] == "done"
+    for node, output in (("long", "text"), ("shown", "string")):
+        assert done[node][output] == {
+            "type": "text",
+            "value": long[: runlog.SHOWN_TEXT],
+            "length": len(long),
+        }
+    # What it feeds gets all of it.
+    assert done["count"]["replacement_count_int"]["value"] == _SEVEN
+    assert done["count"]["result_text"]["length"] == len(long) - _SEVEN
+
+
+def test_live_text_is_cut_as_made_text_is() -> None:
+    event = runlog.NodeEvent(
+        node="writer", state="running", text="x" * (runlog.SHOWN_TEXT + 1)
+    )
+    short = runlog.NodeEvent(
+        node="writer",
+        state="done",
+        outputs={"text": runlog.TextOutput(value="short")},
+    )
+
+    assert len(event.text or "") == runlog.SHOWN_TEXT
+    assert short.model_dump(exclude_none=True)["outputs"] == {
+        "text": {"type": "text", "value": "short"}
+    }
 
 
 def test_grow_mask_with_blur_grows_the_flipped_mask(

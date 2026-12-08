@@ -1,9 +1,9 @@
 """Nodes of ComfyUI's most used node packs, under their own names.
 
 Each is a node of ComfyUI_essentials, ComfyUI-Custom-Scripts, WAS Node
-Suite or ComfyUI-KJNodes that the Lab can run with its own sockets: in
-the menu's Advanced set, in a section named after its pack, with the
-pack's display name (without its emoji), input and output names,
+Suite, ComfyUI-KJNodes or rgthree-comfy that the Lab can run with its own
+sockets: in the menu's Advanced set, in a section named after its pack,
+with the pack's display name (without its emoji), input and output names,
 defaults, ranges and choices, and its class name to find it by. It runs
 in the Lab (`pack_ops`, `expressions`), written from what the pack's node
 does; what the Lab cannot do is left out, never faked. `register` adds
@@ -26,6 +26,7 @@ _ESSENTIALS = "ComfyUI_essentials"
 _CUSTOM_SCRIPTS = "ComfyUI-Custom-Scripts"
 _WAS = "WAS Node Suite"
 _KJNODES = "ComfyUI-KJNodes"
+_RGTHREE = "rgthree-comfy"
 _MAX = workflow.MAX_RESOLUTION
 # What to do when a step would make a picture 0 pixels wide or high.
 _LARGER = "Change its sizes or position."
@@ -158,6 +159,7 @@ def _node(  # noqa: PLR0913, PLR0917 (each is one part of the type)
         _CUSTOM_SCRIPTS: "Custom Scripts",
         _WAS: "WAS Suite",
         _KJNODES: "KJNodes",
+        _RGTHREE: "rgthree",
     }[pack]
     return workflow.NodeType(
         type=type_,
@@ -418,6 +420,16 @@ NODE_TYPES: list[workflow.NodeType] = [
         [_out("string", "text")],
     ),
     _node(
+        "comfy.custom_scripts.show_text",
+        "Show Text",
+        _CUSTOM_SCRIPTS,
+        ["ShowText|pysssss"],
+        "Shows the text it is given under itself after a run, and passes "
+        "it on.",
+        [_socket("text", "text")],
+        [_out("string", "text")],
+    ),
+    _node(
         "comfy.was.image_blank",
         "Image Blank",
         _WAS,
@@ -571,6 +583,25 @@ NODE_TYPES: list[workflow.NodeType] = [
             _toggle("match_image_size", True),
         ],
         [_IMAGE],
+    ),
+    _node(
+        "comfy.rgthree.display_any",
+        "Display Any",
+        _RGTHREE,
+        ["Display Any (rgthree)"],
+        "Shows the text or number it is given under itself after a run.",
+        [_socket("source", "text")],
+        [],
+    ),
+    _node(
+        "comfy.rgthree.image_comparer",
+        "Image Comparer",
+        _RGTHREE,
+        ["Image Comparer (rgthree)"],
+        "Shows two pictures one over the other after a run, with a slider "
+        "to compare them.",
+        [_socket("image_a", "image"), _socket("image_b", "image")],
+        [],
     ),
 ]
 
@@ -851,6 +882,16 @@ async def _string_function(
     return {"string": _text_out(out)}
 
 
+async def _show_text(_: nodes.Context, values: nodes.Values) -> nodes.Outputs:
+    # The pack passes on what it shows.
+    return {"string": _text_out(values["text"])}
+
+
+async def _shown(_: nodes.Context, __: nodes.Values) -> nodes.Outputs:
+    # The canvas shows what it is given, as for a Preview.
+    return {}
+
+
 async def _image_blank(
     context: nodes.Context, values: nodes.Values
 ) -> nodes.Outputs:
@@ -1017,6 +1058,7 @@ RUNS: dict[str, nodes.Run] = {
     "comfy.custom_scripts.math_expression": _math_expression,
     "comfy.custom_scripts.constrain_image": _constrain_image,
     "comfy.custom_scripts.string_function": _string_function,
+    "comfy.custom_scripts.show_text": _show_text,
     "comfy.was.image_blank": _image_blank,
     "comfy.was.image_levels_adjustment": _image_levels,
     "comfy.was.image_filter_adjustments": _image_filters,
@@ -1026,6 +1068,8 @@ RUNS: dict[str, nodes.Run] = {
     "comfy.kjnodes.grow_mask_with_blur": _grow_mask_with_blur,
     "comfy.kjnodes.color_match_v2": _color_match,
     "comfy.kjnodes.image_concatenate": _image_concatenate,
+    "comfy.rgthree.display_any": _shown,
+    "comfy.rgthree.image_comparer": _shown,
 }
 
 

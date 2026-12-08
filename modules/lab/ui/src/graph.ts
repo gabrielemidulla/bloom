@@ -42,9 +42,86 @@ export function inputsOf(node: Node, type: NodeType): InputSpec[] {
   return [...inputs, ...fields];
 }
 
-/** Whether an output of one socket may feed an input of another. */
+/**
+ * Whether an output of one socket may feed an input of another. A Reroute
+ * takes anything; one fed by nothing feeds anything until it is fed.
+ */
 export function connects(output: Socket, into: Socket): boolean {
-  return output === into || (output === 'number' && into === 'text');
+  return (
+    output === 'any' ||
+    into === 'any' ||
+    output === into ||
+    (output === 'number' && into === 'text')
+  );
+}
+
+/** Whether a node is a Reroute: it gives what it is given. */
+export function passesOn(
+  doc: WorkflowIn,
+  types: Map<string, NodeType>,
+  id: string,
+): boolean {
+  return types.get(doc.nodes?.[id]?.type ?? '')?.passes_on === true;
+}
+
+/**
+ * The output a link takes from, through any Reroutes on its way, as a run
+ * takes it; null when a Reroute on the way is fed by nothing.
+ */
+export function source(
+  doc: WorkflowIn,
+  types: Map<string, NodeType>,
+  link: Link,
+): Link | null {
+  const seen = new Set<string>();
+  let at = link;
+  while (passesOn(doc, types, at.from)) {
+    const given = doc.nodes?.[at.from]?.inputs?.input;
+    if (!isLink(given) || seen.has(at.from)) return null;
+    seen.add(at.from);
+    at = given;
+  }
+  return at;
+}
+
+/**
+ * The socket an output carries: a Reroute's is what it is fed, `any` while
+ * it is fed by nothing. Undefined when there is no such output.
+ */
+export function outputType(
+  doc: WorkflowIn,
+  types: Map<string, NodeType>,
+  link: Link,
+): Socket | undefined {
+  const found = source(doc, types, link);
+  if (!found) return 'any';
+  const node = doc.nodes?.[found.from];
+  return types
+    .get(node?.type ?? '')
+    ?.outputs?.find(each => each.name === found.output)?.type;
+}
+
+/** The sockets a Reroute's output feeds, through any Reroutes after it. */
+function fedSockets(
+  doc: WorkflowIn,
+  types: Map<string, NodeType>,
+  id: string,
+  seen: Set<string> = new Set(),
+): Socket[] {
+  if (seen.has(id)) return [];
+  seen.add(id);
+  return wires(doc)
+    .filter(wire => wire.from === id)
+    .flatMap(wire => {
+      if (passesOn(doc, types, wire.to)) {
+        return fedSockets(doc, types, wire.to, seen);
+      }
+      const node = doc.nodes?.[wire.to];
+      const type = node && types.get(node.type);
+      const input =
+        type && inputsOf(node, type).find(each => each.name === wire.input);
+      return input?.type ? [input.type] : [];
+    });
 }
 
 /** Whether a node takes what an input's model feature needs. */
@@ -121,8 +198,20 @@ export function refusal(
     targetType &&
     inputsOf(target, targetType).find(each => each.name === wire.input);
   if (!output || !input?.type) return 'That input cannot be connected.';
-  if (!connects(output.type, input.type)) {
-    return `${input.label} takes ${noun(input.type)}, not ${noun(output.type)}.`;
+  const given =
+    outputType(doc, types, {from: wire.from, output: wire.output}) ??
+    output.type;
+  if (!connects(given, input.type)) {
+    return `${input.label} takes ${noun(input.type)}, not ${noun(given)}.`;
+  }
+  // A Reroute passes on what it is given, to what it already feeds.
+  if (passesOn(doc, types, wire.to)) {
+    const refused = fedSockets(doc, types, wire.to).find(
+      socket => !connects(given, socket),
+    );
+    if (refused) {
+      return `What it feeds takes ${noun(refused)}, not ${noun(given)}.`;
+    }
   }
   if (takesFrom(doc, wire.from, wire.to)) {
     return 'That would make a loop.';
@@ -134,7 +223,7 @@ export function refusal(
  * What each socket's colour means, as ComfyUI colours them, in the
  * legend's order; the docs' colour table holds the same rows.
  */
-export const LEGEND: Record<Socket, string> = {
+export const LEGEND: Record<Exclude<Socket, 'any'>, string> = {
   model: 'Model',
   clip: 'CLIP',
   conditioning: 'Conditioning',
@@ -156,6 +245,7 @@ const NOUNS: Record<Socket, string> = {
   vae: 'a VAE',
   conditioning: 'a conditioning',
   latent: 'a latent',
+  any: 'anything',
 };
 
 export function noun(socket: Socket): string {
@@ -228,6 +318,10 @@ export function drawnAspect(
     const node: Node | undefined = doc.nodes?.[at];
     if (!node) break;
     const inputs: Record<string, Value> = node.inputs ?? {};
+    if (types.get(node.type)?.passes_on) {
+      at = isLink(inputs.input) ? inputs.input.from : undefined;
+      continue;
+    }
     switch (node.type) {
       case 'model.generate_image':
       case 'sd.empty_latent':

@@ -409,6 +409,16 @@ class _Events:
             )
 
 
+def _planned(job: Job) -> tuple[workflow.WorkflowIn, str | None]:
+    """What a run runs, and up to which node.
+
+    Reroutes are no steps: each link through one takes from what feeds
+    it, and a run up to one runs up to that.
+    """
+    target = job.target and workflow.through(job.document, job.target)
+    return workflow.bypass(job.document), target
+
+
 async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     """Runs a workflow's nodes, up to the job's target, into its log.
 
@@ -417,13 +427,14 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
     Returns:
         Whether every node ran or was cached.
     """
-    log, user_id, document = job.log, job.user_id, job.document
+    log, user_id = job.log, job.user_id
+    document, target = _planned(job)
     variants = await _variants(app)
     made: dict[str, dict[str, runlog.Output]] = {}
     drawn_seeds: dict[str, int] = {}
     each = _Events(log)
 
-    for node_id in workflow.order(document, job.target):
+    for node_id in workflow.order(document, target):
         node = document.nodes[node_id]
         spec = workflow.TYPES[node.type]
         if spec.folded:
@@ -481,7 +492,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
         await each(members, "done", outputs, drawn, context.notes)
     return all(
         node_id in made
-        for node_id in workflow.order(document, job.target)
+        for node_id in workflow.order(document, target)
         if not workflow.TYPES[document.nodes[node_id].type].folded
     )
 

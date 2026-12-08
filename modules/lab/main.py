@@ -601,7 +601,9 @@ async def start_run(found: Owned, body: RunIn, user: bloom_sdk.User) -> Run:
     ]
     if problems:
         raise _InvalidError(problems, running=True)
-    if body.to is not None and workflow.TYPES[found.nodes[body.to].type].folded:
+    # A run up to a Reroute runs up to what feeds it.
+    to = body.to and workflow.through(document, body.to)
+    if to is not None and workflow.TYPES[document.nodes[to].type].folded:
         raise bloom_sdk.ProblemError(
             http.HTTPStatus.UNPROCESSABLE_CONTENT,
             "not_runnable",

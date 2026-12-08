@@ -59,6 +59,8 @@ Socket = Literal[
     "vae",
     "conditioning",
     "latent",
+    # A Reroute's: it takes the type of what is wired into it.
+    "any",
 ]
 # Sockets that name a value inside one model manager call: never data.
 HANDLES: frozenset[Socket] = frozenset(
@@ -231,6 +233,7 @@ Category = Literal[
     "Custom Scripts",
     "Essentials",
     "KJNodes",
+    "rgthree",
     "WAS Suite",
 ]
 
@@ -259,6 +262,8 @@ class NodeType(pydantic.BaseModel):
         cached: Its result is kept, and reused while what it takes is the
             same; the rest cost less than a lookup, or act each time.
         seeded: It is asked again each run unless given a seed.
+        passes_on: It gives what it is given, as it is: a Reroute. It is
+            no step of a run, which takes from what feeds it instead.
     """
 
     type: str
@@ -274,6 +279,7 @@ class NodeType(pydantic.BaseModel):
     pack: str | None = None
     cached: bool = False
     seeded: bool = False
+    passes_on: bool = False
 
     @pydantic.computed_field
     @property
@@ -1595,6 +1601,23 @@ _TWINS = [
     ),
 ]
 NODE_TYPES.extend(spec for spec, _ in _TWINS)
+NODE_TYPES.append(
+    NodeType(
+        type="comfy.reroute",
+        title="Reroute",
+        category="Utilities",
+        aliases=["Reroute"],
+        description=(
+            "Passes on what is wired into it, to lead a wire another way. "
+            "It takes that type, and is no step of a run."
+        ),
+        inputs=[
+            InputSpec(name="input", label="Input", type="any", required=True)
+        ],
+        outputs=[OutputSpec(name="output", label="Output", type="any")],
+        passes_on=True,
+    )
+)
 # How each of ComfyUI's picture, mask and value nodes runs, by its type.
 TWINS: dict[str, Twin] = {spec.type: twin for spec, twin in _TWINS}
 TYPES: dict[str, NodeType] = {spec.type: spec for spec in NODE_TYPES}
@@ -1659,8 +1682,84 @@ def inputs_of(node: Node) -> dict[str, InputSpec]:
 
 
 def connects(output: Socket, into: Socket) -> bool:
-    """Whether an output of one socket may feed an input of another."""
-    return output == into or (output, into) == ("number", "text")
+    """Whether an output of one socket may feed an input of another.
+
+    A Reroute takes anything; one that nothing feeds yet feeds anything,
+    and takes the type of what is wired into it later.
+    """
+    return (
+        "any" in (output, into)
+        or output == into
+        or (output, into) == ("number", "text")
+    )
+
+
+def source(workflow: WorkflowIn, link: Link) -> Link | None:
+    """The output a link takes from, through any Reroutes on its way.
+
+    Returns:
+        The link itself when it is from another node; None when a Reroute
+        on its way is fed by nothing, or by a loop of Reroutes.
+    """
+    seen: set[str] = set()
+    while (node := workflow.nodes.get(link.from_)) is not None and (
+        (spec := TYPES.get(node.type)) is not None and spec.passes_on
+    ):
+        given = node.inputs.get("input")
+        if not isinstance(given, Link) or link.from_ in seen:
+            return None
+        seen.add(link.from_)
+        link = given
+    return link
+
+
+def output_type(workflow: WorkflowIn, link: Link) -> Socket | None:
+    """The socket a link carries: a Reroute's is what it is fed.
+
+    Returns:
+        The socket; `any` from a Reroute fed by nothing; None when the
+        output is not there.
+    """
+    found = source(workflow, link)
+    if found is None:
+        return "any"
+    node = workflow.nodes.get(found.from_)
+    spec = TYPES.get(node.type) if node else None
+    output = next(
+        (o for o in spec.outputs if o.name == found.output) if spec else (),
+        None,
+    )
+    return output.type if output else None
+
+
+def bypass(workflow: WorkflowIn) -> WorkflowIn:
+    """What a run runs: a workflow without its Reroutes.
+
+    Each link from a Reroute takes from what feeds it instead; one
+    through a Reroute fed by nothing is left out, as its input is unset.
+    """
+    nodes = {}
+    for node_id, node in workflow.nodes.items():
+        if TYPES[node.type].passes_on:
+            continue
+        inputs: dict[str, Value] = {}
+        for name, given in node.inputs.items():
+            value = (
+                source(workflow, given) if isinstance(given, Link) else given
+            )
+            if value is not None or not isinstance(given, Link):
+                inputs[name] = value
+        nodes[node_id] = node.model_copy(update={"inputs": inputs})
+    return workflow.model_copy(update={"nodes": nodes})
+
+
+def through(workflow: WorkflowIn, node_id: str) -> str | None:
+    """The node a run up to `node_id` runs up to: what feeds a Reroute.
+
+    None for a Reroute fed by nothing.
+    """
+    found = source(workflow, Link(from_=node_id, output="output"))
+    return found.from_ if found else None
 
 
 class Problem(pydantic.BaseModel):
@@ -1828,12 +1927,15 @@ def _check_link(
             f"{_within(spec.label)} again.",
             spec.name,
         )
-    elif not connects(output.type, spec.type):
+        return
+    # What a Reroute gives is what it is given.
+    given = output_type(check.workflow, link) or output.type
+    if not connects(given, spec.type):
         check.add(
             node_id,
             "type_mismatch",
             f"{spec.label} takes {_A[spec.type]}, and “{link.from_}” gives "
-            f"{_A[output.type]}. Connect another output.",
+            f"{_A[given]}. Connect another output.",
             spec.name,
         )
 
@@ -1856,6 +1958,7 @@ _A: dict[Socket, str] = {
     "vae": "a VAE",
     "conditioning": "a conditioning",
     "latent": "a latent",
+    "any": "anything",
 }
 
 

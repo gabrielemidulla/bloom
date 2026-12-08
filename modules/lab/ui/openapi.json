@@ -988,7 +988,8 @@
                   "clip",
                   "vae",
                   "conditioning",
-                  "latent"
+                  "latent",
+                  "any"
                 ]
               },
               {
@@ -1359,7 +1360,7 @@
           "state"
         ],
         "title": "NodeEvent",
-        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes.\n    preview: The picture so far, while it samples one: live only.\n    outputs: What it made, once `done` or `cached`.\n    notes: What its model gave up or changed to make it, once `done`,\n        for people: a hires fix drawn smaller than asked, say.\n    error: Why it failed."
+        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes: at\n        most its first `SHOWN_TEXT` characters.\n    preview: The picture so far, while it samples one: live only.\n    outputs: What it made, once `done` or `cached`; its text cut as\n        `shown` cuts it.\n    notes: What its model gave up or changed to make it, once `done`,\n        for people: a hires fix drawn smaller than asked, say.\n    error: Why it failed."
       },
       "NodeType": {
         "properties": {
@@ -1394,6 +1395,7 @@
               "Custom Scripts",
               "Essentials",
               "KJNodes",
+              "rgthree",
               "WAS Suite"
             ],
             "title": "Category"
@@ -1463,6 +1465,11 @@
             "title": "Seeded",
             "default": false
           },
+          "passes_on": {
+            "type": "boolean",
+            "title": "Passes On",
+            "default": false
+          },
           "folded": {
             "type": "boolean",
             "title": "Folded",
@@ -1486,7 +1493,7 @@
           "advanced"
         ],
         "title": "NodeType",
-        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,\n        `sd.*` for ComfyUI's classic nodes, which run in a model\n        manager call, `comfy.*` for ComfyUI's picture, mask and\n        value nodes, each run as the Lab op it is the twin of, and\n        `comfy.<pack>.*` for its node packs' (`packs`).\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's or its pack's\n        class name for their nodes.\n    pack: The node pack of ComfyUI's it comes from, if one.\n    cached: Its result is kept, and reused while what it takes is the\n        same; the rest cost less than a lookup, or act each time.\n    seeded: It is asked again each run unless given a seed."
+        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,\n        `sd.*` for ComfyUI's classic nodes, which run in a model\n        manager call, `comfy.*` for ComfyUI's picture, mask and\n        value nodes, each run as the Lab op it is the twin of, and\n        `comfy.<pack>.*` for its node packs' (`packs`).\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's or its pack's\n        class name for their nodes.\n    pack: The node pack of ComfyUI's it comes from, if one.\n    cached: Its result is kept, and reused while what it takes is the\n        same; the rest cost less than a lookup, or act each time.\n    seeded: It is asked again each run unless given a seed.\n    passes_on: It gives what it is given, as it is: a Reroute. It is\n        no step of a run, which takes from what feeds it instead."
       },
       "NodeUi": {
         "properties": {
@@ -1552,7 +1559,8 @@
               "clip",
               "vae",
               "conditioning",
-              "latent"
+              "latent",
+              "any"
             ],
             "title": "Type"
           }
@@ -2003,6 +2011,17 @@
           "value": {
             "type": "string",
             "title": "Value"
+          },
+          "length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length"
           }
         },
         "type": "object",
@@ -2010,7 +2029,7 @@
           "value"
         ],
         "title": "TextOutput",
-        "description": "Text a node made."
+        "description": "Text a node made.\n\nAttributes:\n    value: The text; in an event, at most its first `SHOWN_TEXT`\n        characters.\n    length: Its whole length, when an event has only its start: the\n        nodes it feeds get all of it."
       },
       "ValidationError": {
         "properties": {

@@ -33,11 +33,11 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 | `nodes` | At most 200, by id. An id is a stable name: up to 40 lowercase letters, digits and `_`, starting with a letter. The whole document is at most a million characters. |
 | `type`, `version` | The node type and the version of it the node was made with. |
 | `inputs` | By name, never by position. Each is a value set on the node, or a link `{"from": <node id>, "output": <output name>}`. An input left out takes its default, or none. |
-| `ui` | Where the node is on the canvas, `x` and `y`, and `pictures_hidden`, `true` when its pictures are folded away (left out otherwise). |
+| `ui` | Where the node is on the canvas, `x` and `y`, and `pictures_hidden`, `true` when what it shows under itself after a run, pictures, text and numbers, is folded away (left out otherwise). |
 
 ## Node types
 
-`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node (with its range, or a text's `max_length`), or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it. A type is `cached` when a run reuses its result while what it takes is the same, `seeded` when without a seed it is asked again each run (a picture is then kept under the seed it drew, so keeping that seed reuses it), `folded` when it gives only handles and runs inside the VAE Decode it feeds ([classic nodes](#classic-nodes)), and `advanced` when it is one of ComfyUI's nodes (`sd.*` or `comfy.*`), which the menu lists apart, under **Advanced**. KSampler's ranges are the model manager's: `steps` 1 to 100, `cfg` 1 to 30, `denoise` 0.01 to 1.
+`GET /api/modules/lab/node-types` lists each with its title, description, inputs and outputs. An input has a socket `type` when it can be connected, a `field` when it can be set on the node (with its range, or a text's `max_length`), or both; `required` when a run needs it; and `feature` when only an image model that [declares](/reference/model-catalog#image-features) that feature takes it. A type is `cached` when a run reuses its result while what it takes is the same, `seeded` when without a seed it is asked again each run (a picture is then kept under the seed it drew, so keeping that seed reuses it), `folded` when it gives only handles and runs inside the VAE Decode it feeds ([classic nodes](#classic-nodes)), `passes_on` when it gives what it is given and is no step of a run (Reroute), and `advanced` when it is one of ComfyUI's nodes (`sd.*` or `comfy.*`), which the menu lists apart, under **Advanced**. KSampler's ranges are the model manager's: `steps` 1 to 100, `cfg` 1 to 30, `denoise` 0.01 to 1.
 
 | Type | Title | Inputs | Outputs |
 | --- | --- | --- | --- |
@@ -102,6 +102,7 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 | `comfy.primitive_string_multiline` | Text (Multiline) | `value` | `string` |
 | `comfy.primitive_int` | Int | `value` | `int` |
 | `comfy.primitive_float` | Float | `value` | `float` |
+| `comfy.reroute` | Reroute | `input` | `output` |
 | `comfy.essentials.simple_math` | Simple Math | `value`, `a`, `b`, `c` | `int`, `float` |
 | `comfy.essentials.get_image_size` | Get Image Size | `image` | `width`, `height` |
 | `comfy.essentials.image_resize` | Image Resize | `image`, `width`, `height`, `interpolation`, `method`, `condition`, `multiple_of` | `image`, `width`, `height` |
@@ -117,6 +118,7 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 | `comfy.custom_scripts.math_expression` | Math Expression | `expression`, `a`, `b`, `c` | `int`, `float` |
 | `comfy.custom_scripts.constrain_image` | Constrain Image | `images`, `max_width`, `max_height`, `min_width`, `min_height`, `crop_if_required` | `image` |
 | `comfy.custom_scripts.string_function` | String Function | `action`, `tidy_tags`, `text_a`, `text_b`, `text_c` | `string` |
+| `comfy.custom_scripts.show_text` | Show Text | `text` | `string` |
 | `comfy.was.image_blank` | Image Blank | `width`, `height`, `red`, `green`, `blue` | `image` |
 | `comfy.was.image_levels_adjustment` | Image Levels Adjustment | `image`, `black_level`, `mid_level`, `white_level` | `image` |
 | `comfy.was.image_filter_adjustments` | Image Filter Adjustments | `image`, `brightness`, `contrast`, `saturation`, `sharpness`, `blur`, `gaussian_blur`, `edge_enhance`, `detail_enhance` | `image` |
@@ -126,6 +128,8 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 | `comfy.kjnodes.grow_mask_with_blur` | Grow Mask With Blur | `mask`, `expand`, `tapered_corners`, `flip_input`, `blur_radius`, `fill_holes` | `mask`, `mask_inverted` |
 | `comfy.kjnodes.color_match_v2` | Color Match V2 | `image_target`, `image_ref`, `method`, `strength` | `image` |
 | `comfy.kjnodes.image_concatenate` | Image Concatenate | `image1`, `image2`, `direction`, `match_image_size` | `image` |
+| `comfy.rgthree.display_any` | Display Any | `source` | |
+| `comfy.rgthree.image_comparer` | Image Comparer | `image_a`, `image_b` | |
 
 Each `{name}` in a Template's `template` becomes a `text` input of that name, except `{template}`. A Seed left empty draws a new one each run. A Picture's `picture` is the id of an upload. Resize's `mode` is `fill`, `fit` or `stretch`. Save to gallery took `image` in its version 1.
 
@@ -159,13 +163,15 @@ Each `comfy.*` node is ComfyUI's node of a simple one, its *twin*: under **Advan
 
 Where ComfyUI's node does more than the Lab can, the twin leaves it out rather than pretend: Load Image gives no `MASK` from a picture's transparency and Convert Image to Mask has no `alpha` channel, as the Lab keeps uploads without one; Save Image has no `filename_prefix`, as the gallery names nothing; Upscale Image has no `upscale_method` (it resizes as Resize does) and its sides go from 16 to 4096, never 0 to keep the proportion, while its `crop` is ComfyUI's, `disabled` (stretched) or `center`; Int has no "control after generate"; and Crop Image is ComfyUI's earlier one, with `width`, `height`, `x` and `y`, as the Lab has no bounding box socket. Text and Text (Multiline) left empty give empty text, as in ComfyUI, where Simple's Text needs its text. Template, Seed, Chat and Generate image have no twin: ComfyUI's core has no node like them.
 
+**Reroute** (`comfy.reroute`, in **Utilities**, as ComfyUI lists it) is ComfyUI's own and no twin: a small node with one input and one output that passes on what is wired into it, to lead a wire another way. Its sockets are `any`: it takes anything, its output is the type of what feeds it (through any Reroutes before it), and it then connects only where that type does; one fed by nothing connects anywhere until it is fed, when what it feeds must take what it is given (`type_mismatch` otherwise). It is no step of a run: a run takes from what feeds it, it has no events and costs nothing, and a run up to it runs up to what feeds it. It carries handles too, such as a Load Checkpoint's `model` to a KSampler, inside the segment they are part of. On the canvas it is a small pill, its sockets in the colour of what it carries; a phone's list of steps leaves it out, and an input it feeds names what feeds it.
+
 Generate image takes one side alone as a square, and neither as the model's own size. `sampler` and `scheduler` are set on the node only, from what the model offers (`GET /api/modules/lab/painter`). Its settings have no range of their own: the model manager checks them against the model, and a node it refuses fails with its code and words. The canvas shows each setting's range as the model declares it.
 
 Chat with a `seed` gives the same answer to the same question; without one, each run asks again. Save to gallery (and Save Image) keeps a picture in the gallery; Preview (and Preview Image) only shows it on the canvas.
 
 ### Node packs [#node-packs]
 
-Some of the most used picture, mask, text and number nodes of ComfyUI's node packs are built into the Lab, under **Advanced**, each pack in a section of its own after ComfyUI's: **Custom Scripts**, **Essentials**, **KJNodes** and **WAS Suite**. Each keeps its pack's display name (without its emoji), input and output names, defaults, ranges and choices, and the menu finds it by the pack's class name too, such as `ImageResize+` or `MathExpression|pysssss`. Its id is `comfy.`, the pack and its name in snake case. The node's **About** pane names the pack it comes from. They are Bloom's own code, written from what each node does, and run in the Lab on one picture at a time, as every Lab node does; they need no model.
+Some of the most used picture, mask, text and number nodes of ComfyUI's node packs are built into the Lab, under **Advanced**, each pack in a section of its own after ComfyUI's: **Custom Scripts**, **Essentials**, **KJNodes**, **rgthree** and **WAS Suite**. Each keeps its pack's display name (without its emoji), input and output names, defaults, ranges and choices, and the menu finds it by the pack's class name too, such as `ImageResize+` or `MathExpression|pysssss`. Its id is `comfy.`, the pack and its name in snake case. The node's **About** pane names the pack it comes from. They are Bloom's own code, written from what each node does, and run in the Lab on one picture at a time, as every Lab node does; they need no model.
 
 What a person writes is never run. Simple Math and Math Expression read an expression into its parts and work out only numbers, the names `a`, `b` and `c`, the operators and the functions listed below, refusing anything else with `invalid_expression` and the part they did not understand: an expression is at most 1,000 characters and nests at most 32 levels; a whole number it reaches must fit 64 bits (−2^63 to 2^63 − 1), and a power that would pass that is refused before it is worked out; a number too large to hold, or one that is not a number, is refused too. A name not connected to a number is refused, except in Simple Math, where it is 0 as in its pack. A line break in an expression is a space. Text nodes find text as it is written, never as a regular expression. A node that would make more than 16,000,000 pixels fails with `picture_too_large` before it makes them, and text past 100,000 characters with `text_too_long`.
 
@@ -197,6 +203,7 @@ From [ComfyUI-Custom-Scripts](https://github.com/pythongosssss/ComfyUI-Custom-Sc
 | Math Expression (`comfy.custom_scripts.math_expression`) | Works out an expression of `a`, `b` and `c`: arithmetic, `^ & \| << >> ~`, comparisons, `and`, `or`, `not`, `round`, `ceil`, `floor`, `min`, `max`, `sqrt`, `int` and `iif`. | `a`, `b` and `c` take numbers only, so there is no `.width` or `.height`; connect a Get Image Size. `randomint` and `randomchoice` are left out, as they draw without a seed. A shift is by 0 to 63 places. |
 | Constrain Image (`comfy.custom_scripts.constrain_image`) | Resizes a picture in proportion to within a largest and smallest size, cropping what is over if asked. | One picture, not a list. A size that would be 0 fails with `picture_too_small`. |
 | String Function (`comfy.custom_scripts.string_function`) | Joins up to three texts, or replaces `text_b` with `text_c` in `text_a`; tidied as tags if asked. | `text_b` is found as written; one between slashes, which the pack runs as a regular expression, fails with `pattern_unsupported`. |
+| Show Text (`comfy.custom_scripts.show_text`) | Shows the text it is given under itself after a run, and passes it on as `string`. | A `number` wired in shows as text, as anything a `text` input takes. One text, not a list. The text is not written into the workflow: it is the run's, and shows again when the workflow is opened. |
 
 #### KJNodes [#kjnodes]
 
@@ -207,6 +214,15 @@ From [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) (GPL-3.0); none
 | Grow Mask With Blur (`comfy.kjnodes.grow_mask_with_blur`) | Grows or shrinks a mask, flipped first if asked, fills its holes and blurs it; gives it and its inverse. | `incremental_expandrate`, `lerp_alpha` and `decay_factor` are left out: they act across a batch of masks. |
 | Color Match V2 (`comfy.kjnodes.color_match_v2`) | Gives a picture a reference's colours by `mkl`, `hm`, `hm-mkl-hm` or `reinhard_lab_gpu`, at a strength. | `reinhard`, `mvgd` and `hm-mvgd-hm` are left out until they can be matched exactly, and `multithread`, as one picture needs none. A picture of one colour, or of one pixel, takes the other's mean colour, where the pack fails. Its earlier Color Match is deprecated in the pack. |
 | Image Concatenate (`comfy.kjnodes.image_concatenate`) | Puts two pictures side by side or one above the other, the second resized to match if asked. | Its class name is spelt `ImageConcanate`, which the menu finds; its id is spelt right. `image2` takes a picture only. |
+
+#### rgthree [#rgthree]
+
+From [rgthree-comfy](https://github.com/rgthree/rgthree-comfy) (MIT). Its nodes' names end in "(rgthree)", which the menu finds; the section says it instead.
+
+| Node | What it does | What differs from the pack |
+| --- | --- | --- |
+| Display Any (`comfy.rgthree.display_any`) | Shows the text or number it is given under itself after a run. | `source` takes text and numbers, not anything: a picture shows under the node that made it. A number shows as the Lab writes numbers, `3` or `0.5`. |
+| Image Comparer (`comfy.rgthree.image_comparer`) | Shows `image_a` and `image_b` after a run, one over the other, with a slider between them: `image_b` left of it, `image_a` right. The slider follows the pointer over the pictures (the pack's **Slide** mode) and stays where it was left; it is a slider for the keyboard (the arrows move it a step, Page Up and Down further, Home and End to the ends) and is dragged on a touch screen. Each picture fits the frame in its own proportions, centred, as in the pack. Opening it shows `image_a` at full size. | Both pictures are needed (`missing_input` otherwise); the pack shows one alone. Its **Click** mode, which shows `image_b` while the pointer is held, is left out: the slider at an end does the same. No batches. |
 
 #### WAS Suite [#was-suite]
 
@@ -221,7 +237,7 @@ From [WAS Node Suite](https://github.com/WASasquatch/was-node-suite-comfyui) (MI
 | Text Find and Replace (`comfy.was.text_find_and_replace`) | Replaces each time `find` is found in a text, and counts them. | `find` is found as written, not run as a regular expression. |
 | Text Random Line (`comfy.was.text_random_line`) | One line of a text, empty ones included, drawn by a seed: the line the pack draws for the same seed. | `seed` goes to 2,147,483,647, the Lab's seeds, not 2^64. |
 
-Left out on purpose: nodes that only arrange the canvas (reroutes, notes, labels, anything-everywhere), switches and other nodes that choose between branches, which the Lab's runs do not have; Inpaint Crop and Stitch, which need a mask carried through a model's picture with its context; Draw Text, which needs fonts; and every node that loads or runs a model, such as upscalers, segmenters and detectors, which belong to the model manager. Nodes that act on a batch of pictures take the one picture a Lab node has.
+Left out on purpose: nodes that only arrange the canvas (notes, labels, anything-everywhere; Reroute is [ComfyUI's own](#comfyui-twins)), switches and other nodes that choose between branches, which the Lab's runs do not have; Inpaint Crop and Stitch, which need a mask carried through a model's picture with its context; Draw Text, which needs fonts; and every node that loads or runs a model, such as upscalers, segmenters and detectors, which belong to the model manager. Nodes that act on a batch of pictures take the one picture a Lab node has.
 
 ### Socket colours [#socket-colours]
 
@@ -238,6 +254,8 @@ On the canvas a socket and the wires from it take the colour of what they carry,
 | `mask` | green | arch |
 | `text` | teal | circle |
 | `number` | grey | diamond |
+
+A Reroute's sockets and the wire from it take the colour and shape of what it carries; fed by nothing, they are a muted circle.
 
 A CLIP Text Encode's header says which side of a KSampler it feeds: soft green and **Positive**, or soft rose and **Negative**, as ComfyUI tints them. A node that failed has a red border instead.
 
@@ -277,7 +295,7 @@ Saving checks the shape and answers `422` with code `invalid_workflow`, a `detai
 | `unknown_output` | A link names an output its node does not have. |
 | `missing_node` | A link names a node the workflow does not have. |
 | `invalid_value` | A value does not fit its field (a number out of range, text over 20,000 characters, a choice not offered), an input that cannot be connected is linked, or a template's field is named `{template}`. A run says it too, on the node, of a number a link gives that its input would refuse typed. |
-| `type_mismatch` | A link joins sockets of different types, other than a `number` into `text`. A handle joins only its own kind. |
+| `type_mismatch` | A link joins sockets of different types, other than a `number` into `text`. A handle joins only its own kind. A Reroute gives the type of what feeds it. |
 | `cycle` | Nodes take from each other in a loop. |
 | `too_large` | More than 200 nodes, or more than a million characters. |
 
@@ -285,7 +303,7 @@ Inputs may be missing while a workflow is built. Running it, or running it up to
 
 ## Runs
 
-`POST /api/modules/lab/workflows/{id}/runs` with `{"revision": <the one read>}` runs the whole workflow, and with `"to": <node id>` as well that node and what it takes from (`node_not_found` if there is none, `not_runnable` if it runs only inside a [segment](#classic-nodes)). A revision saved since answers `409 workflow_changed`. A run may ask the models at most 16 times (`422 too_large`): run part of it with `to`, or split the workflow. It answers `202` with the run; a fourth waiting run answers `429 too_many_waiting`. `POST /api/modules/lab/runs/{id}/cancel` stops one, waiting or working.
+`POST /api/modules/lab/workflows/{id}/runs` with `{"revision": <the one read>}` runs the whole workflow, and with `"to": <node id>` as well that node and what it takes from (`node_not_found` if there is none, `not_runnable` if it runs only inside a [segment](#classic-nodes)); up to a Reroute, it runs up to what feeds it. A revision saved since answers `409 workflow_changed`. A run may ask the models at most 16 times (`422 too_large`): run part of it with `to`, or split the workflow. It answers `202` with the run; a fourth waiting run answers `429 too_many_waiting`. `POST /api/modules/lab/runs/{id}/cancel` stops one, waiting or working.
 
 A model busy with other work is asked again after 2, 4, 8 and up to 30 seconds, its node `waiting` meanwhile. After ten minutes the node fails with `queue_full`. A node's text may be at most 100,000 characters: a Template that would make more, or a Chat that writes more, fails with `text_too_long`. A number a link gives is held to the input it feeds as a typed one is: cut to a whole number for a whole input, as it always was, then refused with `invalid_value` on the node, before it runs, when it is not a finite number or is outside the input's range; the sentence names the range and the node it came from. A run that breaks outside any node ends `failed` with the run's `error` `run_failed`.
 
@@ -294,11 +312,19 @@ A model busy with other work is asked again after 2, 4, 8 and up to 30 seconds, 
 | Event | Fields | When |
 | --- | --- | --- |
 | `run` | `state`, `error` | The run is `queued`, `running`, `done`, `failed`, `cancelled` or `interrupted`. `error` says why it failed when no node does. |
-| `node` | `node`, `state`, `outputs`, `notes`, `error` | A node is `running`, `waiting` (for a busy model), `cached` (its result reused), `done`, `failed`, `skipped` or `cancelled`. `outputs` are by name: `{"type": "text", "value"}`, `{"type": "number", "value"}` or `{"type": "image", "id", "width", "height"}`. `notes`, once `done`, are the sentences its model said about the picture, such as a hires fix drawn smaller than asked, which the node shows. `error` is `{code, detail}`, with a `detail` for people. |
+| `node` | `node`, `state`, `outputs`, `notes`, `error` | A node is `running`, `waiting` (for a busy model), `cached` (its result reused), `done`, `failed`, `skipped` or `cancelled`. `outputs` are by name: `{"type": "text", "value"}`, `{"type": "number", "value"}` or `{"type": "image", "id", "width", "height"}`. A text carries at most its first 10,000 characters, with its whole `length` when it is longer: the nodes it feeds get all of it, the event only what the page shows. `notes`, once `done`, are the sentences its model said about the picture, such as a hires fix drawn smaller than asked, which the node shows. `error` is `{code, detail}`, with a `detail` for people. |
 
-Progress comes as `node` events with `live: true`: `progress` from 0 to 1 while a picture develops, `text`, a chat's answer so far, and `preview`, the picture as it samples, `{data, step, total_steps}` with `data` a small WebP as a data URL, on the Generate image or KSampler that samples it. They are not kept, carry the last saved event's `seq`, and the next saved event of their node replaces them. The page keeps a node's last preview while it stays open; opened again, it shows none.
+Progress comes as `node` events with `live: true`: `progress` from 0 to 1 while a picture develops, `text`, a chat's answer so far (its first 10,000 characters), and `preview`, the picture as it samples, `{data, step, total_steps}` with `data` a small WebP as a data URL, on the Generate image or KSampler that samples it. They are not kept, carry the last saved event's `seq`, and the next saved event of their node replaces them. The page keeps a node's last preview while it stays open; opened again, it shows none.
 
-On the canvas each node that made a picture or a mask shows it under its fields, and a Preview Image the picture it is given; a node that loads a picture already shows it in its field. While a new run works, the last run's pictures stay, dimmed, until each node shows its own or is done without one (a KSampler whose segment was reused shows none), and a new picture comes in over the last. The chevron beside them folds them away, which is saved as `ui.pictures_hidden` and is no step of undo. A KSampler without previews (a worker of an earlier release) shows its progress only, a hires fix's two KSamplers each its half.
+### What a node shows after a run [#shown]
+
+On the canvas each node shows what it made under its fields:
+
+- **Pictures and masks**, at the node's width in their proportions; a click opens one at full size. A Preview Image shows the picture it is given, and an Image Comparer its two; a node that loads a picture already shows it in its field.
+- **Text and numbers**, one line each with the output's label, such as Simple Math's **Int** and **Float** or Mask Bounding Box's **X**, **Y**, **Width** and **Height**; numbers in figures of one width, as the Lab writes them (`3`, `0.5`). A text longer than a few lines is cut there, with **Show all** to read the rest and a button that copies it. A text past 10,000 characters shows its first 10,000, and says so with its whole length; the copy is of what it shows. Show Text and Display Any show what they are given.
+- Nothing more where a value already shows on the node: a Text, Number, Int or Float gives the value set on it, a Seed the seed it drew in a line of its own, and a KSampler or Generate image the seed with **Keep**.
+
+While a new run works, what the last run showed stays, dimmed, until each node shows its own or is done without one (a KSampler whose segment was reused shows none), and a new picture comes in over the last, so nothing jumps; what a deleted node showed goes with it. The chevron beside them folds them away, which is saved as `ui.pictures_hidden` and is no step of undo. A KSampler without previews (a worker of an earlier release) shows its progress only, a hires fix's two KSamplers each its half; a Chat shows its answer as it is written.
 
 ## Next
 

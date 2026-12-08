@@ -634,7 +634,12 @@ first-party module with no private doors: its model nodes use its own slots
 - **Nodes are model slots, Lab ops or classic nodes**, nothing else.
   Sockets are `text`, `number` and `image`, and the classic nodes'
   handles; a `number` also feeds a `text` input, anything else connects
-  only to its own type. Model nodes: `Chat` (text in, text out,
+  only to its own type. A **Reroute** (`comfy.reroute`, `any` in and out,
+  `NodeType.passes_on`) only leads a wire: it carries the type of what is
+  wired into it (`workflow.output_type`), checked against what it feeds as
+  a wire from there would be, and a run takes it out first
+  (`workflow.bypass`), so it is never a step, an event or a cache key, and a
+  run up to it runs up to what feeds it. Model nodes: `Chat` (text in, text out,
   with an optional seed) and `Generate image`, the whole pipeline with the
   settings the painter's model declares. The model manager checks those
   settings: the node types give them no range, the canvas shows only the
@@ -669,7 +674,8 @@ first-party module with no private doors: its model nodes use its own slots
   its own name only; ComfyUI's names are its twin's.
 - **Node packs.** Picture, mask, text and number nodes of ComfyUI's
   most used node packs, ComfyUI_essentials, ComfyUI-Custom-Scripts, WAS
-  Node Suite and ComfyUI-KJNodes, are Lab nodes of their own
+  Node Suite, ComfyUI-KJNodes and rgthree-comfy (its Display Any and
+  Image Comparer, which only show), are Lab nodes of their own
   (`comfy.<pack>.<name>`, declared and run in `packs.py`, their pure
   steps in `pack_ops.py`), advanced, in a section per pack after
   ComfyUI's, with the pack's display name, input names, defaults, ranges
@@ -684,7 +690,7 @@ first-party module with no private doors: its model nodes use its own slots
   of operators, names and functions with bounds on length, depth and
   size (`expressions.py`), and text is found as written, never as a
   regular expression. Nodes that need a model, choose between branches,
-  only arrange the canvas, or need fonts (Draw Text) or a mask carried
+  only arrange the canvas (but Reroute), or need fonts (Draw Text) or a mask carried
   through a model (Inpaint Crop and Stitch) are not built. Their steps
   run off the event loop and in time that grows with the pixels, never
   with how winding a mask is (holes are filled by union–find over runs)
@@ -781,8 +787,13 @@ first-party module with no private doors: its model nodes use its own slots
   run that has ended ends after the replay. Progress (a fraction, a chat's
   text so far, a sampling picture's preview from the manager, on the
   Generate image or the KSampler of the pass it comes from) comes live,
-  without an id, and is not kept. Each node that made a picture or a mask
-  shows it under itself; a node folded into a segment has none. It has the
+  without an id, and is not kept. An event carries at most the first
+  10,000 characters of a text (`runlog.SHOWN_TEXT`), with its whole
+  `length` when cut; the next node and the cache have it whole. Each node
+  shows under itself what it made, pictures, masks, texts and numbers, a
+  Display Any what it is given and an Image Comparer its two pictures; a
+  value its own field shows is not shown twice, and a node folded into a
+  segment shows nothing. It has the
   shape of a conversation's log, so a platform run store can replace it
   without changing the Lab's API.
 - **Media stays inside the Lab.** Pictures (uploads, results, the gallery)
