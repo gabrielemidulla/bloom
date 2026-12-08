@@ -667,6 +667,25 @@ first-party module with no private doors: its model nodes use its own slots
   Image's file name, Upscale Image's method) is left out, never faked.
   Template, Seed and the model nodes have no twin. A simple node keeps
   its own name only; ComfyUI's names are its twin's.
+- **Node packs.** Picture, mask, text and number nodes of ComfyUI's
+  most used node packs, ComfyUI_essentials, ComfyUI-Custom-Scripts, WAS
+  Node Suite and ComfyUI-KJNodes, are Lab nodes of their own
+  (`comfy.<pack>.<name>`, declared and run in `packs.py`, their pure
+  steps in `pack_ops.py`), advanced, in a section per pack after
+  ComfyUI's, with the pack's display name, input names, defaults, ranges
+  and choices, its class name as an alias and the pack named in
+  `NodeType.pack`. They are Bloom's code written from what each node
+  does; none of a pack's code is copied, and KJNodes' GPL is never
+  imported. They take one picture, as every Lab node does, and what a
+  pack does that the Lab cannot do exactly (a colour space or method
+  that does not match, a batch-only input, a node's random functions) is
+  left out, never approximated. What a person types is never run: Simple
+  Math and Math Expression walk a parsed expression against a whitelist
+  of operators, names and functions with bounds on length, depth and
+  size (`expressions.py`), and text is found as written, never as a
+  regular expression. Nodes that need a model, choose between branches,
+  only arrange the canvas, or need fonts (Draw Text) or a mask carried
+  through a model (Inpaint Crop and Stitch) are not built.
 - **Classic nodes** (in ComfyUI's menu sections Loaders, Conditioning,
   Sampling and Latent; Advanced only, as the whole Lab
   is) are ComfyUI's core image pipeline under its display names, with
@@ -709,7 +728,8 @@ first-party module with no private doors: its model nodes use its own slots
   a workflow is migrated when it is read or saved, so the code only ever
   sees current nodes. Each of ComfyUI's nodes lists its class names as
   `aliases` for the menu's search, and they are `advanced` (`sd.*`, the
-  nodes of a model manager call, and `comfy.*`, the twins): the menu
+  nodes of a model manager call, and `comfy.*`, the twins and the
+  node packs' nodes): the menu
   (the button, or a right-click or double-click on the canvas, as in
   ComfyUI) lists them apart from the rest, never in one list.
 - **The Lab's own limits** are only what it holds or decodes itself, each

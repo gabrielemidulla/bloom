@@ -102,6 +102,30 @@ The [Lab](/concepts/first-party-modules#lab) saves each workflow as Bloom's own 
 | `comfy.primitive_string_multiline` | Text (Multiline) | `value` | `string` |
 | `comfy.primitive_int` | Int | `value` | `int` |
 | `comfy.primitive_float` | Float | `value` | `float` |
+| `comfy.essentials.simple_math` | Simple Math | `value`, `a`, `b`, `c` | `int`, `float` |
+| `comfy.essentials.get_image_size` | Get Image Size | `image` | `width`, `height` |
+| `comfy.essentials.image_resize` | Image Resize | `image`, `width`, `height`, `interpolation`, `method`, `condition`, `multiple_of` | `image`, `width`, `height` |
+| `comfy.essentials.image_crop` | Image Crop | `image`, `width`, `height`, `position`, `x_offset`, `y_offset` | `image`, `x`, `y` |
+| `comfy.essentials.image_flip` | Image Flip | `image`, `axis` | `image` |
+| `comfy.essentials.image_composite` | Image Composite | `destination`, `source`, `x`, `y`, `offset_x`, `offset_y`, `mask` | `image` |
+| `comfy.essentials.image_color_match` | Image Color Match | `image`, `reference`, `color_space`, `factor`, `reference_mask` | `image` |
+| `comfy.essentials.image_cas` | Image Contrast Adaptive Sharpening | `image`, `amount` | `image` |
+| `comfy.essentials.mask_blur` | Mask Blur | `mask`, `amount` | `mask` |
+| `comfy.essentials.mask_fix` | Mask Fix | `mask`, `erode_dilate`, `fill_holes`, `remove_isolated_pixels`, `smooth`, `blur` | `mask` |
+| `comfy.essentials.mask_bounding_box` | Mask Bounding Box | `mask`, `padding`, `blur`, `image_optional` | `mask`, `image`, `x`, `y`, `width`, `height` |
+| `comfy.essentials.mask_from_color` | Mask From Color | `image`, `red`, `green`, `blue`, `threshold` | `mask` |
+| `comfy.custom_scripts.math_expression` | Math Expression | `expression`, `a`, `b`, `c` | `int`, `float` |
+| `comfy.custom_scripts.constrain_image` | Constrain Image | `images`, `max_width`, `max_height`, `min_width`, `min_height`, `crop_if_required` | `image` |
+| `comfy.custom_scripts.string_function` | String Function | `action`, `tidy_tags`, `text_a`, `text_b`, `text_c` | `string` |
+| `comfy.was.image_blank` | Image Blank | `width`, `height`, `red`, `green`, `blue` | `image` |
+| `comfy.was.image_levels_adjustment` | Image Levels Adjustment | `image`, `black_level`, `mid_level`, `white_level` | `image` |
+| `comfy.was.image_filter_adjustments` | Image Filter Adjustments | `image`, `brightness`, `contrast`, `saturation`, `sharpness`, `blur`, `gaussian_blur`, `edge_enhance`, `detail_enhance` | `image` |
+| `comfy.was.text_concatenate` | Text Concatenate | `delimiter`, `clean_whitespace`, `text_a`, `text_b`, `text_c`, `text_d` | `string` |
+| `comfy.was.text_find_and_replace` | Text Find and Replace | `text`, `find`, `replace` | `result_text`, `replacement_count_number`, `replacement_count_float`, `replacement_count_int` |
+| `comfy.was.text_random_line` | Text Random Line | `text`, `seed` | `string` |
+| `comfy.kjnodes.grow_mask_with_blur` | Grow Mask With Blur | `mask`, `expand`, `tapered_corners`, `flip_input`, `blur_radius`, `fill_holes` | `mask`, `mask_inverted` |
+| `comfy.kjnodes.color_match_v2` | Color Match V2 | `image_target`, `image_ref`, `method`, `strength` | `image` |
+| `comfy.kjnodes.image_concatenate` | Image Concatenate | `image1`, `image2`, `direction`, `match_image_size` | `image` |
 
 Each `{name}` in a Template's `template` becomes a `text` input of that name, except `{template}`. A Seed left empty draws a new one each run. A Picture's `picture` is the id of an upload. Resize's `mode` is `fill`, `fit` or `stretch`. Save to gallery took `image` in its version 1.
 
@@ -138,6 +162,66 @@ Where ComfyUI's node does more than the Lab can, the twin leaves it out rather t
 Generate image takes one side alone as a square, and neither as the model's own size. `sampler` and `scheduler` are set on the node only, from what the model offers (`GET /api/modules/lab/painter`). Its settings have no range of their own: the model manager checks them against the model, and a node it refuses fails with its code and words. The canvas shows each setting's range as the model declares it.
 
 Chat with a `seed` gives the same answer to the same question; without one, each run asks again. Save to gallery (and Save Image) keeps a picture in the gallery; Preview (and Preview Image) only shows it on the canvas.
+
+### Node packs [#node-packs]
+
+Some of the most used picture, mask, text and number nodes of ComfyUI's node packs are built into the Lab, under **Advanced**, each pack in a section of its own after ComfyUI's: **Custom Scripts**, **Essentials**, **KJNodes** and **WAS Suite**. Each keeps its pack's display name (without its emoji), input and output names, defaults, ranges and choices, and the menu finds it by the pack's class name too, such as `ImageResize+` or `MathExpression|pysssss`. Its id is `comfy.`, the pack and its name in snake case. The node's **About** pane names the pack it comes from. They are Bloom's own code, written from what each node does, and run in the Lab on one picture at a time, as every Lab node does; they need no model.
+
+What a person writes is never run. Simple Math and Math Expression read an expression into its parts and work out only numbers, the names `a`, `b` and `c`, the operators and the functions listed below, refusing anything else with `invalid_expression` and the part they did not understand: an expression is at most 1,000 characters, nests at most 32 levels, and reaches no whole number past 2^63, which is refused before it is worked out. A name not connected to a number is refused, except in Simple Math, where it is 0 as in its pack. Text nodes find text as it is written, never as a regular expression. A node that would make more than 16,000,000 pixels fails with `picture_too_large` before it makes them, and text past 100,000 characters with `text_too_long`.
+
+#### Essentials [#essentials]
+
+From [ComfyUI_essentials](https://github.com/cubiq/ComfyUI_essentials) (MIT).
+
+| Node | What it does | What differs from the pack |
+| --- | --- | --- |
+| Simple Math (`comfy.essentials.simple_math`) | Works out an expression of `a`, `b` and `c`: `+ - * / // % **`, comparisons, `and`, `or`, `not`, `min`, `max` and `round`. | `sum` and `len` are left out, as they take lists. `a`, `b` and `c` take numbers only. |
+| Get Image Size (`comfy.essentials.get_image_size`) | A picture's width and height. | No `count`: a Lab picture is one picture. |
+| Image Resize (`comfy.essentials.image_resize`) | Resizes stretched, in proportion, filled and cropped, or padded; always or only to shrink or grow; to a multiple of a number. | None. |
+| Image Crop (`comfy.essentials.image_crop`) | Cuts out part of a picture at a corner, side or the centre, moved by offsets, and gives where. | A crop with nothing of the picture inside fails with `picture_too_small`. |
+| Image Flip (`comfy.essentials.image_flip`) | Mirrors a picture on `x`, `y` or both. | None. |
+| Image Composite (`comfy.essentials.image_composite`) | Lays one picture on another, through a mask where given. | A source partly off an edge is cut there; the pack fails on one off the top or left. |
+| Image Color Match (`comfy.essentials.image_color_match`) | Gives a picture a reference's mean and spread per channel, in `LAB`, `YCbCr`, `RGB`, `YUV` or `XYZ`. | `LUV` is left out, as its way there and back does not give the same colours again. No `device` or `batch_size`. |
+| Image Contrast Adaptive Sharpening (`comfy.essentials.image_cas`) | Sharpens, less where the picture is already sharp. | Its id follows its class name, `ImageCASharpening+`. |
+| Mask Blur (`comfy.essentials.mask_blur`) | Blurs a mask. | No `device`. |
+| Mask Fix (`comfy.essentials.mask_fix`) | Grows or shrinks a mask, fills holes, removes specks, smooths and blurs. | None. |
+| Mask Bounding Box (`comfy.essentials.mask_bounding_box`) | Cuts a mask, and a picture, to the box around what the mask covers, and gives the box. | A mask black everywhere fails with `mask_empty`. |
+| Mask From Color (`comfy.essentials.mask_from_color`) | A mask of where a picture is a colour, within a threshold. | None. |
+
+#### Custom Scripts [#custom-scripts]
+
+From [ComfyUI-Custom-Scripts](https://github.com/pythongosssss/ComfyUI-Custom-Scripts) (MIT).
+
+| Node | What it does | What differs from the pack |
+| --- | --- | --- |
+| Math Expression (`comfy.custom_scripts.math_expression`) | Works out an expression of `a`, `b` and `c`: arithmetic, `^ & \| << >> ~`, comparisons, `and`, `or`, `not`, `round`, `ceil`, `floor`, `min`, `max`, `sqrt`, `int` and `iif`. | `a`, `b` and `c` take numbers only, so there is no `.width` or `.height`; connect a Get Image Size. `randomint` and `randomchoice` are left out, as they draw without a seed. A shift is by 0 to 63 places. |
+| Constrain Image (`comfy.custom_scripts.constrain_image`) | Resizes a picture in proportion to within a largest and smallest size, cropping what is over if asked. | One picture, not a list. A size that would be 0 fails with `picture_too_small`. |
+| String Function (`comfy.custom_scripts.string_function`) | Joins up to three texts, or replaces `text_b` with `text_c` in `text_a`; tidied as tags if asked. | `text_b` is found as written; one between slashes, which the pack runs as a regular expression, fails with `pattern_unsupported`. |
+
+#### KJNodes [#kjnodes]
+
+From [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) (GPL-3.0); none of its code is used.
+
+| Node | What it does | What differs from the pack |
+| --- | --- | --- |
+| Grow Mask With Blur (`comfy.kjnodes.grow_mask_with_blur`) | Grows or shrinks a mask, flipped first if asked, fills its holes and blurs it; gives it and its inverse. | `incremental_expandrate`, `lerp_alpha` and `decay_factor` are left out: they act across a batch of masks. |
+| Color Match V2 (`comfy.kjnodes.color_match_v2`) | Gives a picture a reference's colours by `mkl`, `hm`, `hm-mkl-hm` or `reinhard_lab_gpu`, at a strength. | `reinhard`, `mvgd` and `hm-mvgd-hm` are left out until they can be matched exactly, and `multithread`, as one picture needs none. Its earlier Color Match is deprecated in the pack. |
+| Image Concatenate (`comfy.kjnodes.image_concatenate`) | Puts two pictures side by side or one above the other, the second resized to match if asked. | Its class name is spelt `ImageConcanate`, which the menu finds; its id is spelt right. `image2` takes a picture only. |
+
+#### WAS Suite [#was-suite]
+
+From [WAS Node Suite](https://github.com/ltdrdata/was-node-suite-comfyui) (MIT), which the menu finds by its display names.
+
+| Node | What it does | What differs from the pack |
+| --- | --- | --- |
+| Image Blank (`comfy.was.image_blank`) | A picture of one colour, its sides cut to a multiple of 8. | 4096 × 4096 is past the Lab's pixels and fails with `picture_too_large`. |
+| Image Levels Adjustment (`comfy.was.image_levels_adjustment`) | Sets the black and white points and the midtone. | A white level not above the black, or a mid level not below the white, fails with `invalid_levels`. |
+| Image Filter Adjustments (`comfy.was.image_filter_adjustments`) | Brightness, contrast, saturation, sharpness, blur, edge and detail enhancing. | None. |
+| Text Concatenate (`comfy.was.text_concatenate`) | Joins up to four texts with a delimiter, leaving out empty ones; `\n` in the delimiter is a line break. | None. |
+| Text Find and Replace (`comfy.was.text_find_and_replace`) | Replaces each time `find` is found in a text, and counts them. | `find` is found as written, not run as a regular expression. |
+| Text Random Line (`comfy.was.text_random_line`) | One line of a text, drawn by a seed: the same seed draws the same line. | `seed` goes to 2,147,483,647, the Lab's seeds, not 2^64. |
+
+Left out on purpose: nodes that only arrange the canvas (reroutes, notes, labels, anything-everywhere), switches and other nodes that choose between branches, which the Lab's runs do not have; Inpaint Crop and Stitch, which need a mask carried through a model's picture with its context; Draw Text, which needs fonts; and every node that loads or runs a model, such as upscalers, segmenters and detectors, which belong to the model manager. Nodes that act on a batch of pictures take the one picture a Lab node has.
 
 ### Socket colours [#socket-colours]
 

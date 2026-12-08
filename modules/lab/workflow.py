@@ -202,7 +202,8 @@ class OutputSpec(pydantic.BaseModel):
     type: Socket
 
 
-# Where the menu lists a node: the Lab's own sections, then ComfyUI's.
+# Where the menu lists a node: the Lab's own sections, ComfyUI's, then
+# its node packs'.
 Category = Literal[
     "Text",
     "Numbers",
@@ -216,6 +217,10 @@ Category = Literal[
     "Image",
     "Mask",
     "Utilities",
+    "Custom Scripts",
+    "Essentials",
+    "KJNodes",
+    "WAS Suite",
 ]
 
 
@@ -225,8 +230,9 @@ class NodeType(pydantic.BaseModel):
     Attributes:
         type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
             `sd.*` for ComfyUI's classic nodes, which run in a model
-            manager call, and `comfy.*` for ComfyUI's picture, mask and
-            value nodes, each run as the Lab op it is the twin of.
+            manager call, `comfy.*` for ComfyUI's picture, mask and
+            value nodes, each run as the Lab op it is the twin of, and
+            `comfy.<pack>.*` for its node packs' (`packs`).
         version: Its current version.
         title: Its name for people.
         category: Where the menu lists it.
@@ -236,7 +242,9 @@ class NodeType(pydantic.BaseModel):
         slot: The model slot a model node uses.
         template_fields: Each `{field}` of its `template` input becomes
             a `text` input of that name.
-        aliases: Other names it is found by: ComfyUI's for its nodes.
+        aliases: Other names it is found by: ComfyUI's or its pack's
+            class name for their nodes.
+        pack: The node pack of ComfyUI's it comes from, if one.
         cached: Its result is kept, and reused while what it takes is the
             same; the rest cost less than a lookup, or act each time.
         seeded: It is asked again each run unless given a seed.
@@ -252,6 +260,7 @@ class NodeType(pydantic.BaseModel):
     slot: str | None = None
     template_fields: bool = False
     aliases: list[str] = []
+    pack: str | None = None
     cached: bool = False
     seeded: bool = False
 

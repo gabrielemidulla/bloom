@@ -58,6 +58,10 @@ void test("ComfyUI's nodes are in its sections", () => {
       'Image',
       'Mask',
       'Utilities',
+      'Custom Scripts',
+      'Essentials',
+      'KJNodes',
+      'WAS Suite',
     ],
   );
   const section = (title: string) =>
@@ -70,6 +74,40 @@ void test("ComfyUI's nodes are in its sections", () => {
   assert.equal(section('Load Image'), 'Image');
   assert.equal(section('Grow Mask'), 'Mask');
   assert.equal(section('Int'), 'Utilities');
+});
+
+void test("a node pack's nodes are in its section, after ComfyUI's", () => {
+  const {groups} = find(SERVED, '', 'advanced');
+  const section = (title: string) =>
+    groups.find(group => group.types.some(type => type.title === title))
+      ?.category;
+
+  assert.equal(section('Image Resize'), 'Essentials');
+  assert.equal(section('Math Expression'), 'Custom Scripts');
+  assert.equal(section('Text Concatenate'), 'WAS Suite');
+  assert.equal(section('Grow Mask With Blur'), 'KJNodes');
+  const packed = groups.filter(group => group.types.every(type => type.pack));
+  assert.equal(packed.length, 4);
+  assert.ok(
+    groups.indexOf(packed[0]) >
+      groups.findIndex(group => group.category === 'Utilities'),
+  );
+});
+
+void test("a pack's class names find its nodes, in Advanced only", () => {
+  for (const [name, title] of [
+    ['ImageResize+', 'Image Resize'],
+    ['MathExpression|pysssss', 'Math Expression'],
+    ['ImageConcanate', 'Image Concatenate'],
+    ['GrowMaskWithBlur', 'Grow Mask With Blur'],
+  ]) {
+    const simple = find(SERVED, name, 'simple');
+    const advanced = find(SERVED, name, 'advanced');
+
+    assert.deepEqual(simple.rows, [], name);
+    assert.equal(simple.elsewhere, advanced.rows.length, name);
+    assert.equal(advanced.rows[advanced.best].title, title, name);
+  }
 });
 
 void test('the simple set keeps its own sections', () => {
