@@ -113,7 +113,13 @@ function AssignmentRow({
     ? []
     : providers.flatMap(provider =>
         provider.models
-          .filter(model => model.capability === role.capability)
+          // One a worker no longer has would only fail: it is shown only
+          // while a role is still bound to it.
+          .filter(
+            model =>
+              model.capability === role.capability &&
+              (!model.missing || model.variant === chosen),
+          )
           .map(model => ({provider, model})),
       );
   const remote = role.binding?.remote ?? null;

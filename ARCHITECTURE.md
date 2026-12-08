@@ -821,15 +821,18 @@ engines** — never another model manager, or two things would own the VRAM.
   its content type says; anything else is `provider_error`. Images opens what it
   keeps as a PNG of at most 16 MP too, as the Lab does. Answers and events are
   then relayed one for one, `variant` renamed; the worker's problems keep its
-  code and words, its token cut out; a model it no longer has is
-  `worker_model_missing`; a worker unreachable or refusing the token is
-  `provider_unreachable` or `provider_key_rejected`. A worker's model it no
-  longer offers stays on the provider, so its other models save in one step. A
-  module slot bound to a model of another capability resolves `unsatisfied`.
-  Nothing is loaded here and the ledger counts nothing for it. Its LoRAs are the
-  worker's library (`GET /providers/{id}/library/entries`, which only core's
-  module API calls) for its model's family, as this Bloom's family table knows
-  it (none for a family it does not know), under the worker's content limits.
+  code and words, its token cut out, and name the worker where they point at its
+  library or data directory (`lora_not_found`, `engine_error`); a model it no
+  longer has is `worker_model_missing`; a worker unreachable or refusing the
+  token is `provider_unreachable` (saying to check that the worker runs and its
+  address) or `provider_key_rejected`. A worker's model it no longer offers
+  stays on the provider, so its other models save in one step, marked `missing`
+  by a test or a save, and the dashboard offers it to no role. A module slot
+  bound to a model of another capability resolves `unsatisfied`. Nothing is
+  loaded here and the ledger counts nothing for it. Its LoRAs are the worker's
+  library (`GET /providers/{id}/library/entries`, which only core's module API
+  calls) for its model's family, as this Bloom's family table knows it (none for
+  a family it does not know), under the worker's content limits.
   `X-Bloom-Local-Only` roles are never sent (`slot_local_only`).
   `BLOOM_MODELS_PULL` (variant ids, by commas) downloads what is missing at
   start; an unknown id stops the start. Chat on another GPU stays

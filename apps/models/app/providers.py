@@ -25,6 +25,7 @@ import http
 import ipaddress
 import json
 import os
+import re
 import socket
 from typing import Any
 import urllib.parse
@@ -587,7 +588,7 @@ def worker_problem(
         reply.status_code,
         found.code,
         cut(found.title),
-        cut(found.detail),
+        cut(worker_words(provider, found.code, found.detail)),
         {"Retry-After": retry} if retry else None,
         node=found.node,
     )
@@ -597,6 +598,41 @@ def worker_problem(
         else None
     )
     return error
+
+
+# The first id a refusal quotes, as Python's repr quotes it.
+_QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+
+
+def worker_words(provider: state.Provider, code: str, detail: str) -> str:
+    """What a worker said, where it points at its own library or files.
+
+    The person reads it on this Bloom, where "the library" and "the data
+    directory" would be this Bloom's. Both run the same release (it is
+    checked with every request), so its words are this code's.
+
+    Args:
+        provider: The worker.
+        code: The problem's code.
+        detail: The worker's words.
+
+    Returns:
+        The words to relay.
+    """
+    name = provider.name
+    if code == "lora_not_found":
+        quoted = _QUOTED.search(detail)
+        which = f"the LoRA {quoted.group()}" if quoted else "this LoRA"
+        return (
+            f"{name} does not have {which}: it draws with LoRAs from its "
+            f"own library, not this Bloom's. Choose one {name} has, or ask "
+            f"its admin to add it there, in Models › Find on {name}."
+        )
+    if code == "engine_error":
+        return detail.replace(
+            "in the data directory", f"in {name}'s data directory"
+        )
+    return detail
 
 
 def _chats(kind: state.Kind, entry: dict[str, Any]) -> bool:
@@ -808,13 +844,24 @@ def unreachable(
         if isinstance(error, httpx.TimeoutException | TimeoutError)
         else "could not be reached"
     )
+    where = f"{provider.name} ({host(provider.base_url)}) {what}."
+    if provider.kind != state.Kind.BLOOM:
+        check = (
+            "Check the base URL and this machine's internet connection; a "
+            "server that starts from zero may need a minute."
+        )
+    elif provider.private:
+        check = (
+            "Check that the worker is running and that this is still its "
+            "address."
+        )
+    else:
+        check = (
+            "Check that the worker is running, that this is still its "
+            "address, and this machine's internet connection."
+        )
     return problems.ProblemError(
-        502,
-        "provider_unreachable",
-        "Provider unreachable",
-        f"{provider.name} ({host(provider.base_url)}) {what}. Check the "
-        "base URL and this machine's internet connection; a server that "
-        "starts from zero may need a minute.",
+        502, "provider_unreachable", "Provider unreachable", f"{where} {check}"
     )
 
 
