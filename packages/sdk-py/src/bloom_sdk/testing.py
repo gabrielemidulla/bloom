@@ -27,7 +27,7 @@ Run tests from the module's directory, where its `migrations/` are.
 
 import asyncio
 import base64
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 import datetime
 import http
 import json
@@ -407,14 +407,25 @@ def chat_stream_tool_call(
     )
 
 
+# A two-pixel WebP, a preview as the model manager sends one.
+PREVIEW = (
+    b"RIFF\x1e\x00\x00\x00WEBPVP8L\x11\x00\x00\x00/\x01@\x00\x00\x07P"
+    b"\xd0\xe2\x15\xb9\xff\x81\x88\xe8\x7f\x00\x00"
+)
+
+
 def image_reply(
     picture: bytes = b"\x89PNG\r\n\x1a\n",
+    previews: Sequence[tuple[int, int, int]] = (),
     **made: object,
 ) -> httpx.Response:
     """Returns a streamed image generation, as `generate_image` reads it.
 
     Args:
         picture: The picture's bytes.
+        previews: A preview (`PREVIEW`) to send for each `(pass, step,
+            total_steps)`, after the progress event, as the model manager
+            sends them to a call that asks for previews.
         **made: What made it, over a one-step `sdxs-512` square at seed 1:
             `seed`, `size` (`WxH`), `steps`, `model`, `variant`,
             `cfg_scale`, `guidance`, `strength`, `sampler`, `scheduler`,
@@ -436,6 +447,17 @@ def image_reply(
     }
     events = [
         {"type": "image_generation.progress", "progress": 0.5},
+        *(
+            {
+                "type": "image_generation.preview",
+                "pass": sampling_pass,
+                "step": step,
+                "total_steps": total_steps,
+                "b64_json": base64.b64encode(PREVIEW).decode(),
+                "output_format": "webp",
+            }
+            for sampling_pass, step, total_steps in previews
+        ),
         {**completed, **made},
     ]
     body = "".join(f"data: {json.dumps(event)}\n\n" for event in events)

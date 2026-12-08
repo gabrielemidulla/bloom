@@ -1,6 +1,10 @@
-"""Pictures sent with a request: read here, never by `sd-server`'s decoder."""
+"""Pictures sent with a request: read here, never by `sd-server`'s decoder.
+
+Also the previews of a picture being drawn, made small here.
+"""
 
 import base64
+import binascii
 import io
 
 from PIL import Image
@@ -12,6 +16,13 @@ from app import problems
 # decoded.
 PIXELS = 16_000_000
 _FORMATS = ("PNG", "JPEG", "WEBP")
+# A preview's longest side: enough for a node or a thumbnail to show how
+# the picture comes along, small enough to send at every step.
+PREVIEW_SIDE = 256
+# The most base64 a preview may take: a WebP of `PREVIEW_SIDE` at
+# `_PREVIEW_QUALITY` takes a few kilobytes, even of noise well under this.
+PREVIEW_BYTES = 64 * 1024
+_PREVIEW_QUALITY = 60
 
 
 def decode(sent: str, mode: str, field: str) -> Image.Image:
@@ -68,3 +79,29 @@ def png(picture: Image.Image) -> str:
     out = io.BytesIO()
     picture.save(out, format="PNG")
     return base64.b64encode(out.getvalue()).decode()
+
+
+def preview(sent: str) -> str | None:
+    """A preview `sd-server` made, as a small base64 WebP.
+
+    Args:
+        sent: A base64 PNG.
+
+    Returns:
+        It at most `PREVIEW_SIDE` on its longest side, or None when it
+        cannot be read or would be over `PREVIEW_BYTES`: a preview is
+        only ever dropped, never a failure.
+    """
+    try:
+        raw = base64.b64decode(sent, validate=True)
+        with Image.open(io.BytesIO(raw), formats=("PNG",)) as picture:
+            if picture.width * picture.height > PIXELS:
+                return None
+            small = picture.convert("RGB")
+    except (binascii.Error, ValueError, OSError, Image.DecompressionBombError):
+        return None
+    small.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
+    out = io.BytesIO()
+    small.save(out, format="WEBP", quality=_PREVIEW_QUALITY)
+    made = base64.b64encode(out.getvalue()).decode()
+    return made if len(made) <= PREVIEW_BYTES else None

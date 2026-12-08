@@ -36,6 +36,9 @@ from app import ledger
 from app.engines import process
 
 _POLL = 0.25
+# A preview of every step: `proj` projects the latent to RGB, nearly free,
+# and a poll reads only the latest.
+_PREVIEW = {"preview": "proj", "preview_interval": 1}
 # Big enough to load every component, small enough to take a moment.
 _WARM_UP = {"prompt": "warm-up", "width": 64, "height": 64, "seed": 0}
 _DONE = ("completed", "failed", "cancelled")
@@ -208,6 +211,7 @@ def job_body(
     n: int,
     tiled: bool,
     inputs: Inputs,
+    previews: bool = False,
 ) -> dict[str, Any]:
     """Returns the `img_gen` job for a request, in `sd-server`'s fields."""
     sample: dict[str, Any] = {"sample_steps": steps}
@@ -265,6 +269,8 @@ def job_body(
             "steps": inputs.hires.steps,
             "denoising_strength": inputs.hires.strength,
         }
+    if previews:
+        body |= _PREVIEW
     return body
 
 
@@ -711,6 +717,7 @@ class SdCpp:
         n: int,
         tiled: bool,
         inputs: Inputs = Inputs(),
+        previews: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         """Generates pictures, reporting progress on the way.
 
@@ -721,7 +728,10 @@ class SdCpp:
         `tiles()` says which an instance does.
 
         Yields:
-            `{"progress": <0 to 1>, "stage": ...}` while it works, then
+            `{"progress": <0 to 1>, "stage": ...}` while it works, with
+            `previews` also `{"preview": {"pass", "step", "total_steps",
+            "b64_json"}}` for each step a poll sees (a base64 PNG of the
+            latent, `pass` counting sampling passes from 1), then
             `{"images": [<base64 PNG>, ...]}`.
 
         Raises:
@@ -732,7 +742,17 @@ class SdCpp:
         try:
             job = await self._submit(
                 handle,
-                job_body(prompt, width, height, seed, steps, n, tiled, inputs),
+                job_body(
+                    prompt,
+                    width,
+                    height,
+                    seed,
+                    steps,
+                    n,
+                    tiled,
+                    inputs,
+                    previews,
+                ),
             )
         except BaseException:
             self._release(links)
@@ -740,6 +760,7 @@ class SdCpp:
         finished = False
         try:
             last = None
+            seen = None
             while True:
                 job = await self._job(handle, job["id"])
                 if job["status"] in _DONE:
@@ -749,6 +770,13 @@ class SdCpp:
                 if now != last:
                     last = now
                     yield {"progress": now[0], "stage": now[1]}
+                preview = job.get("preview") if previews else None
+                if isinstance(preview, dict) and preview.get("b64_json"):
+                    # It keeps only the latest, so a poll may see it again.
+                    step = (preview.get("pass"), preview.get("step"))
+                    if step != seen:
+                        seen = step
+                        yield {"preview": preview}
                 await asyncio.sleep(_POLL)
         finally:
             if not finished:

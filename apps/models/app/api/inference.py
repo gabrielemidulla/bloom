@@ -440,6 +440,7 @@ async def create_image_from_graph(
         name=painter.model.name,
         role=body.model,
         stream=body.stream,
+        previews=body.previews,
         covers={
             entry.id: entry.covers for entry in rt.library.entries.values()
         },
@@ -566,6 +567,8 @@ async def _draw(
         n=body.n,
         tiled=tiled,
         inputs=inputs,
+        # Only a stream can carry them.
+        previews=body.previews and body.stream,
     )
     stack.push_async_callback(events.aclose)
     notes = rt.notes(instance, unnamed=unnamed)
@@ -1043,6 +1046,23 @@ async def _image_events(
     """Relays a generation as server-sent events; closing cancels it."""
     try:
         async for event in events:
+            if "preview" in event:
+                shown = event["preview"]
+                small = await asyncio.to_thread(
+                    pictures.preview, shown["b64_json"]
+                )
+                if small is not None:
+                    yield _sse(
+                        {
+                            "type": "image_generation.preview",
+                            "pass": shown.get("pass") or 1,
+                            "step": shown.get("step") or 0,
+                            "total_steps": shown.get("total_steps") or 0,
+                            "b64_json": small,
+                            "output_format": "webp",
+                        }
+                    )
+                continue
             if "images" not in event:
                 yield _sse({"type": "image_generation.progress", **event})
                 continue
