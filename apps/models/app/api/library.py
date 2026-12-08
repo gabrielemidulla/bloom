@@ -20,20 +20,18 @@ _Version = Annotated[str, fastapi.Path(max_length=200)]
 @router.get("/search", responses=_SOURCE_ERRORS)
 async def search_library(
     rt: deps.Runtime,
-    source: library.Source = "civitai",
-    q: Annotated[str | None, fastapi.Query(max_length=100)] = None,
-    family: Annotated[str | None, fastapi.Query(max_length=64)] = None,
-    cursor: Annotated[str | None, fastapi.Query(max_length=400)] = None,
-    kind: library.Kind = "lora",
+    search: Annotated[library.LibrarySearch, fastapi.Query()],
 ) -> library.LibraryPage:
     """Searches a source for LoRAs Bloom could add, a page at a time.
 
     Only LoRAs for families Bloom takes LoRAs for are asked for, and what
     the admin's settings leave out (mature content, real people) is never
-    listed. A key the admin set goes with the request, to its own host.
+    listed: filters only narrow it. An order or filter the source lacks is
+    refused (`filter_unsupported`). A page asks the source up to three
+    times, until it has about 40 LoRAs. A key the admin set goes with the
+    request, to its own host.
     """
-    del kind  # LoRAs are the only kind, for now.
-    return await rt.library.search(source, q, family, cursor)
+    return await rt.library.search(search)
 
 
 @router.get("/sources/{source}/versions/{version_id}", responses=_SOURCE_ERRORS)

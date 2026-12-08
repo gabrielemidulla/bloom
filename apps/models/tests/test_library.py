@@ -56,6 +56,8 @@ class Sources:
         versions: Civitai versions by id.
         files: Each file's bytes, by Civitai version id or HF repo.
         hf_models: Hugging Face repositories' `/api/models/{repo}`.
+        pages: Each source's answer to a search with a cursor, by the
+            cursor; a cursor not there gets an empty last page.
         busy: Whether every source answers 429.
         requests: Every request, with the headers it carried.
     """
@@ -68,6 +70,7 @@ class Sources:
         self.files: dict[str, bytes] = {}
         self.hf_search = _fixture("hf-search.json")
         self.hf_models: dict[str, dict] = {}
+        self.pages: dict[str, dict | list] = {}
         self.busy = False
         self.requests: list[httpx.Request] = []
         # Where Civitai's download redirects, and what it answers instead.
@@ -123,7 +126,7 @@ class Sources:
         if self.busy:
             return httpx.Response(429, headers={"Retry-After": "30"})
         if host == "civitai.com":
-            return self._civitai(path)
+            return self._civitai(request)
         if host == "image.civitai.com":
             return httpx.Response(200, content=_picture())
         if host in ("files.test", "cdn.test"):
@@ -146,6 +149,9 @@ class Sources:
                 302, headers={"location": f"https://cdn.test/{repo}"}
             )
         if path == "/api/models":
+            if "cursor" in request.url.params:
+                found = self.pages.get(request.url.params["cursor"], [])
+                return httpx.Response(200, json=found)
             return httpx.Response(
                 200,
                 json=self.hf_search,
@@ -159,9 +165,13 @@ class Sources:
             return httpx.Response(404)
         return httpx.Response(200, json=self.hf_models[repo])
 
-    def _civitai(self, path: str) -> httpx.Response:
+    def _civitai(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
         if path == "/api/v1/models":
-            return httpx.Response(200, json=self.search)
+            cursor = request.url.params.get("cursor")
+            last = {"items": [], "metadata": {}}
+            found = self.pages.get(cursor, last) if cursor else self.search
+            return httpx.Response(200, json=found)
         if path.startswith("/api/v1/models/"):
             found = self.models.get(int(path.rsplit("/", 1)[1]))
             return httpx.Response(200 if found else 404, json=found or {})
@@ -276,13 +286,137 @@ def test_search_lists_civitai_loras_up_to_pg13_by_default(
     assert card["url"].startswith("https://civitai.com/models/124347")
     # Its first picture is rated PG.
     assert card["thumbnail"] and card["blurred"] is False
-    assert page["next"] == "102572|10660|229213"
+    # Its next page, asked for too, was its last.
+    assert page["next"] is None
     sent = sources.requests[0]
     assert sent.url.params["query"] == "detail"
     assert sent.url.params["nsfw"] == "false"
     assert "SDXL 1.0" in sent.url.params.get_list("baseModels")
     # Nothing is sent with a key to search.
     assert "authorization" not in sent.headers
+
+
+def test_search_asks_civitai_for_a_full_page_in_the_order_asked(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    page = client.get(
+        "/library/search",
+        params={
+            "sort": "likes",
+            "period": "week",
+            "tag": "style",
+            "creator": "w4r10ck",
+            "lora_type": "locon",
+        },
+    ).json()
+
+    sent = sources.requests[0].url.params
+    assert sent["limit"] == "100"
+    assert sent["sort"] == "Most Liked"
+    assert sent["period"] == "Week"
+    assert sent["tag"] == "style"
+    assert sent["username"] == "w4r10ck"
+    assert sent.get_list("types") == ["LoCon"]
+    # Filters narrow what the admin allows; they never widen it.
+    assert sent["nsfw"] == "false"
+    card = page["items"][0]
+    assert (card["downloads"], card["likes"]) == (112309, 6915)
+    assert card["updated_at"].startswith("2023-")
+
+
+def test_search_asks_again_until_a_page_has_enough(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    # The first page has one LoRA Bloom can list; the next has the rest.
+    more = copy.deepcopy(sources.search)
+    for index, model in enumerate(more["items"]):
+        model["id"] += 1000
+        model["nsfwLevel"] = 1
+        for version in model["modelVersions"]:
+            version["id"] += 1000 + index
+    more["metadata"] = {}
+    sources.pages[sources.search["metadata"]["nextCursor"]] = more
+
+    page = client.get("/library/search").json()
+
+    assert len(sources.requests) == 2
+    assert sources.requests[1].url.params["cursor"] == "102572|10660|229213"
+    assert len(page["items"]) == 1 + len(more["items"])
+    assert page["next"] is None
+
+
+def test_search_asks_at_most_three_times_and_says_where_it_stopped(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    # Every page after the first has nothing Bloom can list, and more.
+    for cursor, after in (("102572|10660|229213", "b"), ("b", "c")):
+        sources.pages[cursor] = {
+            "items": [],
+            "metadata": {"nextCursor": after},
+        }
+
+    page = client.get("/library/search").json()
+
+    assert len(sources.requests) == 3
+    assert len(page["items"]) == 1
+    assert page["next"] == "c"
+
+
+def test_search_keeps_what_it_found_when_the_source_slows_it_down(
+    client: testclient.TestClient, network: conftest.FakeNetwork
+) -> None:
+    found = Sources()
+
+    def busy_after_one(request: httpx.Request) -> httpx.Response | None:
+        if "cursor" in request.url.params:
+            return httpx.Response(429, headers={"Retry-After": "30"})
+        return found(request)
+
+    network.sources = busy_after_one
+
+    page = client.get("/library/search").json()
+
+    assert len(page["items"]) == 1
+    assert page["next"] == "102572|10660|229213"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"source": "civitai", "sort": "updated"},
+        {"source": "hf", "period": "month"},
+        {"source": "hf", "lora_type": "dora"},
+    ],
+)
+def test_search_refuses_what_the_source_cannot_do(
+    client: testclient.TestClient, sources: Sources, params: dict
+) -> None:
+    reply = client.get("/library/search", params=params)
+
+    assert reply.status_code == 400
+    assert reply.json()["code"] == "filter_unsupported"
+    assert not sources.requests
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"sort": "Most Downloaded"},
+        {"period": "AllTime"},
+        {"lora_type": "checkpoint"},
+        {"tag": "a&nsfw=true"},
+        {"tag": "x" * 65},
+        {"creator": "someone/else"},
+        {"browsingLevel": "31"},
+    ],
+)
+def test_search_takes_nothing_it_would_pass_on_unchecked(
+    client: testclient.TestClient, sources: Sources, params: dict
+) -> None:
+    reply = client.get("/library/search", params=params)
+
+    assert reply.status_code == 422
+    assert not sources.requests
 
 
 def test_search_shows_more_up_to_the_admins_ceiling(
@@ -354,6 +488,7 @@ def test_offer_says_what_a_file_is_before_it_downloads(
         offer["disk_free_bytes"] - len(content)
     )
     assert offer["trained_words"] == ["detailed"]
+    assert (offer["downloads"], offer["likes"]) == (471799, 43910)
     assert offer["license"]["terms"] == [
         "Credit its creator when you share what you make with it.",
         "You may sell pictures you make with it.",
@@ -704,6 +839,9 @@ def test_a_refused_download_ends_the_import(
     change: dict,
     code: str,
 ) -> None:
+    # With a key the offer does not ask the download first: a key Civitai
+    # turns down still fails the import.
+    _settings(client, civitai_key=_CIVITAI_KEY)
     version = sources.add_civitai(loras.lora("lora-sdxl"))
     for name, value in change.items():
         setattr(sources, name, value)
@@ -826,7 +964,10 @@ def test_hugging_face_search_and_import(
     done = _add(client, "hf", version)
 
     assert page["items"][0]["id"] == "nerijs--pixel-art-xl"
-    assert page["next"] == "abc"
+    # Too few to fill a page: Hugging Face's next page was asked for too,
+    # and was its last.
+    assert sources.requests[1].url.params["cursor"] == "abc"
+    assert page["next"] is None
     assert sources.requests[0].url.params.get_list("filter") == [
         "lora",
         "base_model:adapter:stabilityai/stable-diffusion-xl-base-1.0",
@@ -835,6 +976,8 @@ def test_hugging_face_search_and_import(
     assert offer["trained_on"] == "stabilityai/stable-diffusion-xl-base-1.0"
     assert offer["trained_words"] == ["pixel art"]
     assert offer["license"]["spdx"] == "creativeml-openrail-m"
+    assert (offer["downloads"], offer["likes"]) == (43970, 671)
+    assert offer["updated_at"].startswith("2023-11-09")
     assert "cannot check what it depicts" in offer["unchecked"]
     assert done["status"] == "completed", done
     assert done["entry"].startswith("hf-")
@@ -847,6 +990,47 @@ def test_hugging_face_search_and_import(
         None, "hf", library.LibraryOffer(**{**offer, "version": "0" * 12})
     )
     assert other != done["entry"]
+
+
+def test_hugging_face_search_in_the_order_asked(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    page = client.get(
+        "/library/search",
+        params={
+            "source": "hf",
+            "sort": "updated",
+            "tag": "pixel art",
+            "creator": "nerijs",
+        },
+    ).json()
+
+    sent = sources.requests[0].url.params
+    assert sent["limit"] == "100"
+    assert sent["sort"] == "lastModified"
+    assert sent["author"] == "nerijs"
+    assert sent.get_list("filter") == ["lora", "pixel art"]
+    assert "likes" in sent.get_list("expand[]")
+    card = page["items"][0]
+    assert (card["downloads"], card["likes"]) == (43970, 671)
+
+
+def test_a_file_civitai_gives_only_to_people_signed_in_needs_a_key(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+    sources.download_status = 401
+
+    offer = client.get(f"/library/sources/civitai/versions/{version}").json()
+    _settings(client, civitai_key=_CIVITAI_KEY)
+    sources.requests.clear()
+    keyed = client.get(f"/library/sources/civitai/versions/{version}").json()
+
+    assert offer["refusal"]["code"] == "key_required"
+    assert "Civitai API key" in offer["refusal"]["detail"]
+    # With a key, nothing is asked of the download before an import.
+    assert keyed["refusal"] is None
+    assert not any("/download/" in r.url.path for r in sources.requests)
 
 
 def test_a_gated_repository_needs_a_token(

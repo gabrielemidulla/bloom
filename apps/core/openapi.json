@@ -3705,7 +3705,7 @@
           "models"
         ],
         "summary": "Models Search Library",
-        "description": "Searches Civitai or Hugging Face for LoRAs Bloom could add.\n\nWhat the admin's settings leave out is never listed.",
+        "description": "Searches Civitai or Hugging Face for LoRAs Bloom could add.\n\nWhat the admin's settings leave out is never listed: filters only\nnarrow it. An order or filter the source lacks is refused\n(`filter_unsupported`).",
         "operationId": "models_search_library",
         "parameters": [
           {
@@ -3754,6 +3754,97 @@
                 }
               ],
               "title": "Family"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "downloads",
+                "likes",
+                "trending",
+                "newest",
+                "updated"
+              ],
+              "type": "string",
+              "default": "downloads",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "year",
+                "month",
+                "week",
+                "day"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Period"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^\\w[\\w .-]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "name": "creator",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[\\w.-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Creator"
+            }
+          },
+          {
+            "name": "lora_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "lora",
+                    "locon",
+                    "dora"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lora Type"
             }
           },
           {
@@ -6775,6 +6866,40 @@
               }
             ],
             "title": "Added"
+          },
+          "downloads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloads"
+          },
+          "likes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Likes"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           }
         },
         "type": "object",
@@ -6785,7 +6910,7 @@
           "url"
         ],
         "title": "LibraryCard",
-        "description": "One search result.\n\nAttributes:\n    id: Its version's id at the source.\n    url: Its page at the source, for people.\n    family: The family it was made for, as the source says.\n    bytes: Its size, where the source says it.\n    nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).\n    thumbnail: A picture of it, for `GET /models/library/thumbnails`.\n    blurred: Whether that picture comes blurred.\n    trained_words: Words that call it up in a prompt.\n    added: The entry it already is, if added."
+        "description": "One search result.\n\nAttributes:\n    id: Its version's id at the source.\n    url: Its page at the source, for people.\n    family: The family it was made for, as the source says.\n    bytes: Its size, where the source says it.\n    nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).\n    thumbnail: A picture of it, for `GET /models/library/thumbnails`.\n    blurred: Whether that picture comes blurred.\n    trained_words: Words that call it up in a prompt.\n    added: The entry it already is, if added.\n    downloads: How often it was downloaded: ever on Civitai, in the\n        last 30 days on Hugging Face.\n    likes: Its likes: thumbs up on Civitai, likes on Hugging Face.\n    updated_at: When it last changed: its version's publication on\n        Civitai, its last commit on Hugging Face."
       },
       "LibraryEntryOut": {
         "properties": {
@@ -7202,6 +7327,40 @@
               }
             ],
             "title": "Added"
+          },
+          "downloads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloads"
+          },
+          "likes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Likes"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           },
           "version": {
             "anyOf": [

@@ -1154,7 +1154,16 @@ node ever becomes engine source.
 LoRAs found on Civitai or Hugging Face. Search and an offer show, before
 anything downloads, the name, creator, licence in words, the disk it
 costs and leaves free, the family and the trigger words, or why Bloom
-refuses it. Content is the admin's call, with safe defaults: content
+refuses it. Search sorts and filters as each source can without a key
+(`sort`, Civitai's `period` and kind of LoRA, `tag`, `creator`), typed
+and checked here and never passed on raw; one a source lacks is
+`filter_unsupported`, and none widens what the settings allow. A page
+asks the source for 100 and, while fewer than 40 are left once what
+Bloom cannot use is taken out, for its next, at most three times. Cards
+carry the source's downloads, likes and date. Browsing needs no key; a
+Civitai offer made without one asks the download (not followed) whether
+the file needs a signed-in account, and says `key_required` if so.
+Content is the admin's call, with safe defaults: content
 past the ceiling (`max_level`: PG-13 by default, then R, X or XXX;
 Civitai content not rated yet counts as R) and models of real people
 (`allow_real_people`, off by default) are refused until an admin changes
@@ -1166,7 +1175,7 @@ to, and a disk left under 10 GB free, or a tenth of a smaller disk
 (counting running imports).
 Hugging Face rates nothing and marks no real people or minors, so its
 offers say Bloom cannot check what they depict. Thumbnails are fetched
-here and re-encoded as WebP, two at a time and none past 4096 by 4096
+here (four at a time) and re-encoded as WebP, two at a time and none past 4096 by 4096
 pixels, since their RAM is outside the ledger; past PG they are blurred until a person
 clicks to see them (`reveal`), and none past the ceiling is served.
 Redirects are followed only over https and never to this machine or a

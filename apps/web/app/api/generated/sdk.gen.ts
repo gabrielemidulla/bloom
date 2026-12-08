@@ -1303,18 +1303,30 @@ export const modelsSetProviderModels = <ThrowOnError extends boolean = true>(par
  *
  * Searches Civitai or Hugging Face for LoRAs Bloom could add.
  *
- * What the admin's settings leave out is never listed.
+ * What the admin's settings leave out is never listed: filters only
+ * narrow it. An order or filter the source lacks is refused
+ * (`filter_unsupported`).
  */
 export const modelsSearchLibrary = <ThrowOnError extends boolean = true>(parameters?: {
     source?: 'civitai' | 'hf';
     q?: string | null;
     family?: string | null;
+    sort?: 'downloads' | 'likes' | 'trending' | 'newest' | 'updated';
+    period?: 'all' | 'year' | 'month' | 'week' | 'day';
+    tag?: string | null;
+    creator?: string | null;
+    lora_type?: 'lora' | 'locon' | 'dora' | null;
     cursor?: string | null;
 }, options?: Options<never, ThrowOnError>): RequestResult<ModelsSearchLibraryResponses, ModelsSearchLibraryErrors, ThrowOnError, 'data'> => {
     const params = buildClientParams([parameters], [{ args: [
                 { in: 'query', key: 'source' },
                 { in: 'query', key: 'q' },
                 { in: 'query', key: 'family' },
+                { in: 'query', key: 'sort' },
+                { in: 'query', key: 'period' },
+                { in: 'query', key: 'tag' },
+                { in: 'query', key: 'creator' },
+                { in: 'query', key: 'lora_type' },
                 { in: 'query', key: 'cursor' }
             ] }]);
     return (options?.client ?? client).get<ModelsSearchLibraryResponses, ModelsSearchLibraryErrors, ThrowOnError, 'data'>({

@@ -12,6 +12,17 @@ export function formatBytes(bytes: number): string {
   return `${Number(value.toFixed(digits))} ${UNITS[unit]}`;
 }
 
+const COMPACT = new Intl.NumberFormat('en', {
+  notation: 'compact',
+  maximumSignificantDigits: 3,
+});
+const FULL = new Intl.NumberFormat('en');
+
+/** A count at a glance, `12.3K`, or in full, `12,345`. */
+export function formatCount(count: number, full = false): string {
+  return (full ? FULL : COMPACT).format(count);
+}
+
 /**
  * Formats memory as the model manager counts it, in MiB, the way people say
  * it: `844 MB`, `12 GB`.

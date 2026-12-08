@@ -8,7 +8,7 @@ is renamed (`ComputeDevice`).
 """
 
 import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import pydantic
 
@@ -671,6 +671,40 @@ class ProviderModelsIn(_Request):
 LibrarySource = Literal["civitai", "hf"]
 
 
+class LibrarySearch(_Request):
+    """What to search for; every filter only narrows what the admin allows.
+
+    Attributes:
+        source: Where to search.
+        q: Words to look for.
+        family: Only LoRAs made for this family.
+        sort: The order: most `downloads` or `likes`, `trending`, `newest`
+            or, on Hugging Face only, last `updated`.
+        period: On Civitai only, the time `downloads`, `likes` and
+            `trending` count over.
+        tag: Only LoRAs with this tag at the source.
+        creator: Only LoRAs by this account at the source.
+        lora_type: On Civitai only, one kind of LoRA.
+        cursor: The `next` of the page before.
+    """
+
+    source: LibrarySource = "civitai"
+    q: Annotated[str | None, pydantic.Field(max_length=100)] = None
+    family: Annotated[str | None, pydantic.Field(max_length=64)] = None
+    sort: Literal["downloads", "likes", "trending", "newest", "updated"] = (
+        "downloads"
+    )
+    period: Literal["all", "year", "month", "week", "day"] = "all"
+    tag: Annotated[
+        str | None, pydantic.Field(max_length=64, pattern=r"^\w[\w .-]*$")
+    ] = None
+    creator: Annotated[
+        str | None, pydantic.Field(max_length=64, pattern=r"^[\w.-]+$")
+    ] = None
+    lora_type: Literal["lora", "locon", "dora"] | None = None
+    cursor: Annotated[str | None, pydantic.Field(max_length=400)] = None
+
+
 class LibraryLicense(pydantic.BaseModel):
     """A file's licence, in words.
 
@@ -705,6 +739,11 @@ class LibraryCard(pydantic.BaseModel):
         blurred: Whether that picture comes blurred.
         trained_words: Words that call it up in a prompt.
         added: The entry it already is, if added.
+        downloads: How often it was downloaded: ever on Civitai, in the
+            last 30 days on Hugging Face.
+        likes: Its likes: thumbs up on Civitai, likes on Hugging Face.
+        updated_at: When it last changed: its version's publication on
+            Civitai, its last commit on Hugging Face.
     """
 
     source: LibrarySource
@@ -720,6 +759,9 @@ class LibraryCard(pydantic.BaseModel):
     blurred: bool = False
     trained_words: list[str] = []
     added: str | None = None
+    downloads: int | None = None
+    likes: int | None = None
+    updated_at: datetime.datetime | None = None
 
 
 class LibraryPage(pydantic.BaseModel):

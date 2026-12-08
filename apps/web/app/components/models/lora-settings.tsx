@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {toast} from 'sonner';
 
 import {
+  BrandLogo,
   Button,
   Dialog,
   DialogContent,
@@ -17,6 +18,7 @@ import {
   Spinner,
   Switch,
 } from '@bloom/ui';
+import {KEY_PAGES} from '~/components/models/lora-sheet';
 import {useLibrarySettings, useUpdateLibrarySettings} from '~/data/queries';
 import type {LibrarySettings, LibrarySettingsIn} from '~/data/types';
 
@@ -30,16 +32,23 @@ const LEVELS: Array<{value: Level; label: string}> = [
   {value: 'xxx', label: 'XXX'},
 ];
 
-const KEYS: Array<{key: Key; label: string; hint: string}> = [
+const KEYS: Array<{
+  key: Key;
+  source: keyof typeof KEY_PAGES;
+  label: string;
+  hint: string;
+}> = [
   {
     key: 'civitai_key',
+    source: 'civitai',
     label: 'Civitai API key',
-    hint: 'For files Civitai only gives to people signed in.',
+    hint: 'For files whose creator lets only people signed in download them.',
   },
   {
     key: 'hf_token',
+    source: 'hf',
     label: 'Hugging Face token',
-    hint: 'A read token, for gated files whose licence you accepted.',
+    hint: 'For gated files whose licence you accepted on Hugging Face.',
   },
 ];
 
@@ -47,6 +56,7 @@ const KEYS: Array<{key: Key; label: string; hint: string}> = [
 function KeyField({
   label,
   hint,
+  source,
   set,
   name,
   onRemove,
@@ -54,43 +64,61 @@ function KeyField({
 }: {
   label: string;
   hint: string;
+  source: keyof typeof KEY_PAGES;
   set: boolean;
   name: Key;
   onRemove: () => void;
   removing: boolean;
 }) {
+  const page = KEY_PAGES[source];
   return (
-    <Field
-      label={label}
-      hint={
-        <span className="flex items-center justify-between gap-3">
-          <span>
-            {set ? 'Set. ' : 'Not set. '}
-            {hint}
+    <div className="flex items-start gap-3">
+      <BrandLogo
+        name={source === 'hf' ? 'huggingface' : 'civitai'}
+        className="mt-7"
+      />
+      <Field
+        label={label}
+        className="min-w-0 flex-1"
+        hint={
+          <span className="flex items-start justify-between gap-3">
+            <span>
+              {set ? 'Set. ' : 'Not set. '}
+              {hint} Make one in{' '}
+              <a
+                href={page.url}
+                target="_blank"
+                rel="noreferrer"
+                className="text-foreground underline underline-offset-4"
+              >
+                {page.where}
+              </a>
+              .
+            </span>
+            {set && (
+              <Button
+                variant="destructive-ghost"
+                size="sm"
+                className="-my-1.5 -mr-3.5"
+                disabled={removing}
+                onClick={onRemove}
+              >
+                Remove
+              </Button>
+            )}
           </span>
-          {set && (
-            <Button
-              variant="destructive-ghost"
-              size="sm"
-              className="-my-1.5 -mr-3.5"
-              disabled={removing}
-              onClick={onRemove}
-            >
-              Remove
-            </Button>
-          )}
-        </span>
-      }
-    >
-      {id => (
-        <PasswordInput
-          id={id}
-          name={name}
-          autoComplete="off"
-          placeholder={set ? 'Paste a new one to replace it' : undefined}
-        />
-      )}
-    </Field>
+        }
+      >
+        {id => (
+          <PasswordInput
+            id={id}
+            name={name}
+            autoComplete="off"
+            placeholder={set ? 'Paste a new one to replace it' : undefined}
+          />
+        )}
+      </Field>
+    </div>
   );
 }
 
@@ -185,10 +213,11 @@ function SettingsForm({
           onCheckedChange={setPeople}
         />
       </div>
-      {KEYS.map(({key, label, hint}) => (
+      {KEYS.map(({key, source, label, hint}) => (
         <KeyField
           key={key}
           name={key}
+          source={source}
           label={label}
           hint={hint}
           set={settings[key]}
@@ -197,7 +226,8 @@ function SettingsForm({
         />
       ))}
       <p className="-mt-2 text-caption text-muted-foreground">
-        Keys are stored encrypted. Bloom never shows them again.
+        Find works without keys. Keys are stored encrypted, sent only to the
+        site they are for, and never shown again.
       </p>
       <FormError error={update.error} />
       <DialogFooter>
