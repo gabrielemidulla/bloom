@@ -39,11 +39,15 @@ class CatalogOut(pydantic.BaseModel):
     Attributes:
         api: The version of this API, which another Bloom checks before
             it draws through this one as its worker.
+        previews: That a stream of pictures takes `previews`, so another
+            Bloom drawing through this one may ask for them. A worker of
+            an earlier release says nothing, and is never asked.
         models: Every catalog model.
         roles: How each system role picks a model when unbound.
     """
 
     api: int = providers.API_VERSION
+    previews: bool = True
     models: list[ModelOut]
     roles: dict[str, catalog.RoleDefault]
 
@@ -446,6 +450,9 @@ class ImagesIn(pydantic.BaseModel):
         stream: Answer with server-sent events: `image_generation.progress`
             while it works, one `image_generation.completed` per picture,
             or an `error`.
+        previews: With `stream`, also `image_generation.preview` while it
+            samples: a small WebP of the picture so far, at most 256
+            pixels on its longest side, for each step the manager sees.
 
     A setting the model does not declare (`image` in its catalog entry) is
     refused with `feature_unsupported`, one beyond its range with
@@ -483,6 +490,7 @@ class ImagesIn(pydantic.BaseModel):
     hires: Hires | None = None
     response_format: Literal["b64_json"] = "b64_json"
     stream: bool = False
+    previews: bool = False
 
     @pydantic.field_validator("loras")
     @classmethod

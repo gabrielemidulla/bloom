@@ -1,9 +1,10 @@
 """A run's events: saved in order, handed to readers as they happen.
 
 The log has the shape of a conversation's in the Assistant: `seq` from 1,
-replay after a `seq`, then the live tail. Progress is live only: a reader
-gets the latest of each node's when it joins, and the saved event that
-ends the node replaces it.
+replay after a `seq`, then the live tail. Progress, and the preview of a
+picture being sampled, are live only, never saved: a reader gets the
+latest of each node's when it joins, and the node's next saved event
+replaces it.
 """
 
 import asyncio
@@ -24,6 +25,9 @@ ENDED = ("done", "failed", "cancelled", "interrupted")
 # How many events a reader may fall behind by before its stream ends; it
 # then resumes from the last one it has.
 _READER_BACKLOG = 1000
+# How far behind a reader may be and still be handed previews: each is up
+# to 64 KiB, so a stalled reader holds at most half a megabyte of them.
+_PREVIEWS_BEHIND = 8
 
 
 class Failure(pydantic.BaseModel):
@@ -73,6 +77,20 @@ Output = Annotated[
 ]
 
 
+class Preview(pydantic.BaseModel):
+    """A look at a picture while a node samples it; never saved.
+
+    Attributes:
+        data: A `data:` URL of a small WebP, at most 256 pixels a side.
+        step: The sampling step it shows.
+        total_steps: The steps of the node's pass.
+    """
+
+    data: str
+    step: int
+    total_steps: int
+
+
 class RunEvent(pydantic.BaseModel):
     """The run moved on.
 
@@ -97,6 +115,7 @@ class NodeEvent(pydantic.BaseModel):
             failed).
         progress: How far it is, from 0 to 1, when it says.
         text: The text it has written so far, while a model writes.
+        preview: The picture so far, while it samples one: live only.
         outputs: What it made, once `done` or `cached`.
         notes: What its model gave up or changed to make it, once `done`,
             for people: a hires fix drawn smaller than asked, say.
@@ -108,6 +127,7 @@ class NodeEvent(pydantic.BaseModel):
     state: NodeState
     progress: float | None = None
     text: str | None = None
+    preview: Preview | None = None
     outputs: dict[str, Output] | None = None
     notes: list[str] | None = None
     error: Failure | None = None
@@ -179,15 +199,36 @@ class Log:
             return entry
 
     def tell(self, event: NodeEvent) -> None:
-        """Hands readers a node's progress, without saving it."""
+        """Hands readers a node's progress or preview, without saving it.
+
+        A reader who joins later gets the latest of each at once.
+        """
         entry = Entry(seq=self.last, at=now(), live=True, event=event)
-        self.progress[event.node] = entry
+        before = self.progress.get(event.node)
+        kept = entry
+        if before is not None:
+            told = {
+                name: value
+                for name in ("progress", "text", "preview")
+                if (value := getattr(event, name)) is not None
+            }
+            kept = entry.model_copy(
+                update={"event": before.event.model_copy(update=told)}
+            )
+        self.progress[event.node] = kept
         self._publish(entry)
 
     def _publish(self, entry: Entry | None) -> None:
+        bare = None
+        if entry is not None and entry.live and entry.event.preview:
+            unseen = entry.event.model_copy(update={"preview": None})
+            bare = entry.model_copy(update={"event": unseen})
         for reader in [*self.readers]:
             try:
-                reader.put_nowait(entry)
+                # A reader far behind gets no previews until it catches up,
+                # so it holds a few at most, not a backlog's worth.
+                behind = reader.qsize() >= _PREVIEWS_BEHIND
+                reader.put_nowait(bare if bare and behind else entry)
             except asyncio.QueueFull:
                 # Too far behind: its stream ends, and it resumes from
                 # what it has.

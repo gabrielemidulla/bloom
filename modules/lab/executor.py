@@ -11,6 +11,8 @@ manager (`workflow.segment`), and its events are theirs too.
 """
 
 import asyncio
+import base64
+from collections.abc import Container
 import dataclasses
 import datetime
 import hashlib
@@ -19,6 +21,7 @@ import logging
 from typing import Any
 
 import bloom_sdk
+from bloom_sdk import inference
 import pydantic
 
 import nodes
@@ -189,6 +192,82 @@ def _first_passes(
     return found
 
 
+def _samplers(document: workflow.WorkflowIn, members: list[str]) -> list[str]:
+    """A segment's KSamplers in the order they sample: a first pass first."""
+    second = _first_passes(document, members)
+    samplers = [m for m in members if document.nodes[m].type == "sd.sampler"]
+    return sorted(samplers, key=lambda member: member in second)
+
+
+class _Live:
+    """Shows a call's progress and previews on the node that samples.
+
+    A segment's KSamplers sample in turn, its first pass then the one that
+    samples that latent again: the engine's `sampling_pass` 1 and 2, and
+    halves of its progress. A call without a KSampler (Generate image,
+    Chat) shows them on its node. Once previews come they say how far a
+    pass is, step by step. A KSampler already done, in a segment before
+    that shares it, is not opened again: its pass shows on the node that
+    called.
+    """
+
+    def __init__(
+        self,
+        log: runlog.Log,
+        node_id: str,
+        samplers: list[str],
+        settled: Container[str] = (),
+    ) -> None:
+        self._log = log
+        self._node = node_id
+        self._nodes = samplers or [node_id]
+        self._settled = settled
+        self._at = 0
+        self._seen = False
+
+    def tell(self, progress: float | None, text: str | None) -> None:
+        """Hands on the fraction done and the text so far."""
+        if self._seen and text is None:
+            return
+        if progress is None or len(self._nodes) == 1:
+            self._say(self._at, progress=progress, text=text)
+            return
+        share = progress * len(self._nodes)
+        at = min(int(share), len(self._nodes) - 1)
+        self._move(at)
+        self._say(at, progress=min(share - at, 1.0), text=text)
+
+    def show(self, preview: inference.ImagePreview) -> None:
+        """Hands on a preview, on the KSampler of its pass."""
+        self._seen = True
+        at = preview.sampling_pass - 1
+        if not 0 <= at < len(self._nodes):
+            at = 0
+        self._move(at)
+        data = base64.b64encode(preview.data).decode()
+        self._say(
+            at,
+            progress=preview.step / preview.total_steps,
+            preview=runlog.Preview(
+                data=f"data:{preview.media_type};base64,{data}",
+                step=preview.step,
+                total_steps=preview.total_steps,
+            ),
+        )
+
+    def _move(self, at: int) -> None:
+        """Says the passes before `at` are done, once."""
+        for done in range(self._at, at):
+            self._say(done, progress=1.0)
+        self._at = max(self._at, at)
+
+    def _say(self, at: int, **told: object) -> None:
+        node = self._nodes[at]
+        if node in self._settled:
+            node = self._node
+        self._log.tell(runlog.NodeEvent(node=node, state="running", **told))
+
+
 def _passes_on(node: workflow.Node) -> bool:
     """Whether a node changes a latent between two KSamplers.
 
@@ -335,15 +414,15 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
                 await each(members, "cached", found)
                 continue
         await each(members, "running")
-
-        def tell(progress: float | None, text: str | None, node_id=node_id):
-            log.tell(
-                runlog.NodeEvent(
-                    node=node_id, state="running", progress=progress, text=text
-                )
-            )
-
-        context = nodes.Context(app, user_id, job.workflow_id, tell)
+        live = _Live(
+            log,
+            node_id,
+            _samplers(document, members),
+            set(members) - set(each.open(members)),
+        )
+        context = nodes.Context(
+            app, user_id, job.workflow_id, live.tell, live.show
+        )
         try:
             outputs = await _run(context, log, each.open(members), node, values)
         except asyncio.CancelledError:

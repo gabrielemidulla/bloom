@@ -921,6 +921,8 @@ class ImageGraphIn(pydantic.BaseModel):
             from. Nodes it does not take from are left out.
         stream: Answer with server-sent events, as `images/generations`
             does.
+        previews: With `stream`, also previews while it samples, as
+            `images/generations` sends them.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -930,6 +932,7 @@ class ImageGraphIn(pydantic.BaseModel):
         dict[NodeId, Node], pydantic.Field(min_length=1, max_length=MAX_NODES)
     ]
     stream: bool = False
+    previews: bool = False
 
 
 def _refusal(
@@ -1190,6 +1193,7 @@ def fold(
     name: str,
     role: str,
     stream: bool = False,
+    previews: bool = False,
     covers: Mapping[str, Collection[str]] | None = None,
 ) -> schemas.ImagesIn:
     """Back-end B: the one picture request a lowered graph amounts to.
@@ -1213,6 +1217,7 @@ def fold(
         name: The model's name, for the sentence of a refusal.
         role: The role, the request's `model`.
         stream: The request streams.
+        previews: The stream carries previews.
         covers: The parts of a model each library LoRA changes, by id.
 
     Returns:
@@ -1276,6 +1281,7 @@ def fold(
         "clip_skip": -layer.layer if layer else None,
         "guidance": guided.guidance if guided else None,
         "stream": stream,
+        "previews": previews,
         "loras": [
             {"id": lora, "strength": strength}
             for lora, strength in _chain(first, covers or {})

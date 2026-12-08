@@ -9,7 +9,10 @@ Anything else gets a short answer at once.
 
 It also offers two downloaded image models, FLUX.2 klein 4B (the default)
 and SDXS 512, whose roles it binds and plans itself, and draws a picture
-of the size asked: a gradient the seed chooses, after a second. A prompt
+of the size asked: a gradient the seed chooses, after a second, with a
+preview of it coming out of noise at each of four steps of each pass
+when asked for previews; a prompt starting "Slowly" takes a second a
+step, so a test can see a run at work. A prompt
 starting "Too many references" is refused as the manager refuses more
 reference pictures than fit. It keeps every picture request it was sent,
 for a test to read at `GET /e2e/images`. Adding a provider of kind
@@ -493,10 +496,7 @@ async def plan(request: fastapi.Request) -> Any:
 
 def _png(width: int, height: int, seed: int | str) -> bytes:
     """A gradient between two colours the seed picks, as PNG."""
-    pick = random.Random(seed)
-    top, bottom = (
-        [pick.randrange(40, 230) for _ in range(3)] for _ in range(2)
-    )
+    top, bottom = _colours(seed)
     rows = b"".join(
         b"\0"
         + bytes(
@@ -522,6 +522,106 @@ def _png(width: int, height: int, seed: int | str) -> bytes:
         + chunk(b"IDAT", zlib.compress(rows))
         + chunk(b"IEND", b"")
     )
+
+
+# The values of a channel of a pixel.
+_VALUES = 256
+
+
+def _webp(width: int, height: int, rows: list[bytes]) -> bytes:
+    """Rows of RGB pixels as a lossless WebP, as Bloom's previews are WebPs.
+
+    The simplest VP8L stream: no transforms, every channel's 256 values
+    coded in 8 bits each (`developers.google.com/speed/webp/docs/
+    webp_lossless_bitstream_specification`).
+    """
+    bits: list[int] = []
+
+    def put(value: int, count: int) -> None:
+        bits.extend((value >> at) & 1 for at in range(count))
+
+    def code(value: int) -> None:
+        # A prefix code is read a bit at a time from its first.
+        bits.extend((value >> at) & 1 for at in range(7, -1, -1))
+
+    def every_value_in_8_bits(size: int) -> None:
+        put(0, 1)  # A normal code, then the code of its code lengths:
+        put(12 - 4, 4)  # 12 of them, the order's 3rd (0) and 12th (8)
+        for at in range(12):  # one bit each.
+            put(1 if at in (2, 11) else 0, 3)
+        put(0, 1)  # Lengths of every symbol follow:
+        bits.extend(1 if each < _VALUES else 0 for each in range(size))
+
+    def one_symbol(symbol: int) -> None:
+        put(1, 1)  # A simple code of one symbol, which takes no bits.
+        put(0, 1)
+        put(1, 1)
+        put(symbol, 8)
+
+    put(0x2F, 8)
+    put(width - 1, 14)
+    put(height - 1, 14)
+    put(0, 1)  # No alpha, version 0, no transforms, colour cache or
+    put(0, 3)  # meta codes.
+    put(0, 3)
+    every_value_in_8_bits(_VALUES + 24)  # Green and lengths of copies.
+    every_value_in_8_bits(_VALUES)  # Red.
+    every_value_in_8_bits(_VALUES)  # Blue.
+    one_symbol(255)  # Alpha: opaque.
+    one_symbol(0)  # Distances: none.
+    for row in rows:
+        for x in range(width):
+            red, green, blue = row[3 * x : 3 * x + 3]
+            code(green)
+            code(red)
+            code(blue)
+    data = bytes(
+        sum(bit << at for at, bit in enumerate(bits[start : start + 8]))
+        for start in range(0, len(bits), 8)
+    )
+    chunk = (
+        b"VP8L" + struct.pack("<I", len(data)) + data + b"\0" * (len(data) % 2)
+    )
+    return b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk
+
+
+def _colours(seed: int | str) -> tuple[list[int], list[int]]:
+    pick = random.Random(seed)
+    top, bottom = (
+        [pick.randrange(40, 230) for _ in range(3)] for _ in range(2)
+    )
+    return top, bottom
+
+
+def _preview(width: int, height: int, seed: int | str, done: float) -> bytes:
+    """The gradient a seed picks, coming out of noise: `done` from 0 to 1."""
+    top, bottom = _colours(seed)
+    side = 64
+    width, height = (
+        (side, max(1, side * height // width))
+        if width >= height
+        else (max(1, side * width // height), side)
+    )
+    noise = random.Random(f"{seed}{done}")
+    rows = [
+        bytes(
+            min(
+                255,
+                max(
+                    0,
+                    round(
+                        a
+                        + (b - a) * y / max(1, height - 1)
+                        + noise.randint(-90, 90) * (1 - done)
+                    ),
+                ),
+            )
+            for _ in range(width)
+            for a, b in zip(top, bottom, strict=True)
+        )
+        for y in range(height)
+    ]
+    return _webp(width, height, rows)
 
 
 _SAID = (
@@ -613,11 +713,30 @@ async def images(body: dict[str, Any]) -> Any:
         "notes": notes,
     }
 
+    passes = 2 if "hires" in body else 1
+    step_s = 1.0 if body["prompt"].startswith("Slowly") else 0.3 / _STEPS
+
     async def stream() -> AsyncIterator[str]:
-        for progress in (0.25, 0.5, 0.75):
-            await asyncio.sleep(0.3)
+        for at in range(passes * _STEPS):
+            await asyncio.sleep(step_s)
+            progress = (at + 1) / (passes * _STEPS + 1)
             event = {"type": "image_generation.progress", "progress": progress}
             yield f"data: {json.dumps(event)}\n\n"
+            if not (body.get("previews") and body.get("stream")):
+                continue
+            step = at % _STEPS + 1
+            shown = _preview(width, height, said, step / _STEPS)
+            preview = {
+                "type": "image_generation.preview",
+                "index": 0,
+                "pass": at // _STEPS + 1,
+                "step": step,
+                "total_steps": _STEPS,
+                "b64_json": base64.b64encode(shown).decode(),
+                "output_format": "webp",
+            }
+            yield f"data: {json.dumps(preview)}\n\n"
+        await asyncio.sleep(step_s)
         yield f"data: {json.dumps(done)}\n\n"
 
     return fastapi.responses.StreamingResponse(
@@ -672,7 +791,11 @@ async def image_graph(body: dict[str, Any]) -> Any:
             f"Bloom’s engine runs {_painter_of(body['model'])[0]}’s schedule "
             "as it is, unshifted. Remove the node.",
         )
-    request: dict[str, Any] = {"model": body["model"]}
+    request: dict[str, Any] = {
+        "model": body["model"],
+        "stream": body.get("stream", False),
+        "previews": body.get("previews", False),
+    }
     if loras:
         request["loras"] = loras
     latent = nodes[source(nodes[first], "latent_image")]
@@ -749,6 +872,8 @@ def _painter_of(role: str) -> tuple[Any, ...]:
 
 # Bloom's engine samples a picture at most twice.
 _PASSES = 2
+# The steps of each pass the stand-in shows.
+_STEPS = 4
 
 
 def _not_expressible(node: str, detail: str) -> fastapi.responses.JSONResponse:

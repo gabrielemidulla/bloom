@@ -38,6 +38,7 @@ void test('live progress stays until the node’s next saved event', () => {
     state: 'running',
     progress: 0.5,
     text: 'Su',
+    preview: undefined,
   });
   assert.equal(view.seq, 3);
 
@@ -46,10 +47,58 @@ void test('live progress stays until the node’s next saved event', () => {
   view = apply(view, node(4, {node: 'ask', state: 'done', outputs, notes}));
   assert.deepEqual(view.nodes.ask, {
     state: 'done',
+    preview: undefined,
     outputs,
     notes,
     error: undefined,
   });
+});
+
+const PREVIEW = {data: 'data:image/webp;base64,UklG', step: 2, total_steps: 4};
+
+void test('a sampler keeps its last preview once it is done', () => {
+  let view = started('running');
+  view = apply(view, node(3, {node: 'sampler', state: 'running'}));
+  view = apply(
+    view,
+    node(3, {node: 'sampler', state: 'running', preview: PREVIEW}, true),
+  );
+  view = apply(
+    view,
+    node(3, {node: 'sampler', state: 'running', progress: 0.75}, true),
+  );
+  assert.equal(view.nodes.sampler.preview, PREVIEW);
+  assert.equal(view.nodes.sampler.progress, 0.75);
+
+  view = apply(view, node(4, {node: 'sampler', state: 'done'}));
+  assert.equal(view.nodes.sampler.preview, PREVIEW);
+  assert.equal(view.nodes.sampler.progress, undefined);
+});
+
+void test('a new run keeps what the last showed until it shows anew', () => {
+  const picture = {type: 'image', id: 'a', width: 4, height: 3};
+  let first = started('running');
+  first = apply(
+    first,
+    node(1, {node: 'decode', state: 'done', outputs: {image: picture}}),
+  );
+  first = apply(
+    first,
+    node(1, {node: 'sampler', state: 'running', preview: PREVIEW}, true),
+  );
+
+  const kept = new Set(['decode', 'sampler']);
+  const second = started('queued', first, kept);
+  const third = started('queued', {...second, nodes: {}}, kept);
+  // The sampler removed: a node later given its id shows nothing of it.
+  const fourth = started('queued', third, new Set(['decode']));
+
+  assert.deepEqual(second.nodes, {});
+  assert.equal(second.before.decode.outputs?.image, picture);
+  assert.equal(second.before.sampler.preview, PREVIEW);
+  // A node the run between did not reach is still remembered.
+  assert.equal(third.before.decode.outputs?.image, picture);
+  assert.deepEqual(Object.keys(fourth.before), ['decode']);
 });
 
 void test('a failure keeps its words', () => {

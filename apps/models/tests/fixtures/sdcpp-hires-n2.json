@@ -1,0 +1,287 @@
+{
+ "_about": "Polls of sd-server f036d77 (CUDA, FLUX.2 klein 4B), seen 2026-12-08: batch_count 2, sample_steps 3, a hires fix of 3 steps, preview proj every step. Each poll that changed what Bloom reads; base64 replaced by pass.step.",
+ "polls": [
+  {
+   "status": "generating",
+   "progress": {
+    "completed": null,
+    "pass": 0,
+    "stage": "waiting",
+    "total": null,
+    "unit": null
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": null,
+    "pass": 1,
+    "stage": "preparing",
+    "total": null,
+    "unit": null
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 1,
+    "pass": 1,
+    "stage": "sampling",
+    "total": 3,
+    "unit": "steps"
+   },
+   "preview": {
+    "pass": 1,
+    "step": 1,
+    "total_steps": 3,
+    "b64_json": "1.1"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 2,
+    "pass": 1,
+    "stage": "sampling",
+    "total": 3,
+    "unit": "steps"
+   },
+   "preview": {
+    "pass": 1,
+    "step": 2,
+    "total_steps": 3,
+    "b64_json": "1.2"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": null,
+    "pass": 2,
+    "stage": "preparing",
+    "total": null,
+    "unit": null
+   },
+   "preview": {
+    "pass": 1,
+    "step": 3,
+    "total_steps": 3,
+    "b64_json": "1.3"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 1,
+    "pass": 2,
+    "stage": "sampling",
+    "total": 3,
+    "unit": "steps"
+   },
+   "preview": {
+    "pass": 2,
+    "step": 1,
+    "total_steps": 3,
+    "b64_json": "2.1"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 2,
+    "pass": 2,
+    "stage": "sampling",
+    "total": 3,
+    "unit": "steps"
+   },
+   "preview": {
+    "pass": 2,
+    "step": 2,
+    "total_steps": 3,
+    "b64_json": "2.2"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": null,
+    "pass": 2,
+    "stage": "vae_decode",
+    "total": null,
+    "unit": null
+   },
+   "preview": {
+    "pass": 2,
+    "step": 3,
+    "total_steps": 3,
+    "b64_json": "2.3"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": null,
+    "pass": 3,
+    "stage": "preparing",
+    "total": null,
+    "unit": null
+   },
+   "preview": {
+    "pass": 2,
+    "step": 3,
+    "total_steps": 3,
+    "b64_json": "2.3"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 1,
+    "pass": 3,
+    "stage": "sampling",
+    "total": 3,
+    "unit": "steps"
+   },
+   "preview": {
+    "pass": 3,
+    "step": 1,
+    "total_steps": 3,
+    "b64_json": "3.1"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 2,
+    "pass": 3,
+    "stage": "sampling",
+    "total": 3,
+    "unit": "steps"
+   },
+   "preview": {
+    "pass": 3,
+    "step": 2,
+    "total_steps": 3,
+    "b64_json": "3.2"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": null,
+    "pass": 4,
+    "stage": "preparing",
+    "total": null,
+    "unit": null
+   },
+   "preview": {
+    "pass": 3,
+    "step": 3,
+    "total_steps": 3,
+    "b64_json": "3.3"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 1,
+    "pass": 4,
+    "stage": "sampling",
+    "total": 3,
+    "unit": "steps"
+   },
+   "preview": {
+    "pass": 4,
+    "step": 1,
+    "total_steps": 3,
+    "b64_json": "4.1"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 2,
+    "pass": 4,
+    "stage": "sampling",
+    "total": 3,
+    "unit": "steps"
+   },
+   "preview": {
+    "pass": 4,
+    "step": 2,
+    "total_steps": 3,
+    "b64_json": "4.2"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": null,
+    "pass": 4,
+    "stage": "vae_decode",
+    "total": null,
+    "unit": null
+   },
+   "preview": {
+    "pass": 4,
+    "step": 3,
+    "total_steps": 3,
+    "b64_json": "4.3"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 0,
+    "pass": 4,
+    "stage": "encoding",
+    "total": 2,
+    "unit": "images"
+   },
+   "preview": {
+    "pass": 4,
+    "step": 3,
+    "total_steps": 3,
+    "b64_json": "4.3"
+   }
+  },
+  {
+   "status": "generating",
+   "progress": {
+    "completed": 1,
+    "pass": 4,
+    "stage": "encoding",
+    "total": 2,
+    "unit": "images"
+   },
+   "preview": {
+    "pass": 4,
+    "step": 3,
+    "total_steps": 3,
+    "b64_json": "4.3"
+   }
+  },
+  {
+   "status": "completed",
+   "progress": {
+    "completed": 2,
+    "pass": 4,
+    "stage": "encoding",
+    "total": 2,
+    "unit": "images"
+   },
+   "result": {
+    "images": [
+     {
+      "index": 0,
+      "b64_json": "picture 0"
+     },
+     {
+      "index": 1,
+      "b64_json": "picture 1"
+     }
+    ]
+   }
+  }
+ ]
+}
