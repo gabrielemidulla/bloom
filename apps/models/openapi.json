@@ -1068,7 +1068,7 @@
           "providers"
         ],
         "summary": "Test Provider",
-        "description": "Asks the provider for its models, which also tests its key.\n\nThe provider's status records the outcome: `key_rejected` or\n`unreachable` when it fails, `ok` again when it answers. A worker's\nmodels it offers take what its catalog says of them now.",
+        "description": "Asks the provider for its models, which also tests its key.\n\nThe provider's status records the outcome: `key_rejected` or\n`unreachable` when it fails, `ok` again when it answers. A worker's\nmodels it offers take what its catalog says of them now, and one it no\nlonger has is marked `missing`.",
         "operationId": "test_provider",
         "security": [
           {
@@ -1207,7 +1207,7 @@
           "providers"
         ],
         "summary": "Set Provider Models",
-        "description": "Chooses the models a provider offers to roles, with their features.\n\nA model a role is bound to stays offered until that role is changed.\nA worker's models are its downloaded image models, asked of it now:\ntheir features, family and settings are what its catalog says, not\nthe request's. One it offered and no longer has stays as it was, so\nthat the others can be saved; a role bound to it is told so when it\ndraws (`worker_model_missing`).",
+        "description": "Chooses the models a provider offers to roles, with their features.\n\nA model a role is bound to stays offered until that role is changed.\nA worker's models are its downloaded image models, asked of it now:\ntheir features, family and settings are what its catalog says, not\nthe request's. One it offered and no longer has stays, marked\n`missing`, so that the others can be saved; a role bound to it is told\nso when it draws (`worker_model_missing`).",
         "operationId": "set_provider_models",
         "security": [
           {
@@ -7824,6 +7824,10 @@
             },
             "type": "array",
             "title": "Roles"
+          },
+          "missing": {
+            "type": "boolean",
+            "title": "Missing"
           }
         },
         "type": "object",
@@ -7837,10 +7841,11 @@
           "family",
           "image",
           "exposed",
-          "roles"
+          "roles",
+          "missing"
         ],
         "title": "RemoteModelOut",
-        "description": "A model a provider offers, or could.\n\nAttributes:\n    variant: What roles are bound to: `<provider>:<model>`.\n    model: The provider's id for it; a worker's catalog variant id.\n    name: Its name for people.\n    capability: What it does: `chat`, or `image` for a worker's model.\n    features: Declared abilities.\n    context: Longest context, in tokens, if known.\n    family: A worker's image model: the family whose LoRAs it takes.\n    image: A worker's image model: what it can do, as its catalog\n        declares it.\n    exposed: Whether roles may be bound to it.\n    roles: Roles bound to it."
+        "description": "A model a provider offers, or could.\n\nAttributes:\n    variant: What roles are bound to: `<provider>:<model>`.\n    model: The provider's id for it; a worker's catalog variant id.\n    name: Its name for people.\n    capability: What it does: `chat`, or `image` for a worker's model.\n    features: Declared abilities.\n    context: Longest context, in tokens, if known.\n    family: A worker's image model: the family whose LoRAs it takes.\n    image: A worker's image model: what it can do, as its catalog\n        declares it.\n    exposed: Whether roles may be bound to it.\n    roles: Roles bound to it.\n    missing: Offered by a worker that, when last tested, no longer had\n        it: a role bound to it fails until it is downloaded there again."
       },
       "RoleDefault": {
         "properties": {
