@@ -316,6 +316,44 @@ test("each simple picture node has ComfyUI's twin in Advanced", async ({
   ).toBeVisible();
 });
 
+test("a node pack's node is found by its class name and added", async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  const lab = await openLab(page);
+  await lab.getByRole('button', {name: 'New workflow'}).click();
+  await lab.getByRole('button', {name: 'Add a node'}).click();
+  const menu = lab.getByRole('dialog', {name: 'Add a node'});
+  const find = menu.getByRole('combobox', {name: 'Find a node'});
+  const advanced = menu.getByRole('listbox', {name: 'Advanced nodes'});
+
+  await menu.getByRole('radio', {name: 'Advanced'}).click();
+  for (const section of [
+    'Custom Scripts',
+    'Essentials',
+    'KJNodes',
+    'WAS Suite',
+  ]) {
+    await expect(
+      advanced.getByRole('group', {name: section, exact: true}),
+    ).toBeAttached();
+  }
+  await find.fill('ImageResize+');
+  await expect(
+    advanced.getByRole('option', {name: 'Image Resize', selected: true}),
+  ).toBeVisible();
+  // The pane beside it says which pack it comes from.
+  await expect(
+    menu.getByText('ComfyUI_essentials: ImageResize+'),
+  ).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(0);
+  await expect(
+    lab.getByRole('group', {name: 'Image Resize “image_resize”'}),
+  ).toBeVisible();
+});
+
 test('a node starter reads as ComfyUI throughout', async ({page, mode}) => {
   test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
   const lab = await openLab(page);
