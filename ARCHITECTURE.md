@@ -810,15 +810,18 @@ engines** — never another model manager, or two things would own the VRAM.
   `/v1/images/generations` and `/v1/images/graph`, validated here by the same
   schemas, with `X-Bloom-Variant` naming the variant and `X-Bloom-Api` the
   version; a worker takes the variant only for an image variant of its own
-  catalog, so workers never chain, refuses another version
-  (`worker_incompatible`, which marks the provider `incompatible`), and core
-  strips every caller's `X-Bloom-*` header. The worker may run on a host this
-  Bloom does not control, so its answers are read as closely as a person's
-  request: bounded in size (what its pictures can weigh) and time, validated as
-  this manager's own answers and events, each picture a PNG of at most 16 MP,
-  whatever its content type says; anything else is `provider_error`. Answers and
-  events are then relayed one for one, `variant` renamed; the worker's problems
-  keep its code and words, its token cut out; a model it no longer has is
+  catalog, so workers never chain, refuses another version before it reads the
+  body (`worker_incompatible`, which marks the provider `incompatible`), and
+  core strips every caller's `X-Bloom-*` header. The worker may run on a host
+  this Bloom does not control, so its answers are read as closely as a person's
+  request: bounded in size (what its pictures can weigh, one picture to a line
+  of a stream) and time (a refusal 30 s), validated as this manager's own
+  answers and events (sizes and seeds in range), each picture opened as a PNG
+  whose decoder says it is within the area Bloom draws the model at, whatever
+  its content type says; anything else is `provider_error`. Images opens what it
+  keeps as a PNG of at most 16 MP too, as the Lab does. Answers and events are
+  then relayed one for one, `variant` renamed; the worker's problems keep its
+  code and words, its token cut out; a model it no longer has is
   `worker_model_missing`; a worker unreachable or refusing the token is
   `provider_unreachable` or `provider_key_rejected`. A worker's model it no
   longer offers stays on the provider, so its other models save in one step. A
