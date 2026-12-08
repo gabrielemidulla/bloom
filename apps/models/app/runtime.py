@@ -32,6 +32,8 @@ _REAP_INTERVAL = 5
 # A measurement this far from the catalog's prior is more likely polluted
 # (another program allocating during the load) or a broken prior than true.
 _LEARN_RANGE = (0.6, 1.5)
+# How often a library checkpoint's first pictures are sampled.
+_SAMPLE_SECONDS = 0.25
 # What a person can do about each cause of an `insufficient_memory`.
 _ACTIONS = {
     "pinned": "unpin a model",
@@ -142,6 +144,7 @@ class Runtime:
             queue_timeout=settings.queue_timeout,
             load_timeout=settings.load_timeout,
         )
+        self.library.loaded = lambda key: self.scheduler.get(key) is not None
         self._loaded_at: dict[str, datetime.datetime] = {}
         self._reaper: asyncio.Task | None = None
 
@@ -446,10 +449,63 @@ class Runtime:
                 "Model failed to start",
                 f"{error}. See the engine log at {log}.",
             ) from None
+        plain = not loras and not fewer_references
         try:
-            yield instance
+            async with self.measuring(instance, plain):
+                yield instance
         finally:
             self.scheduler.release(instance)
+
+    @contextlib.asynccontextmanager
+    async def measuring(
+        self, instance: ledger.Instance, plain: bool
+    ) -> AsyncIterator[None]:
+        """Learns what a library checkpoint holds while it draws.
+
+        Its first pictures (`checkpoint.LEARN_PICTURES`) on a GPU at its
+        whole grant, without LoRAs or reference pictures, are sampled for
+        the most its engine holds; the library keeps the peak, and the
+        checkpoint never wants less than it again (`checkpoint.memory`).
+
+        Args:
+            instance: The instance drawing.
+            plain: Whether the request draws without LoRAs or references.
+        """
+        device = instance.placement.device
+        handle = instance.handle
+        if (
+            not plain
+            or instance.short
+            or handle is None
+            or hardware.kind(device) != "cuda"
+            or not self.library.learning(instance.key)
+        ):
+            yield
+            return
+        peak = 0
+
+        async def read() -> None:
+            nonlocal peak
+            found = await asyncio.to_thread(self.usage, device, [handle.pid])
+            if found is not None and found.held_mb:
+                peak = max(peak, found.held_mb.get(handle.pid, 0))
+
+        async def sample() -> None:
+            while True:
+                await read()
+                await asyncio.sleep(_SAMPLE_SECONDS)
+
+        task = asyncio.create_task(sample())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            # Once more at the end: what it holds after its last step.
+            await read()
+            if peak:
+                self.library.learn(instance.key, peak)
 
     def _on_instance_event(self, kind: str, instance: ledger.Instance) -> None:
         _LOG.info(
