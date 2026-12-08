@@ -36,6 +36,7 @@
     "aliases": [],
     "cached": false,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -75,6 +76,7 @@
     "aliases": [],
     "cached": false,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -114,6 +116,7 @@
     "aliases": [],
     "cached": false,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -153,6 +156,7 @@
     "aliases": [],
     "cached": false,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -195,6 +199,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -292,6 +297,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -319,6 +325,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -346,6 +353,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -447,6 +455,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -535,6 +544,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -568,6 +578,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -668,6 +679,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -791,6 +803,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -867,6 +880,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -900,6 +914,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -977,6 +992,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -1078,6 +1094,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -1195,6 +1212,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -1245,6 +1263,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -1308,6 +1327,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -1341,6 +1361,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": false,
     "folded": false
   },
   {
@@ -1414,6 +1435,7 @@
     "aliases": [],
     "cached": true,
     "seeded": true,
+    "advanced": false,
     "folded": false
   },
   {
@@ -1668,6 +1690,7 @@
     "aliases": [],
     "cached": true,
     "seeded": true,
+    "advanced": false,
     "folded": false
   },
   {
@@ -1701,6 +1724,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -1797,6 +1821,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -1863,6 +1888,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -1913,6 +1939,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -1972,6 +1999,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2130,6 +2158,7 @@
     ],
     "cached": false,
     "seeded": true,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2170,6 +2199,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2236,6 +2266,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2277,6 +2308,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2408,6 +2440,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2496,6 +2529,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2546,6 +2580,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2596,6 +2631,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2646,6 +2682,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2747,6 +2784,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2796,6 +2834,7 @@
     ],
     "cached": false,
     "seeded": false,
+    "advanced": true,
     "folded": true
   },
   {
@@ -2836,6 +2875,7 @@
     ],
     "cached": true,
     "seeded": false,
+    "advanced": true,
     "folded": false
   }
 ]

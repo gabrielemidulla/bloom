@@ -468,6 +468,8 @@ export type NodeEvent = {
  * cached: Its result is kept, and reused while what it takes is the
  * same; the rest cost less than a lookup, or act each time.
  * seeded: It is asked again each run unless given a seed.
+ * advanced: It is one of ComfyUI's classic, latent-level nodes; the
+ * menu lists it apart from the rest.
  */
 export type NodeType = {
     /**
@@ -518,6 +520,10 @@ export type NodeType = {
      * Seeded
      */
     seeded?: boolean;
+    /**
+     * Advanced
+     */
+    advanced?: boolean;
     /**
      * Folded
      *
@@ -1064,6 +1070,8 @@ export type WorkflowUpdate = {
  * cached: Its result is kept, and reused while what it takes is the
  * same; the rest cost less than a lookup, or act each time.
  * seeded: It is asked again each run unless given a seed.
+ * advanced: It is one of ComfyUI's classic, latent-level nodes; the
+ * menu lists it apart from the rest.
  */
 export type NodeTypeWritable = {
     /**
@@ -1114,6 +1122,10 @@ export type NodeTypeWritable = {
      * Seeded
      */
     seeded?: boolean;
+    /**
+     * Advanced
+     */
+    advanced?: boolean;
 };
 
 export type ListNodeTypesData = {

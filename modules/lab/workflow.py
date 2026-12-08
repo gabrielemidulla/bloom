@@ -221,6 +221,8 @@ class NodeType(pydantic.BaseModel):
         cached: Its result is kept, and reused while what it takes is the
             same; the rest cost less than a lookup, or act each time.
         seeded: It is asked again each run unless given a seed.
+        advanced: It is one of ComfyUI's classic, latent-level nodes; the
+            menu lists it apart from the rest.
     """
 
     type: str
@@ -237,6 +239,7 @@ class NodeType(pydantic.BaseModel):
     aliases: list[str] = []
     cached: bool = False
     seeded: bool = False
+    advanced: bool = False
 
     @pydantic.computed_field
     @property
@@ -894,6 +897,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.load_checkpoint",
+        advanced=True,
         title="Load Checkpoint",
         category="Sampling",
         description=(
@@ -909,6 +913,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.load_lora",
+        advanced=True,
         title="Load LoRA",
         category="Sampling",
         description=(
@@ -940,6 +945,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.load_lora_model_only",
+        advanced=True,
         title="Load LoRA (model only)",
         category="Sampling",
         description=(
@@ -961,6 +967,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.encode_prompt",
+        advanced=True,
         title="CLIP Text Encode",
         category="Sampling",
         description=(
@@ -985,6 +992,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.empty_latent",
+        advanced=True,
         title="Empty Latent Image",
         category="Sampling",
         description=(
@@ -1004,6 +1012,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.sampler",
+        advanced=True,
         seeded=True,
         title="KSampler",
         category="Sampling",
@@ -1076,6 +1085,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.vae_encode",
+        advanced=True,
         title="VAE Encode",
         category="Sampling",
         description="A picture as a latent, for a KSampler to start from.",
@@ -1090,6 +1100,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.vae_encode_inpaint",
+        advanced=True,
         title="VAE Encode (for Inpainting)",
         category="Sampling",
         description=(
@@ -1114,6 +1125,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.set_latent_noise_mask",
+        advanced=True,
         title="Set Latent Noise Mask",
         category="Sampling",
         description=(
@@ -1126,6 +1138,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.latent_upscale",
+        advanced=True,
         title="Upscale Latent",
         category="Sampling",
         description=(
@@ -1158,6 +1171,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.latent_upscale_by",
+        advanced=True,
         title="Upscale Latent By",
         category="Sampling",
         description=(
@@ -1179,6 +1193,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.clip_set_last_layer",
+        advanced=True,
         title="CLIP Set Last Layer",
         category="Sampling",
         description=(
@@ -1199,6 +1214,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.model_sampling_sd3",
+        advanced=True,
         title="Model Sampling SD3",
         category="Sampling",
         description=(
@@ -1211,6 +1227,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.model_sampling_auraflow",
+        advanced=True,
         title="Model Sampling AuraFlow",
         category="Sampling",
         description=(
@@ -1223,6 +1240,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.model_sampling_flux",
+        advanced=True,
         title="Model Sampling Flux",
         category="Sampling",
         description=(
@@ -1261,6 +1279,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.flux_guidance",
+        advanced=True,
         title="Flux Guidance",
         category="Sampling",
         description=(
@@ -1286,6 +1305,7 @@ NODE_TYPES: list[NodeType] = [
     ),
     NodeType(
         type="sd.vae_decode",
+        advanced=True,
         cached=True,
         title="VAE Decode",
         category="Sampling",
