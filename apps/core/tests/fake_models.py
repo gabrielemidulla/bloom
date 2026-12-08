@@ -696,7 +696,7 @@ def _checkpoint_model(entry: dict[str, Any]) -> dict[str, Any]:
             "negative_prompt": True,
         },
         "family": entry["family"],
-        "description": f"A {entry['family_name']} checkpoint added from "
+        "description": f"{entry['family_name']} checkpoint added from "
         "Civitai.",
         "origin": {
             "source": "civitai",

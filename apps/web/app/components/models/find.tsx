@@ -879,119 +879,131 @@ export function FindTab() {
           </div>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <FilterSelect
-              label="Sort"
-              value={asked.sort ?? 'downloads'}
-              options={SORTS_OF[source].map(sort => [sort, SORTS[sort]])}
-              onChange={sort =>
-                change({sort: sort === 'downloads' ? undefined : sort})
-              }
-              className="max-sm:flex-1"
-            />
-            {civitai && (
+          {/* Nothing to order or narrow where there is nothing to search. */}
+          {!unsearchable && (
+            <div className="flex flex-wrap items-center gap-1.5">
               <FilterSelect
-                label="Period"
-                value={asked.period ?? 'all'}
-                options={Object.entries(PERIODS) as Array<[Period, string]>}
-                onChange={period =>
-                  change({period: period === 'all' ? undefined : period})
+                label="Sort"
+                value={asked.sort ?? 'downloads'}
+                options={SORTS_OF[source].map(sort => [sort, SORTS[sort]])}
+                onChange={sort =>
+                  change({sort: sort === 'downloads' ? undefined : sort})
                 }
+                className="max-sm:flex-1"
               />
-            )}
-            <Popover>
-              <Tooltip label="Filters">
-                <PopoverTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size={narrowed ? 'sm' : 'icon-sm'}
-                    aria-label={
-                      narrowed ? `Filters, ${narrowed} set` : 'Filters'
-                    }
-                    className="shrink-0"
-                  >
-                    <ListFilterIcon />
-                    {narrowed > 0 && (
-                      <span className="tabular-nums">{narrowed}</span>
-                    )}
-                  </Button>
-                </PopoverTrigger>
-              </Tooltip>
-              <PopoverContent align="start" className="w-80 space-y-5">
-                <TextFilter
-                  id="find-tag"
-                  label="Tag"
-                  hint={`Only ${noun} ${SOURCES[source]} tags so, such as “style”.`}
-                  value={tag}
-                  drop={TAG}
-                  onChange={setTag}
-                />
-                <TextFilter
-                  id="find-creator"
-                  label="Creator"
-                  hint={
-                    civitai
-                      ? `Only ${noun} by this Civitai username.`
-                      : `Only ${noun} by this Hugging Face account or organisation.`
+              {civitai && (
+                <FilterSelect
+                  label="Period"
+                  value={asked.period ?? 'all'}
+                  options={Object.entries(PERIODS) as Array<[Period, string]>}
+                  onChange={period =>
+                    change({period: period === 'all' ? undefined : period})
                   }
-                  value={creator}
-                  drop={ACCOUNT}
-                  onChange={setCreator}
                 />
-                {civitai && !checkpoints && (
-                  <Advanced>
-                    <div className="space-y-1.5">
-                      <span
-                        id="find-type"
-                        className="block text-sm font-medium"
-                      >
-                        Kind of LoRA
-                      </span>
-                      <Segmented
-                        aria-labelledby="find-type"
-                        options={TYPES}
-                        value={asked.type ?? 'any'}
-                        onChange={type =>
-                          change({type: type === 'any' ? undefined : type})
-                        }
-                        className="sm:w-full"
-                      />
-                    </div>
-                  </Advanced>
-                )}
-              </PopoverContent>
-            </Popover>
-            {filtered && (
-              // On a phone an icon, so the filters stay on one row.
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label="Clear filters"
-                className="shrink-0 max-sm:size-8 max-sm:px-0"
-                onClick={() => clear(false)}
-              >
-                <XIcon className="sm:hidden" />
-                <span className="max-sm:hidden">Clear filters</span>
-              </Button>
-            )}
-          </div>
+              )}
+              <Popover>
+                <Tooltip label="Filters">
+                  <PopoverTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size={narrowed ? 'sm' : 'icon-sm'}
+                      aria-label={
+                        narrowed ? `Filters, ${narrowed} set` : 'Filters'
+                      }
+                      className="shrink-0"
+                    >
+                      <ListFilterIcon />
+                      {narrowed > 0 && (
+                        <span className="tabular-nums">{narrowed}</span>
+                      )}
+                    </Button>
+                  </PopoverTrigger>
+                </Tooltip>
+                <PopoverContent align="start" className="w-80 space-y-5">
+                  <TextFilter
+                    id="find-tag"
+                    label="Tag"
+                    hint={`Only ${noun} ${SOURCES[source]} tags so, such as “style”.`}
+                    value={tag}
+                    drop={TAG}
+                    onChange={setTag}
+                  />
+                  <TextFilter
+                    id="find-creator"
+                    label="Creator"
+                    hint={
+                      civitai
+                        ? `Only ${noun} by this Civitai username.`
+                        : `Only ${noun} by this Hugging Face account or organisation.`
+                    }
+                    value={creator}
+                    drop={ACCOUNT}
+                    onChange={setCreator}
+                  />
+                  {civitai && !checkpoints && (
+                    <Advanced>
+                      <div className="space-y-1.5">
+                        <span
+                          id="find-type"
+                          className="block text-sm font-medium"
+                        >
+                          Kind of LoRA
+                        </span>
+                        <Segmented
+                          aria-labelledby="find-type"
+                          options={TYPES}
+                          value={asked.type ?? 'any'}
+                          onChange={type =>
+                            change({type: type === 'any' ? undefined : type})
+                          }
+                          className="sm:w-full"
+                        />
+                      </div>
+                    </Advanced>
+                  )}
+                </PopoverContent>
+              </Popover>
+              {filtered && (
+                // On a phone an icon, so the filters stay on one row.
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="Clear filters"
+                  className="shrink-0 max-sm:size-8 max-sm:px-0"
+                  onClick={() => clear(false)}
+                >
+                  <XIcon className="sm:hidden" />
+                  <span className="max-sm:hidden">Clear filters</span>
+                </Button>
+              )}
+            </div>
+          )}
           <div
             role="toolbar"
             aria-label={`Filter ${noun}`}
-            className="flex min-w-0 items-center gap-1.5 max-sm:-mx-(--space-page) max-sm:-my-1.5 max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] max-sm:[scrollbar-width:none] sm:border-l sm:pl-3"
+            className={cn(
+              'flex min-w-0 items-center gap-1.5 max-sm:-mx-(--space-page) max-sm:-my-1.5 max-sm:overflow-x-auto max-sm:px-(--space-page) max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,transparent,black_1rem,black_calc(100%-1.5rem),transparent)] max-sm:[scrollbar-width:none]',
+              !unsearchable && 'sm:border-l sm:pl-3',
+            )}
           >
-            <Chip pressed={!family} onClick={() => change({family: undefined})}>
-              All
-            </Chip>
-            {usable.map(each => (
+            {!unsearchable && (
               <Chip
-                key={each.id}
-                pressed={family === each.id}
-                onClick={() => change({family: each.id})}
+                pressed={!family}
+                onClick={() => change({family: undefined})}
               >
-                {each.name}
+                All
               </Chip>
-            ))}
+            )}
+            {!unsearchable &&
+              usable.map(each => (
+                <Chip
+                  key={each.id}
+                  pressed={family === each.id}
+                  onClick={() => change({family: each.id})}
+                >
+                  {each.name}
+                </Chip>
+              ))}
             <span className="flex items-center gap-1.5 pl-2 sm:hidden">
               {toggles}
             </span>
@@ -1002,7 +1014,7 @@ export function FindTab() {
             No LoRAs for {each.name} yet. {each.why_not}
           </p>
         ))}
-        {checkpoints && usable.length > 0 && (
+        {checkpoints && !unsearchable && usable.length > 0 && (
           <p className="text-caption text-muted-foreground">
             Only {usable.map(each => each.name).join(' and ')} checkpoints for
             now, in one file with their text encoders and VAE. Other families’
