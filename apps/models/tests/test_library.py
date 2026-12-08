@@ -7,10 +7,12 @@ by `Sources`; the files are LoRAs rebuilt from recorded tensor tables.
 import collections
 import contextlib
 import copy
+import dataclasses
 import hashlib
 import io
 import json
 import pathlib
+import threading
 import time
 
 from fastapi import testclient
@@ -18,6 +20,7 @@ import httpx
 from PIL import Image
 import pytest
 
+from app import ledger
 from app import library
 from app import problems
 from app import schemas
@@ -1031,8 +1034,113 @@ def test_a_picture_is_drawn_with_library_loras(
             f"{entry}.safetensors",
             data_dir / "blobs" / "sha256" / sha256,
             0.7,
+            merged=True,
         ),
     )
+
+
+def test_other_merged_loras_restart_the_painter_and_say_why(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-xl-f16")
+
+    def codes(reply: httpx.Response) -> list[str]:
+        assert reply.status_code == 200, reply.text
+        return [note["code"] for note in reply.json()["notes"]]
+
+    codes(_draw(client))
+    first = codes(_draw(client, loras=[{"id": entry, "strength": 1.0}]))
+    again = codes(_draw(client, loras=[{"id": entry, "strength": 1.0}]))
+    plain = codes(_draw(client))
+    other = codes(_draw(client, loras=[{"id": entry, "strength": 0.5}]))
+
+    # Started without LoRAs, it took 1.0 in place, then restarted for
+    # 0.5; the picture without LoRAs ran beside the merged copy its engine
+    # already held.
+    assert len(engine.spawned) == 2
+    assert (first, again, plain, other) == ([], [], [], ["restarted"])
+
+
+def test_a_restart_for_a_request_on_fewer_devices_is_still_its_own() -> None:
+    gpu = ledger.Placement("cuda:0", ledger.Need(4000, 2000))
+    cpu = ledger.Placement("cpu", ledger.Need(4000, 4000))
+    plain = ledger.LoadSpec("m", "sdcpp", (gpu, cpu), 300)
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(plain, (lora,), 100, 500)
+    other = sdcpp.for_loras(
+        plain, (dataclasses.replace(lora, multiplier=0.5),), 100, 500
+    )
+
+    def on(spec: ledger.LoadSpec) -> ledger.Instance:
+        # Failed on the GPU, it runs on the CPU alone.
+        spec = dataclasses.replace(spec, placements=spec.placements[1:])
+        return ledger.Instance(spec, spec.placements[0])
+
+    # Its `restarted` note is its own, not another picture's.
+    assert inference._same_ask(on(asked), asked)
+    assert not inference._same_ask(on(other), asked)
+
+
+def test_a_picture_waiting_on_a_restart_for_other_loras_is_not_told_why(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = _add(
+        client, "civitai", sources.add_civitai(loras.lora("lora-sdxl"))
+    )["entry"]
+    _ready(client, "painter-xl-f16")
+    assert _draw(client, loras=[{"id": entry}]).status_code == 200
+    scheduler = client.app.state.runtime.scheduler
+    asked = []
+    acquire = scheduler.acquire
+
+    async def spy(spec: object) -> object:
+        asked.append(spec)
+        return await acquire(spec)
+
+    monkeypatch.setattr(scheduler, "acquire", spy)
+    engine.loading = threading.Event()
+    replies = {}
+
+    def draw(tag: str, **change: object) -> None:
+        replies[tag] = _draw(client, **change)
+
+    threads = [
+        threading.Thread(
+            target=draw,
+            args=("loras",),
+            kwargs={"loras": [{"id": entry, "strength": 0.5}]},
+        ),
+        threading.Thread(target=draw, args=("plain",)),
+    ]
+    try:
+        # The second asks while the first restarts the painter.
+        for count, thread in enumerate(threads, 1):
+            thread.start()
+            for _ in range(500):
+                if len(asked) == count:
+                    break
+                time.sleep(0.01)
+        assert len(asked) == 2
+        assert [i["state"] for i in client.get("/loaded").json()] == ["loading"]
+    finally:
+        engine.loading.set()
+        for thread in threads:
+            thread.join()
+
+    codes = {
+        tag: [note["code"] for note in reply.json()["notes"]]
+        for tag, reply in replies.items()
+    }
+    # The restart was for the other picture's LoRAs, not for this one.
+    assert codes == {"loras": ["restarted"], "plain": []}
 
 
 def test_a_streamed_picture_names_its_loras(
@@ -1065,9 +1173,14 @@ def test_a_lora_is_priced_into_the_load(
     priced = []
     for_loras = sdcpp.for_loras
 
-    def spy(spec: object, file_mb: int, beside_mb: int) -> object:
-        priced.append((file_mb, beside_mb))
-        return for_loras(spec, file_mb, beside_mb)
+    def spy(
+        spec: object,
+        found: tuple[sdcpp.Lora, ...],
+        file_mb: int,
+        beside_mb: int,
+    ) -> object:
+        priced.append((file_mb, beside_mb, [lora.merged for lora in found]))
+        return for_loras(spec, found, file_mb, beside_mb)
 
     monkeypatch.setattr(sdcpp, "for_loras", spy)
 
@@ -1075,7 +1188,7 @@ def test_a_lora_is_priced_into_the_load(
 
     # Merged: its file, and the base's layers it changes (one element
     # each here).
-    assert priced == [(-(-len(content) // 2**20), 1)]
+    assert priced == [(-(-len(content) // 2**20), 1, [True])]
 
 
 def test_a_lora_applied_at_runtime_is_priced_at_its_file_and_margin(
@@ -1089,9 +1202,14 @@ def test_a_lora_applied_at_runtime_is_priced_at_its_file_and_margin(
     priced = []
     for_loras = sdcpp.for_loras
 
-    def spy(spec: object, file_mb: int, beside_mb: int) -> object:
-        priced.append((file_mb, beside_mb))
-        return for_loras(spec, file_mb, beside_mb)
+    def spy(
+        spec: object,
+        found: tuple[sdcpp.Lora, ...],
+        file_mb: int,
+        beside_mb: int,
+    ) -> object:
+        priced.append((file_mb, beside_mb, [lora.merged for lora in found]))
+        return for_loras(spec, found, file_mb, beside_mb)
 
     monkeypatch.setattr(sdcpp, "for_loras", spy)
     # As if the model were quantized, as klein's q4_0 is.
@@ -1099,7 +1217,9 @@ def test_a_lora_applied_at_runtime_is_priced_at_its_file_and_margin(
 
     _draw(client, loras=[{"id": entry}])
 
-    assert priced == [(-(-len(content) // 2**20), sdcpp.RUNTIME_LORA_MB)]
+    assert priced == [
+        (-(-len(content) // 2**20), sdcpp.RUNTIME_LORA_MB, [False])
+    ]
 
 
 def test_loras_no_device_can_hold_are_refused_naming_them(
@@ -1115,9 +1235,14 @@ def test_loras_no_device_can_hold_are_refused_naming_them(
     _ready(client, "painter-xl-f16")
     for_loras = sdcpp.for_loras
 
-    def heavy(spec: object, file_mb: int, beside_mb: int) -> object:
+    def heavy(
+        spec: object,
+        found: tuple[sdcpp.Lora, ...],
+        file_mb: int,
+        beside_mb: int,
+    ) -> object:
         # As if it changed a terabyte of weights: no RAM holds that.
-        return for_loras(spec, file_mb, beside_mb + 2**20 if file_mb else 0)
+        return for_loras(spec, found, file_mb, beside_mb + 2**20)
 
     monkeypatch.setattr(sdcpp, "for_loras", heavy)
 

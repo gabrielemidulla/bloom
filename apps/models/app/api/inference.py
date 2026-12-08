@@ -535,7 +535,7 @@ async def _draw(
             for count in range(references, -1, -1)
         ]
         spec, *fewer = [
-            sdcpp.for_loras(plain, file_mb, beside_mb)
+            sdcpp.for_loras(plain, loras, file_mb, beside_mb)
             for plain in without_loras
         ]
         width, height = sdcpp.fit_size(body.size, model.image.size)
@@ -569,8 +569,10 @@ async def _draw(
     )
     stack.push_async_callback(events.aclose)
     notes = rt.notes(instance, unnamed=unnamed)
-    if instance is not before or not ready:
-        # It waited for a restart: why, as a chat stream's `loading` says.
+    if (instance is not before or not ready) and _same_ask(instance, spec):
+        # It waited for a restart for what it asks, on the devices the
+        # model may still use: why, as a chat stream's `loading` says; not
+        # for one made for another picture's LoRAs.
         notes[:0] = [
             schemas.Note(code=n.code, message=n.message)
             for n in instance.notes
@@ -679,6 +681,13 @@ def _untagged(text: str) -> str:
         text = stripped
 
 
+def _same_ask(instance: ledger.Instance, spec: ledger.LoadSpec) -> bool:
+    """Whether `instance` runs as `spec`, on the devices it may still use."""
+    tried = {p.device for p in instance.spec.placements}
+    here = tuple(p for p in spec.placements if p.device in tried)
+    return instance.spec == dataclasses.replace(spec, placements=here)
+
+
 def _loras(
     rt: runtime.Runtime, body: schemas.ImagesIn, painter: _Painter
 ) -> tuple[tuple[sdcpp.Lora, ...], list[str], int, int]:
@@ -686,7 +695,8 @@ def _loras(
 
     Returns:
         The LoRAs to apply; their names for people; their files' MiB; the
-        MiB they hold in RAM beside their files (`sdcpp.for_loras`).
+        MiB of weights they change, or `RUNTIME_LORA_MB` each for those
+        applied as the model samples (`sdcpp.for_loras`).
 
     Raises:
         problems.ProblemError: One is not in the library, or not made for
@@ -744,6 +754,10 @@ def _loras(
                 name=f"{entry.id}{suffix}",
                 blob=rt.store.blob(entry.sha256),
                 multiplier=asked.strength,
+                # Unread (a header Bloom cannot parse), it may be merged:
+                # the guess that restarts and reserves too much, never one
+                # that leaves a merged copy unreserved.
+                merged=fit is None or not fit.at_runtime,
             )
         )
         names.append(entry.name)

@@ -86,6 +86,11 @@ class LoadSpec:
         plain: For a request that needs more than the model's own least
             (reference pictures), the spec without that: the request runs
             on no slower kind of device than it would (`plan`).
+        merged: The LoRAs a request merges into the weights, by name and
+            strength, in order. An engine keeps a merged copy for every
+            set it is asked for until it stops, so such a request runs
+            only on an instance that merged the same set, or none yet
+            (`plan`).
     """
 
     key: str
@@ -95,6 +100,7 @@ class LoadSpec:
     config: Any = None
     name: str = ""
     plain: "LoadSpec | None" = None
+    merged: tuple[tuple[str, float], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)

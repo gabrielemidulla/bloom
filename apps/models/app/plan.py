@@ -35,6 +35,12 @@
   growing for speed, the request cannot run without that memory, so idle
   neighbours are unloaded by the same rules as for a first load. It is
   refused only where it could never fit, before it waits for anything.
+- A request that merges LoRAs into the weights (`LoadSpec.merged`) runs
+  only on an instance that merged the same LoRAs at the same strengths,
+  or none yet (it takes the first in place, where there is room), and
+  restarts any other as such a need: its engine would keep each set it
+  merged in memory until it stops. A request that merges none runs on
+  any.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -108,8 +114,9 @@ class Plan:
             instance runs as from now (`placement` is one of its own).
         fallback: A restart in place: the instance it replaces, to start
             again as it was if the restart fails.
-        room_for: `EVICT_WARM` only: victims it is granted less to leave
-            room for, to come back beside it (`_beside`).
+        room_for: Victims it is granted less to leave room for, to come
+            back beside it (`EVICT_WARM`, `_beside`); for a restart for
+            other merged LoRAs, those the instance still leaves room for.
     """
 
     step: Step
@@ -167,12 +174,23 @@ def plan(
         (p for p in spec.placements if p.device == existing.placement.device),
         None,
     )
-    if asked is None or not _short(asked, existing):
+    # An engine started for other merged LoRAs would keep another merged
+    # copy of the weights beside theirs, which nothing reserved.
+    remerge = bool(spec.merged) and spec.merged != existing.spec.merged
+    if not remerge and (asked is None or not _short(spec, asked, existing)):
         return _keep_or_restart(
             spec, existing, instances, readings, now, warm_for, called
         )
     return _grow(
-        spec, asked, existing, instances, readings, now, warm_for, called
+        spec,
+        asked,
+        existing,
+        instances,
+        readings,
+        now,
+        warm_for,
+        called,
+        remerge=remerge,
     )
 
 
@@ -570,14 +588,17 @@ def _keep_or_restart(
     return dataclasses.replace(restart, fallback=existing)
 
 
-def _short(asked: ledger.Placement, existing: ledger.Instance) -> bool:
+def _short(
+    spec: ledger.LoadSpec, asked: ledger.Placement, existing: ledger.Instance
+) -> bool:
     """Whether a request placed as `asked` needs more than `existing` holds.
 
-    Only at the same want: a different want is what its variant was seen
-    to hold since it loaded (`ledger.Engine.learns`), not what this
+    Only at the same want of the model alone (`LoadSpec.plain`, without
+    what merged LoRAs add to it): a different one is what its variant was
+    seen to hold since it loaded (`ledger.Engine.learns`), not what this
     request needs, and counts from its next load.
     """
-    if asked.need.want_mb != existing.placement.need.want_mb:
+    if _own_want(spec, asked.device) != _own_want(existing.spec, asked.device):
         return False
     if existing.reserved_mb < asked.need.min_mb:
         return True
@@ -587,15 +608,29 @@ def _short(asked: ledger.Placement, existing: ledger.Instance) -> bool:
     )
 
 
+def _own_want(spec: ledger.LoadSpec, device: str) -> int | None:
+    """The want of `spec`'s model alone on `device`, if it may run there."""
+    return next(
+        (
+            p.need.want_mb
+            for p in (spec.plain or spec).placements
+            if p.device == device
+        ),
+        None,
+    )
+
+
 def _grow(
     spec: ledger.LoadSpec,
-    asked: ledger.Placement,
+    asked: ledger.Placement | None,
     existing: ledger.Instance,
     instances: Sequence[ledger.Instance],
     readings: Mapping[str, ledger.Reading | None],
     now: float,
     warm_for: float,
     called: Callable[[str], str],
+    *,
+    remerge: bool = False,
 ) -> Plan:
     """Serves a request that needs more than `existing` holds (`plan()`).
 
@@ -606,20 +641,62 @@ def _grow(
     where it could never fit, before waiting for anything. Only on its own
     kind of device: a model on a GPU is never moved to the CPU, minutes a
     picture, for a request that could send fewer reference pictures.
+
+    A request that merges LoRAs other than those `existing` was started
+    for (`remerge`) always restarts it: its engine would keep their merged
+    copy beside the other, and frees neither until it stops; but an engine
+    that merged no set yet takes its first in place, where there is room
+    for what it adds, as one started for it would hold the same. Nor does
+    it grow in place where its engine keeps a set the request leaves out:
+    its spec would no longer reserve it. A new set needs no more than the
+    old did, beside the least it takes: while a model it left room for may
+    come back (`awaited`), it restarts in what it held, and keeps leaving
+    that room, rather than undo the share; a first set too, where in place
+    it would take that room on its GPU, unless that restart does not fit
+    either. Every way, only on the devices `existing` may still use.
     """
-    if existing.reserved_mb >= asked.need.min_mb:
-        # Its grant is enough, only its RAM is short: no budget its engine
-        # is told, so reserved in place where free.
-        more = {
-            d: mb - ledger.held(existing, d)
-            for d, mb in ledger.needs(asked, existing.reserved_mb).items()
-            if mb > ledger.held(existing, d)
-        }
-        if all(readings[d] is not None for d in more):
-            room = _room(more, instances, readings)
-            if all(mb <= room[d] for d, mb in more.items()):
-                return Plan(Step.REUSE, asked, existing.reserved_mb, spec=spec)
-    kind = hardware.kind(asked.device)
+    if remerge:
+        reason = "this request merges other LoRAs into its weights"
+        said = (
+            "Restarting for these LoRAs: it merges LoRAs into its weights "
+            "and keeps every set it merged in memory until it restarts."
+        )
+    else:
+        reason = (
+            f"this request needs at least {_gb(asked.need.min_mb)} on "
+            f"{asked.device}"
+        )
+        said = "Restarting with more memory, which this request needs."
+    # Only on the devices it may still use: not one its engine failed on.
+    tried = {p.device for p in existing.spec.placements}
+    spec = dataclasses.replace(
+        spec, placements=tuple(p for p in spec.placements if p.device in tried)
+    )
+    back = awaited(existing, instances, now, warm_for)
+    first = bool(spec.merged) and not existing.spec.merged
+    grown = None
+    if asked is not None and (spec.merged == existing.spec.merged or first):
+        grown = _grown(spec, asked, existing, instances, readings, 0)
+        # A first set takes in place only what the room left on the GPU for
+        # a model to come back spares, else a restart in what it held keeps
+        # that room; where that restart does not fit, it grows in place.
+        left = _left_for(back).get(asked.device, 0) if first else 0
+        if grown is not None and (
+            not left or _grown(spec, asked, existing, instances, readings, left)
+        ):
+            return grown
+    capped = None
+    if remerge and asked is not None and back:
+        capped = _capped(spec, asked, existing, instances, readings)
+        if capped is not None and not existing.busy:
+            restart = _restart(capped, existing, spec, reason, said)
+            capped = dataclasses.replace(restart, fallback=existing)
+        elif capped is not None:
+            capped = Plan(Step.WAIT)
+    found = capped or grown
+    if found is not None:
+        return found
+    kind = hardware.kind(existing.placement.device)
     here = dataclasses.replace(
         spec,
         placements=tuple(
@@ -631,15 +708,127 @@ def _grow(
         return found
     if existing.busy or found.step is Step.WAIT:
         return Plan(Step.WAIT)
-    restart = _restart(
-        found,
-        existing,
-        spec,
-        f"this request needs at least {_gb(asked.need.min_mb)} on "
-        f"{asked.device}",
-        "Restarting with more memory, which this request needs.",
-    )
+    restart = _restart(found, existing, spec, reason, said)
     return dataclasses.replace(restart, fallback=existing)
+
+
+def _grown(
+    spec: ledger.LoadSpec,
+    asked: ledger.Placement,
+    existing: ledger.Instance,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+    left: int,
+) -> Plan | None:
+    """`existing` grown in place for `spec`, with `left` MiB spare beside.
+
+    Only where its grant is enough and only what it holds beside it is
+    short: no budget its engine is told. `left` is room on the grant's
+    device kept for models that may come back.
+
+    Returns:
+        The plan, or None where that does not fit.
+    """
+    first = bool(spec.merged) and not existing.spec.merged
+    placement, grant = _in_place(spec, asked, existing, first=first)
+    held = ledger.needs(placement, grant)
+    had = ledger.needs(existing.placement, existing.reserved_mb)
+    if grant < placement.need.min_mb or any(
+        held.get(d, 0) < mb for d, mb in had.items()
+    ):
+        return None
+    more = {
+        d: mb - ledger.held(existing, d)
+        for d, mb in held.items()
+        if mb > ledger.held(existing, d)
+    }
+    if any(readings[d] is None for d in more):
+        return None
+    room = _room(more, instances, readings)
+    beside = {asked.device: left}
+    if any(mb + beside.get(d, 0) > room[d] for d, mb in more.items()):
+        return None
+    own = tuple(
+        placement if p.device == placement.device else p
+        for p in spec.placements
+    )
+    spec = dataclasses.replace(spec, placements=own)
+    return Plan(Step.REUSE, placement, grant, spec=spec)
+
+
+def _capped(
+    spec: ledger.LoadSpec,
+    asked: ledger.Placement,
+    existing: ledger.Instance,
+    instances: Sequence[ledger.Instance],
+    readings: Mapping[str, ledger.Reading | None],
+) -> Plan | None:
+    """A load for another set in what `existing` held, keeping its room.
+
+    Returns:
+        The plan, or None where it does not fit.
+    """
+    grant = min(
+        asked.need.want_mb, max(existing.reserved_mb, asked.need.min_mb)
+    )
+    devices = ledger.needs(asked, grant)
+    if any(readings[d] is None for d in devices):
+        return None
+    room = _room(devices, instances, readings, [existing])
+    if any(mb > room[d] for d, mb in devices.items()):
+        return None
+    step = Step.SHRINK if grant < asked.need.want_mb else Step.FREE
+    return Plan(step, asked, grant, room_for=existing.room_for)
+
+
+def _in_place(
+    spec: ledger.LoadSpec,
+    asked: ledger.Placement,
+    existing: ledger.Instance,
+    *,
+    first: bool,
+) -> tuple[ledger.Placement, int]:
+    """What `existing` holds grown in place for `spec`, and at what grant.
+
+    The larger of the least and RAM it holds and those the request asks,
+    so that a model grown for reference pictures keeps them until it
+    unloads (`_grow` checks it holds no less anywhere); its `first` set of
+    merged LoRAs adds what it adds to the model alone, the grant included
+    (`sdcpp.for_loras`): outside the budget its engine was told, as one
+    started for the set would have it.
+    """
+    need, had = asked.need, existing.placement.need
+    adds = dict.fromkeys(("want_mb", "min_mb", "ram_mb"), 0)
+    if first:
+        alone = next(
+            p.need for p in spec.plain.placements if p.device == asked.device
+        )
+        adds = {k: getattr(need, k) - getattr(alone, k) for k in adds}
+    grown = dataclasses.replace(
+        need,
+        **{
+            k: max(getattr(need, k), getattr(had, k) + v)
+            for k, v in adds.items()
+        },
+    )
+    if None not in (need.min_ram_mb, had.min_ram_mb):
+        added = adds["ram_mb"]
+        least = max(need.min_ram_mb, had.min_ram_mb + added)
+        grown = dataclasses.replace(grown, min_ram_mb=least)
+    placement = dataclasses.replace(asked, need=grown)
+    return placement, existing.reserved_mb + adds["want_mb"]
+
+
+def _left_for(back: Sequence[ledger.Instance]) -> dict[str, int]:
+    """The memory models that may come back take at their least (`_beside`)."""
+    left = {}
+    for i in back:
+        device = i.placement.device
+        if hardware.kind(device) != "cpu" and device not in left:
+            left[device] = _UNLISTED_MB
+        for d, mb in ledger.needs(i.placement, i.placement.need.min_mb).items():
+            left[d] = left.get(d, 0) + mb
+    return left
 
 
 def _restart(

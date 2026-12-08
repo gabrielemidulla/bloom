@@ -11,7 +11,9 @@ where it cannot, reports only each GPU's total; RAM is always attributed.
 Engines honour their grant as real ones do: one granted less than it wants
 keeps the rest in RAM and works more slowly, and never holds more than its
 grant on its device, but for a modelled overshoot. Idle, a process holds
-part of its RAM reservation; working, all of it.
+part of its RAM reservation; working, all of it. As sd-server does, a
+process keeps in RAM a merged copy for every LoRA set it was asked for
+(`LoadSpec.merged`), until it ends.
 """
 
 import asyncio
@@ -37,6 +39,7 @@ class Process:
             them until the driver has returned them.
         exited: Whether it has ended.
         loading: Whether it is between its start and its first health.
+        sets: The merged LoRA sets it was asked for, each held in RAM.
     """
 
     pid: int
@@ -46,6 +49,9 @@ class Process:
     held: dict[str, int] = dataclasses.field(default_factory=dict)
     exited: bool = False
     loading: bool = True
+    sets: set[tuple[tuple[str, float], ...]] = dataclasses.field(
+        default_factory=set
+    )
 
 
 class Machine:
@@ -122,8 +128,14 @@ class Engine:
 
     An idle process holds `resident` (a share of what it wants, per key, at
     most its grant) on its device and, on a GPU, its `ram_mb` and what its
-    grant falls short of its want in RAM; working, it holds its whole grant
-    and `over` more (per key; a too-small estimate).
+    grant falls short of its want in RAM; working, it holds the grant it
+    was started with and `over` more (per key; a too-small estimate). Every
+    merged LoRA set it was asked for adds `copy_mb` (per key) of RAM it
+    never gives back.
+    Like sd-server, a process started for a set runs in its grant less
+    `past_mb` (per key, the set's GPU extra), and a process on a GPU that
+    merged a set, or works one, holds `past_mb` beyond that working any
+    request.
 
     With an `rng`, starting, answering and stopping each take a few event
     loop turns, and a stop now and then takes many; a start sometimes
@@ -147,6 +159,9 @@ class Engine:
         free_late: Whether a stopped process's memory comes back only when
             the test calls `free`.
         on_spawn: Called with each device and grant as a spawn starts.
+        copy_mb: Per key, the RAM a merged copy of its weights holds.
+        past_mb: Per key, what working a merged set holds on a GPU beyond
+            the budget the engine was started with.
     """
 
     def __init__(
@@ -170,6 +185,8 @@ class Engine:
         self.chaos = rng is not None
         self.free_late = False
         self.on_spawn = lambda device, grant: None
+        self.copy_mb: dict[str, int] = {}
+        self.past_mb: dict[str, int] = {}
 
     def need(self, variant: object, kind: str, context: int) -> None:
         """Unused: the tests' specs carry their needs."""
@@ -188,8 +205,16 @@ class Engine:
         process = Process(
             next(self._pids), spec.key, f"http://{spec.key}", device
         )
+        if spec.merged:
+            process.sets.add(spec.merged)
         self._machine.processes.append(process)
-        self._grants[process.pid] = (placement, grant_mb)
+        # What the model alone holds, in the budget it runs in: its sets'
+        # copies, and what working one holds on a GPU, come on top.
+        alone = (spec.plain or spec).placements
+        self._grants[process.pid] = (
+            next(p for p in alone if p.device == device),
+            grant_mb - self._past(process, spec),
+        )
         await self._turns()
         return process
 
@@ -197,11 +222,7 @@ class Engine:
         """Loads on the first call; raises if the process died."""
         await self._turns()
         if handle.loading and not handle.exited:
-            placement, grant = self._grants[handle.pid]
-            idle = self._idle(handle.key, placement.need, grant)
-            ram = self._ram(handle) * self._resident[handle.key]
-            if self._machine.hold(handle, handle.device, idle) and ram:
-                self._machine.hold(handle, "cpu", int(ram))
+            self._hold_idle(handle)
         gate = self.gates.get(handle.key)
         if gate is not None:
             await gate.wait()
@@ -243,18 +264,27 @@ class Engine:
         """Waits until every stopped process's memory is back."""
         await asyncio.gather(*self._tasks)
 
-    def work(self, instance: ledger.Instance) -> int:
-        """A request starts: the process grows to its whole grant.
+    def work(
+        self, instance: ledger.Instance, spec: ledger.LoadSpec | None = None
+    ) -> int:
+        """A request (`spec`) starts: the process grows to its whole grant.
 
         Returns:
             How many units of work the request takes: more, the less of
             what it wants it was granted.
         """
         process = instance.handle
+        if spec is not None and spec.merged and not process.exited:
+            process.sets.add(spec.merged)
+        over = self._over.get(process.key, 0)
+        if process.device == "cpu":
+            on_device = instance.reserved_mb + over + self._copies(process)
+        else:
+            # What it was started to run in, not what the ledger says now.
+            _, budget = self._grants[process.pid]
+            on_device = budget + self._past(process, spec) + over
         if not process.exited and self._machine.hold(
-            process,
-            process.device,
-            instance.reserved_mb + self._over.get(process.key, 0),
+            process, process.device, on_device
         ):
             ram = self._ram(process)
             if ram:
@@ -267,22 +297,44 @@ class Engine:
         """The request ended: the process goes back to its idle memory."""
         process = instance.handle
         if not process.exited:
-            placement, grant = self._grants[process.pid]
-            self._machine.hold(
-                process,
-                process.device,
-                self._idle(process.key, placement.need, grant),
-            )
-            ram = self._ram(process) * self._resident[process.key]
-            if ram:
-                self._machine.hold(process, "cpu", int(ram))
+            self._hold_idle(process)
+
+    def _hold_idle(self, process: Process) -> None:
+        """Holds what a process holds idle: its sets' copies all the same."""
+        placement, grant = self._grants[process.pid]
+        idle = self._idle(process.key, placement.need, grant)
+        copies = self._copies(process)
+        if process.device == "cpu":
+            self._machine.hold(process, "cpu", idle + copies)
+            return
+        alone = self._ram(process) - copies
+        ram = int(alone * self._resident[process.key]) + copies
+        if self._machine.hold(process, process.device, idle) and ram:
+            self._machine.hold(process, "cpu", ram)
 
     def _ram(self, process: Process) -> int:
-        """Returns the RAM a GPU process holds working: its reservation."""
+        """Returns the RAM a GPU process holds working.
+
+        The model's own reservation, and a copy for every merged set.
+        """
         placement, grant = self._grants[process.pid]
         if process.device == "cpu":
             return 0
-        return ledger.needs(placement, grant).get("cpu", 0)
+        alone = ledger.needs(placement, grant).get("cpu", 0)
+        return alone + self._copies(process)
+
+    def _past(self, process: Process, spec: ledger.LoadSpec | None) -> int:
+        """Returns what working `spec` holds on the GPU beyond the budget."""
+        # As measured, a request without LoRAs on an engine that merged a
+        # set peaks as the set did.
+        merged = process.sets or (spec is not None and spec.merged)
+        if process.device == "cpu" or not merged:
+            return 0
+        return self.past_mb.get(process.key, 0)
+
+    def _copies(self, process: Process) -> int:
+        """Returns the RAM the merged copies a process keeps hold."""
+        return self.copy_mb.get(process.key, 0) * len(process.sets)
 
     def _idle(self, key: str, need: ledger.Need, grant: int) -> int:
         if key in self.idle_mb:
