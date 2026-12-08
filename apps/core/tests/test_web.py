@@ -21,7 +21,7 @@ def built() -> None:
 @pytest.mark.usefixtures("built")
 def test_dashboard_files_and_client_routes(client: httpx.Client) -> None:
     asset = client.get("/assets/app.js")
-    route = client.get("/m/hello/somewhere")
+    route = client.get("/m/images/somewhere")
     escape = client.get("/..%2F..%2Fetc%2Fpasswd")
 
     assert asset.text == "console.log('bloom');"

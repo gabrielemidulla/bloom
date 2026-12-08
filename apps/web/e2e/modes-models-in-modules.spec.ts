@@ -24,15 +24,15 @@ test('a module page names its models’ details in Advanced only', async ({
   mode,
 }) => {
   const count = mode === 'advanced' ? 1 : 0;
-  const [slot] = (await planOf(page, 'hello')).slots;
+  const [slot] = (await planOf(page, 'chat')).slots;
   expect(slot.status).not.toBe('unsatisfied');
-  await page.goto('/modules/hello');
+  await page.goto('/modules/chat');
   const models = page.locator('section').filter({
     has: page.getByText('Models', {exact: true}),
   });
   // The model and where it runs, in both.
   await expect(models.getByText(startsWith(slotModel(slot)))).toBeVisible();
-  await expect(models.getByText('Writer', {exact: true})).toHaveCount(count);
+  await expect(models.getByText('Assistant', {exact: true})).toHaveCount(count);
   if (slot.license) {
     await expect(models.getByText(word(slot.license.spdx))).toHaveCount(count);
   }
