@@ -133,8 +133,9 @@ class Engine:
     merged LoRA set it was asked for adds `copy_mb` (per key) of RAM it
     never gives back.
     Like sd-server, a process started for a set runs in its grant less
-    `past_mb` (per key, the set's GPU extra), and any process working a set
-    on a GPU holds `past_mb` beyond what it was started to run in.
+    `past_mb` (per key, the set's GPU extra), and a process on a GPU that
+    merged a set, or works one, holds `past_mb` beyond that working any
+    request.
 
     With an `rng`, starting, answering and stopping each take a few event
     loop turns, and a stop now and then takes many; a start sometimes
@@ -323,8 +324,10 @@ class Engine:
         return alone + self._copies(process)
 
     def _past(self, process: Process, spec: ledger.LoadSpec | None) -> int:
-        """Returns what working `spec`'s set holds on the GPU beyond it."""
-        merged = spec.merged if spec is not None else process.sets
+        """Returns what working `spec` holds on the GPU beyond the budget."""
+        # As measured, a request without LoRAs on an engine that merged a
+        # set peaks as the set did.
+        merged = process.sets or (spec is not None and spec.merged)
         if process.device == "cpu" or not merged:
             return 0
         return self.past_mb.get(process.key, 0)
