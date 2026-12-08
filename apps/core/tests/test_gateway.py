@@ -162,6 +162,8 @@ def test_inference_requires_sign_in_or_module_token(
 
 
 _LIBRARY = "/api/v1/models/library"
+# The side an SDXL checkpoint draws at.
+_SDXL_SIDE = 1024
 # What changes the library, which needs `models:manage` in either mode.
 _LIBRARY_CHANGES = [
     ("POST", f"{_LIBRARY}/imports", {"source": "civitai", "id": "101"}),
@@ -298,7 +300,7 @@ def test_anyone_who_reads_models_may_browse_checkpoints(
     assert fake_models.searches == ["source=civitai&kind=checkpoint"]
     assert {c["kind"] for c in found.json()["items"]} == {"checkpoint"}
     assert (offer["kind"], offer["vae_bytes"]) == ("checkpoint", 334_641_162)
-    assert offer["image"]["size"] == 1024
+    assert offer["image"]["size"] == _SDXL_SIDE
     added = next(m for m in catalog["models"] if m["id"] == "retro-anime")
     assert added["origin"]["entry"] == "retro-anime"
     assert added["variants"][0]["source"]["hf_repo"] is None
