@@ -1180,16 +1180,31 @@ model's own tensor types (`resolve_lora_mode`): on a model with any
 quantized weight (GGUF block types, fp8 E5M2) it is applied as the
 model samples, priced as measured on FLUX.2 klein 4B q4_0, its file on
 the GPU's minimum and its file plus 64 MiB in RAM; on any other it is
-merged into the weights, priced as an unmeasured prior, its file on the
-GPU's minimum and its file plus the weights it covers in RAM, where
-merged copies may sit. sd.cpp keeps the last request's LoRAs on the
-device until the next request with LoRAs replaces them, so a grown
-reservation stays with the instance until it restarts or unloads, and a
-neighbour never takes that room. That RAM is held beside the grant on
-any device (`Need.ram_mb`, which on the CPU is only ever a request's
-addition), so a loaded instance reserves it in place or restarts for it as for
-reference pictures, and, as with them, a request with LoRAs runs on no
-slower kind of device than the model alone (`LoadSpec.plain`). Where it
+merged into the weights. sd.cpp keeps a merged copy of the weights for
+every set of LoRAs and strengths it is asked for, until it stops (its
+model cache, measured: +1.8 to +5.8 GB of RAM a set on SDXL, freed
+by nothing else), so a request that merges LoRAs runs only on an
+instance that merged the same set (`LoadSpec.merged`), or none yet, which
+takes it in place where there is room for what it adds, keeping whatever
+larger least and RAM it grew for: any other restarts, as a need, with a
+`restarted` note saying why it is slower, and a request without LoRAs
+runs on any. A set needs no more than the last did beside its least, so
+while a model the instance left room for may come back, it restarts in
+what it held and keeps leaving that room; a first set too, where in place
+it would take that room on its GPU, unless such a restart does not fit
+either. Whatever it grows for, in place or restarted, it stays on the
+devices it may still use: one that failed on the GPU stays on the CPU.
+Merged, they are priced as measured on SDXL Lightning fp16, from its
+least to its want: in RAM their files plus 1.4 times the weights they
+change, and on the GPU 4.5 times their files more on its want and its
+least, which `--max-vram` leaves out, as it overshot the budget by that
+much. A grown reservation stays with the instance until it restarts or
+unloads, and a neighbour never takes that room. That RAM is held beside
+the grant on any device (`Need.ram_mb`, which on the CPU is only ever a
+request's addition), so a loaded instance reserves it in place or
+restarts for it as for reference pictures, and, as with them, a request
+with LoRAs runs on no slower kind of device than the model alone
+(`LoadSpec.plain`). Where it
 cannot fit, it is refused (`insufficient_memory`) naming the LoRAs, and
 saying whether fewer LoRAs, fewer reference pictures, either or both
 would fit. Core passes the library on under `/api/v1/models/library`

@@ -586,8 +586,8 @@ def test_a_request_needing_more_than_the_grant_restarts_it_larger() -> None:
     assert decided.step is plan.Step.RESTART
     assert decided.grant_mb == 4000
     assert decided.victims == (b,)
-    assert decided.spec is pictures
-    assert decided.placement is pictures.placements[0]
+    assert decided.spec == pictures
+    assert decided.placement == pictures.placements[0]
     # If it fails to start so, it starts again as it was.
     assert decided.fallback is b
 
@@ -636,7 +636,7 @@ def test_a_request_within_the_grant_holds_the_ram_it_needs_in_place() -> None:
 
     # At its own least it holds 5 GB of RAM, not 3: no restart needed.
     assert decided.step is plan.Step.REUSE
-    assert decided.spec is pictures
+    assert decided.spec == pictures
     assert ledger.needs(decided.placement, decided.grant_mb)["cpu"] == 5000
 
 
@@ -1212,6 +1212,11 @@ def test_plan_reads_only_the_devices_it_needs() -> None:
 
 # Two LoRAs of 200 MiB that change 2,000 MiB of the model's weights.
 _LORA_FILES, _LORA_COVERED = 400, 2000
+# Two LoRAs klein applies as it samples.
+_APPLIED = (
+    sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0),
+    sdcpp.Lora("b.safetensors", pathlib.Path("b"), 0.5),
+)
 
 
 def _klein_on_cpu() -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
@@ -1220,7 +1225,7 @@ def _klein_on_cpu() -> tuple[ledger.LoadSpec, ledger.LoadSpec]:
     text = dataclasses.replace(
         text, placements=tuple(p for p in text.placements if p.device == "cpu")
     )
-    return text, sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    return text, sdcpp.for_loras(text, _APPLIED, _LORA_FILES, _LORA_COVERED)
 
 
 def test_loras_on_a_cpu_instance_are_reserved_in_place() -> None:
@@ -1231,7 +1236,7 @@ def test_loras_on_a_cpu_instance_are_reserved_in_place() -> None:
     decided = _plan(loras, [klein], {"cpu": _reading(want + 3000)})
 
     assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, want)
-    assert decided.spec is loras
+    assert decided.spec == loras
     assert ledger.needs(decided.placement, want) == {"cpu": want + 2400}
 
 
@@ -1247,7 +1252,7 @@ def test_loras_on_a_cpu_instance_unload_an_idle_neighbour() -> None:
 
     assert decided.step is plan.Step.RESTART
     assert set(decided.victims) == {klein, chat}
-    assert decided.spec is loras
+    assert decided.spec == loras
 
 
 def test_loras_a_cpu_can_never_hold_are_refused() -> None:
@@ -1268,7 +1273,7 @@ def test_a_neighbour_never_takes_the_room_a_lora_request_reserved(
     # sd-server keeps the last request's LoRAs until another request with
     # LoRAs replaces them, so the instance keeps the spec it grew for.
     text, _ = _klein()
-    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    loras = sdcpp.for_loras(text, _APPLIED, _LORA_FILES, _LORA_COVERED)
     want = text.placements[0].need.want_mb
     klein = _instance(
         "klein", want, spec=loras if after_loras else text, last_used=_WARM
@@ -1292,7 +1297,7 @@ def test_a_neighbour_never_takes_the_room_a_lora_request_reserved(
 
 def test_a_request_without_loras_keeps_the_room_they_reserved() -> None:
     text, _ = _klein()
-    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    loras = sdcpp.for_loras(text, _APPLIED, _LORA_FILES, _LORA_COVERED)
     want = text.placements[0].need.want_mb
     klein = _instance("klein", want, spec=loras, last_used=_WARM)
 
@@ -1305,7 +1310,7 @@ def test_a_request_without_loras_keeps_the_room_they_reserved() -> None:
 
 def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_loras() -> None:
     text, _ = _klein(cpu=True)
-    loras = sdcpp.for_loras(text, _LORA_FILES, _LORA_COVERED)
+    loras = sdcpp.for_loras(text, _APPLIED, _LORA_FILES, _LORA_COVERED)
     qwen = _instance(
         "qwen", 8821, spec=_spec("qwen", 8821), last_used=_WARM, pinned=True
     )
@@ -1323,3 +1328,452 @@ def test_a_model_on_the_gpu_is_never_moved_to_the_cpu_for_loras() -> None:
     # Without `plain`, it would run on the CPU.
     slower = _plan(dataclasses.replace(loras, plain=None), [qwen], readings)
     assert (slower.step, slower.placement.device) == (plan.Step.SLOWER, "cpu")
+
+
+# Merged LoRAs: an engine keeps a merged copy of the weights for every set
+# it is asked for until it stops, so a set runs only on an engine started
+# for it.
+
+
+def _sdxl(*loras: tuple[str, float], file_mb: int = 163) -> ledger.LoadSpec:
+    """SDXL Lightning fp16 as shipped, asked with merged LoRAs."""
+    shipped = catalog.load(
+        [config.Settings.model_fields["catalog_dir"].default]
+    )
+    _, variant = shipped.variant("sdxl-lightning-4step-fp16")
+    engine = sdcpp.SdCpp(
+        "sd-server", None, pathlib.Path("."), None, pathlib.Path(".")
+    )
+    need = engine.need(variant, "cuda", 0)
+    spec = ledger.LoadSpec(
+        "sdxl", "sdcpp", (ledger.Placement("cuda:0", need),), 300
+    )
+    merged = tuple(
+        sdcpp.Lora(f"{name}.safetensors", pathlib.Path(name), strength, True)
+        for name, strength in loras
+    )
+    return sdcpp.for_loras(spec, merged, file_mb, 4213)
+
+
+def _sdxl_on(
+    spec: ledger.LoadSpec, *, busy: int = 0, grant: int | None = None
+) -> ledger.Instance:
+    """An idle SDXL instance started for `spec`, granted its want."""
+    want = spec.placements[0].need.want_mb
+    return _instance(
+        "sdxl", grant or want, spec=spec, last_used=_WARM, busy=busy
+    )
+
+
+@pytest.mark.parametrize("share", [False, True])
+def test_an_instance_that_merged_nothing_takes_its_first_set_in_place(
+    share: bool,
+) -> None:
+    pixel = _sdxl(("pixel", 1.0))
+    plain = _sdxl()
+    grant = plain.placements[0].need.min_mb if share else None
+    sdxl = _sdxl_on(plain, grant=grant)
+    past = pixel.placements[0].need.want_mb - plain.placements[0].need.want_mb
+
+    decided = _plan(pixel, [sdxl], _readings(11_398, 26_000))
+
+    # As an engine started for them would hold: what they add to the
+    # grant is outside the budget its engine was told (`sdcpp.budget_mb`).
+    assert (decided.step, decided.spec) == (plan.Step.REUSE, pixel)
+    assert decided.grant_mb == sdxl.reserved_mb + past
+
+
+def test_a_first_set_with_no_room_beside_restarts_the_instance() -> None:
+    pixel = _sdxl(("pixel", 1.0))
+    sdxl = _sdxl_on(_sdxl())
+    want = sdxl.reserved_mb
+    chat = _instance("chat", 11_398 - want, spec=_spec("chat", 11_398 - want))
+
+    decided = _plan(pixel, [sdxl, chat], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.RESTART
+    assert set(decided.victims) == {sdxl, chat}
+    assert decided.spec == pixel
+    assert decided.grant_mb == pixel.placements[0].need.want_mb
+    assert decided.fallback is sdxl
+    assert [note.code for note in decided.notes] == ["restarted"]
+    assert "keeps every set it merged" in decided.notes[0].message
+
+
+def test_a_request_merging_the_same_loras_reuses_their_instance() -> None:
+    sdxl = _sdxl_on(_sdxl(("pixel", 1.0)))
+
+    decided = _plan(_sdxl(("pixel", 1.0)), [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.REUSE
+    assert decided.spec is None
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [
+        (("pixel", 0.5),),
+        (("water", 1.0),),
+        (("pixel", 1.0), ("water", 0.8)),
+        (("water", 0.8), ("pixel", 1.0)),
+    ],
+)
+def test_other_merged_loras_or_strengths_restart_the_instance(
+    asked: tuple[tuple[str, float], ...],
+) -> None:
+    sdxl = _sdxl_on(_sdxl(("pixel", 1.0)))
+
+    decided = _plan(_sdxl(*asked), [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.RESTART
+    assert sdxl in decided.victims
+
+
+def test_a_busy_instance_with_other_merged_loras_is_waited_for() -> None:
+    sdxl = _sdxl_on(_sdxl(("pixel", 1.0)), busy=1)
+
+    decided = _plan(_sdxl(("pixel", 0.5)), [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.WAIT
+
+
+def test_a_request_merging_nothing_keeps_the_merged_loras_reservation() -> None:
+    pixel = _sdxl(("pixel", 1.0))
+    sdxl = _sdxl_on(pixel)
+
+    decided = _plan(_sdxl(), [sdxl], _readings(11_398, 26_000))
+
+    # Its engine keeps the merged copy, so it stays reserved.
+    assert (decided.step, decided.spec) == (plan.Step.REUSE, None)
+    assert decided.grant_mb == pixel.placements[0].need.want_mb
+
+
+def test_merged_loras_that_could_never_fit_are_refused_before_a_restart() -> (
+    None
+):
+    sdxl = _sdxl_on(_sdxl())
+
+    # Room in RAM for the model, not for a merged copy of what it changes.
+    decided = _plan(_sdxl(("pixel", 1.0)), [sdxl], _readings(11_398, 6000))
+
+    assert decided.step is plan.Step.REFUSE
+    assert "of RAM" in decided.reason
+
+
+def _chat_gone(last_used: float) -> ledger.Instance:
+    """A chat model SDXL's load unloaded, and left room for."""
+    spec = _spec("chat", 6000, 3000)
+    return _instance("chat", 6000, spec=spec, last_used=last_used)
+
+
+def _sharing(spec: ledger.LoadSpec, chat: ledger.Instance) -> ledger.Instance:
+    """SDXL granted less than its want to leave `chat` its least."""
+    return dataclasses.replace(
+        _sdxl_on(spec, grant=11_398 - 16 - 3000), room_for=(chat,)
+    )
+
+
+def test_a_new_lora_set_keeps_the_room_left_for_a_model_to_come_back() -> None:
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(("pixel", 1.0)), chat)
+    half = _sdxl(("pixel", 0.5))
+    readings = _readings(11_398, 26_000)
+
+    decided = _plan(half, [sdxl], readings)
+
+    assert (decided.step, decided.spec) == (plan.Step.RESTART, half)
+    assert decided.victims == (sdxl,)
+    assert decided.fallback is sdxl
+    # In what it held, still leaving the room: the `shared` note says so.
+    assert decided.grant_mb == sdxl.reserved_mb
+    assert decided.room_for == (chat,)
+    restarted = dataclasses.replace(
+        sdxl, spec=half, room_for=decided.room_for, last_used=_NOW
+    )
+    back = _plan(chat.spec, [restarted], readings)
+    assert (back.step, back.victims) == (plan.Step.SHRINK, ())
+
+
+def test_a_new_lora_set_takes_its_least_where_more_than_the_room_left() -> None:
+    chat = _chat_gone(_WARM)
+    pixel = _sdxl(("pixel", 1.0))
+    least = pixel.placements[0].need.min_mb
+    sdxl = dataclasses.replace(_sdxl_on(pixel, grant=least), room_for=(chat,))
+    larger = _sdxl(("water", 1.0), file_mb=400)
+
+    decided = _plan(larger, [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.RESTART
+    assert decided.grant_mb == larger.placements[0].need.min_mb > least
+    assert decided.room_for == (chat,)
+
+
+def test_a_new_lora_set_takes_its_want_once_no_model_may_come_back() -> None:
+    sdxl = _sharing(_sdxl(("pixel", 1.0)), _chat_gone(_COLD))
+    half = _sdxl(("pixel", 0.5))
+
+    decided = _plan(half, [sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.RESTART
+    assert decided.grant_mb == half.placements[0].need.want_mb
+    assert decided.room_for == ()
+
+
+def test_a_new_lora_set_shrinks_beside_a_warm_neighbour() -> None:
+    chat_spec = _spec("chat", 6000, 3000)
+    chat = _instance("chat", 3000, spec=chat_spec, last_used=_WARM)
+    sdxl = _sdxl_on(_sdxl(("pixel", 1.0)), grant=11_398 - 3000)
+    half = _sdxl(("pixel", 0.5))
+
+    decided = _plan(half, [chat, sdxl], _readings(11_398, 26_000))
+
+    assert decided.step is plan.Step.RESTART
+    assert decided.victims == (sdxl,)
+    assert decided.grant_mb <= 11_398 - 3000
+
+
+def test_a_pinned_instance_restarts_in_place_for_a_new_lora_set() -> None:
+    sdxl = dataclasses.replace(_sdxl_on(_sdxl(("pixel", 1.0))), pinned=True)
+
+    decided = _plan(_sdxl(("pixel", 0.5)), [sdxl], _readings(11_398, 26_000))
+
+    # A restart stays pinned (`Scheduler._reserve`), on its own device.
+    assert decided.step is plan.Step.RESTART
+    assert decided.victims == (sdxl,)
+    assert decided.placement.device == "cuda:0"
+
+
+def test_a_new_lora_set_restarts_an_instance_on_the_cpu() -> None:
+    text, _ = _klein_on_cpu()
+    merged = tuple(dataclasses.replace(lora, merged=True) for lora in _APPLIED)
+    started = sdcpp.for_loras(text, merged, _LORA_FILES, _LORA_COVERED)
+    half = (dataclasses.replace(merged[0], multiplier=0.5), merged[1])
+    asked = sdcpp.for_loras(text, half, _LORA_FILES, _LORA_COVERED)
+    want = text.placements[0].need.want_mb
+    klein = _instance(
+        "klein", want, spec=started, last_used=_WARM, device="cpu"
+    )
+
+    # Room for both sets: restarted all the same, never merged beside.
+    decided = _plan(asked, [klein], {"cpu": _reading(want + 10_000)})
+
+    assert (decided.step, decided.spec) == (plan.Step.RESTART, asked)
+    assert decided.placement.device == "cpu"
+
+
+def _with_references(*, lora: bool) -> tuple[ledger.LoadSpec, ...]:
+    """A model taking references as started, and as asked with four.
+
+    Started with a merged LoRA or none; asked without LoRAs.
+    """
+    config = sdcpp.Config(pathlib.Path("m"), {}, 4, 1.0, references=True)
+    plain = ledger.LoadSpec(
+        "p",
+        "sdcpp",
+        (ledger.Placement("cuda:0", ledger.Need(9000, 2500, 2900, 8300)),),
+        300,
+        config=config,
+    )
+    merged = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    started = sdcpp.for_loras(plain, (merged,) if lora else (), 163, 4213)
+    # References, as `for_references` adds them: least and RAM, here
+    # past what the merged LoRA reserved.
+    need = ledger.Need(9000, 4500, 9500, 14_900)
+    refs = dataclasses.replace(
+        plain, placements=(ledger.Placement("cuda:0", need),), plain=plain
+    )
+    return started, refs
+
+
+@pytest.mark.parametrize("lora", [False, True])
+def test_an_instance_below_a_requests_least_is_never_reused_for_it(
+    lora: bool,
+) -> None:
+    started, refs = _with_references(lora=lora)
+    least = started.placements[0].need.min_mb
+    instance = _instance("p", least, spec=started, last_used=_WARM)
+
+    decided = _plan(refs, [instance], _readings(3500, 26_000))
+
+    # The same, merged LoRAs or none: it would run below its least.
+    assert decided.step is plan.Step.REFUSE
+    assert "4.4 GB" in decided.reason
+
+
+def test_a_merged_set_is_never_dropped_to_grow_in_place() -> None:
+    started, refs = _with_references(lora=True)
+    want = started.placements[0].need.want_mb
+    instance = _instance("p", want, spec=started, last_used=_WARM)
+    # Its grant holds the references: only RAM is short of them.
+    needed = ledger.needs(refs.placements[0], want)["cpu"]
+    assert needed > ledger.held(instance, "cpu")
+
+    decided = _plan(refs, [instance], _readings(11_398, 26_000))
+
+    # In place, it would no longer reserve the set its engine keeps.
+    assert (decided.step, decided.spec) == (plan.Step.RESTART, refs)
+
+
+def test_a_first_set_never_takes_the_room_left_for_a_model_to_come_back() -> (
+    None
+):
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(), chat)
+    pixel = _sdxl(("pixel", 1.0))
+    readings = _readings(11_398, 26_000)
+
+    decided = _plan(pixel, [sdxl], readings)
+
+    # In place it would grow out of the chat model's room: it restarts in
+    # what it held instead, and keeps leaving that room.
+    assert (decided.step, decided.grant_mb) == (plan.Step.RESTART, 8382)
+    assert decided.room_for == (chat,)
+    restarted = dataclasses.replace(
+        sdxl, spec=pixel, room_for=decided.room_for, last_used=_NOW
+    )
+    back = _plan(chat.spec, [restarted], readings)
+    assert (back.step, back.victims) == (plan.Step.SHRINK, ())
+
+
+def test_a_first_set_takes_in_place_what_the_room_left_spares() -> None:
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(), chat)
+    pixel = _sdxl(("pixel", 1.0))
+
+    # 1,000 MiB more on the GPU than SDXL and the chat model's least.
+    decided = _plan(pixel, [sdxl], _readings(12_398, 26_000))
+
+    assert decided.step is plan.Step.REUSE
+    assert decided.grant_mb == 8382 + 734
+
+
+def test_a_first_set_in_place_keeps_off_the_gpu_it_failed_on() -> None:
+    full = _spec("m", 4000, 2000, devices=("cuda:0", "cpu"))
+    # Failed on the GPU, it runs on the CPU (`Scheduler._load_instead`).
+    on_cpu = dataclasses.replace(full, placements=full.placements[1:])
+    m = _instance("m", 4000, spec=on_cpu, last_used=_WARM, device="cpu")
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(full, (lora,), 100, 500)
+    readings = _readings(11_398, 40_000)
+
+    decided = _plan(asked, [m], readings)
+
+    assert decided.step is plan.Step.REUSE
+    assert [p.device for p in decided.spec.placements] == ["cpu"]
+    grown = dataclasses.replace(
+        m,
+        spec=decided.spec,
+        placement=decided.placement,
+        reserved_mb=decided.grant_mb,
+    )
+    again = _plan(asked, [grown], readings)
+    assert (again.step, again.placement.device) == (plan.Step.REUSE, "cpu")
+
+
+def test_a_first_set_in_place_keeps_what_references_grew() -> None:
+    _, refs = _with_references(lora=False)
+    m = _instance("p", 6000, spec=refs, last_used=_WARM)
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(refs.plain, (lora,), 163, 4213)
+    past = asked.placements[0].need.want_mb - 9000
+
+    decided = _plan(asked, [m], _readings(11_398, 40_000))
+
+    # Its least and RAM, with what the set adds: never less than it held.
+    assert decided.step is plan.Step.REUSE
+    assert decided.grant_mb == 6000 + past
+    assert decided.placement.need.min_mb == 4500 + past
+    grown = ledger.needs(decided.placement, decided.grant_mb)["cpu"]
+    assert grown > ledger.held(m, "cpu")
+
+
+def test_a_first_set_short_of_ram_beside_the_room_left_grows_in_place() -> None:
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(), chat)
+    pixel = _sdxl(("pixel", 1.0))
+
+    # The GPU spares the chat model's room; RAM does not, and no restart
+    # would keep it there: one in what SDXL held leaves more out in RAM.
+    decided = _plan(pixel, [sdxl], _readings(12_398, 11_000))
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, 8382 + 734)
+
+
+def test_a_first_set_whose_restart_cannot_keep_the_room_grows_in_place() -> (
+    None
+):
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(), chat)
+    pixel = _sdxl(("pixel", 1.0))
+
+    # A restart in what SDXL held needs more RAM than there is; in place,
+    # rather than a load that would forget the room left for the chat model.
+    decided = _plan(pixel, [sdxl], _readings(11_398, 10_000))
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, 8382 + 734)
+
+
+def test_references_beside_the_room_left_for_a_model_grow_in_place() -> None:
+    chat = _chat_gone(_WARM)
+    _, refs = _with_references(lora=False)
+    p = dataclasses.replace(
+        _instance("p", 11_398 - 16 - 3000, spec=refs.plain, last_used=_WARM),
+        room_for=(chat,),
+    )
+    # RAM for the references, not for them and the chat model's least too:
+    # they grow RAM alone, so no restart would keep that room either.
+    readings = _readings(11_398, ledger.held(p, "cpu") + 9000)
+
+    decided = _plan(refs, [p], readings)
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, 8382)
+
+
+def _on_cpu_after_failing_on_the_gpu(
+    room_for: tuple[ledger.Instance, ...] = (),
+) -> tuple[ledger.Instance, ledger.LoadSpec]:
+    """A model that failed on the GPU, and the same asked with a LoRA."""
+    full = _spec("m", 4000, 2000, devices=("cuda:0", "cpu"))
+    on_cpu = dataclasses.replace(full, placements=full.placements[1:])
+    m = _instance("m", 4000, spec=on_cpu, last_used=_WARM, device="cpu")
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(full, (lora,), 100, 500)
+    return dataclasses.replace(m, room_for=room_for), asked
+
+
+def _restarted(m: ledger.Instance, decided: plan.Plan) -> ledger.Instance:
+    return dataclasses.replace(
+        m,
+        spec=decided.spec,
+        placement=decided.placement,
+        reserved_mb=decided.grant_mb,
+        room_for=decided.room_for,
+    )
+
+
+def test_a_restart_in_what_it_held_keeps_off_the_gpu_it_failed_on() -> None:
+    o_spec = _spec("o", 5000, devices=("cpu",))
+    o = _instance("o", 5000, spec=o_spec, last_used=_WARM, device="cpu")
+    m, asked = _on_cpu_after_failing_on_the_gpu(room_for=(o,))
+
+    # RAM for m, the room it left for o, and a little more.
+    decided = _plan(asked, [m], _readings(11_398, 4000 + 5000 + 200))
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.RESTART, 4000)
+    assert [p.device for p in decided.spec.placements] == ["cpu"]
+    again = _plan(asked, [_restarted(m, decided)], _readings(11_398, 40_000))
+    assert (again.step, again.placement.device) == (plan.Step.REUSE, "cpu")
+
+
+def test_a_planned_restart_keeps_off_the_gpu_it_failed_on() -> None:
+    m, asked = _on_cpu_after_failing_on_the_gpu()
+    n_spec = _spec("n", 3000, devices=("cpu",))
+    n = _instance("n", 3000, spec=n_spec, last_used=_COLD, device="cpu")
+
+    decided = _plan(asked, [m, n], _readings(11_398, 4000 + 3000 + 100))
+
+    assert decided.step is plan.Step.RESTART
+    assert {v.key for v in decided.victims} == {"m", "n"}
+    assert [p.device for p in decided.spec.placements] == ["cpu"]
+    again = _plan(asked, [_restarted(m, decided)], _readings(11_398, 40_000))
+    assert (again.step, again.placement.device) == (plan.Step.REUSE, "cpu")

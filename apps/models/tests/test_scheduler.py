@@ -12,6 +12,7 @@ import pytest
 from app import hardware
 from app import ledger
 from app import scheduler as sched
+from app.engines import sdcpp
 from tests import sim
 
 
@@ -2297,3 +2298,166 @@ async def test_a_restart_says_why_while_it_loads(
     instance = await asyncio.wait_for(regrown, 1)
     assert scheduler.notes(instance) == ()
     scheduler.release(instance)
+
+
+# Merged LoRAs: an engine keeps every set it merged until it stops.
+
+
+def _merged(
+    strength: float, mb: int = 4000, min_mb: int = 2000
+) -> ledger.LoadSpec:
+    """A model asked with one LoRA merged into its weights at `strength`."""
+    base = _spec("x", mb, ram_mb=100, min_mb=min_mb)
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), strength, True)
+    return sdcpp.for_loras(base, (lora,), 100, 500)
+
+
+class _FailOnce(FakeEngine):
+    """Fails its next spawn once told to."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_next = False
+
+    async def spawn(
+        self, spec: ledger.LoadSpec, device: str, grant_mb: int
+    ) -> FakeHandle:
+        if self.fail_next:
+            self.fail_next = False
+            raise RuntimeError("out of memory")
+        return await super().spawn(spec, device, grant_mb)
+
+
+async def test_a_failed_restart_for_other_loras_runs_as_it_was() -> None:
+    engine = _FailOnce()
+    scheduler = _scheduler(engine, FakeClock())
+    scheduler.release(await scheduler.acquire(_merged(1.0)))
+    engine.fail_next = True
+
+    with pytest.raises(
+        sched.LoadFailedError,
+        match="with these LoRAs merged into its weights, and runs again as "
+        "it was, without them. Try again",
+    ):
+        await scheduler.acquire(_merged(0.5))
+
+    (instance,) = scheduler.instances()
+    assert instance.spec.merged == (("a.safetensors", 1.0),)
+    assert instance.busy == 0
+
+
+async def test_requests_for_other_loras_are_served_in_order() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    order = []
+    first = await scheduler.acquire(_merged(1.0))
+
+    async def ask(strength: float, tag: str) -> None:
+        instance = await scheduler.acquire(_merged(strength))
+        order.append((tag, instance.spec.merged[0][1]))
+        await asyncio.sleep(0)
+        scheduler.release(instance)
+
+    other = asyncio.create_task(ask(0.5, "other"))
+    await _turns()
+    same = asyncio.create_task(ask(1.0, "same"))
+    await _turns()
+    # Behind the restart, though its set is loaded: none starves.
+    assert order == []
+    scheduler.release(first)
+    await asyncio.gather(other, same)
+
+    assert order == [("other", 0.5), ("same", 1.0)]
+    assert len(engine.spawned) == 3
+
+
+async def test_a_restart_for_other_loras_keeps_leaving_room() -> None:
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    scheduler.release(await scheduler.acquire(_spec("a", 8000, min_mb=4000)))
+    # `x` unloads `a`, and leaves it room to come back.
+    x = await scheduler.acquire(_merged(1.0, mb=7000, min_mb=3000))
+    scheduler.release(x)
+    assert x.reserved_mb == 5984
+
+    x = await scheduler.acquire(_merged(0.5, mb=7000, min_mb=3000))
+
+    assert x.spec.merged == (("a.safetensors", 0.5),)
+    assert engine.grants[-1] == x.reserved_mb == 5984
+    assert "leaving room for a to come back" in scheduler.notes(x)[-1].message
+    scheduler.release(x)
+    a = await scheduler.acquire(_spec("a", 8000, min_mb=4000))
+    assert [i.key for i in scheduler.instances()] == ["x", "a"]
+    scheduler.release(a)
+
+
+async def test_an_engine_that_merged_nothing_takes_its_first_set_in_place() -> (
+    None
+):
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    scheduler.release(await scheduler.acquire(_spec("x", 4000, ram_mb=100)))
+
+    x = await scheduler.acquire(_merged(1.0))
+
+    # No restart: it reserves what the set adds to its want, and the RAM.
+    assert engine.spawned == [("x", "cuda:0")]
+    assert x.reserved_mb == _merged(1.0).placements[0].need.want_mb
+    assert x.spec.merged == (("a.safetensors", 1.0),)
+    scheduler.release(x)
+
+
+async def test_a_first_set_keeps_leaving_room_for_a_model_to_come_back() -> (
+    None
+):
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    scheduler.release(await scheduler.acquire(_spec("a", 8000, min_mb=4000)))
+    # `x` unloads `a`, and leaves it room to come back.
+    plain = _spec("x", 7000, ram_mb=100, min_mb=3000)
+    scheduler.release(await scheduler.acquire(plain))
+
+    x = await scheduler.acquire(_merged(1.0, mb=7000, min_mb=3000))
+
+    # In place, the set would take what `a` comes back in: x restarts in
+    # what it held instead.
+    assert len(engine.spawned) == 3
+    assert x.reserved_mb == 5984
+    assert "leaving room for a to come back" in scheduler.notes(x)[-1].message
+    scheduler.release(x)
+    a = await scheduler.acquire(_spec("a", 8000, min_mb=4000))
+    assert [i.key for i in scheduler.instances()] == ["x", "a"]
+    scheduler.release(a)
+
+
+async def test_a_restarts_old_engine_is_not_other_programs_in_the_gap() -> None:
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"x": 1.0, "y": 1.0})
+    engine.copy_mb = {"x": 500}
+    seen = []
+
+    def on_event(kind: str, instance: ledger.Instance) -> None:
+        # The restart is in the ledger; its old engine has not been asked
+        # to stop yet.
+        if kind == "loading" and instance.key == "x" and len(seen) < 2:
+            reading = scheduler._read("cuda:0")
+            refused = scheduler.refuses(_sim_spec("y", 6000))
+            seen.append((reading.others_mb, refused))
+
+    scheduler = _sim_scheduler(machine, engine, on_event=on_event)
+    plain = _sim_spec("x", 6000, min_mb=6000)
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    first = sdcpp.for_loras(plain, (lora,), 100, 500)
+    other = sdcpp.for_loras(
+        plain, (dataclasses.replace(lora, multiplier=0.5),), 100, 500
+    )
+    x = await scheduler.acquire(first)
+    engine.work(x, first)
+    engine.rest(x)
+    scheduler.release(x)
+
+    scheduler.release(await scheduler.acquire(other))
+
+    # Counted as other programs', it would refuse a model that fits once
+    # it has stopped.
+    assert seen[-1] == (0, False)
