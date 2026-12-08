@@ -7,17 +7,20 @@ import {
   addNode,
   arrange,
   connect,
+  drawnAspect,
   duplicate,
   inputsOf,
   LEGEND,
   limits,
   loraOffer,
   makeRoom,
+  move,
   order,
   role,
   refusal,
   removeNodes,
   setInput,
+  setPicturesHidden,
   supported,
   templateFields,
   toClassic,
@@ -684,4 +687,53 @@ void test('a model that takes no LoRAs says why', () => {
     kind: 'unsupported',
     why: 'Bloom cannot check SD3 LoRAs yet.',
   });
+});
+
+void test('a node’s pictures fold away, and stay so as it moves', () => {
+  const doc: WorkflowIn = {
+    name: 'W',
+    nodes: {draw: {type: 'model.generate_image', ui: {x: 0, y: 0}}},
+  };
+
+  const hidden = setPicturesHidden(doc, 'draw', true);
+  const moved = move(hidden, [['draw', {x: 10.4, y: 20}]]);
+  const [copied, copy] = duplicate(moved, 'draw');
+  const shown = setPicturesHidden(moved, 'draw', false);
+
+  assert.deepEqual(moved.nodes?.draw.ui, {x: 10, y: 20, pictures_hidden: true});
+  assert.equal(copied.nodes?.[copy].ui?.pictures_hidden, true);
+  // Left out when shown, as the module saves it.
+  assert.deepEqual(shown.nodes?.draw.ui, {x: 10, y: 20});
+});
+
+void test('a sampler’s picture has the proportions of its latent', () => {
+  const link = (from: string, output = 'latent') => ({from, output});
+  const doc: WorkflowIn = {
+    name: 'W',
+    nodes: {
+      latent: {type: 'sd.empty_latent', inputs: {width: 768, height: 512}},
+      first: {type: 'sd.sampler', inputs: {latent_image: link('latent')}},
+      upscale: {type: 'sd.latent_upscale_by', inputs: {samples: link('first')}},
+      second: {type: 'sd.sampler', inputs: {latent_image: link('upscale')}},
+      photo: {type: 'lab.picture'},
+      encode: {type: 'sd.vae_encode', inputs: {pixels: link('photo', 'image')}},
+      repaint: {type: 'sd.sampler', inputs: {latent_image: link('encode')}},
+      draw: {type: 'model.generate_image', inputs: {height: 640}},
+      plain: {type: 'sd.sampler'},
+    },
+  };
+  const made = () => ({
+    type: 'image' as const,
+    id: 'p',
+    width: 300,
+    height: 600,
+  });
+  const aspect = (id: string) => drawnAspect(doc, id, SERVED, made);
+
+  assert.equal(aspect('first'), 768 / 512);
+  assert.equal(aspect('second'), 768 / 512);
+  assert.equal(aspect('repaint'), 0.5);
+  // One side alone makes a square.
+  assert.equal(aspect('draw'), 1);
+  assert.equal(aspect('plain'), 1);
 });

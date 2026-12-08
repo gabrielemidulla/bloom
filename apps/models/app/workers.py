@@ -14,7 +14,7 @@ import binascii
 from collections.abc import AsyncIterator
 import io
 import json
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import responses
 import httpx
@@ -39,6 +39,14 @@ API_HEADER = "X-Bloom-Api"
 _BYTES_PER_PIXEL = 11
 # Beyond the pictures: progress events, notes, field names.
 _SLACK = 2**20
+# A picture's previews, when asked for: one a step of each of its two
+# passes at most (100 steps each), each a small WebP and its fields.
+_PREVIEWS = 2 * 100
+_PREVIEW_EVENT_BYTES = pictures.PREVIEW_BYTES + 256
+# A request's most pictures (`n`), and the longest schedule `sd-server`
+# makes, which a pass from a starting picture reports a part of.
+_MOST_PICTURES = 4
+_MOST_STEPS = 10_000
 # A refusal is a short document, sent at once.
 _PROBLEM_BYTES = 2**20
 _PROBLEM_SECONDS = 30
@@ -51,6 +59,25 @@ class _Progress(pydantic.BaseModel):
     type: Literal["image_generation.progress"]
     progress: Annotated[float, pydantic.Field(ge=0, le=1)]
     stage: str | None = None
+
+
+class _Preview(pydantic.BaseModel):
+    model_config = pydantic.ConfigDict(serialize_by_alias=True)
+
+    type: Literal["image_generation.preview"]
+    index: Annotated[int, pydantic.Field(ge=0, lt=_MOST_PICTURES)]
+    # A picture's passes: a hires fix has two.
+    pass_: Annotated[int, pydantic.Field(alias="pass", ge=1, le=2)]
+    step: Annotated[int, pydantic.Field(ge=1, le=_MOST_STEPS)]
+    total_steps: Annotated[int, pydantic.Field(ge=1, le=_MOST_STEPS)]
+    b64_json: Annotated[str, pydantic.Field(max_length=pictures.PREVIEW_BYTES)]
+    output_format: Literal["webp"]
+
+    @pydantic.model_validator(mode="after")
+    def _within(self) -> "_Preview":
+        if self.step > self.total_steps:
+            raise ValueError("a step past its pass")
+        return self
 
 
 class _Completed(schemas.ImageOut, schemas.ImageRecipe):
@@ -69,7 +96,7 @@ class _Failed(pydantic.BaseModel):
 
 _EVENT = pydantic.TypeAdapter(
     Annotated[
-        _Progress | _Completed | _Failed,
+        _Progress | _Preview | _Completed | _Failed,
         pydantic.Field(discriminator="type"),
     ]
 )
@@ -105,10 +132,11 @@ async def draw(
     }
     if unnamed:
         sent["X-Bloom-Unnamed"] = "true"
+    asked, previews = _forwarded(body, model)
     request = rt.client.build_request(
         "POST",
         f"{provider.base_url}/v1{path}",
-        json=body.model_dump(mode="json", exclude_unset=True),
+        json=asked,
         headers=sent,
         timeout=providers.TIMEOUT,
     )
@@ -148,7 +176,10 @@ async def draw(
         providers.record(rt.state, provider, None)
     # Its own answer says what it is; its headers are not trusted for it.
     kind = reply.headers.get("content-type", "").split(";")[0].strip()
-    limit = _limit(model, getattr(body, "n", 1))
+    count = getattr(body, "n", 1)
+    limit = _limit(model, count)
+    if previews:
+        limit += count * _PREVIEWS * _PREVIEW_EVENT_BYTES
     if getattr(body, "stream", False):
         if kind != "text/event-stream":
             await reply.aclose()
@@ -156,7 +187,15 @@ async def draw(
                 provider, "answered a request for events with something else."
             )
         return responses.StreamingResponse(
-            _events(provider, model, reply, variant, limit, deadline),
+            _events(
+                provider,
+                model,
+                reply,
+                variant,
+                count if previews else 0,
+                limit,
+                deadline,
+            ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             # Runs also when the client leaves midway, which cancels the
@@ -178,6 +217,20 @@ async def draw(
         _answer(provider, model, content, variant).model_dump_json(),
         media_type="application/json",
     )
+
+
+def _forwarded(
+    body: pydantic.BaseModel, model: state.RemoteModel
+) -> tuple[dict[str, Any], bool]:
+    """What a worker is sent of a request, and whether it asks for previews.
+
+    Only a worker whose catalog says it sends previews is asked for them:
+    one of an earlier release refuses the field, and draws without.
+    """
+    sent = body.model_dump(mode="json", exclude_unset=True)
+    if not model.previews:
+        sent.pop("previews", None)
+    return sent, bool(sent.get("previews"))
 
 
 def _limit(model: state.RemoteModel, count: int) -> int:
@@ -239,11 +292,36 @@ def _check_png(
         )
 
 
+def _check_preview(provider: state.Provider, sent: str) -> None:
+    """Refuses a preview that is not a WebP Bloom could have made.
+
+    It is decoded whole, as the page that shows it will: its size is read
+    first, so at most `PREVIEW_SIDE` squared pixels are.
+    """
+    try:
+        data = base64.b64decode(sent, validate=True)
+        with Image.open(io.BytesIO(data), formats=("WEBP",)) as picture:
+            width, height = picture.size
+            if max(width, height) <= pictures.PREVIEW_SIDE:
+                picture.load()
+    except (binascii.Error, ValueError, OSError, Image.DecompressionBombError):
+        raise providers.unexpected(
+            provider, "sent a preview that is no WebP."
+        ) from None
+    if max(width, height) > pictures.PREVIEW_SIDE:
+        raise providers.unexpected(
+            provider,
+            f"sent a preview of {width} × {height}, larger than Bloom "
+            "makes them.",
+        )
+
+
 async def _events(
     provider: state.Provider,
     model: state.RemoteModel,
     reply: httpx.Response,
     variant: str,
+    previewed: int,
     limit: int,
     deadline: float,
 ) -> AsyncIterator[bytes]:
@@ -251,12 +329,15 @@ async def _events(
 
     Only this Bloom's own events pass, re-serialized; anything else, or
     more than its pictures can weigh, ends the stream as a failure.
+    `previewed` is how many pictures previews were asked for, 0 for none.
     """
     try:
         async with asyncio.timeout_at(deadline):
             async for line in _lines(provider, reply, limit, _limit(model, 1)):
                 if line.startswith(b"data:"):
-                    yield b"data: " + _event(provider, model, line[5:], variant)
+                    yield b"data: " + _event(
+                        provider, model, line[5:], variant, previewed
+                    )
                     yield b"\n"
                 elif not line.strip():
                     yield b"\n"
@@ -312,6 +393,7 @@ def _event(
     model: state.RemoteModel,
     data: bytes,
     variant: str,
+    previewed: int,
 ) -> bytes:
     try:
         event = _EVENT.validate_json(data)
@@ -319,7 +401,13 @@ def _event(
         raise providers.unexpected(
             provider, "sent an event Bloom does not know."
         ) from None
-    if isinstance(event, _Completed):
+    if isinstance(event, _Preview):
+        if event.index >= previewed:
+            raise providers.unexpected(
+                provider, "sent a preview Bloom did not ask for."
+            )
+        _check_preview(provider, event.b64_json)
+    elif isinstance(event, _Completed):
         _check_png(provider, model, event.b64_json)
         event = event.model_copy(update={"variant": variant})
     elif isinstance(event, _Failed):

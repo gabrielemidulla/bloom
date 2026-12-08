@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 import bloom_sdk
+from bloom_sdk import inference
 from bloom_sdk import testing
 from tests import conftest
 
@@ -293,6 +294,72 @@ async def test_generate_image_streams_progress_and_returns_the_picture(
         "seed": 5,
         "stream": True,
     }
+
+
+async def test_generate_image_asks_for_previews_and_hands_them_on(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/generations",
+        lambda request: testing.image_reply(previews=[(1, 3, 4), (2, 1, 2)]),
+    )
+    seen: list[inference.ImagePreview] = []
+
+    async def on_preview(preview: inference.ImagePreview) -> None:
+        seen.append(preview)
+
+    await module.models.generate_image(
+        "painter", "a fox", on_preview=on_preview
+    )
+
+    assert seen == [
+        inference.ImagePreview(testing.PREVIEW, 1, 3, 4),
+        inference.ImagePreview(testing.PREVIEW, 2, 1, 2),
+    ]
+    assert seen[0].media_type == "image/webp"
+    assert conftest.json_body(core.requests[0])["previews"] is True
+
+
+async def test_an_on_preview_that_raises_never_stops_the_picture(
+    module: bloom_sdk.Module[conftest.Settings],
+    core: conftest.FakeCore,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/generations",
+        lambda request: testing.image_reply(previews=[(1, 1, 2), (1, 2, 2)]),
+    )
+    calls: list[int] = []
+
+    def on_preview(preview: inference.ImagePreview) -> None:
+        calls.append(preview.step)
+        raise RuntimeError("the page went away")
+
+    image = await module.models.generate_image(
+        "painter", "a fox", on_preview=on_preview
+    )
+
+    assert image.seed == 1
+    # Called no more once it raised, and said once.
+    assert calls == [1]
+    assert [r.levelname for r in caplog.records] == ["ERROR"]
+
+
+async def test_previews_sent_unasked_are_left_alone(
+    module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/graph",
+        lambda request: testing.image_reply(previews=[(1, 1, 1)]),
+    )
+
+    image = await module.models.generate_image_graph("painter", {})
+
+    assert image.seed == 1
+    assert "previews" not in conftest.json_body(core.requests[0])
 
 
 async def test_generate_image_sends_every_setting_and_says_what_was_used(

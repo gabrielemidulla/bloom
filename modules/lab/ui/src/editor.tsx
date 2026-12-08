@@ -167,6 +167,20 @@ function useHistory(initial: WorkflowIn) {
       };
     });
   }, []);
+  // A change of how the canvas looks, no step of undo: kept as undo and
+  // redo move through the others.
+  const keep = useCallback((update: (doc: WorkflowIn) => WorkflowIn) => {
+    setHistory(now => {
+      const next = update(now.present);
+      if (next === now.present) return now;
+      return {
+        ...now,
+        past: now.past.map(update),
+        present: next,
+        future: now.future.map(update),
+      };
+    });
+  }, []);
   const undo = useCallback(
     () =>
       setHistory(now =>
@@ -195,16 +209,21 @@ function useHistory(initial: WorkflowIn) {
       ),
     [],
   );
-  return {history, change, undo, redo};
+  return {history, change, keep, undo, redo};
 }
 
 /**
  * A run as its log tells it, from the start: what a run did is read again
  * on opening, and a dropped stream resumes after the last saved event.
+ * A run started here keeps what the one before showed of the nodes `doc`
+ * still has, until each shows anew.
  */
-function useRunView(run: Run | null): RunView | null {
+function useRunView(run: Run | null, doc: WorkflowIn): RunView | null {
   const bloom = useBloom();
   const [view, setView] = useState<RunView | null>(null);
+  const last = useRef<RunView | null>(null);
+  const nodes = useRef(doc.nodes);
+  nodes.current = doc.nodes;
   const id = run?.id;
   const state = run?.state;
   useEffect(() => {
@@ -214,7 +233,9 @@ function useRunView(run: Run | null): RunView | null {
     }
     let left = false;
     let reading: AbortController | undefined;
-    let current = started(state);
+    const kept = new Set(Object.keys(nodes.current ?? {}));
+    let current = started(state, last.current, kept);
+    last.current = current;
     setView(current);
 
     async function follow() {
@@ -235,6 +256,7 @@ function useRunView(run: Run | null): RunView | null {
             for await (const entry of readEntries(response)) {
               wait = RECONNECT_MS;
               current = apply(current, entry);
+              last.current = current;
               setView(current);
             }
           }
@@ -539,7 +561,7 @@ function Canvas({
     () => new Map(types.map(type => [type.type, type])),
     [types],
   );
-  const {history, change, undo, redo} = useHistory(initial);
+  const {history, change, keep, undo, redo} = useHistory(initial);
   const doc = history.present;
   const [nodes, setNodes] = useState<FlowNode[]>(() =>
     flowNodes(initial, byType, []),
@@ -558,7 +580,7 @@ function Canvas({
   const [changedElsewhere, setChangedElsewhere] = useState(false);
   const stale = useRef(false);
   const [run, setRun] = useState<Run | null>(lastRun);
-  const view = useRunView(run);
+  const view = useRunView(run, doc);
   const [problems, setProblems] = useState<Record<string, Problem[]>>({});
   const [adding, setAdding] = useState(false);
   // Where a node chosen from the menu goes, when the canvas was clicked.
@@ -774,6 +796,7 @@ function Canvas({
     run: view,
     problems,
     change,
+    keep,
     runTo: node => void start(node),
     duplicate: node => change(now => duplicate(now, node)[0]),
     remove: node => change(now => removeNodes(now, [node])),

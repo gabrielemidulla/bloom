@@ -369,7 +369,7 @@ export type Loras = {
  * type: Its type, e.g. `model.chat`; see `GET /node-types`.
  * version: The version of its type it was made with.
  * inputs: Its inputs by name: a literal, or a link to an output.
- * ui: Where it sits on the canvas.
+ * ui: Where it sits on the canvas, and how.
  */
 export type Node = {
     /**
@@ -386,7 +386,7 @@ export type Node = {
     inputs?: {
         [key: string]: Link | string | number | null;
     };
-    ui?: Position;
+    ui?: NodeUi;
 };
 
 /**
@@ -402,6 +402,7 @@ export type Node = {
  * failed).
  * progress: How far it is, from 0 to 1, when it says.
  * text: The text it has written so far, while a model writes.
+ * preview: The picture so far, while it samples one: live only.
  * outputs: What it made, once `done` or `cached`.
  * notes: What its model gave up or changed to make it, once `done`,
  * for people: a hires fix drawn smaller than asked, say.
@@ -428,6 +429,7 @@ export type NodeEvent = {
      * Text
      */
     text?: string | null;
+    preview?: Preview | null;
     /**
      * Outputs
      */
@@ -539,6 +541,33 @@ export type NodeType = {
      * It is one of ComfyUI's nodes, which the menu lists apart.
      */
     readonly advanced: boolean;
+};
+
+/**
+ * NodeUi
+ *
+ * How a node sits on the canvas.
+ *
+ * Attributes:
+ * x: Where, in canvas pixels.
+ * y: Where, in canvas pixels.
+ * pictures_hidden: Whether the pictures it shows under itself, what
+ * it made and its previews, are folded away. Left out when
+ * False.
+ */
+export type NodeUi = {
+    /**
+     * X
+     */
+    x?: number;
+    /**
+     * Y
+     */
+    y?: number;
+    /**
+     * Pictures Hidden
+     */
+    pictures_hidden?: boolean;
 };
 
 /**
@@ -725,19 +754,28 @@ export type PictureIn = {
 };
 
 /**
- * Position
+ * Preview
  *
- * Where a node sits on the canvas, in canvas pixels.
+ * A look at a picture while a node samples it; never saved.
+ *
+ * Attributes:
+ * data: A `data:` URL of a small WebP, at most 256 pixels a side.
+ * step: The sampling step it shows.
+ * total_steps: The steps of the node's pass.
  */
-export type Position = {
+export type Preview = {
     /**
-     * X
+     * Data
      */
-    x?: number;
+    data: string;
     /**
-     * Y
+     * Step
      */
-    y?: number;
+    step: number;
+    /**
+     * Total Steps
+     */
+    total_steps: number;
 };
 
 /**

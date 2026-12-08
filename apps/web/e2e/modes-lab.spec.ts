@@ -1,3 +1,6 @@
+import {Buffer} from 'node:buffer';
+import {crc32, deflateSync} from 'node:zlib';
+
 import {request} from '@playwright/test';
 import type {APIRequestContext, FrameLocator, Page} from '@playwright/test';
 
@@ -370,6 +373,151 @@ test('a node starter reads as ComfyUI throughout', async ({page, mode}) => {
       lab.getByRole('group', {name: new RegExp(`^${simple} “`)}),
     ).toHaveCount(0);
   }
+});
+
+/** A PNG of `width` by `height` whose pixels `colour` gives, as RGB. */
+function png(
+  width: number,
+  height: number,
+  colour: (x: number, y: number) => [number, number, number],
+): Buffer {
+  const rows = Buffer.alloc((width * 3 + 1) * height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      rows.set(colour(x, y), y * (width * 3 + 1) + 1 + x * 3);
+    }
+  }
+  const chunk = (kind: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(kind), data]);
+    const sizes = Buffer.alloc(8);
+    sizes.writeUInt32BE(data.length, 0);
+    sizes.writeUInt32BE(crc32(body), 4);
+    return Buffer.concat([sizes.subarray(0, 4), body, sizes.subarray(4)]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', header),
+    chunk('IDAT', deflateSync(rows)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/**
+ * The Inpaint (nodes) starter with its two pictures uploaded, saved and
+ * open: a soft photo, and a white disc on black where to repaint. Its
+ * prompt has the stand-in take a second a step.
+ */
+async function openInpaint(page: Page): Promise<FrameLocator> {
+  await openLab(page);
+  const upload = async (picture: Buffer) => {
+    const sent = await page.request.post('/api/modules/lab/pictures', {
+      data: {data: picture.toString('base64')},
+    });
+    expect(sent.ok()).toBe(true);
+    return ((await sent.json()) as {id: string}).id;
+  };
+  const photo = await upload(
+    png(384, 256, (x, y) => [200 - y / 4, 150 + x / 8, 120 + y / 3]),
+  );
+  const painted = await upload(
+    png(384, 256, (x, y) =>
+      Math.hypot(x - 192, y - 128) < 80 ? [255, 255, 255] : [0, 0, 0],
+    ),
+  );
+  const starters = (await (
+    await page.request.get('/api/modules/lab/starters')
+  ).json()) as {
+    id: string;
+    workflow: {nodes: Record<string, {inputs: Record<string, unknown>}>};
+  }[];
+  const {nodes} = starters.find(each => each.id === 'inpaint')!.workflow;
+  nodes.photo.inputs.image = photo;
+  nodes.painted.inputs.image = painted;
+  nodes.positive.inputs.text = 'Slowly, a vase of white tulips';
+  const made = await page.request.post('/api/modules/lab/workflows', {
+    data: {name: 'Tulips', nodes},
+  });
+  expect(made.ok()).toBe(true);
+  await page.reload();
+  const lab = page.frameLocator('iframe[title="Module"]');
+  await lab.getByRole('button', {name: /^Tulips/}).click();
+  return lab;
+}
+
+test('a KSampler previews its picture as it samples, and every picture node shows its own', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  const lab = await openInpaint(page);
+  const sampler = lab.getByRole('group', {name: 'KSampler “sampler”'});
+  const decode = lab.getByRole('group', {name: 'VAE Decode “decode”'});
+
+  await lab.getByRole('button', {name: 'Run', exact: true}).click();
+  // While it samples, the KSampler shows the picture coming and how far it
+  // is; the VAE Decode only that it works.
+  await expect(
+    sampler.getByRole('img', {name: /^Preview of “sampler”, step \d of 4$/}),
+  ).toBeVisible({timeout: 30_000});
+  await expect(sampler.getByRole('progressbar')).toBeVisible();
+  await expect(decode.getByRole('progressbar')).toHaveCount(0);
+  await expect(lab.getByRole('button', {name: 'Stop'})).toBeVisible();
+
+  // Then each node shows what it made: the mask as its black and white
+  // picture. The KSampler keeps its last preview while the page is open.
+  await expect(
+    decode.getByRole('button', {name: /^Open the picture of “decode”, /}),
+  ).toBeVisible({timeout: 30_000});
+  await expect(
+    lab
+      .getByRole('group', {name: 'Convert Image to Mask “mask”'})
+      .getByRole('button', {name: 'Open the mask of “mask”, 384 × 256'}),
+  ).toBeVisible();
+  await expect(
+    sampler.getByRole('img', {name: 'Preview of “sampler”, step 4 of 4'}),
+  ).toBeVisible();
+  // A node folded into the model manager's call has no picture of its own.
+  await expect(
+    lab
+      .getByRole('group', {name: 'VAE Encode “encode”'})
+      .getByRole('region', {name: /^Pictures of/}),
+  ).toHaveCount(0);
+
+  // Folded away, and so it stays: it is saved with the workflow.
+  const saved = page.waitForResponse(
+    response =>
+      response.request().method() === 'PUT' &&
+      response.url().includes('/api/modules/lab/workflows/'),
+  );
+  await decode
+    .getByRole('button', {name: 'Hide the pictures of “decode”'})
+    .click();
+  await expect(
+    decode.getByRole('button', {name: /^Open the picture of “decode”/}),
+  ).toHaveCount(0);
+  expect((await saved).ok()).toBe(true);
+  // How the canvas looks is no step of undo.
+  await expect(lab.getByRole('button', {name: 'Undo'})).toBeDisabled();
+  await page.reload();
+  const again = page.frameLocator('iframe[title="Module"]');
+  const shown = again
+    .getByRole('group', {name: 'VAE Decode “decode”'})
+    .getByRole('button', {name: 'Show the pictures of “decode”'});
+  await expect(shown).toHaveAttribute('aria-expanded', 'false');
+  // A preview is never kept: opened again, the KSampler shows none.
+  await expect(
+    again
+      .getByRole('group', {name: 'KSampler “sampler”'})
+      .getByRole('img', {name: /^Preview of/}),
+  ).toHaveCount(0);
+  await shown.click();
+  await expect(
+    again.getByRole('button', {name: /^Open the picture of “decode”/}),
+  ).toBeVisible();
 });
 
 /** The id of the picture a node drew in its workflow's last run. */

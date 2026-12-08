@@ -12,6 +12,7 @@ import io
 import json
 import logging
 import pathlib
+import random
 import struct
 import zlib
 
@@ -52,6 +53,8 @@ class _Worker:
         sent: Every request this Bloom sent it.
         down: Whether it cannot be reached.
         rotated: Whether its token changed since it was added.
+        older: Whether it is of the release before previews: its catalog
+            says nothing of them, and it refuses a request that asks.
     """
 
     def __init__(self, client: testclient.TestClient, engine: object) -> None:
@@ -60,6 +63,7 @@ class _Worker:
         self.sent: list[httpx.Request] = []
         self.down = False
         self.rotated = False
+        self.older = False
 
     def __call__(self, request: httpx.Request) -> httpx.Response | None:
         if request.url.host != "worker.test":
@@ -74,6 +78,8 @@ class _Worker:
         }
         if self.rotated:
             headers["authorization"] = "Bearer the-old-token"
+        if self.older and "previews" in json.loads(request.content or "{}"):
+            return httpx.Response(422, json={"detail": "extra_forbidden"})
         reply = self.client.request(
             request.method,
             request.url.path,
@@ -81,11 +87,16 @@ class _Worker:
             headers=headers,
             content=request.content,
         )
+        content = reply.content
+        if self.older and request.url.path == "/catalog":
+            said = json.loads(content)
+            del said["previews"]
+            content = json.dumps(said).encode()
         kept = ("content-type", "retry-after")
         return httpx.Response(
             reply.status_code,
             headers={k: v for k, v in reply.headers.items() if k in kept},
-            content=reply.content,
+            content=content,
         )
 
 
@@ -331,6 +342,46 @@ def test_the_workers_events_come_one_for_one(
     assert events[1]["stage"] == "sampling"
     assert events[2]["variant"] == _VARIANT
     assert events[2]["seed"] == 3
+
+
+def test_the_workers_previews_come_through(
+    client: testclient.TestClient, worker: _Worker
+) -> None:
+    _bound(client)
+    body = {**_IMAGE, "stream": True, "previews": True}
+
+    with client.stream("POST", "/v1/images/generations", json=body) as answer:
+        events = _events(answer)
+
+    assert [e["type"] for e in events] == [
+        "image_generation.progress",
+        "image_generation.progress",
+        "image_generation.preview",
+        "image_generation.completed",
+    ]
+    assert events[2]["pass"] == 1
+    assert events[2]["output_format"] == "webp"
+    assert json.loads(worker.sent[-1].content)["previews"] is True
+
+
+@pytest.mark.parametrize("path", ["/v1/images/generations", "/v1/images/graph"])
+def test_a_worker_of_the_release_before_draws_without_previews(
+    client: testclient.TestClient, worker: _Worker, path: str
+) -> None:
+    worker.older = True
+    _bound(client)
+    body = (
+        {**_IMAGE, "stream": True, "previews": True}
+        if path.endswith("generations")
+        else {**_graph(steps=2), "stream": True, "previews": True}
+    )
+
+    with client.stream("POST", path, json=body) as answer:
+        events = _events(answer)
+
+    assert events[-1]["type"] == "image_generation.completed"
+    assert "image_generation.preview" not in {e["type"] for e in events}
+    assert "previews" not in json.loads(worker.sent[-1].content)
 
 
 def test_the_worker_draws_a_graph(
@@ -798,6 +849,134 @@ def test_a_completed_event_out_of_range_ends_the_stream(
         events = _events(response)
 
     assert [e["code"] for e in events] == ["provider_error"]
+
+
+def _webp(
+    width: int, height: int, noise: bool = False, quality: int = 60
+) -> str:
+    if noise:
+        pixels = random.Random(0).randbytes(width * height * 3)
+        picture = Image.frombytes("RGB", (width, height), pixels)
+    else:
+        picture = Image.new("RGB", (width, height), "teal")
+    out = io.BytesIO()
+    picture.save(out, format="WEBP", quality=quality)
+    return base64.b64encode(out.getvalue()).decode()
+
+
+def _preview_event(sent: str, **change: object) -> bytes:
+    event = {
+        "type": "image_generation.preview",
+        "index": 0,
+        "pass": 1,
+        "step": 1,
+        "total_steps": 4,
+        "b64_json": sent,
+        "output_format": "webp",
+    } | change
+    return f"data: {json.dumps(event)}\n\n".encode()
+
+
+def _truncated_webp() -> str:
+    whole = base64.b64decode(_webp(64, 64, noise=True))
+    # Its header and size whole, its pixels cut short.
+    return base64.b64encode(whole[: len(whole) // 2]).decode()
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"index": 1},
+        {"pass": 3},
+        {"step": 0},
+        {"step": 5},
+        {"total_steps": 10_001, "step": 1},
+        {"b64_json": _truncated_webp()},
+    ],
+    ids=["index", "pass", "step0", "past", "schedule", "truncated"],
+)
+def test_a_preview_out_of_what_bloom_sends_ends_the_stream(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+    change: dict,
+) -> None:
+    _bound(client)
+    stream = _Stream(
+        [_preview_event(_webp(64, 64)), _preview_event(_webp(64, 64), **change)]
+    )
+    network.sources = _drawing(worker, _events_of(stream))
+    body = {**_IMAGE, "stream": True, "previews": True}
+
+    with client.stream("POST", "/v1/images/generations", json=body) as answer:
+        events = _events(answer)
+
+    assert [e["type"] for e in events] == ["image_generation.preview", "error"]
+
+
+def test_a_preview_not_asked_for_ends_the_stream(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    stream = _Stream([_preview_event(_webp(64, 64))])
+    network.sources = _drawing(worker, _events_of(stream))
+    body = {**_IMAGE, "stream": True}
+
+    with client.stream("POST", "/v1/images/generations", json=body) as answer:
+        events = _events(answer)
+
+    assert [e["type"] for e in events] == ["error"]
+    assert "did not ask" in events[0]["detail"]
+
+
+@pytest.mark.parametrize(
+    "b64_json",
+    [
+        base64.b64encode(conftest.PNG).decode(),
+        _webp(512, 128),
+        # Within its sides, past its bytes.
+        _webp(256, 256, noise=True, quality=100),
+    ],
+    ids=["png", "large", "heavy"],
+)
+def test_a_preview_bloom_could_not_have_made_ends_the_stream(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+    b64_json: str,
+) -> None:
+    _bound(client)
+    stream = _Stream([_preview_event(_webp(64, 64)), _preview_event(b64_json)])
+    network.sources = _drawing(worker, _events_of(stream))
+    body = {**_IMAGE, "stream": True, "previews": True}
+
+    with client.stream("POST", "/v1/images/generations", json=body) as answer:
+        events = _events(answer)
+
+    assert [e["type"] for e in events] == ["image_generation.preview", "error"]
+    assert events[1]["code"] == "provider_error"
+
+
+@pytest.mark.parametrize("previews", [True, False])
+def test_previews_asked_for_have_room_beyond_the_pictures(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+    previews: bool,
+) -> None:
+    _bound(client)
+    done = _completed_with(client, {})
+    # More than the picture's own bound, within that of its previews.
+    shown = [_preview_event(_webp(256, 256, noise=True))] * 100
+    network.sources = _drawing(worker, _events_of(_Stream([*shown, *done])))
+    body = {**_IMAGE, "stream": True, "previews": previews}
+
+    with client.stream("POST", "/v1/images/generations", json=body) as answer:
+        events = _events(answer)
+
+    assert (events[-1]["type"] == "image_generation.completed") is previews
 
 
 def test_a_streamed_picture_keeps_its_loras(

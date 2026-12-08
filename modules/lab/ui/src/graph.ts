@@ -4,6 +4,7 @@
  */
 
 import type {
+  ImageOutput,
   InputSpec,
   Link,
   Lora,
@@ -180,6 +181,70 @@ export function setInput(
   return withNode(doc, id, {...node, inputs});
 }
 
+/** Folds away the pictures a node shows under itself, or shows them. */
+export function setPicturesHidden(
+  doc: WorkflowIn,
+  id: string,
+  hidden: boolean,
+): WorkflowIn {
+  const node = doc.nodes?.[id];
+  if (!node) return doc;
+  const ui = {...node.ui};
+  // Left out when shown, as the module saves it.
+  if (hidden) ui.pictures_hidden = true;
+  else delete ui.pictures_hidden;
+  return withNode(doc, id, {...node, ui});
+}
+
+/**
+ * The proportions of the picture a node samples, width over height, so its
+ * place is kept before the first preview comes: a Generate image's size,
+ * or what a KSampler's latent comes from (an Empty Latent Image or Upscale
+ * Latent's size, or the picture a VAE Encode was given in this run).
+ * Square when it cannot be told.
+ */
+export function drawnAspect(
+  doc: WorkflowIn,
+  id: string,
+  types: Map<string, NodeType>,
+  made: (link: Link) => ImageOutput | undefined,
+): number {
+  const sized = (node: Node) => {
+    const side = (name: string) => {
+      const set = node.inputs?.[name];
+      if (typeof set === 'number' && set > 0) return set;
+      const spec = types.get(node.type)?.inputs?.find(i => i.name === name);
+      const value = spec?.field?.default;
+      return typeof value === 'number' && value > 0 ? value : undefined;
+    };
+    const width = side('width') ?? side('height');
+    const height = side('height') ?? width;
+    return width && height ? width / height : 1;
+  };
+  const seen = new Set<string>();
+  let at: string | undefined = id;
+  while (at !== undefined && !seen.has(at)) {
+    seen.add(at);
+    const node: Node | undefined = doc.nodes?.[at];
+    if (!node) break;
+    const inputs: Record<string, Value> = node.inputs ?? {};
+    switch (node.type) {
+      case 'model.generate_image':
+      case 'sd.empty_latent':
+      case 'sd.latent_upscale':
+        return sized(node);
+      case 'sd.vae_encode':
+      case 'sd.vae_encode_inpaint': {
+        const picture = isLink(inputs.pixels) && made(inputs.pixels);
+        return picture ? picture.width / picture.height : 1;
+      }
+    }
+    const from: Value | undefined = inputs.latent_image ?? inputs.samples;
+    at = isLink(from) ? from.from : undefined;
+  }
+  return 1;
+}
+
 export function connect(doc: WorkflowIn, wire: Wire): WorkflowIn {
   return setInput(doc, wire.to, wire.input, {
     from: wire.from,
@@ -228,7 +293,11 @@ export function duplicate(doc: WorkflowIn, id: string): [WorkflowIn, string] {
   const node = doc.nodes?.[id];
   if (!node) return [doc, id];
   const copy = freshId(doc, node.type);
-  const ui = {x: (node.ui?.x ?? 0) + 40, y: (node.ui?.y ?? 0) + 40};
+  const ui = {
+    ...node.ui,
+    x: (node.ui?.x ?? 0) + 40,
+    y: (node.ui?.y ?? 0) + 40,
+  };
   return [withNode(doc, copy, {...node, inputs: {...node.inputs}, ui}), copy];
 }
 
@@ -258,7 +327,10 @@ export function move(
   const nodes = {...doc.nodes};
   for (const [id, {x, y}] of places) {
     const node = nodes[id];
-    if (node) nodes[id] = {...node, ui: {x: Math.round(x), y: Math.round(y)}};
+    if (node) {
+      const ui = {...node.ui, x: Math.round(x), y: Math.round(y)};
+      nodes[id] = {...node, ui};
+    }
   }
   return {...doc, nodes};
 }

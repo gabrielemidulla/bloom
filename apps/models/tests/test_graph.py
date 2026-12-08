@@ -877,6 +877,18 @@ def test_a_graph_streams_as_images_do(client: testclient.TestClient) -> None:
     assert '"image_generation.completed"' in kinds[-1]
 
 
+def test_a_graph_streams_previews_when_asked(
+    client: testclient.TestClient,
+) -> None:
+    _bind(client)
+    body = {**_chain({"prompt": "a fox"}), "stream": True, "previews": True}
+
+    with client.stream("POST", "/v1/images/graph", json=body) as response:
+        kinds = [line for line in response.iter_lines() if line]
+
+    assert any('"image_generation.preview"' in line for line in kinds)
+
+
 def test_a_graph_refused_names_its_node_before_anything_loads(
     client: testclient.TestClient, engine: conftest.FakeEngine
 ) -> None:
