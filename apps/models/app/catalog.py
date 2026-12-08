@@ -123,11 +123,22 @@ class SourceFile(_Strict):
 
 
 class Source(_Strict):
-    """Where a variant's files come from: a pinned Hugging Face revision."""
+    """Where a variant's files come from: a pinned Hugging Face revision.
 
-    hf_repo: HfRepo
-    revision: Revision
+    A model added from the library (`Model.origin`) names none: its file
+    came from its source through the library, and only a shared file it
+    takes from the catalog (an SDXL VAE) names its own.
+    """
+
+    hf_repo: HfRepo | None = None
+    revision: Revision | None = None
     files: Annotated[list[SourceFile], pydantic.Field(min_length=1)]
+
+    @pydantic.model_validator(mode="after")
+    def _repo_with_revision(self) -> Self:
+        if (self.hf_repo is None) != (self.revision is None):
+            raise ValueError("give `hf_repo` and `revision` together")
+        return self
 
 
 class Experts(_Strict):
@@ -486,6 +497,20 @@ class Maker(_Strict):
     name: str
 
 
+class Origin(_Strict):
+    """Where a checkpoint added from the library came from.
+
+    Attributes:
+        source: `civitai` or `hf`.
+        url: Its page there, for people.
+        entry: Its library entry, which deleting the model deletes.
+    """
+
+    source: Literal["civitai", "hf"]
+    url: str
+    entry: str
+
+
 class Model(_Strict):
     """A catalog entry.
 
@@ -501,14 +526,17 @@ class Model(_Strict):
         context_max: Longest context it supports, in tokens.
         dimensions: Embedding size; required for `embed` models.
         image: Generation defaults; required for `image` models.
-        family: `image` only: the family of models whose LoRAs it takes,
-            one of `lora.FAMILIES`.
+        family: `image` only: its architecture, one of `lora.FAMILIES`:
+            the LoRAs it takes, and the memory and settings a checkpoint
+            of the family added from the library starts from.
         sampling: Sampling a chat model's publisher recommends, used for
             what a request does not set.
         description: One clause for people choosing a model, at most 70
             characters, without hardware advice (the fit says that).
         details: The longer description, shown with its builds.
         variants: Runnable forms, at least one.
+        origin: For a checkpoint added from the library, where it came
+            from; None for the catalog's own models.
     """
 
     id: Id
@@ -526,6 +554,7 @@ class Model(_Strict):
     description: str
     details: str | None = None
     variants: Annotated[list[Variant], pydantic.Field(min_length=1)]
+    origin: Origin | None = None
 
     @pydantic.model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -580,6 +609,24 @@ class _File(_Strict):
     models: list[Model] = []
     roles: dict[RoleName, RoleDefault] = {}
 
+    @pydantic.model_validator(mode="after")
+    def _from_hugging_face(self) -> Self:
+        # Only the library adds a model from elsewhere: a catalog file's
+        # every file downloads from a pinned Hugging Face revision.
+        for model in self.models:
+            if model.origin is not None:
+                raise ValueError(f"{model.id}: `origin` is the library's")
+            for variant in model.variants:
+                if any(
+                    not (file.hf_repo or variant.source.hf_repo)
+                    for file in variant.source.files
+                ):
+                    raise ValueError(
+                        f"{variant.id}: give `source.hf_repo` and "
+                        "`source.revision`"
+                    )
+        return self
+
 
 class CatalogError(Exception):
     """The catalog cannot be loaded; the message names the file and field."""
@@ -625,6 +672,34 @@ class Catalog:
     def variant(self, variant_id: str) -> tuple[Model, Variant] | None:
         """Returns the model and variant with this variant id, if any."""
         return self._variants.get(variant_id)
+
+    def put(self, model: Model) -> None:
+        """Adds a checkpoint from the library, or replaces it.
+
+        Raises:
+            CatalogError: Its id, or a variant's, is another model's.
+        """
+        known = self.models.get(model.id)
+        if known is not None and known.origin is None:
+            raise CatalogError(f"Model id {model.id!r} is the catalog's.")
+        for variant in model.variants:
+            found = self._variants.get(variant.id)
+            if found is not None and found[0].id != model.id:
+                raise CatalogError(f"Variant id {variant.id!r} is taken.")
+        if known is not None:
+            self.drop(model.id)
+        self.models[model.id] = model
+        for variant in model.variants:
+            self._variants[variant.id] = (model, variant)
+
+    def drop(self, model_id: str) -> None:
+        """Removes a checkpoint the library added; nothing if not there."""
+        model = self.models.get(model_id)
+        if model is None or model.origin is None:
+            return
+        del self.models[model_id]
+        for variant in model.variants:
+            self._variants.pop(variant.id, None)
 
 
 def load(directories: list[pathlib.Path]) -> Catalog:

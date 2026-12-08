@@ -23,6 +23,7 @@ import httpx
 from PIL import Image
 import pytest
 
+from app import hardware
 from app import ledger
 from app import library
 from app import problems
@@ -214,9 +215,10 @@ def catalog_dir(
 ) -> pathlib.Path:
     """The test catalog with two SDXL models, its painter one of SD 3.5.
 
-    `painter-xl` is SDXL's own layers; `painter-small` claims SDXL but has
-    a pruned SD 1.5's, so SDXL LoRAs miss half of it. Bloom takes no LoRAs
-    for SD 3.5.
+    `painter-xl` is SDXL's own layers, in one `model` file with a VAE from
+    another repository, as SDXL Lightning is: the model SDXL checkpoints
+    start from. `painter-small` claims SDXL but has a pruned SD 1.5's, so
+    SDXL LoRAs miss half of it. Bloom takes no LoRAs for SD 3.5.
     """
     found = json.loads((catalog_dir / "test.yaml").read_text())
     painter = next(m for m in found["models"] if m["id"] == "painter")
@@ -241,11 +243,26 @@ def catalog_dir(
             "path": "unet.safetensors",
             "bytes": len(content),
             "sha256": hashlib.sha256(content).hexdigest(),
-            "component": "diffusion_model",
+            "component": "model"
+            if model_id == "painter-xl"
+            else "diffusion_model",
         }
+        if model_id == "painter-xl":
+            variant["source"]["files"][1:] = [_VAE]
         found["models"].append(extra)
     (catalog_dir / "test.yaml").write_text(json.dumps(found))
     return catalog_dir
+
+
+_VAE_BYTES = conftest.FILES["org/vae"]["vae/model.safetensors"]
+_VAE = {
+    "path": "vae/model.safetensors",
+    "bytes": len(_VAE_BYTES),
+    "sha256": hashlib.sha256(_VAE_BYTES).hexdigest(),
+    "component": "vae",
+    "hf_repo": "org/vae",
+    "revision": conftest.REVISION,
+}
 
 
 def _settings(client: testclient.TestClient, **change: object) -> dict:
@@ -582,7 +599,7 @@ def test_offer_says_what_a_file_is_before_it_downloads(
 @pytest.mark.parametrize(
     ("model", "version", "file", "code"),
     [
-        ({"type": "Checkpoint"}, {}, {}, "not_a_lora"),
+        ({"type": "Controlnet"}, {}, {}, "kind_unsupported"),
         ({"mode": "Archived"}, {}, {}, "version_unavailable"),
         ({"mode": "TakenDown"}, {}, {}, "version_unavailable"),
         ({"poi": True}, {}, {}, "real_person"),
@@ -818,11 +835,9 @@ def test_an_import_trusts_the_layers_over_the_sources_family(
 
     done = _add(client, "civitai", version)
 
-    assert done["error"]["code"] == "lora_incompatible"
-    assert (
-        "made for SD 1.5, though its page says SDXL"
-        in (done["error"]["detail"])
-    )
+    assert done["status"] == "completed", done
+    entry = client.get("/library/entries").json()[0]
+    assert (entry["family"], entry["trained_on"]) == ("sd1", "SDXL 1.0")
 
 
 def test_an_import_refuses_a_lora_that_misses_an_installed_model(
@@ -1843,3 +1858,364 @@ def test_a_graphs_lora_for_another_model_is_refused_on_its_node(
         "lora_incompatible",
         "lora",
     )
+
+
+# Checkpoints.
+
+
+def _checkpoint(
+    sources: Sources,
+    fixture: str = "checkpoint-sdxl",
+    *,
+    model: dict | None = None,
+    file: dict | None = None,
+    **version: object,
+) -> str:
+    """Serves a recorded checkpoint as a Civitai Illustrious version."""
+    found = sources.add_civitai(
+        loras.checkpoint(fixture),
+        model={"type": "Checkpoint", **(model or {})},
+        **{"baseModel": "Illustrious", "baseModelType": "Standard", **version},
+    )
+    sources.versions[int(found)]["files"][0].update(file or {})
+    return found
+
+
+def _checkpoint_page(sources: Sources) -> None:
+    """Makes Civitai's search answer with checkpoints of every sort."""
+    page = copy.deepcopy(sources.search)
+    shapes = [
+        ("Illustrious", "Standard", "Model", "SafeTensor"),
+        ("SDXL 1.0", "Inpainting", "Model", "SafeTensor"),
+        ("Pony", "Standard", "Diffusion Model", "SafeTensor"),
+        ("SD 1.5", "Standard", "Model", "PickleTensor"),
+    ]
+    for item, (base, built, kind, form) in zip(
+        page["items"], shapes, strict=True
+    ):
+        item.update(type="Checkpoint", nsfwLevel=1)
+        version = item["modelVersions"][0]
+        version.update(baseModel=base, baseModelType=built)
+        version["files"][0].update(type=kind, metadata={"format": form})
+    sources.search = page
+
+
+def test_a_checkpoint_search_asks_civitai_for_checkpoints(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _checkpoint_page(sources)
+
+    reply = client.get("/library/search", params={"kind": "checkpoint"})
+
+    assert reply.status_code == 200, reply.text
+    # Only the whole, SafeTensors one that draws from a prompt.
+    assert [(c["kind"], c["family"]) for c in reply.json()["items"]] == [
+        ("checkpoint", "sdxl")
+    ]
+    sent = sources.requests[0].url.params
+    assert sent.get_list("types") == ["Checkpoint"]
+    assert "Illustrious" in sent.get_list("baseModels")
+    assert "SD 1.5" in sent.get_list("baseModels")
+    assert "Flux.1 D" not in sent.get_list("baseModels")
+
+
+@pytest.mark.parametrize(
+    ("params", "code"),
+    [
+        ({"source": "hf"}, "filter_unsupported"),
+        ({"lora_type": "locon"}, "filter_unsupported"),
+        ({"family": "flux1"}, "family_unsupported"),
+    ],
+)
+def test_a_checkpoint_search_bloom_cannot_answer_is_refused(
+    client: testclient.TestClient,
+    sources: Sources,
+    params: dict,
+    code: str,
+) -> None:
+    reply = client.get(
+        "/library/search", params={"kind": "checkpoint", **params}
+    )
+
+    assert reply.status_code == 400
+    assert reply.json()["code"] == code
+    assert not sources.requests
+
+
+def test_a_checkpoint_offer_says_how_it_draws_and_what_it_costs(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    found = _checkpoint(sources)
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+
+    assert offer["refusal"] is None
+    assert (offer["kind"], offer["family"]) == ("checkpoint", "sdxl")
+    assert offer["trained_on"] == "Illustrious"
+    assert (offer["image"]["size"], offer["image"]["steps"]) == (1024, 25)
+    # The shared VAE downloads beside it, and counts against the disk.
+    assert offer["vae_bytes"] == len(_VAE_BYTES)
+    assert offer["disk_free_after_bytes"] == (
+        offer["disk_free_bytes"] - offer["bytes"] - len(_VAE_BYTES)
+    )
+
+
+def test_a_distilled_checkpoint_offer_starts_at_few_steps(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    found = _checkpoint(sources, baseModel="SDXL Lightning")
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+
+    assert (offer["image"]["steps"], offer["image"]["cfg_scale"]) == (8, 2)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"file": {"metadata": {"format": "PickleTensor"}}}, "unsafe_format"),
+        ({"file": {"virusScanResult": "Danger"}}, "scan_failed"),
+        ({"file": {"metadata": {"format": "GGUF"}}}, "checkpoint_unsupported"),
+        ({"file": {"type": "Diffusion Model"}}, "checkpoint_unsupported"),
+        ({"baseModelType": "Inpainting"}, "checkpoint_unsupported"),
+        ({"baseModelType": "Refiner"}, "checkpoint_unsupported"),
+        ({"baseModel": "Flux.1 D"}, "family_unsupported"),
+        ({"baseModel": "Anima"}, "family_unsupported"),
+        # The test catalog has no SD 1.5 model to start its memory from.
+        ({"baseModel": "SD 1.5"}, "family_unmeasured"),
+        ({"model": {"poi": True}}, "real_person"),
+        ({"model": {"nsfwLevel": 8}}, "too_mature"),
+        ({"model": {"minor": True, "nsfwLevel": 4}}, "minor_mature"),
+    ],
+)
+def test_a_checkpoint_bloom_will_not_add_is_refused(
+    client: testclient.TestClient,
+    sources: Sources,
+    change: dict,
+    code: str,
+) -> None:
+    found = _checkpoint(sources, **change)
+
+    offer = client.get(f"/library/sources/civitai/versions/{found}").json()
+    reply = client.post(
+        "/library/imports", json={"source": "civitai", "id": found}
+    )
+
+    assert offer["refusal"]["code"] == code
+    assert reply.status_code == 409
+    assert reply.json()["code"] == code
+    if code == "family_unsupported":
+        assert "checkpoint" in offer["refusal"]["detail"]
+
+
+def test_an_added_checkpoint_is_a_catalog_model_with_the_shared_vae(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    done = _add(client, "civitai", _checkpoint(sources))
+
+    assert done["status"] == "completed", done
+    assert done["kind"] == "checkpoint"
+    entry_id = done["entry"]
+    entry = client.get("/library/entries").json()[0]
+    assert (entry["kind"], entry["family"]) == ("checkpoint", "sdxl")
+    assert entry["own_vae"] is False
+    model = next(
+        m
+        for m in client.get("/catalog").json()["models"]
+        if m["id"] == entry_id
+    )
+    assert model["origin"]["source"] == "civitai"
+    assert model["origin"]["entry"] == entry_id
+    assert (model["logo"], model["family"]) == ("civitai", "sdxl")
+    variant = model["variants"][0]
+    assert variant["downloaded"] is True
+    assert [f["component"] for f in variant["source"]["files"]] == [
+        "model",
+        "vae",
+    ]
+    # Never measured: the painter's overhead (none), and its least, 2,000,
+    # held to the whole want of a file far smaller than the painter's.
+    memory = variant["memory"]
+    assert memory["overhead_mb"] == 0
+    assert memory["min_mb"] == memory["weights_mb"]
+    assert variant["memory"]["one_piece"] is False
+
+
+def test_a_checkpoint_may_draw_with_its_own_vae(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    reply = client.post(
+        "/library/imports",
+        json={"source": "civitai", "id": _checkpoint(sources), "own_vae": True},
+    )
+    done = _wait(client, reply.json()["id"])
+
+    assert done["status"] == "completed", done
+    assert done["bytes_total"] == len(loras.checkpoint("checkpoint-sdxl"))
+    model = next(
+        m
+        for m in client.get("/catalog").json()["models"]
+        if m["id"] == done["entry"]
+    )
+    files = model["variants"][0]["source"]["files"]
+    assert [f["component"] for f in files] == ["model"]
+
+
+@pytest.mark.parametrize(
+    ("fixture", "code"),
+    [
+        ("checkpoint-sd1-inpainting", "checkpoint_unsupported"),
+        ("checkpoint-sdxl-vpred", "checkpoint_unsupported"),
+        ("checkpoint-sdxl-refiner", "checkpoint_unsupported"),
+        # Its page says Illustrious; its layers are SD 1.5's, and the test
+        # catalog has no SD 1.5 model.
+        ("checkpoint-sd1", "family_unmeasured"),
+        ("lora-sdxl", "checkpoint_unrecognized"),
+    ],
+)
+def test_an_import_trusts_a_checkpoints_layers(
+    client: testclient.TestClient,
+    sources: Sources,
+    data_dir: pathlib.Path,
+    fixture: str,
+    code: str,
+) -> None:
+    content = (
+        loras.lora(fixture)
+        if fixture.startswith("lora")
+        else loras.checkpoint(fixture)
+    )
+    found = sources.add_civitai(
+        content,
+        model={"type": "Checkpoint"},
+        baseModel="Illustrious",
+        baseModelType="Standard",
+    )
+
+    done = _add(client, "civitai", found)
+
+    assert done["status"] == "failed"
+    assert done["error"]["code"] == code
+    assert "Its page says Illustrious" in done["error"]["detail"] or (
+        code == "family_unmeasured"
+    )
+    assert not client.get("/library/entries").json()
+    blob = data_dir / "blobs" / "sha256" / hashlib.sha256(content).hexdigest()
+    assert not blob.exists()
+
+
+def test_a_checkpoint_in_use_is_not_deleted(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    entry_id = _add(client, "civitai", _checkpoint(sources))["entry"]
+    bound = client.put("/roles/image.default", json={"variant": entry_id})
+    assert bound.status_code == 200, bound.text
+
+    refused = client.delete(f"/library/entries/{entry_id}")
+    by_storage = client.delete(f"/storage/{entry_id}")
+    client.put("/roles/image.default", json={"variant": "painter-q4"})
+    deleted = client.delete(f"/library/entries/{entry_id}")
+
+    assert refused.status_code == 409
+    assert refused.json()["code"] == "in_use"
+    assert "image.default" in refused.json()["detail"]
+    assert by_storage.status_code == 409
+    assert deleted.status_code == 204
+    assert entry_id not in {
+        m["id"] for m in client.get("/catalog").json()["models"]
+    }
+    blob = data_dir / "blobs" / "sha256"
+    checkpoint_sha = hashlib.sha256(
+        loras.checkpoint("checkpoint-sdxl")
+    ).hexdigest()
+    assert not (blob / checkpoint_sha).exists()
+    # The shared VAE is the catalog's; it stays.
+    assert (blob / _VAE["sha256"]).exists()
+
+
+def test_a_checkpoint_deleted_from_storage_leaves_the_library(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    entry_id = _add(client, "civitai", _checkpoint(sources))["entry"]
+
+    reply = client.delete(f"/storage/{entry_id}")
+
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["freed_bytes"] == len(
+        loras.checkpoint("checkpoint-sdxl")
+    )
+    assert not client.get("/library/entries").json()
+
+
+def test_a_checkpoints_file_is_never_downloaded_but_by_an_import(
+    client: testclient.TestClient, sources: Sources, data_dir: pathlib.Path
+) -> None:
+    entry_id = _add(client, "civitai", _checkpoint(sources))["entry"]
+    sha = hashlib.sha256(loras.checkpoint("checkpoint-sdxl")).hexdigest()
+    (data_dir / "blobs" / "sha256" / sha).unlink()
+
+    reply = client.post("/downloads", json={"variant": entry_id})
+
+    assert reply.status_code == 409
+    assert reply.json()["code"] == "entry_file_missing"
+
+
+def test_a_checkpoint_comes_back_after_a_restart(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    entry_id = _add(client, "civitai", _checkpoint(sources))["entry"]
+    rt = client.app.state.runtime
+    again = library.Library(
+        rt.settings.data_dir,
+        rt.catalog,
+        rt.store,
+        rt.state,
+        rt.client,
+        None,
+        conftest.HF,
+    )
+
+    assert again.entries[entry_id].kind == "checkpoint"
+    assert rt.catalog.models[entry_id].origin is not None
+
+
+def test_a_checkpoint_learns_its_first_pictures_peak(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    entry_id = _add(client, "civitai", _checkpoint(sources))["entry"]
+    rt = client.app.state.runtime
+    weights = rt.catalog.models[entry_id].variants[0].memory.weights_mb
+
+    for held in (3000, 9000, 4000):
+        assert rt.library.learning(entry_id)
+        rt.library.learn(entry_id, held)
+
+    assert not rt.library.learning(entry_id)
+    memory = rt.catalog.models[entry_id].variants[0].memory
+    # The most it held, plus 10%.
+    assert memory.weights_mb + memory.overhead_mb == 9900
+    assert weights == memory.weights_mb
+
+
+def test_a_checkpoint_is_measured_while_it_draws(
+    client: testclient.TestClient,
+    sources: Sources,
+    engine: conftest.FakeEngine,
+) -> None:
+    entry_id = _add(client, "civitai", _checkpoint(sources))["entry"]
+    client.put("/roles/image.default", json={"variant": entry_id})
+    rt = client.app.state.runtime
+    seen: list[str] = []
+    rt.usage = lambda device, pids: (
+        seen.append(device)
+        or hardware.Usage(
+            total_mb=12_288, used_mb=5000, held_mb=dict.fromkeys(pids, 5000)
+        )
+    )
+
+    reply = _draw(client)
+
+    assert reply.status_code == 200, reply.text
+    assert seen and set(seen) == {"cuda:0"}
+    assert rt.library.entries[entry_id].learned_mb == 5000
+    assert rt.library.entries[entry_id].learned_pictures == 1

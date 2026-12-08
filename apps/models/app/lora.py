@@ -37,7 +37,7 @@ Part = Literal["model", "text_encoder"]
 
 @dataclasses.dataclass(frozen=True)
 class Family:
-    """A model family, as LoRAs are made for it.
+    """A model family, as LoRAs and checkpoints are made for it.
 
     Attributes:
         id: Its id in the catalog (`family`).
@@ -47,6 +47,10 @@ class Family:
         loras: Whether Bloom offers LoRAs for it: its engine at the pin
             applies them, and Bloom can check a file's fit.
         why_not: Why it takes none, said to people, when it does not.
+        checkpoints: Whether Bloom offers single-file checkpoints of it:
+            one file holding the diffusion model, its text encoders and
+            its VAE, which the engine at the pin runs as it is.
+        why_no_checkpoints: Why it offers none, when it does not.
     """
 
     id: str
@@ -55,6 +59,12 @@ class Family:
     hf: tuple[str, ...] = ()
     loras: bool = True
     why_not: str = ""
+    checkpoints: bool = False
+    why_no_checkpoints: str = (
+        "Its checkpoints on Civitai mostly hold the diffusion model alone, "
+        "without the text encoders and VAE it needs beside it; Bloom adds "
+        "single-file SD 1.5 and SDXL checkpoints for now."
+    )
 
 
 FAMILIES: dict[str, Family] = {
@@ -63,8 +73,18 @@ FAMILIES: dict[str, Family] = {
         Family(
             "sdxl",
             "SDXL",
-            ("SDXL 1.0", "Pony", "Illustrious", "NoobAI", "SDXL Lightning"),
+            (
+                "SDXL 1.0",
+                "Pony",
+                "Illustrious",
+                "NoobAI",
+                "SDXL Lightning",
+                "SDXL Hyper",
+                "SDXL 1.0 LCM",
+                "SDXL Distilled",
+            ),
             ("stabilityai/stable-diffusion-xl-base-1.0",),
+            checkpoints=True,
         ),
         Family(
             "flux1",
@@ -104,10 +124,12 @@ FAMILIES: dict[str, Family] = {
         Family(
             "sd1",
             "SD 1.5",
-            ("SD 1.5",),
-            ("stable-diffusion-v1-5/stable-diffusion-v1-5",),
-            loras=False,
-            why_not="Bloom's catalog has no SD 1.5 model to apply them to.",
+            ("SD 1.5", "SD 1.5 LCM", "SD 1.5 Hyper", "SD 1.4"),
+            (
+                "stable-diffusion-v1-5/stable-diffusion-v1-5",
+                "runwayml/stable-diffusion-v1-5",
+            ),
+            checkpoints=True,
         ),
         Family(
             "sdxs",
@@ -115,6 +137,8 @@ FAMILIES: dict[str, Family] = {
             loras=False,
             why_not="SDXS is a pruned SD 1.5: SD 1.5 LoRAs miss most of the "
             "layers they change.",
+            why_no_checkpoints="SDXS is one model, not a family people "
+            "make checkpoints of.",
         ),
         Family(
             "sd3",
@@ -122,6 +146,8 @@ FAMILIES: dict[str, Family] = {
             ("SD 3.5 Medium",),
             loras=False,
             why_not="Bloom cannot yet check that a LoRA fits SD 3.5.",
+            why_no_checkpoints="Bloom cannot yet check what an SD 3.5 "
+            "checkpoint holds.",
         ),
     )
 }

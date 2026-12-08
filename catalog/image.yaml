@@ -62,6 +62,59 @@
 # one is measured at a 24 GB grant.
 
 models:
+  - id: sd1.5
+    name: Stable Diffusion 1.5
+    family: sd1
+    maker: {id: runway, name: Runway}
+    capability: image
+    license: {spdx: LicenseRef-CreativeML-OpenRAIL-M, commercial: true}
+    image:
+      size: 512
+      steps: 20
+      max_steps: 50
+      cfg_scale: 8
+      max_cfg_scale: 15
+      negative_prompt: true
+      # Not `lcm`: it needs a model distilled for it.
+      samplers: [euler, euler_a, heun, dpm2, dpm++2s_a, dpm++2m, dpm++2mv2, ipndm, ipndm_v, ddim_trailing, tcd, lms, dpm++2m_sde, er_sde, res_multistep]
+      sampler: euler
+      schedulers: [discrete, karras, exponential, ays, gits, sgm_uniform, simple, smoothstep, kl_optimal, beta]
+      scheduler: discrete
+      init_image: true
+      strength: 0.75
+      mask: true
+      # CLIP ViT-L's 12 layers.
+      clip_skip: 12
+    description: The classic 512-pixel model; the largest world of styles.
+    details: >-
+      Stable Diffusion 1.5, the base most community checkpoints and LoRAs
+      grew from: 512-pixel pictures, a negative prompt and real guidance.
+    variants:
+      - id: sd1.5-fp16
+        engine: sdcpp
+        source:
+          hf_repo: Comfy-Org/stable-diffusion-1.5
+          revision: 9cfd069101959ca3828bf9c04a4419870832b74f
+          files:
+            - path: v1-5-pruned-emaonly-fp16.safetensors
+              bytes: 2132696762
+              sha256: e9476a13728cd75d8279f6ec8bad753a66a1957ca375a1464dc63b37db6e3916
+              component: model
+        # Measured at a grant of 6,034: one piece 2,946, 4.3 s for 20
+        # steps (7.9 cold); RSS 1,029. At min_mb 2,048, tiled, 1,734, 16.7 s,
+        # RSS 1,803 (at 1,536 it still drew: 1,226, 18.5 s, RSS 2,295). The
+        # want, 3,634, is 688 more than the one-piece peak. Every
+        # sampler and scheduler listed drew a sound picture at the pin.
+        memory:
+          weights_mb: 2034
+          overhead_mb: 1600
+          min_mb: 2048
+          ram_mb: 1280
+          min_ram_mb: 3328
+          one_piece: true
+        devices: [cuda, metal, cpu]
+        quality: 1
+
   - id: sdxs-512
     name: SDXS 512
     family: sdxs

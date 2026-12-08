@@ -285,6 +285,7 @@ def test_only_measured_image_models_decode_in_one_piece() -> None:
         for variant in model.variants
         if variant.memory.one_piece
     } == {
+        "sd1.5-fp16",
         "sdxs-512-dreamshaper",
         "sdxl-lightning-4step-fp16",
         "sd3.5-medium-q4_0",
