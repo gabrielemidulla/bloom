@@ -112,12 +112,58 @@ export function AddNode({
       type="button"
       onClick={() => choose(other)}
       className={cn(
-        'mx-1 mt-2 rounded-full px-3 py-1.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:bg-accent hover:text-foreground',
-        found.rows.length ? 'self-start' : 'self-center',
+        'rounded-full px-3 py-1.5 text-caption text-muted-foreground transition-colors duration-(--duration-fast) ease-out hover:bg-accent hover:text-foreground',
+        found.rows.length && 'mx-1 mt-2 self-start',
       )}
     >
       {found.elsewhere} more in {NAME[other]}
     </button>
+  );
+
+  const list = (
+    <div id={`${id}-list`} role="listbox" aria-label={`${NAME[set]} nodes`}>
+      {found.groups.map(group => (
+        <div
+          key={group.category}
+          role="group"
+          aria-labelledby={`${id}-${group.category}`}
+        >
+          <p
+            id={`${id}-${group.category}`}
+            className="px-3 pt-3 pb-1.5 text-xs font-medium text-muted-foreground"
+          >
+            {group.category}
+          </p>
+          {group.types.map(type => (
+            <div
+              key={type.type}
+              id={`${id}-${type.type}`}
+              role="option"
+              aria-selected={type === highlighted}
+              onMouseMove={() => setPicked(type.type)}
+              onClick={() => add(type)}
+              className={cn(
+                'flex cursor-pointer gap-3 rounded-lg px-3 transition-colors duration-(--duration-fast) ease-out',
+                phone ? 'items-baseline py-2.5' : 'h-9 items-center',
+                type === highlighted && 'bg-accent',
+              )}
+            >
+              <Dot socket={type.outputs?.[0]?.type} />
+              {phone ? (
+                <span className="flex min-w-0 flex-col">
+                  <span className="font-medium">{type.title}</span>
+                  <span className="text-caption text-muted-foreground">
+                    {type.description}
+                  </span>
+                </span>
+              ) : (
+                <span className="truncate">{type.title}</span>
+              )}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 
   return (
@@ -196,75 +242,35 @@ export function AddNode({
             className="sm:w-52"
           />
         </div>
-        <div className="flex min-h-0 flex-1">
-          <div
-            className={cn(
-              'flex min-h-0 flex-col overflow-y-auto p-2',
-              phone ? 'flex-1' : 'w-70 shrink-0 border-r',
-            )}
-          >
-            <div
-              id={`${id}-list`}
-              role="listbox"
-              aria-label={`${NAME[set]} nodes`}
-            >
-              {found.groups.map(group => (
-                <div
-                  key={group.category}
-                  role="group"
-                  aria-labelledby={`${id}-${group.category}`}
-                >
-                  <p
-                    id={`${id}-${group.category}`}
-                    className="px-3 pt-3 pb-1.5 text-xs font-medium text-muted-foreground"
-                  >
-                    {group.category}
-                  </p>
-                  {group.types.map(type => (
-                    <div
-                      key={type.type}
-                      id={`${id}-${type.type}`}
-                      role="option"
-                      aria-selected={type === highlighted}
-                      onMouseMove={() => setPicked(type.type)}
-                      onClick={() => add(type)}
-                      className={cn(
-                        'flex cursor-pointer gap-3 rounded-lg px-3 transition-colors duration-(--duration-fast) ease-out',
-                        phone ? 'items-baseline py-2.5' : 'h-9 items-center',
-                        type === highlighted && 'bg-accent',
-                      )}
-                    >
-                      <Dot socket={type.outputs?.[0]?.type} />
-                      {phone ? (
-                        <span className="flex min-w-0 flex-col">
-                          <span className="font-medium">{type.title}</span>
-                          <span className="text-caption text-muted-foreground">
-                            {type.description}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="truncate">{type.title}</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-            {found.rows.length === 0 && (
-              <p className="px-3 pt-8 pb-2 text-center text-muted-foreground">
-                {found.elsewhere
-                  ? `No ${set} node does that.`
-                  : 'No node does that yet.'}
-              </p>
-            )}
+        {found.rows.length === 0 ? (
+          // Nothing to describe: what was not found, across the whole body.
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+            {list}
+            <p className="text-muted-foreground">
+              {found.elsewhere
+                ? `No ${set} node does that.`
+                : 'No node does that yet.'}
+            </p>
             {switcher}
           </div>
-          {!phone && (
-            <div className="min-w-0 flex-1 overflow-y-auto p-6">
-              {highlighted && <About type={highlighted} />}
+        ) : (
+          <div className="flex min-h-0 flex-1">
+            <div
+              className={cn(
+                'flex min-h-0 flex-col overflow-y-auto p-2',
+                phone ? 'flex-1' : 'w-70 shrink-0 border-r',
+              )}
+            >
+              {list}
+              {switcher}
             </div>
-          )}
-        </div>
+            {!phone && (
+              <div className="min-w-0 flex-1 overflow-y-auto p-6">
+                {highlighted && <About type={highlighted} />}
+              </div>
+            )}
+          </div>
+        )}
       </DialogPanel>
     </Dialog>
   );

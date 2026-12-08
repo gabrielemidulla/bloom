@@ -645,7 +645,8 @@ first-party module with no private doors: its model nodes use its own slots
   Convert Image to Mask and back. A **mask** is its own socket (`mask`,
   the `socket-mask` token), kept as a one-channel PNG like a picture;
   only a mask feeds a mask.
-- **Classic nodes** (category Sampling; Advanced only, as the whole Lab
+- **Classic nodes** (in ComfyUI's menu sections Loaders, Conditioning,
+  Sampling and Latent; Advanced only, as the whole Lab
   is) are ComfyUI's core image pipeline under its display names, with
   Bloom type ids: Load Checkpoint (`sd.load_checkpoint`: the painter's
   model), Load LoRA and Load LoRA (model only) (a library LoRA picked by

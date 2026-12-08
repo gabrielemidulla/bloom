@@ -229,7 +229,15 @@ class NodeType(pydantic.BaseModel):
     version: int = 1
     title: str
     category: Literal[
-        "Text", "Numbers", "Pictures", "Masks", "Models", "Sampling"
+        "Text",
+        "Numbers",
+        "Pictures",
+        "Masks",
+        "Models",
+        "Loaders",
+        "Conditioning",
+        "Sampling",
+        "Latent",
     ]
     description: str
     inputs: list[InputSpec] = []
@@ -899,7 +907,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.load_checkpoint",
         advanced=True,
         title="Load Checkpoint",
-        category="Sampling",
+        category="Loaders",
         description=(
             "The Lab’s image model, as its diffusion model, text encoder "
             "and VAE."
@@ -915,7 +923,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.load_lora",
         advanced=True,
         title="Load LoRA",
-        category="Sampling",
+        category="Loaders",
         description=(
             "Changes the model and its text encoder with a LoRA from the "
             "library. Chain several to draw with each."
@@ -947,7 +955,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.load_lora_model_only",
         advanced=True,
         title="Load LoRA (model only)",
-        category="Sampling",
+        category="Loaders",
         description=(
             "Changes the model, and not its text encoder, with a LoRA from "
             "the library."
@@ -969,7 +977,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.encode_prompt",
         advanced=True,
         title="CLIP Text Encode",
-        category="Sampling",
+        category="Conditioning",
         description=(
             "A prompt for a KSampler: what to draw, or what to keep out. "
             "Empty is none."
@@ -994,7 +1002,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.empty_latent",
         advanced=True,
         title="Empty Latent Image",
-        category="Sampling",
+        category="Latent",
         description=(
             "Noise the size of the picture, for a KSampler to start from. "
             "One side alone makes a square."
@@ -1087,7 +1095,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.vae_encode",
         advanced=True,
         title="VAE Encode",
-        category="Sampling",
+        category="Latent",
         description="A picture as a latent, for a KSampler to start from.",
         inputs=[
             InputSpec(
@@ -1102,7 +1110,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.vae_encode_inpaint",
         advanced=True,
         title="VAE Encode (for Inpainting)",
-        category="Sampling",
+        category="Latent",
         description=(
             "A picture as a latent to repaint where the mask is white: "
             "greyed there first, and the mask grown to blend it in."
@@ -1127,7 +1135,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.set_latent_noise_mask",
         advanced=True,
         title="Set Latent Noise Mask",
-        category="Sampling",
+        category="Latent",
         description=(
             "A latent a KSampler changes only where the mask is white, "
             "keeping the rest."
@@ -1140,7 +1148,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.latent_upscale",
         advanced=True,
         title="Upscale Latent",
-        category="Sampling",
+        category="Latent",
         description=(
             "A latent enlarged to a size, for a second KSampler to finish. "
             "A side of 0 keeps the proportion."
@@ -1173,7 +1181,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.latent_upscale_by",
         advanced=True,
         title="Upscale Latent By",
-        category="Sampling",
+        category="Latent",
         description=(
             "A latent with each side times a factor, for a second KSampler "
             "to finish."
@@ -1195,7 +1203,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.clip_set_last_layer",
         advanced=True,
         title="CLIP Set Last Layer",
-        category="Sampling",
+        category="Conditioning",
         description=(
             "A text encoder that stops at an earlier layer: -2 is the "
             "one before the last, as many models expect."
@@ -1281,7 +1289,7 @@ NODE_TYPES: list[NodeType] = [
         type="sd.flux_guidance",
         advanced=True,
         title="Flux Guidance",
-        category="Sampling",
+        category="Conditioning",
         description=(
             "A prompt with the guidance a distilled model such as Flux "
             "takes in place of a CFG scale."
@@ -1308,7 +1316,7 @@ NODE_TYPES: list[NodeType] = [
         advanced=True,
         cached=True,
         title="VAE Decode",
-        category="Sampling",
+        category="Latent",
         description=(
             "Draws the picture the nodes feeding it describe, with the "
             "Lab’s image model."

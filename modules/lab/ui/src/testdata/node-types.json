@@ -1697,7 +1697,7 @@
     "type": "sd.load_checkpoint",
     "version": 1,
     "title": "Load Checkpoint",
-    "category": "Sampling",
+    "category": "Loaders",
     "description": "The Lab\u2019s image model, as its diffusion model, text encoder and VAE.",
     "inputs": [],
     "outputs": [
@@ -1731,7 +1731,7 @@
     "type": "sd.load_lora",
     "version": 1,
     "title": "Load LoRA",
-    "category": "Sampling",
+    "category": "Loaders",
     "description": "Changes the model and its text encoder with a LoRA from the library. Chain several to draw with each.",
     "inputs": [
       {
@@ -1828,7 +1828,7 @@
     "type": "sd.load_lora_model_only",
     "version": 1,
     "title": "Load LoRA (model only)",
-    "category": "Sampling",
+    "category": "Loaders",
     "description": "Changes the model, and not its text encoder, with a LoRA from the library.",
     "inputs": [
       {
@@ -1895,7 +1895,7 @@
     "type": "sd.encode_prompt",
     "version": 1,
     "title": "CLIP Text Encode",
-    "category": "Sampling",
+    "category": "Conditioning",
     "description": "A prompt for a KSampler: what to draw, or what to keep out. Empty is none.",
     "inputs": [
       {
@@ -1946,7 +1946,7 @@
     "type": "sd.empty_latent",
     "version": 1,
     "title": "Empty Latent Image",
-    "category": "Sampling",
+    "category": "Latent",
     "description": "Noise the size of the picture, for a KSampler to start from. One side alone makes a square.",
     "inputs": [
       {
@@ -2165,7 +2165,7 @@
     "type": "sd.vae_encode",
     "version": 1,
     "title": "VAE Encode",
-    "category": "Sampling",
+    "category": "Latent",
     "description": "A picture as a latent, for a KSampler to start from.",
     "inputs": [
       {
@@ -2206,7 +2206,7 @@
     "type": "sd.vae_encode_inpaint",
     "version": 1,
     "title": "VAE Encode (for Inpainting)",
-    "category": "Sampling",
+    "category": "Latent",
     "description": "A picture as a latent to repaint where the mask is white: greyed there first, and the mask grown to blend it in.",
     "inputs": [
       {
@@ -2273,7 +2273,7 @@
     "type": "sd.set_latent_noise_mask",
     "version": 1,
     "title": "Set Latent Noise Mask",
-    "category": "Sampling",
+    "category": "Latent",
     "description": "A latent a KSampler changes only where the mask is white, keeping the rest.",
     "inputs": [
       {
@@ -2315,7 +2315,7 @@
     "type": "sd.latent_upscale",
     "version": 1,
     "title": "Upscale Latent",
-    "category": "Sampling",
+    "category": "Latent",
     "description": "A latent enlarged to a size, for a second KSampler to finish. A side of 0 keeps the proportion.",
     "inputs": [
       {
@@ -2447,7 +2447,7 @@
     "type": "sd.latent_upscale_by",
     "version": 1,
     "title": "Upscale Latent By",
-    "category": "Sampling",
+    "category": "Latent",
     "description": "A latent with each side times a factor, for a second KSampler to finish.",
     "inputs": [
       {
@@ -2536,7 +2536,7 @@
     "type": "sd.clip_set_last_layer",
     "version": 1,
     "title": "CLIP Set Last Layer",
-    "category": "Sampling",
+    "category": "Conditioning",
     "description": "A text encoder that stops at an earlier layer: -2 is the one before the last, as many models expect.",
     "inputs": [
       {
@@ -2791,7 +2791,7 @@
     "type": "sd.flux_guidance",
     "version": 1,
     "title": "Flux Guidance",
-    "category": "Sampling",
+    "category": "Conditioning",
     "description": "A prompt with the guidance a distilled model such as Flux takes in place of a CFG scale.",
     "inputs": [
       {
@@ -2841,7 +2841,7 @@
     "type": "sd.vae_decode",
     "version": 1,
     "title": "VAE Decode",
-    "category": "Sampling",
+    "category": "Latent",
     "description": "Draws the picture the nodes feeding it describe, with the Lab\u2019s image model.",
     "inputs": [
       {

@@ -487,7 +487,7 @@ export type NodeType = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Sampling';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent';
     /**
      * Description
      */
@@ -1089,7 +1089,7 @@ export type NodeTypeWritable = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Sampling';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent';
     /**
      * Description
      */

@@ -40,6 +40,22 @@ void test('nodes are grouped in the order of categories, with no empty group', (
   );
 });
 
+void test("the classic nodes are in ComfyUI's sections", () => {
+  const {groups} = find(SERVED, '', 'advanced');
+
+  assert.deepEqual(
+    groups.map(group => group.category),
+    ['Loaders', 'Conditioning', 'Sampling', 'Latent'],
+  );
+  const section = (title: string) =>
+    groups.find(group => group.types.some(type => type.title === title))
+      ?.category;
+  assert.equal(section('Load Checkpoint'), 'Loaders');
+  assert.equal(section('CLIP Text Encode'), 'Conditioning');
+  assert.equal(section('KSampler'), 'Sampling');
+  assert.equal(section('VAE Decode'), 'Latent');
+});
+
 void test('a search keeps its groups', () => {
   const {groups} = find(SERVED, 'mask', 'simple');
 
