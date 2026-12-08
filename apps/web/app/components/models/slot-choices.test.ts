@@ -118,3 +118,13 @@ void test('a local-only slot is offered no worker', () => {
   const {choices} = slotModelsOf(CATALOG, [], PROVIDERS, slot, true);
   assert.deepEqual(choices, []);
 });
+
+void test('a model the worker no longer has is not offered', () => {
+  const slot = {role: 'images.painter', capability: 'image'};
+  const [worker] = PROVIDERS;
+  const gone = [
+    {...worker, models: worker.models.map(m => ({...m, missing: true}))},
+  ];
+  const {choices} = slotModelsOf(CATALOG, [], gone, slot, true);
+  assert.deepEqual(choices, []);
+});

@@ -187,6 +187,9 @@ _WORKER_MODEL = _PAINTERS["sdxl-e2e"][3]
 _WORKER_VARIANT = f"{_WORKER}:{_WORKER_MODEL}"
 # The worker as added; empty until a test adds it.
 _worker: dict[str, Any] = {}
+# Whether its SDXL was deleted on it (`POST /e2e/worker/delete`), and
+# whether a test of it has seen so since.
+_deleted = {"there": False, "seen": False}
 
 
 def _painter_model(model: str) -> dict[str, Any]:
@@ -366,7 +369,7 @@ def _problem(status: int, code: str, title: str, detail: str) -> Any:
     )
 
 
-def _worker_model(exposed: bool) -> dict[str, Any]:
+def _worker_model(exposed: bool, missing: bool = False) -> dict[str, Any]:
     remote = _remote()
     return {
         "variant": _WORKER_VARIANT,
@@ -379,14 +382,19 @@ def _worker_model(exposed: bool) -> dict[str, Any]:
         "image": remote["image"],
         "exposed": exposed,
         "roles": [role for role, at in _bound.items() if at == _WORKER_VARIANT],
+        "missing": missing,
     }
 
 
 def _worker_out() -> dict[str, Any]:
-    return {
-        **_worker,
-        "models": [_worker_model(True)] if _worker["models"] else [],
-    }
+    offered = _worker_model(True, _deleted["seen"])
+    return {**_worker, "models": [offered] if _worker["models"] else []}
+
+
+@app.post("/e2e/worker/delete")
+async def delete_on_worker() -> None:
+    """Deletes the worker's SDXL there, as its admin would."""
+    _deleted["there"] = True
 
 
 @app.get("/providers")
@@ -414,6 +422,7 @@ async def create_provider(request: fastapi.Request) -> Any:
             "GPU box refused the key: check that it is the worker's "
             "BLOOM_MODELS_TOKEN.",
         )
+    _deleted.update(there=False, seen=False)
     _worker.update(
         {
             "id": _WORKER,
@@ -451,11 +460,13 @@ async def provider(provider_id: str, request: fastapi.Request) -> Any:
 
 @app.post("/providers/{provider_id}/test")
 async def test_provider(provider_id: str, request: fastapi.Request) -> Any:
-    """Checks the worker, listing what it offers."""
+    """Checks the worker, listing what it offers; a deleted one is missing."""
     if provider_id != _WORKER or not _worker:
         return await forward(f"providers/{provider_id}/test", request)
+    _deleted["seen"] = _deleted["there"]
     exposed = bool(_worker["models"])
-    return {"provider": _worker_out(), "available": [_worker_model(exposed)]}
+    available = [] if _deleted["there"] else [_worker_model(exposed)]
+    return {"provider": _worker_out(), "available": available}
 
 
 @app.put("/providers/{provider_id}/models")

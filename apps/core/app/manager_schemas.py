@@ -588,6 +588,8 @@ class RemoteModelOut(pydantic.BaseModel):
         image: A worker's image model: what it can do.
         exposed: Whether roles may be bound to it.
         roles: Roles bound to it.
+        missing: Offered by a worker that, when last tested, no longer had
+            it.
     """
 
     variant: str
@@ -600,6 +602,7 @@ class RemoteModelOut(pydantic.BaseModel):
     image: ImageDefaults | None
     exposed: bool
     roles: list[str]
+    missing: bool
 
 
 class ProviderOut(pydantic.BaseModel):

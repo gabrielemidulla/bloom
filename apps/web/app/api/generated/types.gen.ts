@@ -2923,6 +2923,8 @@ export type RemoteModelIn = {
  * image: A worker's image model: what it can do.
  * exposed: Whether roles may be bound to it.
  * roles: Roles bound to it.
+ * missing: Offered by a worker that, when last tested, no longer had
+ * it.
  */
 export type RemoteModelOut = {
     /**
@@ -2962,6 +2964,10 @@ export type RemoteModelOut = {
      * Roles
      */
     roles: Array<string>;
+    /**
+     * Missing
+     */
+    missing: boolean;
 };
 
 /**

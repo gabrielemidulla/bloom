@@ -123,7 +123,7 @@ Model manager, passed through by core unchanged.
 | <span id="insufficient_memory" />`insufficient_memory` | 503 | The model can never fit in the memory Bloom may use, or not next to what is pinned and other programs, or an image model ran out of the memory it was given while drawing; for a picture with reference pictures or LoRAs, the `detail` names the LoRAs and says whether fewer reference pictures (how many), fewer LoRAs, either or both would fit. Unpin a model, send fewer reference pictures or LoRAs, or bind a smaller model. See [GPU setup](/run/gpu). |
 | <span id="queue_full" />`queue_full` | 429 | Too many requests are waiting for a model to load. Retry after the seconds in the `Retry-After` header. |
 | <span id="engine_failed" />`engine_failed` | 503 | The model's engine failed to start. See the engine log in the models volume's `logs/`. |
-| <span id="engine_error" />`engine_error` | 502 | The engine failed to answer a request. It may have crashed; the next request loads it again. |
+| <span id="engine_error" />`engine_error` | 502 | The engine failed to answer a request. It may have crashed; the next request loads it again. Through a Bloom worker, its log is in the worker's data directory. |
 | <span id="generation_failed" />`generation_failed` | 502 | The image engine could not draw the picture: the prompt or size was refused. Try another prompt or a smaller size; the engine log says why. |
 | <span id="feature_unsupported" />`feature_unsupported` | 400 | The image model cannot take a setting the request sets, such as a negative prompt or a sampler: its catalog entry does not [declare it](/reference/model-catalog#image-features). Leave it out, or choose a model that takes it; `detail` says which. |
 | <span id="parameter_out_of_range" />`parameter_out_of_range` | 400 | A setting is beyond what the image model declares, such as more steps or pictures than it takes. Ask for less; `detail` says the most. |
@@ -142,7 +142,7 @@ Model manager, passed through by core unchanged; core also answers `slot_local_o
 | Code | Status | What it means, and what to do |
 | --- | --- | --- |
 | <span id="provider_key_rejected" />`provider_key_rejected` | 502 | The provider refused the API key (a `401`), in its own words (with the key cut out). The provider is marked `key_rejected`. Enter a valid key on its page in **Models › Providers**; for a Bloom worker, its `BLOOM_MODELS_TOKEN`. |
-| <span id="provider_unreachable" />`provider_unreachable` | 502 | The provider did not answer, or took too long. Check the base URL and this machine's internet connection; a server that starts from zero may need a minute. |
+| <span id="provider_unreachable" />`provider_unreachable` | 502 | The provider did not answer, or took too long. Check the base URL and this machine's internet connection; a server that starts from zero may need a minute. For a Bloom worker, check that it is running and that this is still its address, and the internet connection only when the address is public. |
 | <span id="provider_rate_limited" />`provider_rate_limited` | 429 | The provider is limiting requests, or the account is out of credit. Its `Retry-After` is passed on. Wait, or check the account's limits. |
 | <span id="provider_model_not_found" />`provider_model_not_found` | 404 | The provider does not know the model. Test the provider to refresh its models, and bind the role to one it offers. |
 | <span id="not_a_chat_model" />`not_a_chat_model` | 400 | The provider says the model is not a chat model, as OpenAI does for a completion-only model. Bloom does not check a model before it is used: choose another of the provider's models in **Models › Providers**. Recognised by the provider's message containing "is not a chat model", since OpenAI's error carries no code for it. |
@@ -172,7 +172,7 @@ Model manager, passed through by core unchanged. A refusal of an offer comes in 
 
 | Code | Status | What it means, and what to do |
 | --- | --- | --- |
-| <span id="lora_not_found" />`lora_not_found` | 400 | A request or Load LoRA names a LoRA the library does not have. Choose one from `GET /library/entries`, or add it in Models › Find. |
+| <span id="lora_not_found" />`lora_not_found` | 400 | A request or Load LoRA names a LoRA the library does not have. Choose one from `GET /library/entries`, or add it in Models › Find. Through a Bloom worker, the message names the worker: the LoRA must be in the worker's library, added on the worker. |
 | <span id="lora_incompatible" />`lora_incompatible` | 400 | The LoRA was made for another family of models, or misses too much of this one. Choose a LoRA made for the model's family. Also a failed import whose file fits no installed model of its family. |
 | <span id="lora_unsupported" />`lora_unsupported` | 400 | Bloom applies no LoRAs to the model's family; `detail` says why. |
 | <span id="lora_unrecognized" />`lora_unrecognized` | — | A failed import: the file's layers are not a LoRA of any family Bloom knows. |

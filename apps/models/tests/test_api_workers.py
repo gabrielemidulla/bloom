@@ -25,6 +25,7 @@ from app import config
 from app import main
 from app import providers
 from app import runtime
+from app import state
 from tests import conftest
 
 _URL = "https://worker.test"
@@ -402,7 +403,50 @@ def test_an_unreachable_worker_is_marked(
 
     assert response.status_code == 502
     assert response.json()["code"] == "provider_unreachable"
-    assert client.get("/providers/worker").json()["status"] == "unreachable"
+    found = client.get("/providers/worker").json()
+    assert found["status"] == "unreachable"
+    assert "Check that the worker is running" in found["status_detail"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "private", "check"),
+    [
+        (
+            state.Kind.BLOOM,
+            True,
+            "Check that the worker is running and that this is still its "
+            "address.",
+        ),
+        (
+            state.Kind.BLOOM,
+            False,
+            "Check that the worker is running, that this is still its "
+            "address, and this machine's internet connection.",
+        ),
+        (
+            state.Kind.OPENAI_COMPATIBLE,
+            True,
+            "Check the base URL and this machine's internet connection; a "
+            "server that starts from zero may need a minute.",
+        ),
+    ],
+)
+def test_an_unreachable_worker_is_told_as_a_worker(
+    kind: state.Kind, private: bool, check: str
+) -> None:
+    provider = state.Provider(
+        id="box",
+        kind=kind,
+        name="Box",
+        base_url="https://box.test",
+        private=private,
+    )
+
+    problem = providers.unreachable(provider, httpx.ConnectError("refused"))
+
+    assert problem.problem.detail == (
+        f"Box (box.test) could not be reached. {check}"
+    )
 
 
 def test_a_token_the_worker_no_longer_takes_is_marked(
@@ -814,6 +858,106 @@ def test_a_model_gone_from_the_worker_says_where_to_fetch_it(
     assert "Worker no longer has Painter" in response.json()["detail"]
 
 
+_NO_LORA = (
+    "Worker does not have the LoRA 'ink': it draws with LoRAs from its own "
+    "library, not this Bloom's. Choose one Worker has, or ask its admin to "
+    "add it there, in Models › Find on Worker."
+)
+
+
+@pytest.mark.parametrize(
+    ("detail", "node"),
+    [
+        (
+            "The library has no LoRA 'ink'. Choose one it has, or ask an "
+            "admin to add it in Models › Find.",
+            None,
+        ),
+        (
+            "Load LoRA “style” names 'ink', which is not in the library. "
+            "Choose a LoRA it has.",
+            "style",
+        ),
+    ],
+)
+def test_a_lora_the_worker_lacks_is_its_library_to_add_to(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+    detail: str,
+    node: str | None,
+) -> None:
+    _bound(client)
+    refusal = {
+        "type": "about:blank",
+        "title": "LoRA not found",
+        "status": 400,
+        "code": "lora_not_found",
+        "detail": detail,
+        "node": node,
+    }
+    network.sources = _drawing(
+        worker, lambda: httpx.Response(400, json=refusal)
+    )
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    problem = response.json()
+    assert response.status_code == 400
+    assert problem["code"] == "lora_not_found"
+    assert problem["detail"] == _NO_LORA
+    assert problem.get("node") == node
+
+
+def test_an_engine_failure_names_the_workers_log(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    refusal = {
+        "type": "about:blank",
+        "title": "Engine error",
+        "status": 502,
+        "code": "engine_error",
+        "detail": "The engine serving Painter failed to answer: gone. It may "
+        "have crashed; see its log in the data directory.",
+    }
+    network.sources = _drawing(
+        worker, lambda: httpx.Response(502, json=refusal)
+    )
+
+    response = client.post("/v1/images/generations", json=_IMAGE)
+
+    assert response.json()["code"] == "engine_error"
+    assert response.json()["detail"].endswith(
+        "see its log in Worker's data directory."
+    )
+
+
+def test_a_streamed_failure_is_told_as_the_workers(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    failed = {
+        "type": "error",
+        "code": "lora_not_found",
+        "detail": "The library has no LoRA 'ink'. Choose one it has, or ask "
+        "an admin to add it in Models › Find.",
+    }
+    stream = _Stream([_PROGRESS, f"data: {json.dumps(failed)}\n\n".encode()])
+    network.sources = _drawing(worker, _events_of(stream))
+
+    with client.stream(
+        "POST", "/v1/images/generations", json={**_IMAGE, "stream": True}
+    ) as response:
+        events = _events(response)
+
+    assert events[-1] == {**failed, "detail": _NO_LORA}
+
+
 def test_the_workers_token_is_cut_from_what_it_says(
     client: testclient.TestClient,
     worker: _Worker,
@@ -943,6 +1087,7 @@ def test_a_test_takes_what_the_worker_says_now_and_keeps_the_rest(
     [model] = client.get("/providers/worker").json()["models"]
     assert model["family"] == "sdxl"
     assert model["image"]["max_steps"] == 30
+    assert not model["missing"]
 
     worker.client.delete(
         "/storage/painter-q4",
@@ -954,6 +1099,16 @@ def test_a_test_takes_what_the_worker_says_now_and_keeps_the_rest(
     assert response.json()["available"] == []
     [kept] = client.get("/providers/worker").json()["models"]
     assert kept["model"] == "painter-q4"
+    assert kept["missing"]
+
+    worker.client.headers["Authorization"] = f"Bearer {conftest.TOKEN}"
+    assert conftest.download(worker.client, "painter-q4")["status"] == (
+        "completed"
+    )
+    worker.client.headers.pop("Authorization")
+    assert client.post("/providers/worker/test").status_code == 200
+    [back] = client.get("/providers/worker").json()["models"]
+    assert not back["missing"]
 
 
 def test_models_save_in_one_step_while_a_bound_one_is_gone(
@@ -975,9 +1130,9 @@ def test_models_save_in_one_step_while_a_bound_one_is_gone(
     )
 
     assert response.status_code == 200, response.text
-    assert [m["model"] for m in response.json()["models"]] == [
-        "painter-q4",
-        "painter-q8",
+    assert [(m["model"], m["missing"]) for m in response.json()["models"]] == [
+        ("painter-q4", True),
+        ("painter-q8", False),
     ]
 
 

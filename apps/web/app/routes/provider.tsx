@@ -161,11 +161,14 @@ function Meta({
 
 function ModelRow({
   model,
+  provider,
   manage,
   pending,
   onChange,
 }: {
   model: RemoteModel;
+  /** The provider's name. */
+  provider: string;
   manage: boolean;
   pending: boolean;
   /** The model's new features, or null to stop offering it. */
@@ -187,6 +190,11 @@ function ModelRow({
         <code className="block truncate font-mono text-xs text-muted-foreground">
           {model.model}
         </code>
+        {model.missing && (
+          <span className="mt-1 block text-caption text-destructive">
+            No longer on {provider}: download it there again, then test.
+          </span>
+        )}
       </span>
       {/* A worker says what its picture models can do; only chat models
           take features from a person. */}
@@ -249,8 +257,13 @@ function ProviderPage({provider}: {provider: Provider}) {
   function check(then?: (models: RemoteModel[]) => void) {
     test.mutate(provider.id, {
       onSuccess: result => {
+        const gone = result.provider.models.filter(model => model.missing);
         if (then) then(result.available);
-        else toast.success(`${provider.name} answered`);
+        else if (gone.length) {
+          toast(`${provider.name} answered`, {
+            description: `It no longer has ${gone.map(model => model.name).join(', ')}.`,
+          });
+        } else toast.success(`${provider.name} answered`);
       },
       onError: error => {
         const problem = providerFailure(error, provider.name, provider.kind);
@@ -418,6 +431,7 @@ function ProviderPage({provider}: {provider: Provider}) {
                   <ModelRow
                     key={model.model}
                     model={model}
+                    provider={provider.name}
                     manage={manage}
                     pending={save.isPending}
                     onChange={features => change(model, features)}

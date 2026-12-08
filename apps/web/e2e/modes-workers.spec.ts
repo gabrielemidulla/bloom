@@ -23,8 +23,8 @@ test.afterEach(async ({page}) => {
   }
 });
 
-/** Adds the worker, offers its model and binds `role` to it, as an admin. */
-async function bindToWorker(page: Page, role: string) {
+/** Adds the worker and offers its model, as an admin. */
+async function addWorker(page: Page) {
   const added = await page.request.post('/api/v1/models/providers', {
     data: {
       kind: 'bloom',
@@ -38,6 +38,11 @@ async function bindToWorker(page: Page, role: string) {
     {data: {models: [{model: 'sdxl-e2e-q8'}]}},
   );
   expect(offered.ok()).toBe(true);
+}
+
+/** Adds the worker, offers its model and binds `role` to it, as an admin. */
+async function bindToWorker(page: Page, role: string) {
+  await addWorker(page);
   const bound = await page.request.put(`/api/v1/models/roles/${role}`, {
     data: {variant: WORKER},
   });
@@ -146,6 +151,35 @@ test('Images bound to a worker draws there, in both modes', async ({
     images.getByRole('button', {name: `Open “${prompt}”`}),
   ).toBeVisible({timeout: 30_000});
   expect(await drawnWith(page, prompt)).toEqual([WORKER]);
+});
+
+test('a model deleted on the worker is shown gone, in Advanced', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'Providers are absent from Simple (above).');
+  await addWorker(page);
+  // Its admin deletes the model there.
+  const deleted = await page.request.post(
+    `${process.env.BLOOM_MODELS_URL}/e2e/worker/delete`,
+  );
+  expect(deleted.ok()).toBe(true);
+
+  await page.goto('/models/providers/gpu');
+  await expect(page.getByText(/^No longer on GPU box/)).toHaveCount(0);
+  await page.getByRole('button', {name: 'Test', exact: true}).click();
+  await expect(page.getByText('It no longer has SDXL Base.')).toBeVisible();
+  await expect(
+    page.getByText('No longer on GPU box: download it there again, then test.'),
+  ).toBeVisible();
+
+  // Images offers it no more.
+  const images = await openImages(page);
+  await images.getByRole('button', {name: /^Model: /}).click();
+  await expect(images.getByRole('menuitemradio').first()).toBeVisible();
+  await expect(
+    images.getByRole('menuitemradio', {name: /GPU box/}),
+  ).toHaveCount(0);
 });
 
 test('a Lab graph runs on a worker’s model, in Advanced', async ({
