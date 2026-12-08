@@ -61,6 +61,7 @@ void test("ComfyUI's nodes are in its sections", () => {
       'Custom Scripts',
       'Essentials',
       'KJNodes',
+      'rgthree',
       'WAS Suite',
     ],
   );
@@ -86,8 +87,11 @@ void test("a node pack's nodes are in its section, after ComfyUI's", () => {
   assert.equal(section('Math Expression'), 'Custom Scripts');
   assert.equal(section('Text Concatenate'), 'WAS Suite');
   assert.equal(section('Grow Mask With Blur'), 'KJNodes');
+  assert.equal(section('Image Comparer'), 'rgthree');
+  assert.equal(section('Show Text'), 'Custom Scripts');
+  assert.equal(section('Reroute'), 'Utilities');
   const packed = groups.filter(group => group.types.every(type => type.pack));
-  assert.equal(packed.length, 4);
+  assert.equal(packed.length, 5);
   assert.ok(
     groups.indexOf(packed[0]) >
       groups.findIndex(group => group.category === 'Utilities'),

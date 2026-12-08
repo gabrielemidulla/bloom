@@ -26,7 +26,10 @@ function BrandLogo({
   size?: 20 | 36 | 64;
   className?: string;
 }) {
-  const {Mark} = MARKS[name];
+  const {
+    Mark,
+    inset,
+  }: {Mark: (typeof MARKS)[BrandName]['Mark']; inset?: string} = MARKS[name];
   return (
     <span
       data-brand={name}
@@ -36,7 +39,7 @@ function BrandLogo({
         className,
       )}
     >
-      <Mark aria-hidden className="size-full" />
+      <Mark aria-hidden className={cn('size-full', size === 20 && inset)} />
     </span>
   );
 }

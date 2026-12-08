@@ -2,7 +2,7 @@
 
 import { buildClientParams, type Client, type ClientMeta, type Options as Options2, type RequestResult, type ServerSentEventsResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { CancelRunErrors, CancelRunResponses, CreateWorkflowErrors, CreateWorkflowResponses, DeleteGalleryPictureErrors, DeleteGalleryPictureResponses, DeleteWorkflowErrors, DeleteWorkflowResponses, DuplicateWorkflowErrors, DuplicateWorkflowResponses, GetPainterResponses, GetPictureErrors, GetPictureResponses, GetPictureThumbnailErrors, GetPictureThumbnailResponses, GetRunErrors, GetRunResponses, GetWorkflowErrors, GetWorkflowResponses, ListGalleryResponses, ListLorasResponses, ListNodeTypesResponses, ListStartersResponses, ListWorkflowsResponses, PictureIn, RunIn, StartRunErrors, StartRunResponses, StreamRunEventsErrors, StreamRunEventsResponses, UpdateWorkflowErrors, UpdateWorkflowResponses, UploadPictureErrors, UploadPictureResponses, WorkflowIn, WorkflowUpdate } from './types.gen';
+import type { CancelRunErrors, CancelRunResponses, CreateWorkflowErrors, CreateWorkflowResponses, DeleteGalleryPictureErrors, DeleteGalleryPictureResponses, DeleteWorkflowErrors, DeleteWorkflowResponses, DuplicateWorkflowErrors, DuplicateWorkflowResponses, GetOutputTextErrors, GetOutputTextResponses, GetPainterResponses, GetPictureErrors, GetPictureResponses, GetPictureThumbnailErrors, GetPictureThumbnailResponses, GetRunErrors, GetRunResponses, GetWorkflowErrors, GetWorkflowResponses, ListGalleryResponses, ListLorasResponses, ListNodeTypesResponses, ListStartersResponses, ListWorkflowsResponses, PictureIn, RunIn, StartRunErrors, StartRunResponses, StreamRunEventsErrors, StreamRunEventsResponses, UpdateWorkflowErrors, UpdateWorkflowResponses, UploadPictureErrors, UploadPictureResponses, WorkflowIn, WorkflowUpdate } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -250,6 +250,32 @@ export const streamRunEvents = <ThrowOnError extends boolean = true>(parameters:
     return (options?.client ?? client).sse.get<StreamRunEventsResponses, StreamRunEventsErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
         url: '/runs/{run_id}/events',
+        ...options,
+        ...params
+    });
+};
+
+/**
+ * Get Output Text
+ *
+ * Returns the whole text a node made in a run.
+ *
+ * The stream carries a text's first 10,000 characters; this is all of
+ * it, for the page to show and copy.
+ */
+export const getOutputText = <ThrowOnError extends boolean = true>(parameters: {
+    node_id: string;
+    output: string;
+    run_id: string;
+}, options?: Options<never, ThrowOnError>): RequestResult<GetOutputTextResponses, GetOutputTextErrors, ThrowOnError, 'data'> => {
+    const params = buildClientParams([parameters], [{ args: [
+                { in: 'path', key: 'node_id' },
+                { in: 'path', key: 'output' },
+                { in: 'path', key: 'run_id' }
+            ] }]);
+    return (options?.client ?? client).get<GetOutputTextResponses, GetOutputTextErrors, ThrowOnError, 'data'>({
+        responseStyle: 'data',
+        url: '/runs/{run_id}/nodes/{node_id}/outputs/{output}/text',
         ...options,
         ...params
     });

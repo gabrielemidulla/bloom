@@ -38,7 +38,10 @@ the twin of a simple `lab.*` node (`workflow.TWINS`): it runs as that
 node's op, its inputs and outputs renamed. The `comfy.<pack>.*` nodes
 are node packs' picture, mask, text and number nodes (`packs.py`, with
 their steps in `pack_ops.py` and expressions worked out, never run, in
-`expressions.py`). A node type's
+`expressions.py`), rgthree's Display Any and Image Comparer among them.
+A Reroute (`comfy.reroute`, socket `any`) carries the type of what is
+wired into it; a run takes it out of the graph first (`workflow.bypass`),
+so it is never a step. A node type's
 `version` moves on when its inputs change; `workflow.MIGRATIONS` brings a
 saved node up to date when it is read or saved.
 
@@ -63,6 +66,7 @@ only.
 | `GET` | `/runs/{id}` | `get_run` | A run and its `state`. |
 | `GET` | `/runs/{id}/events` | `stream_run_events` | Server-sent events after `after` or `Last-Event-ID`, then live; ends with the run. |
 | `POST` | `/runs/{id}/cancel` | `cancel_run` | Stops it, waiting or working. |
+| `GET` | `/runs/{id}/nodes/{node}/outputs/{output}/text` | `get_output_text` | The whole text a node made in the run; `404 output_not_found` when it made none by that name. |
 | `POST` | `/pictures` | `upload_picture` | `{"data"}`, a PNG, JPEG or WebP in base64 or a `data:` URL. `201` with its `id`, `width`, `height`. |
 | `GET` | `/pictures/{id}` | `get_picture` | A picture of theirs, PNG. |
 | `GET` | `/pictures/{id}/thumbnail` | `get_picture_thumbnail` | The same, at most 512 pixels, WebP. |
@@ -109,11 +113,17 @@ on; the run then ends `failed`. A run that breaks outside any node ends
 
 Events: `run` with `state` and `error`, and `node` with `node`, `state`,
 `outputs` (`text`, `number`, or `image` with `id`, `width`, `height`) and
-`error`.
+`error`. The stream carries at most the first 10,000 characters of a
+text (`runlog.SHOWN_TEXT`), with its whole `length` in characters when
+cut; the nodes it feeds, the cache and the log have it whole, and
+`get_output_text` serves it, for the page's Show all and Copy.
 Progress (`progress`, a chat's `text` so far, and the `preview` of a
 picture as it samples, on its Generate image or KSampler) comes with
-`live: true` and no id, and is not kept. Each node that made a picture or
-a mask shows it under itself, unless its `ui.pictures_hidden` folds them.
+`live: true` and no id, and is not kept. Each node shows under itself
+what it made, pictures and masks, texts and numbers one a line (a Display
+Any what it is given, an Image Comparer its two pictures), unless its
+`ui.pictures_hidden` folds them; a value its own field shows is not shown
+again.
 
 ## Pictures
 

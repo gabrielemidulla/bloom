@@ -13,6 +13,8 @@ export type Outputs = NonNullable<NodeEvent['outputs']>;
 
 export interface NodeRun {
   state: NodeEvent['state'];
+  /** The run it is of, to ask for the whole of a text it made. */
+  run?: string;
   progress?: number | null;
   text?: string | null;
   preview?: Preview | null;
@@ -22,6 +24,8 @@ export interface NodeRun {
 }
 
 export interface RunView {
+  /** The run's id. */
+  id: string;
   state: RunState;
   error?: Failure | null;
   nodes: Record<string, NodeRun>;
@@ -37,10 +41,11 @@ export interface RunView {
 export const ACTIVE: ReadonlySet<RunState> = new Set(['queued', 'running']);
 
 /**
- * A run as it starts, keeping what `previous` showed of the nodes the
+ * Run `id` as it starts, keeping what `previous` showed of the nodes the
  * workflow still has (`kept`).
  */
 export function started(
+  id: string,
   state: RunState = 'queued',
   previous: RunView | null = null,
   kept: ReadonlySet<string> = new Set(),
@@ -49,7 +54,7 @@ export function started(
   const before = Object.fromEntries(
     Object.entries(shown).filter(([node]) => kept.has(node)),
   );
-  return {state, nodes: {}, seq: 0, before};
+  return {id, state, nodes: {}, seq: 0, before};
 }
 
 /** The run once an entry is read; the same object when it changes nothing. */
@@ -70,6 +75,7 @@ export function apply(view: RunView, entry: Entry): RunView {
       }
     : {
         state: event.state,
+        run: view.id,
         preview: before?.preview,
         outputs: event.outputs,
         notes: event.notes,

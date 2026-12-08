@@ -8,10 +8,12 @@ the same steps. What a step will make is planned first (`*_plan`), so
 the Lab refuses a picture too large before it makes it.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+import concurrent.futures
 import dataclasses
 import functools
 import math
+import os
 from typing import Literal
 
 import numpy as np
@@ -36,17 +38,35 @@ _FEW_TAPS = 31
 _BLOCK = 512
 # Sharpening goes by strips of this many rows.
 _ROWS = 128
+# Image Filter Adjustments blurs by strips of this many rows, on up to
+# this many threads.
+_BLUR_ROWS = 512
+_BLUR_THREADS = 8
 # A colour variance below this is none: 8-bit pictures have far more.
 _NO_SPREAD = 1e-14
+# Colours are matched by strips of rows of about this many pixels, so a
+# 16 MP picture's floats are never all made at once.
+_STRIP = 1 << 20
+# An 8-bit level as the packs read it: v / 255 in 32-bit floats.
+_LEVELS = np.arange(256, dtype=np.float32) / np.float32(255)
 
 
-def _floats(picture: Image.Image) -> Array:
+def _floats(picture: Image.Image | Array) -> Array:
     return np.asarray(picture, dtype=np.float32) / np.float32(255)
 
 
+def _rounded(values: Array) -> Array:
+    return np.round(np.clip(values, 0, 1) * 255).astype(np.uint8)
+
+
 def _picture(values: Array) -> Image.Image:
-    eight = np.round(np.clip(values, 0, 1) * 255).astype(np.uint8)
-    return Image.fromarray(eight)
+    return Image.fromarray(_rounded(values))
+
+
+def _strips(height: int, width: int) -> list[slice]:
+    """A picture's rows, in strips of about `_STRIP` pixels."""
+    rows = max(1, _STRIP // max(width, 1))
+    return [slice(top, top + rows) for top in range(0, height, rows)]
 
 
 def _eight(values: Array) -> Image.Image:
@@ -326,25 +346,98 @@ COLOR_SPACES: dict[str, tuple[Callable, Callable]] = {
 }
 
 
-def _spread(values: Array, weight: Array | None) -> tuple[Array, Array]:
-    """Each channel's mean and spread, within a weight where given.
+def _spread(
+    parts: Iterable[tuple[Array, Array | None]],
+    *,
+    weighted: bool = False,
+    sample: bool = True,
+) -> tuple[Array, Array]:
+    """Each channel's mean and spread over the strips of a picture.
 
-    Without one the spread is the sample's (n − 1), as torch's `std`;
-    within one it is the weighted population's.
+    Summed in 64 bits about the first strip's mean, in one pass, so a
+    flat picture has no spread at all. Unweighted, the spread is the
+    sample's (n − 1), as torch's `std`, or the population's. Weighted, it
+    is the pack's: the mean of the weighted values, and their spread about
+    it within the weights.
+
+    Args:
+        parts: Each strip's values, with a weight per pixel or None.
+        weighted: The strips have weights.
+        sample: Unweighted, the spread is the sample's.
+
+    Returns:
+        The means and spreads, as 32-bit floats.
     """
-    pixels = values.reshape(-1, values.shape[-1])
-    if weight is None:
-        mean = pixels.mean(0)
-        squares = ((pixels - mean) ** 2).sum(0)
+    count = total = 0.0
+    shift = np.zeros(3, np.float32)
+    sums, firsts, seconds = np.zeros(3), np.zeros(3), np.zeros(3)
+    started = False
+
+    def summed(values: Array) -> Array:
+        return np.add.reduce(values, 0, dtype=np.float64)
+
+    for values, weight in parts:
+        pixels = values.reshape(-1, 3)
+        each = np.float32(1)
+        if weight is not None:
+            each = weight.reshape(-1, 1).astype(np.float32)
+        given = pixels * each if weighted else pixels
+        if not started and len(given):
+            shift = (summed(given) / len(given)).astype(np.float32)
+            started = True
+        apart = given - shift
+        count += len(pixels)
+        total += (
+            float(np.sum(each, dtype=np.float64)) if weighted else len(given)
+        )
+        sums += summed(given)
+        firsts += summed(apart * each)
+        seconds += summed(apart * apart * each)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        if weighted:
+            mean = np.nan_to_num(sums / max(total, 1e-6))
+        else:
+            mean = sums / count
+        off = mean - shift
+        squares = np.maximum(seconds - 2 * off * firsts + off**2 * total, 0)
+        if weighted:
+            spread = np.sqrt(np.nan_to_num(squares / max(total, 1e-6)))
+        else:
+            spread = np.sqrt(squares / (count - 1 if sample else count))
+    return mean.astype(np.float32), spread.astype(np.float32)
+
+
+def _converted(eight: Array, there: Callable[[Array], Array]) -> Array:
+    """An 8-bit picture's floats in a colour space, made by strips."""
+    values = np.empty(eight.shape, np.float32)
+    for rows in _strips(*eight.shape[:2]):
+        values[rows] = there(_floats(eight[rows]))
+    return values
+
+
+def _matched(
+    values: Array,
+    moments: tuple[Array, Array],
+    ideal: tuple[Array, Array],
+    mix: Callable[[Array, Array], Array],
+) -> Array:
+    """Floats moved to an ideal mean and spread, by strips, as 8 bits.
+
+    Args:
+        values: The picture's floats, in a colour space.
+        moments: Their means and spreads.
+        ideal: The means and spreads to move them to.
+        mix: The colour each pixel becomes, from its matched floats and
+            its own, back in RGB.
+    """
+    (mean, spread), (ideal_mean, ideal_spread) = moments, ideal
+    out = np.empty(values.shape, np.uint8)
+    for rows in _strips(*values.shape[:2]):
+        part = values[rows]
         with np.errstate(invalid="ignore", divide="ignore"):
-            return mean, np.sqrt(squares / np.float32(len(pixels) - 1))
-    each = weight.reshape(-1, 1)
-    total = max(float(each.sum()), 1e-6)
-    weighted = pixels * each
-    mean = np.nan_to_num(weighted.sum(0) / total)
-    squares = ((weighted - mean) ** 2 * each).sum(0)
-    spread = np.sqrt(np.nan_to_num(squares / total))
-    return mean, spread
+            standard = np.nan_to_num((part - mean) / spread)
+        out[rows] = _rounded(mix(standard * ideal_spread + ideal_mean, part))
+    return out
 
 
 def image_color_match(
@@ -359,11 +452,11 @@ def image_color_match(
     In a colour space, each channel is moved to the reference's mean and
     spread (within its mask, where given, cut at half and stretched to
     the reference from the centre), then `factor` of the way from the
-    picture.
+    picture. The picture is held once in floats, the reference read by
+    strips.
     """
     there, back = COLOR_SPACES[color_space]
-    values = there(_floats(picture))
-    ideal = there(_floats(reference))
+    ideal = np.asarray(reference)
     weight = None
     if reference_mask is not None:
         weight = (_floats(reference_mask) > _HALF_WAY).astype(np.float32)
@@ -371,13 +464,29 @@ def image_color_match(
             weight = ops.resized(
                 weight, reference.width, reference.height, "bicubic", crop=True
             )
-    ideal_mean, ideal_spread = _spread(ideal, weight)
-    mean, spread = _spread(values, None)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        standard = np.nan_to_num((values - mean) / spread)
-    matched = standard * np.nan_to_num(ideal_spread) + ideal_mean
-    mixed = np.float32(factor) * matched + np.float32(1 - factor) * values
-    return _picture(back(mixed.astype(np.float32)))
+    ideal_mean, ideal_spread = _spread(
+        (
+            (
+                there(_floats(ideal[rows])),
+                None if weight is None else weight[rows],
+            )
+            for rows in _strips(*ideal.shape[:2])
+        ),
+        weighted=weight is not None,
+    )
+    values = _converted(np.asarray(picture), there)
+    moments = _spread(
+        (values[rows], None) for rows in _strips(*values.shape[:2])
+    )
+    kept, moved = np.float32(1 - factor), np.float32(factor)
+    return Image.fromarray(
+        _matched(
+            values,
+            moments,
+            (ideal_mean, np.nan_to_num(ideal_spread)),
+            lambda matched, part: back(moved * matched + kept * part),
+        )
+    )
 
 
 def contrast_adaptive_sharpening(
@@ -668,6 +777,37 @@ def image_levels(
     return Image.fromarray(adjusted.astype(np.uint8))
 
 
+def blurred(picture: Image.Image, passes: int) -> Image.Image:
+    """Pillow's 5 × 5 BLUR, `passes` times, by strips on threads.
+
+    Each strip is blurred with the rows each pass reaches past it, two,
+    which are then cut off: what is kept is the same, pixel for pixel, as
+    the whole picture blurred, and Pillow lets the strips go at once.
+    """
+    reach = 2 * passes
+    boxes = [
+        (top, min(top + _BLUR_ROWS, picture.height))
+        for top in range(0, picture.height, _BLUR_ROWS)
+    ]
+
+    def strip(box: tuple[int, int]) -> Image.Image:
+        top, bottom = box
+        start = max(0, top - reach)
+        stop = min(picture.height, bottom + reach)
+        part = picture.crop((0, start, picture.width, stop))
+        for _ in range(passes):
+            part = part.filter(ImageFilter.BLUR)
+        return part.crop((0, top - start, picture.width, bottom - start))
+
+    workers = min(len(boxes), os.cpu_count() or 1, _BLUR_THREADS)
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        parts = list(pool.map(strip, boxes))
+    out = Image.new(picture.mode, picture.size)
+    for (top, _), part in zip(boxes, parts, strict=True):
+        out.paste(part, (0, top))
+    return out
+
+
 def image_filters(  # noqa: PLR0913, PLR0917 (each is one of the node's inputs)
     picture: Image.Image,
     brightness: float,
@@ -699,9 +839,8 @@ def image_filters(  # noqa: PLR0913, PLR0917 (each is one of the node's inputs)
         steps.append(
             lambda each: ImageEnhance.Sharpness(each).enhance(sharpness)
         )
-    steps.extend(
-        lambda each: each.filter(ImageFilter.BLUR) for _ in range(blur)
-    )
+    if blur:
+        steps.append(lambda each: blurred(each, blur))
     if gaussian_blur > 0:
         steps.append(
             lambda each: each.filter(ImageFilter.GaussianBlur(gaussian_blur))
@@ -794,26 +933,34 @@ def grow_mask_with_blur(
     return grown, ImageOps.invert(grown)
 
 
-def _histogram_match(values: Array, reference: Array) -> Array:
-    """Each value moved to the reference's value at the same quantile."""
-    unique, at, counts = np.unique(
-        values, return_inverse=True, return_counts=True
-    )
-    ideal, ideal_counts = np.unique(reference, return_counts=True)
-    quantiles = np.cumsum(counts) / values.size
-    ideal_quantiles = np.cumsum(ideal_counts) / reference.size
-    return np.interp(quantiles, ideal_quantiles, ideal)[at.ravel()]
-
-
-def _hm(values: Array, reference: Array) -> Array:
-    """Each channel's histogram matched to the reference's."""
+def _histograms(eight: Array) -> Array:
+    """How many pixels of an 8-bit picture have each level, by channel."""
     return np.stack(
-        [
-            _histogram_match(values[:, channel], reference[:, channel])
-            for channel in range(values.shape[1])
-        ],
-        axis=1,
+        [np.bincount(eight[..., c].ravel(), minlength=256) for c in range(3)]
     )
+
+
+def _quantiles(counts: Array) -> tuple[Array, Array]:
+    """The levels a channel has, and the share of it at or below each."""
+    kept = counts > 0
+    return _LEVELS[kept], np.cumsum(counts[kept]) / counts.sum()
+
+
+def _level_matches(histograms: Array, ideal: Array) -> Array:
+    """Histogram matching of 8-bit channels, as a table of their levels.
+
+    Each level moves to the reference's value at the same quantile, the
+    share of the channel at or below it. Counted by level, it is the same
+    as counting each distinct value of the picture's floats.
+    """
+    table = np.zeros((3, 256))
+    for c in range(3):
+        levels, quantiles = _quantiles(histograms[c])
+        ideal_levels, ideal_quantiles = _quantiles(ideal[c])
+        table[c, histograms[c] > 0] = np.interp(
+            quantiles, ideal_quantiles, ideal_levels
+        )
+    return table
 
 
 def _root(matrix: Array, power: float) -> Array:
@@ -833,46 +980,70 @@ def _root(matrix: Array, power: float) -> Array:
     return (vectors * values) @ vectors.T
 
 
-def _covariance(values: Array) -> Array:
-    """The colours' covariance; none for a single pixel, as it has no spread.
+def _through(eight: Array, table: Array) -> Array:
+    """8-bit pixels as floats, each channel's levels read in its table."""
+    return np.stack(
+        [table[c][eight[..., c]] for c in range(3)], axis=-1
+    ).reshape(-1, 3)
 
-    A colour with no spread maps every colour to the other's mean.
+
+def _moments(
+    eight: Array, table: Array, histograms: Array
+) -> tuple[Array, Array]:
+    """The mean and covariance of an 8-bit picture's colours.
+
+    Each channel is read through its table of levels. The mean is the
+    histograms'; the covariance is summed about it by strips. A single
+    pixel has none, as it has no spread: a colour with no spread maps
+    every colour to the other's mean.
     """
-    if len(values) < 2:  # noqa: PLR2004 (a spread needs two)
-        return np.zeros((values.shape[1],) * 2)
-    return np.cov(values, rowvar=False)
+    count = eight.shape[0] * eight.shape[1]
+    mean = (histograms * table).sum(1) / count
+    covariance = np.zeros((3, 3))
+    if count < 2:  # noqa: PLR2004 (a spread needs two)
+        return mean, covariance
+    for rows in _strips(*eight.shape[:2]):
+        apart = _through(eight[rows], table) - mean
+        covariance += apart.T @ apart
+    return mean, covariance / (count - 1)
 
 
-def _mkl(values: Array, reference: Array) -> Array:
-    """Pitié's Monge–Kantorovich linear map to the reference's colours.
+def _transfer(mine: Array, theirs: Array) -> Array:
+    """Pitié's Monge–Kantorovich linear map from one covariance to another.
 
     T = Σ^-½ (Σ^½ Σr Σ^½)^½ Σ^-½, the linear map that takes one Gaussian
     to the other moving its colours the least, about the means.
     """
-    mine, theirs = _covariance(values), _covariance(reference)
     half = _root(mine, 0.5)
     inverse = _root(mine, -0.5)
-    transfer = inverse @ _root(half @ theirs @ half, 0.5) @ inverse
-    return (values - values.mean(0)) @ transfer + reference.mean(0)
+    return inverse @ _root(half @ theirs @ half, 0.5) @ inverse
 
 
-def _reinhard_lab(values: Array, reference: Array) -> Array:
+def _reinhard_lab(eight: Array, ideal: Array, strength: float) -> Array:
     """Each L*a*b* channel moved to the reference's mean and spread."""
-    lab, ideal = to_lab(values), to_lab(reference)
-    spread = np.maximum(lab.std(0), np.float32(1e-6))
-    moved = (lab - lab.mean(0)) * (ideal.std(0) / spread) + ideal.mean(0)
-    return from_lab(moved.astype(np.float32))
+    lab = _converted(eight, to_lab)
+    mean, spread = _spread(
+        ((lab[rows], None) for rows in _strips(*lab.shape[:2])), sample=False
+    )
+    ideal_mean, ideal_spread = _spread(
+        (
+            (to_lab(_floats(ideal[rows])), None)
+            for rows in _strips(*ideal.shape[:2])
+        ),
+        sample=False,
+    )
+    ratio = ideal_spread / np.maximum(spread, np.float32(1e-6))
+    out = np.empty(eight.shape, np.uint8)
+    for rows in _strips(*eight.shape[:2]):
+        moved = (lab[rows] - mean) * ratio + ideal_mean
+        values = _floats(eight[rows])
+        matched = from_lab(moved.astype(np.float32))
+        out[rows] = _rounded(values + strength * (matched - values))
+    return out
 
 
-# Color Match V2's methods this Lab does, each pixels to pixels.
-COLOR_MATCHES: dict[str, Callable[[Array, Array], Array]] = {
-    "mkl": _mkl,
-    "hm": _hm,
-    "hm-mkl-hm": lambda values, reference: _hm(
-        _mkl(_hm(values, reference), reference), reference
-    ),
-    "reinhard_lab_gpu": _reinhard_lab,
-}
+# Color Match V2's methods this Lab does.
+COLOR_MATCHES = ("mkl", "hm", "hm-mkl-hm", "reinhard_lab_gpu")
 ColorMatchMethod = Literal["mkl", "hm", "hm-mkl-hm", "reinhard_lab_gpu"]
 
 
@@ -885,14 +1056,94 @@ def color_match(
     """Color Match V2: a picture given another's colours, by a method.
 
     `strength` goes from the picture (0) to the match (1), and past it.
+    Monge–Kantorovich (`mkl`) moves the colours by the linear map between
+    the two pictures' covariances, about their means; histogram matching
+    (`hm`) moves each channel's levels to the reference's at the same
+    quantile; `hm-mkl-hm` does one, then the other, then the first again.
+    It goes by strips of rows and by 8-bit levels, so a 16 MP picture
+    never has all its floats at once.
     """
     if not strength:
         return target.copy()
-    values = _floats(target).reshape(-1, 3)
-    ideal = _floats(reference).reshape(-1, 3)
-    matched = COLOR_MATCHES[method](values, ideal)
-    out = values + strength * (matched - values)
-    return _picture(out.reshape(target.height, target.width, 3))
+    eight, ideal = np.asarray(target), np.asarray(reference)
+    if method == "reinhard_lab_gpu":
+        return Image.fromarray(_reinhard_lab(eight, ideal, strength))
+    histograms, ideal_histograms = _histograms(eight), _histograms(ideal)
+    plain = np.broadcast_to(_LEVELS.astype(np.float64), (3, 256))
+    table = plain
+    if method != "mkl":
+        table = _level_matches(histograms, ideal_histograms)
+    if method == "hm":
+        # Each channel's levels as matched: no channel takes from another.
+        parts = np.zeros((3, 3, 256))
+        parts[[0, 1, 2], [0, 1, 2]] = table
+        ideal_mean = np.zeros(3)
+    else:
+        mean, mine = _moments(eight, table, histograms)
+        ideal_mean, theirs = _moments(ideal, plain, ideal_histograms)
+        transfer = _transfer(mine, theirs)
+        # (x − mean) T: each channel is a sum of each level's share in it.
+        parts = (table - mean[:, None])[None] * transfer.T[:, :, None]
+
+    def channel(part: Array, c: int) -> Array:
+        """Channel `c` of the colours a strip of 8-bit pixels maps to."""
+        took = [parts[c, each][part[..., each]] for each in range(3)]
+        return (took[0] + took[1] + took[2] + ideal_mean[c]).ravel()
+
+    if method == "hm-mkl-hm":
+        return Image.fromarray(
+            _matched_by_rank(eight, channel, ideal_histograms, strength)
+        )
+    out = np.empty(eight.shape, np.uint8)
+    for rows in _strips(*eight.shape[:2]):
+        part = eight[rows]
+        values = _floats(part)
+        matched = np.stack([channel(part, c) for c in range(3)], axis=-1)
+        mixed = values + strength * (matched.reshape(part.shape) - values)
+        out[rows] = _rounded(mixed)
+    return Image.fromarray(out)
+
+
+def _matched_by_rank(
+    eight: Array,
+    channel: Callable[[Array, int], Array],
+    ideal_histograms: Array,
+    strength: float,
+) -> Array:
+    """A picture's colours histogram matched to a reference's, as 8 bits.
+
+    Each channel in turn: its values, made by strips, are sorted, and
+    each moves to the reference's value at its quantile, the share of the
+    channel at or below it: one channel's floats at a time.
+
+    Args:
+        eight: The picture.
+        channel: A channel of its colours for a strip of its 8-bit pixels.
+        ideal_histograms: The reference's histograms.
+        strength: How far from the picture to the match.
+    """
+    height, width = eight.shape[:2]
+    strips = _strips(height, width)
+    out = np.empty(eight.shape, np.uint8)
+    for c in range(3):
+        ordered = np.empty(height * width)
+        for rows in strips:
+            at = slice(rows.start * width, min(rows.stop, height) * width)
+            ordered[at] = channel(eight[rows], c)
+        ordered.sort()
+        ideal_levels, ideal_quantiles = _quantiles(ideal_histograms[c])
+        for rows in strips:
+            given = channel(eight[rows], c)
+            # Looked up in order, each search starts where the last ended.
+            order = np.argsort(given)
+            below = np.empty(given.size, np.int64)
+            below[order] = np.searchsorted(ordered, given[order], "right")
+            quantiles = below / ordered.size
+            matched = np.interp(quantiles, ideal_quantiles, ideal_levels)
+            values = _floats(eight[rows][..., c]).ravel()
+            mixed = values + strength * (matched - values)
+            out[rows][..., c] = _rounded(mixed).reshape(-1, width)
+    return out
 
 
 @dataclasses.dataclass(frozen=True)
