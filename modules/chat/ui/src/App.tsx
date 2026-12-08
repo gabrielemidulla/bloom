@@ -78,16 +78,22 @@ const QUEUED: Record<string, string> = {
   busy: `Waiting its turn: ${AGENT} is answering someone else`,
 };
 
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+const PAINT_WAIT_MS = 250;
+
+// A browser may not paint a page it does not show (a tab behind another, a
+// frame the host hides): the wait ends anyway, since a message is sent.
 const nextPaint = () =>
-  new Promise(resolve =>
-    requestAnimationFrame(() => requestAnimationFrame(resolve)),
-  );
+  Promise.race([
+    new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    ),
+    sleep(PAINT_WAIT_MS),
+  ]);
 
 /** Whether a request failed because the chat was deleted meanwhile. */
 const wasDeleted = (error: unknown) =>
   (error as Problem | undefined)?.code === 'conversation_not_found';
-
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Resolves once the page is on screen. */
 const shown = () =>

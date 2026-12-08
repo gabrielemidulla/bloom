@@ -235,3 +235,17 @@ test('a chat starts where the address is plain http', async ({page}) => {
   await page.reload();
   await expect(chat.getByText(`Is the ${word} running?`)).toBeVisible();
 });
+
+// Chrome does not paint a frame it holds hidden, nor a tab behind another:
+// the chat must not wait for a paint to say a message is sent.
+test('a chat starts though its page is never painted', async ({page}) => {
+  await page.context().addInitScript(() => {
+    if (window.parent !== window) window.requestAnimationFrame = () => 0;
+  });
+  const ask = await askBloom(page);
+
+  await ask.fill('Is the mill running?');
+  await ask.press('Enter');
+
+  await page.waitForURL(/\/m\/chat\/c\/[0-9a-f]+$/);
+});
