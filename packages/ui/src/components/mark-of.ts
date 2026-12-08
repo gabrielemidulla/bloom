@@ -2,14 +2,16 @@
  * The marks a model, or the cloud provider that serves it, may be shown
  * with: a family's or a maker's (NVIDIA makes models too), and Hugging
  * Face's for an open-weight model whose maker has none, which the catalog
- * names as its default `logo`. Any other `logo`, such as `cloud` for a
- * provider without a mark, shows a letter.
+ * names as its default `logo`, and Civitai's for a checkpoint added from
+ * there. Any other `logo`, such as `cloud` for a provider without a mark,
+ * shows a letter.
  */
 export const MAKER_MARKS = [
   'alibaba',
   'anthropic',
   'bfl',
   'bytedance',
+  'civitai',
   'gemini',
   'google',
   'huggingface',

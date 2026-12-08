@@ -805,7 +805,7 @@ class Library:
                     ),
                     image=checkpoint.profile(entry.family, entry.trained_on),
                     family=entry.family,
-                    description=f"A {family.name} checkpoint added from "
+                    description=f"{family.name} checkpoint added from "
                     f"{_NAMES[entry.origin.source]}.",
                     variants=[
                         catalog.Variant(
