@@ -87,14 +87,18 @@ void test('a new run keeps what the last showed until it shows anew', () => {
     node(1, {node: 'sampler', state: 'running', preview: PREVIEW}, true),
   );
 
-  const second = started('queued', first);
-  const third = started('queued', {...second, nodes: {}});
+  const kept = new Set(['decode', 'sampler']);
+  const second = started('queued', first, kept);
+  const third = started('queued', {...second, nodes: {}}, kept);
+  // The sampler removed: a node later given its id shows nothing of it.
+  const fourth = started('queued', third, new Set(['decode']));
 
   assert.deepEqual(second.nodes, {});
   assert.equal(second.before.decode.outputs?.image, picture);
   assert.equal(second.before.sampler.preview, PREVIEW);
   // A node the run between did not reach is still remembered.
   assert.equal(third.before.decode.outputs?.image, picture);
+  assert.deepEqual(Object.keys(fourth.before), ['decode']);
 });
 
 void test('a failure keeps its words', () => {

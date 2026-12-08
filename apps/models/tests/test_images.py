@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Callable
 import dataclasses
 import io
 import json
+import math
 import pathlib
 import threading
 import time
@@ -332,6 +333,7 @@ def test_previews_come_while_it_samples_as_small_webps(
     preview = events[2]
     assert {k: v for k, v in preview.items() if k != "b64_json"} == {
         "type": "image_generation.preview",
+        "index": 0,
         "pass": 1,
         "step": 1,
         "total_steps": 2,
@@ -379,6 +381,15 @@ def test_a_preview_is_made_at_most_256_pixels_a_side() -> None:
 )
 def test_a_preview_that_cannot_be_read_is_dropped(sent: str) -> None:
     assert pictures.preview(sent) is None
+
+
+def test_a_preview_over_the_pixels_bloom_draws_is_dropped_unread() -> None:
+    side = math.isqrt(pictures.PIXELS) + 1
+    out = io.BytesIO()
+    # One bit a pixel compresses to almost nothing.
+    Image.new("1", (side, side)).save(out, format="PNG")
+
+    assert pictures.preview(base64.b64encode(out.getvalue()).decode()) is None
 
 
 def test_failed_generation_is_a_problem(
@@ -667,7 +678,7 @@ def _preview(sampling: int, step: int) -> dict:
     }
 
 
-def _generating(preview: dict) -> dict:
+def _generating(preview: object) -> dict:
     return {
         "status": "generating",
         "progress": {"stage": "sampling", "completed": 1, "total": 4},
@@ -678,14 +689,80 @@ def _generating(preview: dict) -> dict:
 def test_sdcpp_asks_for_previews_and_yields_each_step_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # What the pinned `sd-server` answered, two pictures with a hires fix:
+    # its `pass` counts sampling passes through the job, picture by picture.
+    seen = json.loads(
+        (
+            pathlib.Path(__file__).parent / "fixtures/sdcpp-hires-n2.json"
+        ).read_text()
+    )
+    monkeypatch.setattr(sdcpp, "_POLL", 0)
+    # Each poll twice: a poll often sees the last one's preview again.
+    server = _Server([poll for poll in seen["polls"] for _ in (1, 2)])
+    hires = sdcpp.Hires(
+        width=768, height=768, steps=3, strength=0.5, upscaler="latent"
+    )
+
+    events = asyncio.run(
+        _collect(
+            _engine(server).generate(
+                _Handle(),
+                prompt="a lighthouse",
+                width=512,
+                height=512,
+                seed=7,
+                steps=3,
+                n=2,
+                tiled=False,
+                inputs=sdcpp.Inputs(hires=hires),
+                previews=True,
+            )
+        )
+    )
+
+    assert server.submitted[0]["preview"] == "proj"
+    assert server.submitted[0]["preview_interval"] == 1
+    previews = [e["preview"] for e in events if "preview" in e]
+    assert [
+        (p["index"], p["pass"], p["step"], p["total_steps"]) for p in previews
+    ] == [
+        (index, sampling, step, 3)
+        for index in (0, 1)
+        for sampling in (1, 2)
+        for step in (1, 2, 3)
+    ]
+    # Its own pass, as `sd-server` counted it, is the base64 here.
+    assert previews[3]["b64_json"] == "2.1"
+    assert previews[6]["b64_json"] == "3.1"
+    progress = [e["progress"] for e in events if "progress" in e]
+    assert progress == sorted(progress)
+    # Half way once the first picture's two passes are drawn.
+    assert max(p for p in progress if p < 0.5) < 0.5 <= max(progress)
+    assert events[-1] == {"images": ["picture 0", "picture 1"]}
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        None,
+        "a preview",
+        {**_preview(1, 1), "b64_json": 7},
+        {**_preview(1, 1), "b64_json": ""},
+        {**_preview(1, 1), "pass": 0},
+        {**_preview(1, 1), "step": "1"},
+        {**_preview(1, 1), "step": True},
+        {**_preview(1, 1), "total_steps": None},
+        {**_preview(1, 1), "step": 5},
+    ],
+)
+def test_sdcpp_drops_a_preview_it_cannot_read(
+    monkeypatch: pytest.MonkeyPatch, sent: object
+) -> None:
     monkeypatch.setattr(sdcpp, "_POLL", 0)
     server = _Server(
         [
-            _generating(_preview(1, 1)),
-            # The same preview, seen again by the next poll.
-            _generating(_preview(1, 1)),
+            _generating(sent),
             _generating(_preview(1, 2)),
-            _generating(_preview(2, 2)),
             {"status": "completed", "result": {"images": []}},
         ]
     )
@@ -706,13 +783,8 @@ def test_sdcpp_asks_for_previews_and_yields_each_step_once(
         )
     )
 
-    assert server.submitted[0]["preview"] == "proj"
-    assert server.submitted[0]["preview_interval"] == 1
-    assert [e["preview"] for e in events if "preview" in e] == [
-        _preview(1, 1),
-        _preview(1, 2),
-        _preview(2, 2),
-    ]
+    assert [e["preview"]["step"] for e in events if "preview" in e] == [2]
+    assert events[-1] == {"images": []}
 
 
 def test_sdcpp_without_previews_asks_for_none_and_yields_none(

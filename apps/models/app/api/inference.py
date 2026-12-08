@@ -1055,9 +1055,10 @@ async def _image_events(
                     yield _sse(
                         {
                             "type": "image_generation.preview",
-                            "pass": shown.get("pass") or 1,
-                            "step": shown.get("step") or 0,
-                            "total_steps": shown.get("total_steps") or 0,
+                            "index": shown["index"],
+                            "pass": shown["pass"],
+                            "step": shown["step"],
+                            "total_steps": shown["total_steps"],
                             "b64_json": small,
                             "output_format": "webp",
                         }

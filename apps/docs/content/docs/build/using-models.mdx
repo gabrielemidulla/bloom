@@ -204,7 +204,7 @@ picture = await app.models.generate_image(
 path.write_bytes(picture.data)
 ```
 
-To let people watch it come along, pass `on_preview`: it gets an `ImagePreview` (a small WebP of the picture so far) at most once a sampling step. Show the latest and drop the rest; the finished picture replaces it.
+To let people watch it come along, pass `on_preview` (should it raise, it is logged and called no more, and the picture is drawn on; a worker of an earlier release sends none): it gets an `ImagePreview` (a small WebP of the picture so far) at most once a sampling step. Show the latest and drop the rest; the finished picture replaces it.
 
 ```python
 from bloom_sdk import inference

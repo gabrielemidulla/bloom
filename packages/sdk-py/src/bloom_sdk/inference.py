@@ -15,12 +15,15 @@ from collections.abc import (
 import dataclasses
 import inspect
 import json
+import logging
 from typing import Any
 
 import httpx
 
 from bloom_sdk import core as core_lib
 from bloom_sdk import users
+
+_LOG = logging.getLogger(__name__)
 
 Messages = str | list[dict[str, Any]]
 Progress = Callable[[float], Awaitable[None] | None]
@@ -492,6 +495,9 @@ class Models:
                 as the model samples, at most once a step (fewer when the
                 steps are quick); may be a coroutine function. Passing it
                 asks for previews, which cost the model next to nothing.
+                Should it raise, the error is logged, it is called no
+                more, and the picture is drawn on. A worker of an earlier
+                release sends none.
 
         Returns:
             The picture and what made it.
@@ -623,16 +629,24 @@ class Models:
                         if inspect.isawaitable(heard):
                             await heard
                     elif kind == "image_generation.preview" and on_preview:
-                        seen = on_preview(
-                            ImagePreview(
-                                data=base64.b64decode(event["b64_json"]),
-                                sampling_pass=event["pass"],
-                                step=event["step"],
-                                total_steps=event["total_steps"],
-                            )
+                        shown = ImagePreview(
+                            data=base64.b64decode(event["b64_json"]),
+                            sampling_pass=event["pass"],
+                            step=event["step"],
+                            total_steps=event["total_steps"],
                         )
-                        if inspect.isawaitable(seen):
-                            await seen
+                        try:
+                            seen = on_preview(shown)
+                            if inspect.isawaitable(seen):
+                                await seen
+                        except Exception:
+                            # A look along the way is never worth the
+                            # picture: it is drawn on, without them.
+                            _LOG.exception(
+                                "on_preview failed; no more previews of "
+                                "this picture are shown."
+                            )
+                            on_preview = None
                     elif kind == "image_generation.completed":
                         width, height = event["size"].split("x")
                         return GeneratedImage(

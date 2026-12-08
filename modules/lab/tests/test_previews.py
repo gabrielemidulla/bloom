@@ -5,11 +5,13 @@ import base64
 from collections.abc import AsyncIterator
 import http
 import json
+import sqlite3
 import threading
 
 from bloom_sdk import inference
 from bloom_sdk import testing
 import httpx
+import pytest
 
 import executor
 import runlog
@@ -83,6 +85,113 @@ def test_a_second_pass_shows_on_the_second_sampler() -> None:
     ]
 
 
+def test_without_previews_each_sampler_shows_its_half_of_the_progress() -> None:
+    log = runlog.Log(None, "r", 0)
+    reader = log.reader()
+    live = executor._Live(log, "decode", ["sampler", "finish"])
+
+    live.tell(0.25, None)
+    live.tell(0.75, None)
+
+    assert [(e.node, e.progress) for e in _heard(reader)] == [
+        ("sampler", 0.5),
+        ("sampler", 1.0),
+        ("finish", 0.5),
+    ]
+
+
+def test_a_pass_it_cannot_place_shows_on_the_first_sampler() -> None:
+    log = runlog.Log(None, "r", 0)
+    reader = log.reader()
+    live = executor._Live(log, "decode", ["sampler"])
+
+    live.show(_preview(3, 1))
+
+    assert [e.node for e in _heard(reader)] == ["sampler"]
+
+
+def test_a_sampler_done_before_is_not_opened_again() -> None:
+    log = runlog.Log(None, "r", 0)
+    reader = log.reader()
+    # The second of two VAE Decodes of one KSampler, which the first
+    # segment settled.
+    live = executor._Live(log, "again", ["sampler"], {"sampler"})
+
+    live.tell(0.5, None)
+    live.show(_preview(1, 2))
+
+    assert [e.node for e in _heard(reader)] == ["again", "again"]
+    assert "sampler" not in log.progress
+
+
+def test_two_decodes_of_one_sampler_leave_it_done(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    told: list[tuple[str, int]] = []
+    tell = runlog.Log.tell
+
+    def recording(self: runlog.Log, event: runlog.NodeEvent) -> None:
+        told.append((event.node, self.last))
+        tell(self, event)
+
+    monkeypatch.setattr(runlog.Log, "tell", recording)
+    core.on("POST", _GRAPH, _drawing([(1, 2, 4), (2, 1, 4)]))
+    document = test_classic._chain()
+    nodes = document["nodes"]
+    # The sampler's latent decoded as it is, and finished in a second pass.
+    nodes["upscale"] = {
+        "type": "sd.latent_upscale_by",
+        "inputs": {"samples": test_runs._link("sampler", "latent")},
+    }
+    nodes["finish"] = {
+        "type": "sd.sampler",
+        "inputs": {
+            **nodes["sampler"]["inputs"],
+            "latent_image": test_runs._link("upscale", "latent"),
+            "denoise": 0.5,
+        },
+    }
+    nodes["again"] = {
+        "type": "sd.vae_decode",
+        "inputs": {
+            "samples": test_runs._link("finish", "latent"),
+            "vae": test_runs._link("checkpoint", "vae"),
+        },
+    }
+    with core.client() as client:
+        workflow_id = test_runs._save(client, document)
+        run, entries = test_runs._run(client, workflow_id)
+
+    assert run["state"] == "done"
+    # One picture for each VAE Decode.
+    [_, _] = test_runs._calls(core, _GRAPH)
+    sampler_done = min(
+        e["seq"]
+        for e in entries
+        if e["event"].get("node") == "sampler" and e["event"]["state"] == "done"
+    )
+    after = {node for node, seq in told if seq >= sampler_done}
+    assert after
+    assert "sampler" not in after
+
+
+def test_a_reader_far_behind_holds_a_few_previews_at_most() -> None:
+    log = runlog.Log(None, "r", 0)
+    reader = log.reader()
+    live = executor._Live(log, "draw", [])
+
+    steps = 3 * runlog._PREVIEWS_BEHIND
+    for step in range(1, steps + 1):
+        live.show(inference.ImagePreview(testing.PREVIEW, 1, step, steps))
+
+    heard = _heard(reader)
+    assert len(heard) == steps
+    assert sum(e.preview is not None for e in heard) == runlog._PREVIEWS_BEHIND
+    # A reader who joins now gets the latest.
+    [entry] = log.progress.values()
+    assert entry.event.preview.step == steps
+
+
 def test_a_node_without_a_sampler_shows_its_own() -> None:
     log = runlog.Log(None, "r", 0)
     reader = log.reader()
@@ -129,7 +238,16 @@ def test_previews_are_asked_for_and_never_saved(
     with core.client() as client:
         workflow_id = test_runs._save(client, test_classic._chain())
         run, entries = test_runs._run(client, workflow_id)
+    with sqlite3.connect(core.app.data_dir / "module.sqlite3") as db:
+        saved = [
+            row[0]
+            for row in db.execute(
+                "SELECT data FROM run_events WHERE run_id = ?", (run["id"],)
+            )
+        ]
 
+    assert saved
+    assert all(json.loads(data).get("preview") is None for data in saved)
     assert run["state"] == "done"
     [asked] = test_runs._calls(core, _GRAPH)
     assert asked["previews"] is True

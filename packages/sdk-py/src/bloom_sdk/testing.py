@@ -450,6 +450,7 @@ def image_reply(
         *(
             {
                 "type": "image_generation.preview",
+                "index": 0,
                 "pass": sampling_pass,
                 "step": step,
                 "total_steps": total_steps,

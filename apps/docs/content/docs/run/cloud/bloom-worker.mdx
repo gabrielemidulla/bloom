@@ -47,7 +47,7 @@ docker run -d --gpus all -p 4101:4101 -v bloom-worker:/data \
 
 `BLOOM_MODELS_PULL` downloads only what is missing, so restarting is cheap. The worker's log says `Pulling <variant>: <size> GB to fetch`, or `already downloaded`, and `Downloaded <variant>` when it is done; a variant the catalog does not have stops the worker at start, naming it. Downloads also show on the worker's `GET /downloads` and `GET /events`. A model is offered only once it is downloaded.
 
-`BLOOM_MODELS_SECRET_KEY` is not needed on a worker: it holds no provider keys. Use the same Bloom release on both sides: the worker's `GET /catalog` says which version of the API it speaks, and a worker of another version is refused with [`worker_incompatible`](/reference/errors#worker_incompatible), which says which side to update.
+`BLOOM_MODELS_SECRET_KEY` is not needed on a worker: it holds no provider keys. Use the same Bloom release on both sides: the worker's `GET /catalog` says which version of the API it speaks, and a worker of another version is refused with [`worker_incompatible`](/reference/errors#worker_incompatible), which says which side to update. A worker of the release before previews draws without them; once it is updated, **Test** it again in **Models › Providers** so Bloom asks it for them.
 
 ### Its address
 

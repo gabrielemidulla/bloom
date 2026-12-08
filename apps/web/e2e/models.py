@@ -728,6 +728,7 @@ async def images(body: dict[str, Any]) -> Any:
             shown = _preview(width, height, said, step / _STEPS)
             preview = {
                 "type": "image_generation.preview",
+                "index": 0,
                 "pass": at // _STEPS + 1,
                 "step": step,
                 "total_steps": _STEPS,

@@ -4147,6 +4147,11 @@
             "title": "Api",
             "default": 1
           },
+          "previews": {
+            "type": "boolean",
+            "title": "Previews",
+            "default": true
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/ModelOut"
@@ -4168,7 +4173,7 @@
           "roles"
         ],
         "title": "CatalogOut",
-        "description": "The catalog; each variant says whether it is downloaded.\n\nAttributes:\n    api: The version of this API, which another Bloom checks before\n        it draws through this one as its worker.\n    models: Every catalog model.\n    roles: How each system role picks a model when unbound."
+        "description": "The catalog; each variant says whether it is downloaded.\n\nAttributes:\n    api: The version of this API, which another Bloom checks before\n        it draws through this one as its worker.\n    previews: That a stream of pictures takes `previews`, so another\n        Bloom drawing through this one may ask for them. A worker of\n        an earlier release says nothing, and is never asked.\n    models: Every catalog model.\n    roles: How each system role picks a model when unbound."
       },
       "ChatIn": {
         "properties": {

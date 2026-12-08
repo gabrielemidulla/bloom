@@ -36,11 +36,19 @@ export interface RunView {
 
 export const ACTIVE: ReadonlySet<RunState> = new Set(['queued', 'running']);
 
+/**
+ * A run as it starts, keeping what `previous` showed of the nodes the
+ * workflow still has (`kept`).
+ */
 export function started(
   state: RunState = 'queued',
   previous: RunView | null = null,
+  kept: ReadonlySet<string> = new Set(),
 ): RunView {
-  const before = previous ? {...previous.before, ...previous.nodes} : {};
+  const shown = previous ? {...previous.before, ...previous.nodes} : {};
+  const before = Object.fromEntries(
+    Object.entries(shown).filter(([node]) => kept.has(node)),
+  );
   return {state, nodes: {}, seq: 0, before};
 }
 

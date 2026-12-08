@@ -12,6 +12,7 @@ manager (`workflow.segment`), and its events are theirs too.
 
 import asyncio
 import base64
+from collections.abc import Container
 import dataclasses
 import datetime
 import hashlib
@@ -202,16 +203,25 @@ class _Live:
     """Shows a call's progress and previews on the node that samples.
 
     A segment's KSamplers sample in turn, its first pass then the one that
-    samples that latent again: the engine's `sampling_pass` 1 and 2. A
-    call without a KSampler (Generate image, Chat) shows them on its node.
-    Once previews come they say how far a pass is, step by step.
+    samples that latent again: the engine's `sampling_pass` 1 and 2, and
+    halves of its progress. A call without a KSampler (Generate image,
+    Chat) shows them on its node. Once previews come they say how far a
+    pass is, step by step. A KSampler already done, in a segment before
+    that shares it, is not opened again: its pass shows on the node that
+    called.
     """
 
     def __init__(
-        self, log: runlog.Log, node_id: str, samplers: list[str]
+        self,
+        log: runlog.Log,
+        node_id: str,
+        samplers: list[str],
+        settled: Container[str] = (),
     ) -> None:
         self._log = log
+        self._node = node_id
         self._nodes = samplers or [node_id]
+        self._settled = settled
         self._at = 0
         self._seen = False
 
@@ -219,21 +229,25 @@ class _Live:
         """Hands on the fraction done and the text so far."""
         if self._seen and text is None:
             return
-        self._say(self._at, progress=progress, text=text)
+        if progress is None or len(self._nodes) == 1:
+            self._say(self._at, progress=progress, text=text)
+            return
+        share = progress * len(self._nodes)
+        at = min(int(share), len(self._nodes) - 1)
+        self._move(at)
+        self._say(at, progress=min(share - at, 1.0), text=text)
 
     def show(self, preview: inference.ImagePreview) -> None:
         """Hands on a preview, on the KSampler of its pass."""
         self._seen = True
-        at = min(max(preview.sampling_pass, 1), len(self._nodes)) - 1
-        for done in range(self._at, at):
-            self._say(done, progress=1.0)
-        self._at = max(self._at, at)
+        at = preview.sampling_pass - 1
+        if not 0 <= at < len(self._nodes):
+            at = 0
+        self._move(at)
         data = base64.b64encode(preview.data).decode()
         self._say(
             at,
-            progress=preview.step / preview.total_steps
-            if preview.total_steps
-            else None,
+            progress=preview.step / preview.total_steps,
             preview=runlog.Preview(
                 data=f"data:{preview.media_type};base64,{data}",
                 step=preview.step,
@@ -241,10 +255,17 @@ class _Live:
             ),
         )
 
+    def _move(self, at: int) -> None:
+        """Says the passes before `at` are done, once."""
+        for done in range(self._at, at):
+            self._say(done, progress=1.0)
+        self._at = max(self._at, at)
+
     def _say(self, at: int, **told: object) -> None:
-        self._log.tell(
-            runlog.NodeEvent(node=self._nodes[at], state="running", **told)
-        )
+        node = self._nodes[at]
+        if node in self._settled:
+            node = self._node
+        self._log.tell(runlog.NodeEvent(node=node, state="running", **told))
 
 
 def _passes_on(node: workflow.Node) -> bool:
@@ -393,7 +414,12 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
                 await each(members, "cached", found)
                 continue
         await each(members, "running")
-        live = _Live(log, node_id, _samplers(document, members))
+        live = _Live(
+            log,
+            node_id,
+            _samplers(document, members),
+            set(members) - set(each.open(members)),
+        )
         context = nodes.Context(
             app, user_id, job.workflow_id, live.tell, live.show
         )

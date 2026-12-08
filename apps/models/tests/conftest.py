@@ -472,6 +472,7 @@ class FakeEngine:
         if request.get("previews"):
             yield {
                 "preview": {
+                    "index": 0,
                     "pass": 1,
                     "step": 1,
                     "total_steps": 2,

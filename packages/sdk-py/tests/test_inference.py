@@ -321,6 +321,32 @@ async def test_generate_image_asks_for_previews_and_hands_them_on(
     assert conftest.json_body(core.requests[0])["previews"] is True
 
 
+async def test_an_on_preview_that_raises_never_stops_the_picture(
+    module: bloom_sdk.Module[conftest.Settings],
+    core: conftest.FakeCore,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    core.on(
+        "POST",
+        "/inference/v1/images/generations",
+        lambda request: testing.image_reply(previews=[(1, 1, 2), (1, 2, 2)]),
+    )
+    calls: list[int] = []
+
+    def on_preview(preview: inference.ImagePreview) -> None:
+        calls.append(preview.step)
+        raise RuntimeError("the page went away")
+
+    image = await module.models.generate_image(
+        "painter", "a fox", on_preview=on_preview
+    )
+
+    assert image.seed == 1
+    # Called no more once it raised, and said once.
+    assert calls == [1]
+    assert [r.levelname for r in caplog.records] == ["ERROR"]
+
+
 async def test_previews_sent_unasked_are_left_alone(
     module: bloom_sdk.Module[conftest.Settings], core: conftest.FakeCore
 ) -> None:
