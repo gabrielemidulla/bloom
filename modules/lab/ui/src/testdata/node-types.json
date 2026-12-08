@@ -193,10 +193,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "Load Image",
-      "LoadImage"
-    ],
+    "aliases": [],
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -291,10 +288,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "Upscale Image",
-      "ImageScale"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -319,10 +313,7 @@
     "outputs": [],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "Save Image",
-      "SaveImage"
-    ],
+    "aliases": [],
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -347,10 +338,7 @@
     "outputs": [],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "Preview Image",
-      "PreviewImage"
-    ],
+    "aliases": [],
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -359,9 +347,9 @@
   {
     "type": "lab.crop",
     "version": 1,
-    "title": "Crop Image",
+    "title": "Crop",
     "category": "Pictures",
-    "description": "A part of a picture: its size, from its top-left corner. What runs off the picture is left out.",
+    "description": "Cuts out part of a picture: a size, from a corner at X and Y. What runs off the picture is left out.",
     "inputs": [
       {
         "name": "image",
@@ -449,10 +437,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "ImageCrop",
-      "Trim"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -461,9 +446,9 @@
   {
     "type": "lab.scale_by",
     "version": 1,
-    "title": "Upscale Image By",
+    "title": "Scale",
     "category": "Pictures",
-    "description": "A picture with each side times a factor, rounded.",
+    "description": "Makes a picture bigger or smaller by a factor: 2 is twice as wide and high.",
     "inputs": [
       {
         "name": "image",
@@ -538,10 +523,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "ImageScaleBy",
-      "Scale By"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -550,9 +532,9 @@
   {
     "type": "lab.invert",
     "version": 1,
-    "title": "Invert Image Colors",
+    "title": "Invert colours",
     "category": "Pictures",
-    "description": "A picture's negative: each colour turned around.",
+    "description": "Turns a picture into its negative: dark becomes light.",
     "inputs": [
       {
         "name": "image",
@@ -572,10 +554,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "ImageInvert",
-      "Image Invert"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -584,9 +563,9 @@
   {
     "type": "lab.blend",
     "version": 1,
-    "title": "Blend Images",
+    "title": "Blend",
     "category": "Pictures",
-    "description": "The second picture over the first, part of the way. A second of another size is fitted to the first's, cropped from the centre.",
+    "description": "Lays one picture over another, part of the way. One of another size is fitted to the first, cropped from the centre.",
     "inputs": [
       {
         "name": "image1",
@@ -673,10 +652,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "ImageBlend",
-      "Mix images"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -685,9 +661,9 @@
   {
     "type": "lab.pad_for_outpaint",
     "version": 1,
-    "title": "Pad Image for Outpainting",
+    "title": "Extend canvas",
     "category": "Pictures",
-    "description": "Grey margins around a picture, and a mask over them to paint them in, feathered into the picture.",
+    "description": "Adds grey margins around a picture, and a mask over them, so a model can paint the picture out into them.",
     "inputs": [
       {
         "name": "image",
@@ -797,10 +773,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "ImagePadForOutpaint",
-      "Outpaint"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -809,9 +782,9 @@
   {
     "type": "lab.solid_mask",
     "version": 1,
-    "title": "Create Solid Mask",
+    "title": "Blank mask",
     "category": "Masks",
-    "description": "A mask of one value everywhere: 1 is white, 0 black.",
+    "description": "A mask of one shade everywhere: 1 is white, 0 black.",
     "inputs": [
       {
         "name": "value",
@@ -874,10 +847,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "SolidMask",
-      "Solid Mask"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -886,9 +856,9 @@
   {
     "type": "lab.invert_mask",
     "version": 1,
-    "title": "Invert Mask",
+    "title": "Invert mask",
     "category": "Masks",
-    "description": "A mask turned around: white becomes black.",
+    "description": "Turns a mask around: white becomes black, black white.",
     "inputs": [
       {
         "name": "mask",
@@ -908,10 +878,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "InvertMask",
-      "Reverse mask"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -920,9 +887,9 @@
   {
     "type": "lab.grow_mask",
     "version": 1,
-    "title": "Grow Mask",
+    "title": "Grow or shrink mask",
     "category": "Masks",
-    "description": "A mask grown by some pixels, or shrunk when negative; with tapered corners it grows round rather than square.",
+    "description": "Grows a mask by some pixels, or shrinks it by a negative number; tapered, its corners stay round.",
     "inputs": [
       {
         "name": "mask",
@@ -985,11 +952,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "GrowMask",
-      "Expand mask",
-      "Shrink mask"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -998,9 +961,9 @@
   {
     "type": "lab.feather_mask",
     "version": 1,
-    "title": "Feather Mask",
+    "title": "Soften mask edge",
     "category": "Masks",
-    "description": "A mask fading to black over some pixels at each edge.",
+    "description": "Fades a mask to black over some pixels at each edge.",
     "inputs": [
       {
         "name": "mask",
@@ -1088,10 +1051,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "FeatherMask",
-      "Soft edge mask"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1100,9 +1060,9 @@
   {
     "type": "lab.composite_masks",
     "version": 1,
-    "title": "Combine Masks",
+    "title": "Combine masks",
     "category": "Masks",
-    "description": "A mask placed on another and combined with what is under it; the result is the size of the one under.",
+    "description": "Lays one mask on another and combines them: added, multiplied or cut out. The result is the size of the one under.",
     "inputs": [
       {
         "name": "destination",
@@ -1206,10 +1166,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "MaskComposite",
-      "Mask Composite"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1218,9 +1175,9 @@
   {
     "type": "lab.threshold_mask",
     "version": 1,
-    "title": "Threshold Mask",
+    "title": "Sharpen mask",
     "category": "Masks",
-    "description": "A mask made black and white: white above a value.",
+    "description": "Makes a mask only black and white: white where it is lighter than a value.",
     "inputs": [
       {
         "name": "mask",
@@ -1257,10 +1214,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "ThresholdMask",
-      "Binary mask"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1269,9 +1223,9 @@
   {
     "type": "lab.image_to_mask",
     "version": 1,
-    "title": "Convert Image to Mask",
+    "title": "Mask from picture",
     "category": "Masks",
-    "description": "One of a picture's colours, as a mask.",
+    "description": "Makes a mask of a picture: of its red, green or blue.",
     "inputs": [
       {
         "name": "image",
@@ -1321,10 +1275,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "ImageToMask",
-      "Image To Mask"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1333,9 +1284,9 @@
   {
     "type": "lab.mask_to_image",
     "version": 1,
-    "title": "Convert Mask to Image",
+    "title": "Picture from mask",
     "category": "Masks",
-    "description": "A mask as a grey picture.",
+    "description": "Shows a mask as a black and white picture.",
     "inputs": [
       {
         "name": "mask",
@@ -1355,10 +1306,7 @@
     ],
     "slot": null,
     "template_fields": false,
-    "aliases": [
-      "MaskToImage",
-      "Mask To Image"
-    ],
+    "aliases": [],
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -2170,7 +2118,7 @@
     "inputs": [
       {
         "name": "pixels",
-        "label": "Picture",
+        "label": "Pixels",
         "type": "image",
         "field": null,
         "required": true,
@@ -2211,7 +2159,7 @@
     "inputs": [
       {
         "name": "pixels",
-        "label": "Picture",
+        "label": "Pixels",
         "type": "image",
         "field": null,
         "required": true,
@@ -2864,7 +2812,7 @@
     "outputs": [
       {
         "name": "image",
-        "label": "Picture",
+        "label": "Image",
         "type": "image"
       }
     ],
@@ -2874,6 +2822,1373 @@
       "VAEDecode"
     ],
     "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.load_image",
+    "version": 1,
+    "title": "Load Image",
+    "category": "Image",
+    "description": "A picture you upload.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": null,
+        "field": {
+          "kind": "picture",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "LoadImage"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.save_image",
+    "version": 1,
+    "title": "Save Image",
+    "category": "Image",
+    "description": "Keeps a picture in the Lab\u2019s gallery.",
+    "inputs": [
+      {
+        "name": "images",
+        "label": "Images",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "SaveImage"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.preview_image",
+    "version": 1,
+    "title": "Preview Image",
+    "category": "Image",
+    "description": "Shows a picture here, without keeping it.",
+    "inputs": [
+      {
+        "name": "images",
+        "label": "Images",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "PreviewImage"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.image_scale",
+    "version": 1,
+    "title": "Upscale Image",
+    "category": "Image",
+    "description": "A picture made a given size: stretched to it, or first cropped from the centre to its shape.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 16.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 16.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "crop",
+        "label": "Crop",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "disabled",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "disabled",
+              "label": "disabled"
+            },
+            {
+              "value": "center",
+              "label": "center"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageScale"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.image_scale_by",
+    "version": 1,
+    "title": "Upscale Image By",
+    "category": "Image",
+    "description": "A picture with each side times a factor, rounded.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "upscale_method",
+        "label": "Upscale method",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "nearest-exact",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "nearest-exact",
+              "label": "nearest-exact"
+            },
+            {
+              "value": "bilinear",
+              "label": "bilinear"
+            },
+            {
+              "value": "area",
+              "label": "area"
+            },
+            {
+              "value": "bicubic",
+              "label": "bicubic"
+            },
+            {
+              "value": "lanczos",
+              "label": "lanczos"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "scale_by",
+        "label": "Scale by",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": 0.01,
+          "maximum": 8.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageScaleBy",
+      "Scale By"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.image_crop",
+    "version": 1,
+    "title": "Crop Image",
+    "category": "Image",
+    "description": "A part of a picture: its size, from its top-left corner. What runs off the picture is left out.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 1.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 1.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "x",
+        "label": "X",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "y",
+        "label": "Y",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageCrop",
+      "Trim"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.image_invert",
+    "version": 1,
+    "title": "Invert Image Colors",
+    "category": "Image",
+    "description": "Turns a picture into its negative: dark becomes light.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageInvert",
+      "Image Invert"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.image_blend",
+    "version": 1,
+    "title": "Blend Images",
+    "category": "Image",
+    "description": "Lays one picture over another, part of the way. One of another size is fitted to the first, cropped from the centre.",
+    "inputs": [
+      {
+        "name": "image1",
+        "label": "Image1",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "image2",
+        "label": "Image2",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blend_factor",
+        "label": "Blend factor",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.5,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blend_mode",
+        "label": "Blend mode",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "normal",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "normal",
+              "label": "normal"
+            },
+            {
+              "value": "multiply",
+              "label": "multiply"
+            },
+            {
+              "value": "screen",
+              "label": "screen"
+            },
+            {
+              "value": "overlay",
+              "label": "overlay"
+            },
+            {
+              "value": "soft_light",
+              "label": "soft_light"
+            },
+            {
+              "value": "difference",
+              "label": "difference"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageBlend",
+      "Mix images"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.image_pad_for_outpaint",
+    "version": 1,
+    "title": "Pad Image for Outpainting",
+    "category": "Image",
+    "description": "Adds grey margins around a picture, and a mask over them, so a model can paint the picture out into them.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "left",
+        "label": "Left",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "top",
+        "label": "Top",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "right",
+        "label": "Right",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "bottom",
+        "label": "Bottom",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "feathering",
+        "label": "Feathering",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 40.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      },
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImagePadForOutpaint",
+      "Outpaint"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.solid_mask",
+    "version": 1,
+    "title": "Create Solid Mask",
+    "category": "Mask",
+    "description": "A mask of one shade everywhere: 1 is white, 0 black.",
+    "inputs": [
+      {
+        "name": "value",
+        "label": "Value",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 1.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 1.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "SolidMask",
+      "Solid Mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.invert_mask",
+    "version": 1,
+    "title": "Invert Mask",
+    "category": "Mask",
+    "description": "Turns a mask around: white becomes black, black white.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "InvertMask",
+      "Reverse mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.grow_mask",
+    "version": 1,
+    "title": "Grow Mask",
+    "category": "Mask",
+    "description": "Grows a mask by some pixels, or shrinks it by a negative number; tapered, its corners stay round.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "expand",
+        "label": "Expand",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -16384.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "tapered_corners",
+        "label": "Tapered corners",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "true",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "GrowMask",
+      "Expand mask",
+      "Shrink mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.feather_mask",
+    "version": 1,
+    "title": "Feather Mask",
+    "category": "Mask",
+    "description": "Fades a mask to black over some pixels at each edge.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "left",
+        "label": "Left",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "top",
+        "label": "Top",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "right",
+        "label": "Right",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "bottom",
+        "label": "Bottom",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "FeatherMask",
+      "Soft edge mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.mask_composite",
+    "version": 1,
+    "title": "Combine Masks",
+    "category": "Mask",
+    "description": "Lays one mask on another and combines them: added, multiplied or cut out. The result is the size of the one under.",
+    "inputs": [
+      {
+        "name": "destination",
+        "label": "Destination",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "source",
+        "label": "Source",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "x",
+        "label": "X",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "y",
+        "label": "Y",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "operation",
+        "label": "Operation",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "multiply",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "multiply",
+              "label": "multiply"
+            },
+            {
+              "value": "add",
+              "label": "add"
+            },
+            {
+              "value": "subtract",
+              "label": "subtract"
+            },
+            {
+              "value": "and",
+              "label": "and"
+            },
+            {
+              "value": "or",
+              "label": "or"
+            },
+            {
+              "value": "xor",
+              "label": "xor"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MaskComposite",
+      "Mask Composite"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.threshold_mask",
+    "version": 1,
+    "title": "Threshold Mask",
+    "category": "Mask",
+    "description": "Makes a mask only black and white: white where it is lighter than a value.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "value",
+        "label": "Value",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.5,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ThresholdMask",
+      "Binary mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.image_to_mask",
+    "version": 1,
+    "title": "Convert Image to Mask",
+    "category": "Mask",
+    "description": "Makes a mask of a picture: of its red, green or blue.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "channel",
+        "label": "Channel",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "red",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "red",
+              "label": "red"
+            },
+            {
+              "value": "green",
+              "label": "green"
+            },
+            {
+              "value": "blue",
+              "label": "blue"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageToMask",
+      "Image To Mask"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.mask_to_image",
+    "version": 1,
+    "title": "Convert Mask to Image",
+    "category": "Mask",
+    "description": "Shows a mask as a black and white picture.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MaskToImage",
+      "Mask To Image"
+    ],
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.primitive_string",
+    "version": 1,
+    "title": "Text",
+    "category": "Utilities",
+    "description": "A line of text you write.",
+    "inputs": [
+      {
+        "name": "value",
+        "label": "Value",
+        "type": null,
+        "field": {
+          "kind": "text",
+          "default": "",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 20000
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "string",
+        "label": "String",
+        "type": "text"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "PrimitiveString",
+      "String"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.primitive_string_multiline",
+    "version": 1,
+    "title": "Text (Multiline)",
+    "category": "Utilities",
+    "description": "A piece of text you write.",
+    "inputs": [
+      {
+        "name": "value",
+        "label": "Value",
+        "type": null,
+        "field": {
+          "kind": "long_text",
+          "default": "",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "Write something",
+          "max_length": 20000
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "string",
+        "label": "String",
+        "type": "text"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "PrimitiveStringMultiline",
+      "String (Multiline)"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.primitive_int",
+    "version": 1,
+    "title": "Int",
+    "category": "Utilities",
+    "description": "A whole number you choose.",
+    "inputs": [
+      {
+        "name": "value",
+        "label": "Value",
+        "type": null,
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": null,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "int",
+        "label": "Int",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "PrimitiveInt"
+    ],
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.primitive_float",
+    "version": 1,
+    "title": "Float",
+    "category": "Utilities",
+    "description": "A number you choose.",
+    "inputs": [
+      {
+        "name": "value",
+        "label": "Value",
+        "type": null,
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "float",
+        "label": "Float",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "PrimitiveFloat"
+    ],
+    "cached": false,
     "seeded": false,
     "folded": false,
     "advanced": true

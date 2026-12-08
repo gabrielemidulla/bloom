@@ -906,7 +906,9 @@ function Made({
   const outputs = {...run.outputs};
   // A preview shows the picture it is given, as the node that made it has it.
   const shown = data.inputs?.images;
-  if (type.type === 'lab.preview_image' && isLink(shown)) {
+  const preview =
+    type.type === 'lab.preview_image' || type.type === 'comfy.preview_image';
+  if (preview && isLink(shown)) {
     const made = lab.run?.nodes[shown.from]?.outputs?.[shown.output];
     if (made) outputs.images = made;
   }
