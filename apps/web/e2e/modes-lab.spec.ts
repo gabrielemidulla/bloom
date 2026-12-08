@@ -484,7 +484,7 @@ test('a KSampler previews its picture as it samples, and every picture node show
   await expect(
     lab
       .getByRole('group', {name: 'VAE Encode “encode”'})
-      .getByRole('region', {name: /^Pictures of/}),
+      .getByRole('region', {name: /^Results of/}),
   ).toHaveCount(0);
 
   // Folded away, and so it stays: it is saved with the workflow.
@@ -493,9 +493,7 @@ test('a KSampler previews its picture as it samples, and every picture node show
       response.request().method() === 'PUT' &&
       response.url().includes('/api/modules/lab/workflows/'),
   );
-  await decode
-    .getByRole('button', {name: 'Hide the pictures of “decode”'})
-    .click();
+  await decode.getByRole('button', {name: 'Hide what “decode” made'}).click();
   await expect(
     decode.getByRole('button', {name: /^Open the picture of “decode”/}),
   ).toHaveCount(0);
@@ -506,7 +504,7 @@ test('a KSampler previews its picture as it samples, and every picture node show
   const again = page.frameLocator('iframe[title="Module"]');
   const shown = again
     .getByRole('group', {name: 'VAE Decode “decode”'})
-    .getByRole('button', {name: 'Show the pictures of “decode”'});
+    .getByRole('button', {name: 'Show what “decode” made'});
   await expect(shown).toHaveAttribute('aria-expanded', 'false');
   // A preview is never kept: opened again, the KSampler shows none.
   await expect(
@@ -518,6 +516,140 @@ test('a KSampler previews its picture as it samples, and every picture node show
   await expect(
     again.getByRole('button', {name: /^Open the picture of “decode”/}),
   ).toBeVisible();
+});
+
+// Past the 10,000 characters a run sends of a text.
+const STORY = 'fox '.repeat(2_500) + 'the end';
+
+test('nodes show the numbers and text they made, and two pictures compared', async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  await openLab(page);
+  const upload = async (picture: Buffer) => {
+    const sent = await page.request.post('/api/modules/lab/pictures', {
+      data: {data: picture.toString('base64')},
+    });
+    expect(sent.ok()).toBe(true);
+    return ((await sent.json()) as {id: string}).id;
+  };
+  const dark = await upload(png(64, 48, () => [40, 40, 40]));
+  const light = await upload(png(64, 48, () => [220, 220, 220]));
+  const at = (x: number, y: number) => ({x: x * 360, y: y * 260});
+  const nodes = {
+    sum: {
+      type: 'comfy.custom_scripts.math_expression',
+      inputs: {expression: '1 + 2 / 4'},
+      ui: at(0, 0),
+    },
+    on: {
+      type: 'comfy.reroute',
+      inputs: {input: {from: 'sum', output: 'float'}},
+      ui: at(1, 0),
+    },
+    shown: {
+      type: 'comfy.rgthree.display_any',
+      inputs: {source: {from: 'on', output: 'output'}},
+      ui: at(1.5, 0),
+    },
+    words: {
+      type: 'lab.text',
+      inputs: {text: 'A fox in the snow'},
+      ui: at(0, 1),
+    },
+    show: {
+      type: 'comfy.custom_scripts.show_text',
+      inputs: {text: {from: 'words', output: 'text'}},
+      ui: at(1, 1),
+    },
+    story: {type: 'lab.text', inputs: {text: STORY}, ui: at(0, 4)},
+    long: {
+      type: 'comfy.custom_scripts.show_text',
+      inputs: {text: {from: 'story', output: 'text'}},
+      ui: at(1, 4),
+    },
+    a: {type: 'comfy.load_image', inputs: {image: dark}, ui: at(0, 2)},
+    b: {type: 'comfy.load_image', inputs: {image: light}, ui: at(0, 3)},
+    compare: {
+      type: 'comfy.rgthree.image_comparer',
+      inputs: {
+        image_a: {from: 'a', output: 'image'},
+        image_b: {from: 'b', output: 'image'},
+      },
+      ui: at(1, 2),
+    },
+  };
+  const made = await page.request.post('/api/modules/lab/workflows', {
+    data: {name: 'Shown', nodes},
+  });
+  expect(made.ok()).toBe(true);
+  await page.reload();
+  const lab = page.frameLocator('iframe[title="Module"]');
+  await lab.getByRole('button', {name: /^Shown/}).click();
+  await lab.getByRole('button', {name: 'Run', exact: true}).click();
+
+  // Each number on a line of its own, under the node that made it.
+  const sums = lab
+    .getByRole('group', {name: 'Math Expression “sum”'})
+    .getByRole('group', {name: 'Text and numbers of “sum”'});
+  await expect(sums).toContainText('Int1', {timeout: 30_000});
+  await expect(sums).toContainText('Float1.5');
+  // Through the Reroute, which is no step of the run, to Display Any.
+  await expect(
+    lab
+      .getByRole('group', {name: 'Display Any “shown”'})
+      .getByRole('region', {name: 'Results of “shown”'}),
+  ).toContainText('1.5');
+  await expect(
+    lab.getByRole('group', {name: 'Reroute “on”'}).getByRole('region'),
+  ).toHaveCount(0);
+  // Show Text shows what it is given, and a Text node does not echo its own.
+  await expect(
+    lab
+      .getByRole('group', {name: 'Show Text “show”'})
+      .getByRole('region', {name: 'Results of “show”'}),
+  ).toContainText('A fox in the snow');
+  await expect(
+    lab
+      .getByRole('group', {name: 'Text “words”'})
+      .getByRole('region', {name: /^Results of/}),
+  ).toHaveCount(0);
+
+  // A text past what the run sends shows its start, and all of it on
+  // request; a copy is always of all of it.
+  const long = lab.getByRole('group', {name: 'Show Text “long”'});
+  await expect(long).toContainText(
+    `The first 10,000 of ${STORY.length.toLocaleString('en')} characters.`,
+  );
+  await expect(long).not.toContainText('the end');
+  await long.getByRole('button', {name: 'Show all'}).click();
+  await expect(long).toContainText('the end');
+  await expect(long).not.toContainText('The first 10,000');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await long
+    .getByRole('button', {name: 'Copy the string of “long”'})
+    .click({force: true});
+  await expect(
+    long.getByRole('button', {name: 'Copied the string of “long”'}),
+  ).toBeAttached();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(STORY);
+
+  // The comparer's slider moves by keyboard and says where it is.
+  const slider = lab.getByRole('slider', {
+    name: 'Compare the pictures of “compare”',
+  });
+  await expect(slider).toHaveValue('50');
+  await slider.focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect(slider).toHaveValue('52');
+  await expect(slider).toHaveAttribute(
+    'aria-valuetext',
+    'Image a to 52%, image b from there',
+  );
+  await page.keyboard.press('Home');
+  await expect(slider).toHaveValue('0');
 });
 
 /** The id of the picture a node drew in its workflow's last run. */

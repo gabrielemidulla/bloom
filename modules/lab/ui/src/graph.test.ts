@@ -16,11 +16,13 @@ import {
   makeRoom,
   move,
   order,
+  outputType,
   role,
   refusal,
   removeNodes,
   setInput,
   setPicturesHidden,
+  source,
   supported,
   templateFields,
   toClassic,
@@ -736,4 +738,58 @@ void test('a sampler’s picture has the proportions of its latent', () => {
   // One side alone makes a square.
   assert.equal(aspect('draw'), 1);
   assert.equal(aspect('plain'), 1);
+});
+
+void test('a Reroute passes on the type of what is wired in', () => {
+  const doc: WorkflowIn = {
+    name: 'Rerouted',
+    nodes: {
+      picture: {type: 'lab.invert', inputs: {}},
+      on: {type: 'comfy.reroute', inputs: {}},
+      again: {
+        type: 'comfy.reroute',
+        inputs: {input: {from: 'on', output: 'output'}},
+      },
+      flip: {type: 'comfy.image_invert', inputs: {}},
+      words: {type: 'lab.text', inputs: {text: 'a fox'}},
+    },
+  };
+  const out = {from: 'again', output: 'output'};
+  assert.equal(outputType(doc, SERVED, out), 'any');
+  assert.equal(source(doc, SERVED, out), null);
+  const fed = setInput(doc, 'on', 'input', {from: 'picture', output: 'image'});
+  assert.equal(outputType(fed, SERVED, out), 'image');
+  assert.deepEqual(source(fed, SERVED, out), {
+    from: 'picture',
+    output: 'image',
+  });
+  // What it carries meets what it feeds as a wire from the source would.
+  const wire = {from: 'again', output: 'output', to: 'flip', input: 'image'};
+  assert.equal(refusal(fed, SERVED, wire), null);
+  const said = setInput(doc, 'on', 'input', {from: 'words', output: 'text'});
+  assert.equal(refusal(said, SERVED, wire), 'Image takes a picture, not text.');
+});
+
+void test('a Reroute takes nothing that what it feeds would refuse', () => {
+  const doc: WorkflowIn = {
+    name: 'Rerouted',
+    nodes: {
+      words: {type: 'lab.text', inputs: {text: 'a fox'}},
+      picture: {type: 'lab.invert', inputs: {}},
+      on: {type: 'comfy.reroute', inputs: {}},
+      flip: {
+        type: 'comfy.image_invert',
+        inputs: {image: {from: 'on', output: 'output'}},
+      },
+    },
+  };
+  const words = {from: 'words', output: 'text', to: 'on', input: 'input'};
+  assert.equal(
+    refusal(doc, SERVED, words),
+    'What it feeds takes a picture, not text.',
+  );
+  const picture = {from: 'picture', output: 'image', to: 'on', input: 'input'};
+  assert.equal(refusal(doc, SERVED, picture), null);
+  const loop = {from: 'flip', output: 'image', to: 'on', input: 'input'};
+  assert.equal(refusal(doc, SERVED, loop), 'That would make a loop.');
 });

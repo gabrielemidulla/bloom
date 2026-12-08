@@ -28,6 +28,7 @@ export const CATEGORIES: NodeType['category'][] = [
   'Custom Scripts',
   'Essentials',
   'KJNodes',
+  'rgthree',
   'WAS Suite',
 ];
 
