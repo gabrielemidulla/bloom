@@ -134,13 +134,9 @@ export function AddNode({
   const list = (
     <div id={`${id}-list`} role="listbox" aria-label={`${NAME[set]} nodes`}>
       {found.groups.map(group => (
-        <div
-          key={group.category}
-          role="group"
-          aria-labelledby={`${id}-${group.category}`}
-        >
+        <div key={group.category} role="group" aria-label={group.category}>
           <p
-            id={`${id}-${group.category}`}
+            aria-hidden
             className="px-3 pt-3 pb-1.5 text-xs font-medium text-muted-foreground"
           >
             {group.category}
@@ -320,7 +316,7 @@ function About({type}: {type: NodeType}) {
       )}
       {type.aliases && type.aliases.length > 0 && (
         <p className="text-caption text-muted-foreground">
-          ComfyUI: {type.aliases.join(', ')}
+          {type.pack ?? 'ComfyUI'}: {type.aliases.join(', ')}
         </p>
       )}
     </div>

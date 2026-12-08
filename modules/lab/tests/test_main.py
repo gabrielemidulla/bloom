@@ -134,7 +134,40 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
         "comfy.primitive_string_multiline",
         "comfy.primitive_int",
         "comfy.primitive_float",
+        "comfy.essentials.simple_math",
+        "comfy.essentials.get_image_size",
+        "comfy.essentials.image_resize",
+        "comfy.essentials.image_crop",
+        "comfy.essentials.image_flip",
+        "comfy.essentials.image_composite",
+        "comfy.essentials.image_color_match",
+        "comfy.essentials.image_cas",
+        "comfy.essentials.mask_blur",
+        "comfy.essentials.mask_fix",
+        "comfy.essentials.mask_bounding_box",
+        "comfy.essentials.mask_from_color",
+        "comfy.custom_scripts.math_expression",
+        "comfy.custom_scripts.constrain_image",
+        "comfy.custom_scripts.string_function",
+        "comfy.was.image_blank",
+        "comfy.was.image_levels_adjustment",
+        "comfy.was.image_filter_adjustments",
+        "comfy.was.text_concatenate",
+        "comfy.was.text_find_and_replace",
+        "comfy.was.text_random_line",
+        "comfy.kjnodes.grow_mask_with_blur",
+        "comfy.kjnodes.color_match_v2",
+        "comfy.kjnodes.image_concatenate",
     }
+    # A pack's node says its pack, and is found by the pack's class name.
+    resize = types["comfy.essentials.image_resize"]
+    assert (resize["pack"], resize["category"]) == (
+        "ComfyUI_essentials",
+        "Essentials",
+    )
+    assert resize["aliases"] == ["ImageResize+"]
+    assert resize["advanced"] is True
+    assert types["lab.resize"]["pack"] is None
     assert "KSampler" in types["sd.sampler"]["aliases"]
     draw = types["model.generate_image"]
     assert draw["slot"] == "painter"

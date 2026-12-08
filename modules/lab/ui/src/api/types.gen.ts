@@ -457,8 +457,9 @@ export type NodeEvent = {
  * Attributes:
  * type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
  * `sd.*` for ComfyUI's classic nodes, which run in a model
- * manager call, and `comfy.*` for ComfyUI's picture, mask and
- * value nodes, each run as the Lab op it is the twin of.
+ * manager call, `comfy.*` for ComfyUI's picture, mask and
+ * value nodes, each run as the Lab op it is the twin of, and
+ * `comfy.<pack>.*` for its node packs' (`packs`).
  * version: Its current version.
  * title: Its name for people.
  * category: Where the menu lists it.
@@ -468,7 +469,9 @@ export type NodeEvent = {
  * slot: The model slot a model node uses.
  * template_fields: Each `{field}` of its `template` input becomes
  * a `text` input of that name.
- * aliases: Other names it is found by: ComfyUI's for its nodes.
+ * aliases: Other names it is found by: ComfyUI's or its pack's
+ * class name for their nodes.
+ * pack: The node pack of ComfyUI's it comes from, if one.
  * cached: Its result is kept, and reused while what it takes is the
  * same; the rest cost less than a lookup, or act each time.
  * seeded: It is asked again each run unless given a seed.
@@ -489,7 +492,7 @@ export type NodeType = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities' | 'Custom Scripts' | 'Essentials' | 'KJNodes' | 'WAS Suite';
     /**
      * Description
      */
@@ -514,6 +517,10 @@ export type NodeType = {
      * Aliases
      */
     aliases?: Array<string>;
+    /**
+     * Pack
+     */
+    pack?: string | null;
     /**
      * Cached
      */
@@ -1097,8 +1104,9 @@ export type WorkflowUpdate = {
  * Attributes:
  * type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
  * `sd.*` for ComfyUI's classic nodes, which run in a model
- * manager call, and `comfy.*` for ComfyUI's picture, mask and
- * value nodes, each run as the Lab op it is the twin of.
+ * manager call, `comfy.*` for ComfyUI's picture, mask and
+ * value nodes, each run as the Lab op it is the twin of, and
+ * `comfy.<pack>.*` for its node packs' (`packs`).
  * version: Its current version.
  * title: Its name for people.
  * category: Where the menu lists it.
@@ -1108,7 +1116,9 @@ export type WorkflowUpdate = {
  * slot: The model slot a model node uses.
  * template_fields: Each `{field}` of its `template` input becomes
  * a `text` input of that name.
- * aliases: Other names it is found by: ComfyUI's for its nodes.
+ * aliases: Other names it is found by: ComfyUI's or its pack's
+ * class name for their nodes.
+ * pack: The node pack of ComfyUI's it comes from, if one.
  * cached: Its result is kept, and reused while what it takes is the
  * same; the rest cost less than a lookup, or act each time.
  * seeded: It is asked again each run unless given a seed.
@@ -1129,7 +1139,7 @@ export type NodeTypeWritable = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities' | 'Custom Scripts' | 'Essentials' | 'KJNodes' | 'WAS Suite';
     /**
      * Description
      */
@@ -1154,6 +1164,10 @@ export type NodeTypeWritable = {
      * Aliases
      */
     aliases?: Array<string>;
+    /**
+     * Pack
+     */
+    pack?: string | null;
     /**
      * Cached
      */
