@@ -303,7 +303,7 @@ function ProviderPage({provider}: {provider: Provider}) {
               <ProviderStatus provider={provider} />
             </h1>
             <p className="flex items-center gap-1.5 text-caption text-muted-foreground">
-              <CloudIcon aria-hidden className="size-3.5" />
+              <CloudIcon aria-hidden className="size-3.5 shrink-0" />
               {provider.private
                 ? 'On your network'
                 : 'Models here run elsewhere: what they are sent leaves this machine.'}

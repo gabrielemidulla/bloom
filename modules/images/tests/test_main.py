@@ -171,10 +171,34 @@ def test_a_model_problem_is_kept_with_the_generation(
     assert image.json()["code"] == "generation_not_ready"
 
 
-def test_any_other_failure_fails_the_generation(
-    core: testing.FakeCore,
+@pytest.mark.parametrize(
+    "picture",
+    [b"not a picture", _png(5000, 4000)],
+    ids=["not-a-png", "too-large"],
+)
+def test_a_picture_the_module_cannot_keep_is_a_model_problem(
+    core: testing.FakeCore, picture: bytes
 ) -> None:
-    core.on("POST", _GENERATE, lambda _: testing.image_reply(b"not a picture"))
+    # As a model on another machine could send.
+    core.on("POST", _GENERATE, lambda _: testing.image_reply(picture))
+    with core.client() as client:
+        generation = _settled(client, _create(client)["id"])
+        pictures = list(main._pictures().glob("*"))  # noqa: SLF001
+
+    assert generation["status"] == "failed"
+    assert generation["error"]["code"] == "model_error"
+    assert "16 megapixels" in generation["error"]["detail"]
+    assert pictures == []
+
+
+def test_any_other_failure_fails_the_generation(
+    core: testing.FakeCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(generation_id: str, png: bytes) -> None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(main, "_save", full)
+    core.on("POST", _GENERATE, _painter)
     with core.client() as client:
         generation = _settled(client, _create(client)["id"])
         tool = client.post(

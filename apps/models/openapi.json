@@ -5128,6 +5128,8 @@
           },
           "seed": {
             "type": "integer",
+            "exclusiveMaximum": 9.223372036854776e+18,
+            "minimum": 0.0,
             "title": "Seed"
           }
         },
@@ -5368,17 +5370,6 @@
       },
       "ImagesOut": {
         "properties": {
-          "created": {
-            "type": "integer",
-            "title": "Created"
-          },
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/ImageOut"
-            },
-            "type": "array",
-            "title": "Data"
-          },
           "output_format": {
             "type": "string",
             "const": "png",
@@ -5387,6 +5378,7 @@
           },
           "size": {
             "type": "string",
+            "pattern": "^[1-9]\\d{1,3}x[1-9]\\d{1,3}$",
             "title": "Size"
           },
           "steps": {
@@ -5464,20 +5456,31 @@
             "type": "array",
             "title": "Notes",
             "default": []
+          },
+          "created": {
+            "type": "integer",
+            "title": "Created"
+          },
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ImageOut"
+            },
+            "type": "array",
+            "title": "Data"
           }
         },
         "type": "object",
         "required": [
-          "created",
-          "data",
           "size",
           "steps",
           "cfg_scale",
           "model",
-          "variant"
+          "variant",
+          "created",
+          "data"
         ],
         "title": "ImagesOut",
-        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order.\n    output_format: Always `png`.\n    size: The size generated, `WxH`.\n    steps: The sampling steps used.\n    cfg_scale: The classifier-free guidance used.\n    guidance: The guidance used, for a distilled model that takes it.\n    strength: How far it moved from `init_image`, when one was sent.\n    sampler: The sampling method used; None for the engine's own\n        default for the model's architecture.\n    scheduler: The sigma scheduler used; None as for `sampler`.\n    model: The catalog model.\n    variant: The catalog variant: with `model`, what makes the\n        pictures again.\n    loras: The LoRAs applied, and their strengths.\n    notes: What the model gave up to make them, and what of the\n        request was left out (`lora_tag_ignored`)."
+        "description": "OpenAI image generation response, with what was used.\n\nAttributes:\n    created: Unix time.\n    data: The pictures, in order."
       },
       "Kind": {
         "type": "string",
