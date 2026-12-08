@@ -16,6 +16,7 @@ void test('a shared link gives the search it names', () => {
         '&creator=neon.studio&type=locon',
     ),
     {
+      kind: 'lora',
       source: 'civitai',
       q: 'pixel art',
       family: 'sdxl',
@@ -35,7 +36,7 @@ void test('what the model manager would refuse is left out', () => {
       `q=${'a'.repeat(101)}&family=${'f'.repeat(65)}&sort=best` +
         '&period=century&tag=-style&creator=a/b&type=lycoris',
     ),
-    {source: 'civitai'},
+    {kind: 'lora', source: 'civitai'},
   );
   assert.equal(read(`tag=${'t'.repeat(65)}`).tag, undefined);
   assert.equal(read('creator=a b').creator, undefined);
@@ -44,10 +45,20 @@ void test('what the model manager would refuse is left out', () => {
 
 void test('what the source has no control for is left out', () => {
   assert.deepEqual(read('source=hf&sort=updated&period=week&type=dora'), {
+    kind: 'lora',
     source: 'hf',
     sort: 'updated',
   });
   assert.equal(read('sort=updated').sort, undefined);
+});
+
+void test('a link may ask for checkpoints, which have no kind of LoRA', () => {
+  assert.deepEqual(read('kind=checkpoint&type=locon&family=sd1'), {
+    kind: 'checkpoint',
+    source: 'civitai',
+    family: 'sd1',
+  });
+  assert.equal(read('kind=embedding').kind, 'lora');
 });
 
 void test('Simple has no kind of LoRA to choose, so a link sets none', () => {
