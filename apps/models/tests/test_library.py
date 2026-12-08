@@ -528,6 +528,133 @@ def test_search_shows_more_up_to_the_admins_ceiling(
     assert "nsfw" not in sources.requests[0].url.params
 
 
+def _names(client: testclient.TestClient, *rating: str) -> list[str]:
+    reply = client.get("/library/search", params={"rating": list(rating)})
+    assert reply.status_code == 200, reply.text
+    return [card["name"] for card in reply.json()["items"]]
+
+
+def test_a_rating_narrows_the_search_by_each_results_most_mature_level(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, max_level="xxx", allow_real_people=True)
+    everything = _names(client)
+    by_level = {
+        level: _names(client, level) for level in ("pg13", "r", "x", "xxx")
+    }
+
+    # The recorded page: nsfwLevel 5 and 7 (most mature R), 3 and 31.
+    assert by_level["pg13"] == ["xl_more_art-full / xl_real / Enhancer"]
+    assert len(by_level["r"]) == 2
+    assert by_level["x"] == []
+    assert len(by_level["xxx"]) == 1
+    assert sorted(sum(by_level.values(), [])) == sorted(everything)
+    assert sorted(_names(client, "pg13", "xxx")) == sorted(
+        by_level["pg13"] + by_level["xxx"]
+    )
+    # Civitai filters PG-13 and below itself, so a call is not spent.
+    sources.requests.clear()
+    _names(client, "pg13")
+    assert sources.requests[0].url.params["nsfw"] == "false"
+    sources.requests.clear()
+    _names(client, "pg13", "r")
+    assert "nsfw" not in sources.requests[0].url.params
+
+
+def test_a_rating_counts_what_is_not_rated_yet_as_r(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, max_level="r")
+    for model in sources.search["items"]:
+        model["nsfwLevel"] = 0
+        model["poi"] = False
+
+    assert _names(client, "pg13") == []
+    assert len(_names(client, "r")) == len(sources.search["items"])
+
+
+def test_a_rating_narrows_every_page_a_search_asks_for(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    _settings(client, max_level="r")
+    more = copy.deepcopy(sources.search)
+    for index, model in enumerate(more["items"]):
+        model["id"] += 1000
+        model["nsfwLevel"] = 1 if index % 2 else 4
+        model["poi"] = False
+        for version in model["modelVersions"]:
+            version["id"] += 1000 + index
+    more["metadata"] = {}
+    sources.pages[sources.search["metadata"]["nextCursor"]] = more
+
+    found = client.get("/library/search", params={"rating": "pg13"}).json()
+
+    assert len(sources.requests) == 2
+    levels = {
+        str(version["id"]): model["nsfwLevel"]
+        for model in more["items"]
+        for version in model["modelVersions"]
+    }
+    later = [card for card in found["items"] if card["id"] in levels]
+    assert later
+    assert all(levels[card["id"]] == 1 for card in later)
+
+
+@pytest.mark.parametrize(
+    ("ceiling", "past"),
+    [("pg13", "r"), ("r", "x"), ("x", "xxx"), ("pg13", "xxx")],
+)
+def test_a_rating_past_the_ceiling_is_refused_and_asks_nothing(
+    client: testclient.TestClient,
+    sources: Sources,
+    ceiling: str,
+    past: str,
+) -> None:
+    _settings(client, max_level=ceiling)
+
+    reply = client.get("/library/search", params={"rating": ["pg13", past]})
+
+    assert reply.status_code == 400
+    assert reply.json()["code"] == "rating_above_ceiling"
+    assert "Models › Find › Settings" in reply.json()["detail"]
+    assert not sources.requests
+
+
+def test_hugging_face_takes_no_rating(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    reply = client.get(
+        "/library/search", params={"source": "hf", "rating": "pg13"}
+    )
+
+    assert reply.status_code == 400
+    assert reply.json()["code"] == "filter_unsupported"
+    assert not sources.requests
+
+
+def test_a_first_call_that_finds_enough_answers_at_once(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    template = next(
+        model for model in sources.search["items"] if model["nsfwLevel"] == 3
+    )
+    many = []
+    for index in range(20):
+        model = copy.deepcopy(template)
+        model["id"] += 1000 + index
+        model["name"] = f"Found {index}"
+        for version in model["modelVersions"]:
+            version["id"] += 1000 + index
+        many.append(model)
+    sources.search["items"] = many
+
+    page = client.get("/library/search").json()
+
+    assert len(sources.requests) == 1
+    assert len(page["items"]) == 20
+    assert page["next"] == "102572|10660|229213"
+
+
 def test_search_refuses_a_family_bloom_takes_no_loras_for(
     client: testclient.TestClient, sources: Sources
 ) -> None:

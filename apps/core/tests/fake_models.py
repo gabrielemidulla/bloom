@@ -835,10 +835,43 @@ _settings: dict[str, Any] = {
     "civitai_key": False,
     "hf_token": False,
     "families": [
-        {"id": "sdxl", "name": "SDXL", "loras": True, "checkpoints": True},
-        {"id": "sd1", "name": "SD 1.5", "loras": True, "checkpoints": True},
-        # Takes LoRAs, but the library has none for it.
-        {"id": "flux2-klein-4b", "name": "FLUX.2 klein 4B", "loras": True},
+        {
+            "id": "sdxl",
+            "name": "SDXL",
+            "loras": True,
+            "checkpoints": True,
+            "logo": "stability",
+        },
+        {
+            "id": "sd1",
+            "name": "SD 1.5",
+            "loras": True,
+            "checkpoints": True,
+            "logo": "stability",
+        },
+        # Take LoRAs, but the library has none for them: eight in all, as
+        # a real Bloom has, so the dashboard's chips are seen to fit.
+        {
+            "id": "flux2-klein-4b",
+            "name": "FLUX.2 klein 4B",
+            "loras": True,
+            "logo": "bfl",
+        },
+        {
+            "id": "flux2-klein-9b",
+            "name": "FLUX.2 klein 9B",
+            "loras": True,
+            "logo": "bfl",
+        },
+        {"id": "flux1", "name": "FLUX.1", "loras": True, "logo": "bfl"},
+        {"id": "z-image", "name": "Z-Image", "loras": True, "logo": "alibaba"},
+        {
+            "id": "qwen-image",
+            "name": "Qwen Image",
+            "loras": True,
+            "logo": "qwen",
+        },
+        {"id": "chroma", "name": "Chroma", "loras": True},
         {
             "id": "sdxs",
             "name": "SDXS",
@@ -854,6 +887,16 @@ _settings: dict[str, Any] = {
         },
     ],
 }
+
+
+# The ratings a search may ask for, mildest first.
+_ORDER = ["pg13", "r", "x", "xxx"]
+
+
+def _level_of(lora: dict[str, Any]) -> str:
+    """The rating a search names a LoRA's most mature level by."""
+    top = lora.get("nsfw_level", 1).bit_length()
+    return _ORDER[max(top - 2, 0)]
 
 
 def _refusal(version: str) -> dict[str, str] | None:
@@ -873,6 +916,14 @@ def search_library(  # noqa: PLR0911 (one answer per case)
     """
     searches.append(request.url.query)
     asked = request.query_params
+    rating = asked.getlist("rating")
+    allowed = _ORDER[: _ORDER.index(_settings["max_level"]) + 1]
+    if any(level not in allowed for level in rating):
+        return _problem(
+            400,
+            "rating_above_ceiling",
+            "The library shows nothing rated past the ceiling.",
+        )
     if asked.get("kind") == "checkpoint":
         if asked.get("source") == "hf":
             return _problem(
@@ -906,6 +957,7 @@ def search_library(  # noqa: PLR0911 (one answer per case)
         and asked.get("family", "sdxl") == "sdxl"
         and asked.get("creator", lora["creator"]) == lora["creator"]
         and asked.get("tag", lora["tags"][0]) in lora["tags"]
+        and (not rating or _level_of(lora) in rating)
     ]
     # Most downloaded, liked or newest first; trending as downloaded.
     order = {"likes": 1, "newest": 2}.get(asked.get("sort", ""), 0)

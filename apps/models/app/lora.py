@@ -51,6 +51,8 @@ class Family:
             one file holding the diffusion model, its text encoders and
             its VAE, which the engine at the pin runs as it is.
         why_no_checkpoints: Why it offers none, when it does not.
+        logo: The mark of its maker that `ModelMark` shows beside it, as a
+            catalog model's `logo`; None for a maker without one.
     """
 
     id: str
@@ -65,6 +67,7 @@ class Family:
         "without the text encoders and VAE it needs beside it; Bloom adds "
         "single-file SD 1.5 and SDXL checkpoints for now."
     )
+    logo: str | None = None
 
 
 FAMILIES: dict[str, Family] = {
@@ -85,6 +88,7 @@ FAMILIES: dict[str, Family] = {
             ),
             ("stabilityai/stable-diffusion-xl-base-1.0",),
             checkpoints=True,
+            logo="stability",
         ),
         Family(
             "flux1",
@@ -94,6 +98,7 @@ FAMILIES: dict[str, Family] = {
                 "black-forest-labs/FLUX.1-dev",
                 "black-forest-labs/FLUX.1-schnell",
             ),
+            logo="bfl",
         ),
         Family(
             "flux2-klein-4b",
@@ -103,6 +108,7 @@ FAMILIES: dict[str, Family] = {
                 "black-forest-labs/FLUX.2-klein-4B",
                 "black-forest-labs/FLUX.2-klein-base-4B",
             ),
+            logo="bfl",
         ),
         Family(
             "flux2-klein-9b",
@@ -112,14 +118,22 @@ FAMILIES: dict[str, Family] = {
                 "black-forest-labs/FLUX.2-klein-9B",
                 "black-forest-labs/FLUX.2-klein-base-9B",
             ),
+            logo="bfl",
         ),
         Family(
             "z-image",
             "Z-Image",
             ("ZImageTurbo", "ZImageBase"),
             ("Tongyi-MAI/Z-Image-Turbo", "Tongyi-MAI/Z-Image"),
+            logo="alibaba",
         ),
-        Family("qwen-image", "Qwen Image", ("Qwen",), ("Qwen/Qwen-Image",)),
+        Family(
+            "qwen-image",
+            "Qwen Image",
+            ("Qwen",),
+            ("Qwen/Qwen-Image",),
+            logo="qwen",
+        ),
         Family("chroma", "Chroma", ("Chroma",), ("lodestones/Chroma1-HD",)),
         Family(
             "sd1",
@@ -130,6 +144,7 @@ FAMILIES: dict[str, Family] = {
                 "runwayml/stable-diffusion-v1-5",
             ),
             checkpoints=True,
+            logo="stability",
         ),
         Family(
             "sdxs",
@@ -148,6 +163,7 @@ FAMILIES: dict[str, Family] = {
             why_not="Bloom cannot yet check that a LoRA fits SD 3.5.",
             why_no_checkpoints="Bloom cannot yet check what an SD 3.5 "
             "checkpoint holds.",
+            logo="stability",
         ),
     )
 }

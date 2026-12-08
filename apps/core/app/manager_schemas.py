@@ -709,6 +709,8 @@ class LibrarySearch(_Request):
         lora_type: On Civitai only, one kind of LoRA.
         cursor: The `next` of the page before.
         kind: What to find: `lora`, or `checkpoint` (Civitai only).
+        rating: On Civitai only, only these levels (`pg13` brings PG),
+            each at most the admin's ceiling; all it allows when unset.
     """
 
     source: LibrarySource = "civitai"
@@ -727,6 +729,10 @@ class LibrarySearch(_Request):
     lora_type: Literal["lora", "locon", "dora"] | None = None
     cursor: Annotated[str | None, pydantic.Field(max_length=400)] = None
     kind: LibraryKind = "lora"
+    rating: Annotated[
+        list[Literal["pg13", "r", "x", "xxx"]] | None,
+        pydantic.Field(min_length=1, max_length=4),
+    ] = None
 
 
 class LibraryLicense(pydantic.BaseModel):
@@ -911,6 +917,7 @@ class LibraryFamily(pydantic.BaseModel):
     checkpoints: bool = False
     why_no_checkpoints: str | None = None
     models: list[str] = []
+    logo: str | None = None
 
 
 LibraryLevel = Literal["pg13", "r", "x", "xxx"]

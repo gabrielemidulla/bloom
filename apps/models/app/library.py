@@ -43,11 +43,13 @@ import contextlib
 import dataclasses
 import datetime
 import enum
+import functools
 import hashlib
 import io
 import ipaddress
 import logging
 import math
+import operator
 import os
 import pathlib
 import re
@@ -81,7 +83,9 @@ _NAMES = {"civitai": "Civitai", "hf": "Hugging Face"}
 # cannot use is often far fewer, so a search asks again for the next page,
 # within the same request, until it has this many or has asked this often.
 _PAGE = 100
-_ENOUGH = 40
+# Measured on Civitai without a key: a call of 100 takes 4 to 5 seconds, so
+# a first page is answered after one call that leaves this many.
+_ENOUGH = 20
 _CALLS = 3
 # A Hugging Face repository: owner/name, no dots or dashes first.
 _REPO = r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*"
@@ -93,6 +97,9 @@ LEVELS = {"pg13": 0b11, "r": 0b111, "x": 0b1111, "xxx": 0b11111}
 _PG = 1
 _PG13 = 0b11
 _R = 4
+# The bits each level a search may ask for adds: PG-13 brings PG.
+_RATING = {"pg13": _PG13, "r": _R, "x": 0b1000, "xxx": 0b10000}
+_LEVEL_NAMES = {"pg13": "PG-13", "r": "R", "x": "X", "xxx": "XXX"}
 # The least an import leaves free: 10 GiB, or a tenth of a smaller disk.
 FLOOR_BYTES = 10 * 2**30
 FLOOR_SHARE = 0.1
@@ -233,6 +240,8 @@ class LibrarySearch(pydantic.BaseModel):
             or `dora`.
         cursor: The `next` of the page before.
         kind: What to find: `lora`, or `checkpoint` (Civitai only).
+        rating: On Civitai only, only these levels (`pg13` brings PG),
+            each at most the admin's ceiling; all it allows when unset.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -251,6 +260,9 @@ class LibrarySearch(pydantic.BaseModel):
     lora_type: LoraType | None = None
     cursor: Annotated[str | None, pydantic.Field(max_length=400)] = None
     kind: Kind = "lora"
+    rating: Annotated[
+        list[Level] | None, pydantic.Field(min_length=1, max_length=4)
+    ] = None
 
 
 class LibraryCard(pydantic.BaseModel):
@@ -508,6 +520,7 @@ class LibraryFamily(pydantic.BaseModel):
         checkpoints: Whether Bloom offers its checkpoints.
         why_no_checkpoints: Why not, when it does not.
         models: The catalog's own models of the family.
+        logo: Its maker's mark, as a catalog model's `logo`, if it has one.
     """
 
     id: str
@@ -517,6 +530,7 @@ class LibraryFamily(pydantic.BaseModel):
     checkpoints: bool = False
     why_no_checkpoints: str | None = None
     models: list[str] = []
+    logo: str | None = None
 
 
 class LibrarySettingsIn(pydantic.BaseModel):
@@ -652,6 +666,7 @@ class Library:
                     if family.checkpoints
                     else family.why_no_checkpoints,
                     models=[m.name for m in self.family_models(family.id)],
+                    logo=family.logo,
                 )
                 for family in lora.FAMILIES.values()
             ],
@@ -850,11 +865,13 @@ class Library:
 
         Raises:
             problems.ProblemError: Bloom takes none of the kind for the
-                family, the source cannot sort or filter as asked, or it
-                failed or asks to slow down before anything was found.
+                family, the source cannot sort or filter as asked, a
+                rating is past the ceiling, or the source failed or asks to
+                slow down before anything was found.
         """
         families = _offered(search.family, search.kind)
         _check_supported(search)
+        _check_rating(search, self.settings().max_level)
         fetch = (
             self._civitai_search
             if search.source == "civitai"
@@ -939,6 +956,15 @@ class Library:
         cursor: str | None,
     ) -> LibraryPage:
         mask = LEVELS[self.settings().max_level]
+        # Within the ceiling, as `_check_rating` made sure.
+        wanted = (
+            functools.reduce(
+                operator.or_,
+                (_RATING[level] for level in search.rating or []),
+                0,
+            )
+            or mask
+        )
         if search.kind == "checkpoint":
             kinds = [_CHECKPOINT]
         elif search.lora_type:
@@ -956,7 +982,9 @@ class Library:
         params += [
             ("baseModels", base) for each in families for base in each.civitai
         ]
-        if mask == _PG13:
+        # Civitai's own filter saves calls; each card is still checked. It
+        # takes no finer level without a key (`browsingLevel` is refused).
+        if not wanted & ~_PG13:
             params.append(("nsfw", "false"))
         if search.q:
             params.append(("query", search.q))
@@ -969,7 +997,9 @@ class Library:
         data = await self._json("civitai", f"{CIVITAI}/api/v1/models", params)
         items = []
         for model in data.get("items") or []:
-            card = self._civitai_card(model, mask, families, search.kind)
+            card = self._civitai_card(
+                model, mask, families, search.kind, wanted
+            )
             if card is not None:
                 items.append(card)
         metadata = data.get("metadata") or {}
@@ -981,15 +1011,20 @@ class Library:
         mask: int,
         families: list[lora.Family],
         kind: Kind = "lora",
+        wanted: int | None = None,
     ) -> LibraryCard | None:
         """A result, or None for one Bloom would never add.
 
         A checkpoint's version must draw from a prompt alone and its file
         be one SafeTensors file of a whole model, as its source says; its
-        own tensors are checked when it is added.
+        own tensors are checked when it is added. `wanted` narrows the
+        ceiling, `mask`, to the levels a search asked for, by the most
+        mature level the result has.
         """
         level = _rated(model.get("nsfwLevel"))
         if level & ~mask or (model.get("minor") and level & ~_PG13):
+            return None
+        if wanted is not None and not _top(level) & wanted:
             return None
         if model.get("mode") or model.get("availability") not in (
             None,
@@ -2235,6 +2270,8 @@ def _check_supported(search: LibrarySearch) -> None:
         lacks = "tell single-file checkpoints from other files"
     elif search.kind == "checkpoint" and search.lora_type:
         lacks = "filter checkpoints by a kind of LoRA"
+    elif search.source == "hf" and search.rating:
+        lacks = "filter by rating: it rates nothing"
     if lacks:
         raise problems.ProblemError(
             400,
@@ -2242,6 +2279,24 @@ def _check_supported(search: LibrarySearch) -> None:
             "Not on this source",
             f"{_NAMES[search.source]} cannot {lacks}. Choose another order "
             "or filter, or search the other source.",
+        )
+
+
+def _check_rating(search: LibrarySearch, ceiling: Level) -> None:
+    """Refuses a rating past the admin's ceiling, never widening it."""
+    past = [
+        level
+        for level in search.rating or []
+        if _RATING[level] & ~LEVELS[ceiling]
+    ]
+    if past:
+        raise problems.ProblemError(
+            400,
+            "rating_above_ceiling",
+            "Past the ceiling",
+            f"The library shows nothing rated past {_LEVEL_NAMES[ceiling]}, "
+            f"so it cannot search for {_LEVEL_NAMES[past[0]]}. An admin can "
+            "raise the ceiling in Models › Find › Settings.",
         )
 
 
@@ -2415,6 +2470,11 @@ def _spdx_words(terms: catalog.License) -> str:
     if terms.commercial:
         return f"{name}, commercial use allowed"
     return f"{name}, not for commercial use"
+
+
+def _top(level: int) -> int:
+    """The bit of the most mature level in a Civitai level."""
+    return 1 << (level.bit_length() - 1) if level else 0
 
 
 def _rated(level: object) -> int:

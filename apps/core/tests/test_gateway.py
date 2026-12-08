@@ -306,6 +306,25 @@ def test_anyone_who_reads_models_may_browse_checkpoints(
     assert added["variants"][0]["source"]["hf_repo"] is None
 
 
+@pytest.mark.parametrize("mode", ["simple", "advanced"])
+def test_a_rating_is_passed_on_and_refused_past_the_ceiling_alike(
+    member: httpx.Client, mode: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_mode(member, mode)
+    fake_models.searches.clear()
+    monkeypatch.setitem(fake_models._settings, "max_level", "pg13")  # noqa: SLF001
+
+    within = member.get(f"{_LIBRARY}/search", params={"rating": ["pg13"]})
+    past = member.get(f"{_LIBRARY}/search", params={"rating": ["pg13", "r"]})
+    unknown = member.get(f"{_LIBRARY}/search", params={"rating": ["pg"]})
+
+    assert within.status_code == httpx.codes.OK
+    assert fake_models.searches[0] == "source=civitai&rating=pg13"
+    assert past.status_code == httpx.codes.BAD_REQUEST
+    assert past.json()["code"] == "rating_above_ceiling"
+    assert unknown.status_code == httpx.codes.UNPROCESSABLE_ENTITY
+
+
 def test_checkpoints_are_not_searched_on_hugging_face(
     member: httpx.Client,
 ) -> None:

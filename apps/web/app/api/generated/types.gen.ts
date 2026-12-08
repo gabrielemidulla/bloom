@@ -1271,6 +1271,10 @@ export type LibraryFamily = {
      * Models
      */
     models?: Array<string>;
+    /**
+     * Logo
+     */
+    logo?: string | null;
 };
 
 /**
@@ -6327,6 +6331,10 @@ export type ModelsSearchLibraryData = {
          * Kind
          */
         kind?: 'lora' | 'checkpoint';
+        /**
+         * Rating
+         */
+        rating?: Array<'pg13' | 'r' | 'x' | 'xxx'> | null;
     };
     url: '/api/v1/models/library/search';
 };

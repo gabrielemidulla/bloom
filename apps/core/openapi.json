@@ -3705,7 +3705,7 @@
           "models"
         ],
         "summary": "Models Search Library",
-        "description": "Searches Civitai or Hugging Face for LoRAs or checkpoints to add.\n\nWhat the admin's settings leave out is never listed: filters only\nnarrow it. Checkpoints are on Civitai only. An order or filter the\nsource lacks is refused (`filter_unsupported`).",
+        "description": "Searches Civitai or Hugging Face for LoRAs or checkpoints to add.\n\nWhat the admin's settings leave out is never listed: filters only\nnarrow it. Checkpoints are on Civitai only. An order or filter the\nsource lacks is refused (`filter_unsupported`), and a `rating` past the\nadmin's ceiling (`rating_above_ceiling`).",
         "operationId": "models_search_library",
         "parameters": [
           {
@@ -3876,6 +3876,33 @@
               "type": "string",
               "default": "lora",
               "title": "Kind"
+            }
+          },
+          {
+            "name": "rating",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "pg13",
+                      "r",
+                      "x",
+                      "xxx"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 4
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rating"
             }
           }
         ],
@@ -7132,6 +7159,17 @@
             "type": "array",
             "title": "Models",
             "default": []
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
           }
         },
         "type": "object",
