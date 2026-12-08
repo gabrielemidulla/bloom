@@ -501,15 +501,14 @@ class ImageOut(pydantic.BaseModel):
     """
 
     b64_json: str
-    seed: int
+    # Within what a module's database stores.
+    seed: Annotated[int, pydantic.Field(ge=0, lt=2**63)]
 
 
-class ImagesOut(pydantic.BaseModel):
-    """OpenAI image generation response, with what was used.
+class ImageRecipe(pydantic.BaseModel):
+    """What pictures were made with: an answer's, or a completed event's.
 
     Attributes:
-        created: Unix time.
-        data: The pictures, in order.
         output_format: Always `png`.
         size: The size generated, `WxH`.
         steps: The sampling steps used.
@@ -527,10 +526,9 @@ class ImagesOut(pydantic.BaseModel):
             request was left out (`lora_tag_ignored`).
     """
 
-    created: int
-    data: list[ImageOut]
     output_format: Literal["png"] = "png"
-    size: str
+    # Modules read it as two numbers: a worker's says nothing else.
+    size: Annotated[str, pydantic.StringConstraints(pattern=rf"^{_SIDES}$")]
     steps: int
     cfg_scale: float
     guidance: float | None = None
@@ -541,6 +539,18 @@ class ImagesOut(pydantic.BaseModel):
     variant: str
     loras: list[LoraIn] = []
     notes: list[Note] = []
+
+
+class ImagesOut(ImageRecipe):
+    """OpenAI image generation response, with what was used.
+
+    Attributes:
+        created: Unix time.
+        data: The pictures, in order.
+    """
+
+    created: int
+    data: list[ImageOut]
 
 
 class ProviderIn(pydantic.BaseModel):

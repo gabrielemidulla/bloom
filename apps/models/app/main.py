@@ -3,7 +3,6 @@
 from collections.abc import AsyncIterator, Callable
 import contextlib
 import logging
-import os
 
 import fastapi
 
@@ -74,12 +73,13 @@ def create_app(
         app.state.runtime = rt
         try:
             await rt.start()
-        except ValueError as error:
-            # A mistake in the settings: its message says what to change,
-            # which a traceback from the server would bury. Nothing has
-            # started yet that needs stopping.
+        except runtime.PullError as error:
+            # A mistake in the settings: its message says what to change.
+            # The server still prints where the start stopped, but the
+            # message comes first and no traceback of ours follows it.
             _LOG.critical("%s", error)
-            os._exit(1)
+            await rt.close()
+            raise SystemExit(1) from None
         try:
             yield
         finally:

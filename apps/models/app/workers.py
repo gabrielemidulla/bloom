@@ -12,12 +12,13 @@ import asyncio
 import base64
 import binascii
 from collections.abc import AsyncIterator
+import io
 import json
-import struct
 from typing import Annotated, Literal
 
 from fastapi import responses
 import httpx
+from PIL import Image
 import pydantic
 from starlette import background
 
@@ -38,12 +39,12 @@ API_HEADER = "X-Bloom-Api"
 _BYTES_PER_PIXEL = 11
 # Beyond the pictures: progress events, notes, field names.
 _SLACK = 2**20
-# A refusal is a short document.
+# A refusal is a short document, sent at once.
 _PROBLEM_BYTES = 2**20
+_PROBLEM_SECONDS = 30
 # How long a picture may take whole, beyond waiting in the worker's
 # queue: a large one on a slow GPU takes minutes, not half an hour.
 _DRAWING_SECONDS = 1800
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 class _Progress(pydantic.BaseModel):
@@ -52,26 +53,12 @@ class _Progress(pydantic.BaseModel):
     stage: str | None = None
 
 
-class _Completed(pydantic.BaseModel):
+class _Completed(schemas.ImageOut, schemas.ImageRecipe):
     """One picture of a stream, as `_image_events` sends it here."""
 
     type: Literal["image_generation.completed"]
     index: Annotated[int, pydantic.Field(ge=0)]
-    b64_json: str
-    seed: int
-    output_format: Literal["png"] = "png"
     created_at: int
-    size: str
-    steps: int
-    cfg_scale: float
-    guidance: float | None = None
-    strength: float | None = None
-    sampler: str | None = None
-    scheduler: str | None = None
-    model: str
-    variant: str
-    loras: list[schemas.LoraIn] = []
-    notes: list[schemas.Note] = []
 
 
 class _Failed(pydantic.BaseModel):
@@ -140,8 +127,13 @@ async def draw(
         providers.record(rt.state, provider, problem)
         raise problem from None
     if not reply.is_success:
+        loop = asyncio.get_running_loop()
         try:
-            async with asyncio.timeout_at(deadline):
+            # Not the drawing's deadline: a refusal trickled out slowly
+            # would hold the request, and the module's slot, all that time.
+            async with asyncio.timeout_at(
+                min(deadline, loop.time() + _PROBLEM_SECONDS)
+            ):
                 content = await providers.read(provider, reply, _PROBLEM_BYTES)
         except (httpx.HTTPError, TimeoutError, problems.ProblemError):
             content = b""
@@ -164,7 +156,7 @@ async def draw(
                 provider, "answered a request for events with something else."
             )
         return responses.StreamingResponse(
-            _events(provider, reply, variant, limit, deadline),
+            _events(provider, model, reply, variant, limit, deadline),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
             # Runs also when the client leaves midway, which cancels the
@@ -183,7 +175,7 @@ async def draw(
     finally:
         await reply.aclose()
     return responses.Response(
-        _answer(provider, content, variant).model_dump_json(),
+        _answer(provider, model, content, variant).model_dump_json(),
         media_type="application/json",
     )
 
@@ -193,12 +185,21 @@ def _limit(model: state.RemoteModel, count: int) -> int:
 
     A model draws within its native area, a hires fix's second pass too.
     """
-    side = model.image.size if model.image else 1024
-    return count * side * side * _BYTES_PER_PIXEL + _SLACK
+    return count * _pixels(model) * _BYTES_PER_PIXEL + _SLACK
+
+
+def _pixels(model: state.RemoteModel) -> int:
+    """The most pixels a picture of the model has, as Bloom draws it."""
+    if model.image is None:
+        return pictures.PIXELS
+    return min(model.image.size**2, pictures.PIXELS)
 
 
 def _answer(
-    provider: state.Provider, content: bytes, variant: str
+    provider: state.Provider,
+    model: state.RemoteModel,
+    content: bytes,
+    variant: str,
 ) -> schemas.ImagesOut:
     try:
         out = schemas.ImagesOut.model_validate_json(content)
@@ -207,32 +208,40 @@ def _answer(
             provider, "answered with something other than pictures."
         ) from None
     for picture in out.data:
-        _check_png(provider, picture.b64_json)
+        _check_png(provider, model, picture.b64_json)
     return out.model_copy(update={"variant": variant})
 
 
-def _check_png(provider: state.Provider, sent: str) -> None:
-    """Refuses a picture that is not a PNG of at most 16 MP.
+def _check_png(
+    provider: state.Provider, model: state.RemoteModel, sent: str
+) -> None:
+    """Refuses a picture that is not a PNG Bloom could have drawn.
 
-    Its header is enough: the module that keeps it opens it as a PNG.
+    The decoder reads its size, as every reader of it will: Pillow reads
+    every chunk before the pixels, so a size in a header of another kind,
+    or a second header, does not pass. Bloom draws a model's pictures
+    within its native area (a hires fix's second pass too); its pixels
+    are not decoded here.
     """
     try:
         data = base64.b64decode(sent, validate=True)
-    except binascii.Error:
+        with Image.open(io.BytesIO(data), formats=("PNG",)) as picture:
+            width, height = picture.size
+    except (binascii.Error, ValueError, OSError, Image.DecompressionBombError):
         raise providers.unexpected(
-            provider, "sent a picture that is not base64."
+            provider, "sent a picture that is no PNG."
         ) from None
-    if len(data) < 24 or not data.startswith(_PNG_SIGNATURE):  # noqa: PLR2004
-        raise providers.unexpected(provider, "sent a picture that is no PNG.")
-    width, height = struct.unpack(">II", data[16:24])
-    if width * height > pictures.PIXELS:
+    if width * height > _pixels(model):
         raise providers.unexpected(
-            provider, "sent a picture larger than 16 megapixels."
+            provider,
+            f"sent a picture of {width} × {height}, larger than "
+            f"{model.name} draws.",
         )
 
 
 async def _events(
     provider: state.Provider,
+    model: state.RemoteModel,
     reply: httpx.Response,
     variant: str,
     limit: int,
@@ -245,9 +254,9 @@ async def _events(
     """
     try:
         async with asyncio.timeout_at(deadline):
-            async for line in _lines(provider, reply, limit):
+            async for line in _lines(provider, reply, limit, _limit(model, 1)):
                 if line.startswith(b"data:"):
-                    yield b"data: " + _event(provider, line[5:], variant)
+                    yield b"data: " + _event(provider, model, line[5:], variant)
                     yield b"\n"
                 elif not line.strip():
                     yield b"\n"
@@ -270,14 +279,21 @@ async def _events(
 
 
 async def _lines(
-    provider: state.Provider, reply: httpx.Response, limit: int
+    provider: state.Provider,
+    reply: httpx.Response,
+    limit: int,
+    line_limit: int,
 ) -> AsyncIterator[bytes]:
-    """A stream's lines, at most `limit` bytes of them in all."""
+    """A stream's lines, at most `limit` bytes in all, `line_limit` each.
+
+    A line holds at most one picture: held whole, it is the most of the
+    worker's answer this process holds at once.
+    """
     buffer = bytearray()
     total = 0
     async for chunk in reply.aiter_bytes():
         total += len(chunk)
-        if total > limit:
+        if total > limit or len(buffer) + len(chunk) > line_limit:
             raise providers.unexpected(
                 provider, "sent more than its pictures can weigh."
             )
@@ -291,7 +307,12 @@ async def _lines(
         yield bytes(buffer)
 
 
-def _event(provider: state.Provider, data: bytes, variant: str) -> bytes:
+def _event(
+    provider: state.Provider,
+    model: state.RemoteModel,
+    data: bytes,
+    variant: str,
+) -> bytes:
     try:
         event = _EVENT.validate_json(data)
     except pydantic.ValidationError:
@@ -299,7 +320,7 @@ def _event(provider: state.Provider, data: bytes, variant: str) -> bytes:
             provider, "sent an event Bloom does not know."
         ) from None
     if isinstance(event, _Completed):
-        _check_png(provider, event.b64_json)
+        _check_png(provider, model, event.b64_json)
         event = event.model_copy(update={"variant": variant})
     return event.model_dump_json().encode()
 
