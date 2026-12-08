@@ -2430,6 +2430,27 @@ async def test_a_first_set_keeps_leaving_room_for_a_model_to_come_back() -> (
     scheduler.release(a)
 
 
+async def test_a_first_set_in_place_all_the_same_says_it_left_no_room() -> None:
+    engine = FakeEngine()
+    devices = FakeDevices({"cuda:0": 10_000, "cpu": 20_000})
+    scheduler = _scheduler(engine, FakeClock(), devices=devices)
+    scheduler.release(await scheduler.acquire(_spec("a", 8000, min_mb=4000)))
+    plain = _spec("x", 7000, ram_mb=100, min_mb=3000)
+    scheduler.release(await scheduler.acquire(plain))
+    # RAM for the set's copy, not for a restart in what x held.
+    held = ledger.held(scheduler.instances()[0], "cpu")
+    devices.foreign["cpu"] = 20_000 - held - 1000
+
+    x = await scheduler.acquire(_merged(1.0, mb=7000, min_mb=3000))
+
+    # In place all the same, it took the room left for `a`; its note no
+    # longer says it leaves it.
+    assert (len(engine.spawned), x.reserved_mb) == (2, 6434)
+    assert x.room_for == ()
+    assert "room for a" not in scheduler.notes(x)[-1].message
+    scheduler.release(x)
+
+
 async def test_a_restarts_old_engine_is_not_other_programs_in_the_gap() -> None:
     machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
     engine = sim.Engine(machine, {"x": 1.0, "y": 1.0})
