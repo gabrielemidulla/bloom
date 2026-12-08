@@ -322,10 +322,33 @@ _Api = Annotated[
 ]
 
 
+def _same_api(variant: _Variant = "", api: _Api = None) -> None:
+    """Refuses a picture from a Bloom of another version.
+
+    A dependency, so that it runs before the body is validated: a newer
+    Bloom's request may hold a field or node this one does not know, and
+    must be told apart from a mistake (`validation_failed`). Without the
+    header, the sender predates it.
+    """
+    if not variant or api == providers.API_VERSION:
+        return
+    newer = api is not None and api > providers.API_VERSION
+    raise problems.ProblemError(
+        409,
+        "worker_incompatible",
+        "Versions differ",
+        f"The worker runs {'an older' if newer else 'a newer'} Bloom than "
+        "the one that sent this picture, and cannot draw it. Update "
+        f"{'the worker' if newer else 'the Bloom that sent it'} so that both "
+        "run the same release.",
+    )
+
+
 @router.post(
     "/images/generations",
     response_class=responses.Response,
     responses=_PICTURES,
+    dependencies=[fastapi.Depends(_same_api)],
 )
 async def create_image(
     body: schemas.ImagesIn,
@@ -333,7 +356,6 @@ async def create_image(
     unnamed: _Unnamed = False,
     local_only: _LocalOnly = "",
     variant: _Variant = "",
-    api: _Api = None,
 ) -> responses.Response:
     """Draws pictures with the role's model.
 
@@ -364,7 +386,7 @@ async def create_image(
     (`<provider>:<variant>`). A role named in `X-Bloom-Local-Only` is
     never sent to one (`slot_local_only`).
     """
-    binding = _image_binding(rt, body.model, variant, local_only, api)
+    binding = _image_binding(rt, body.model, variant, local_only)
     if binding.remote:
         return await _to_worker(
             rt, binding, body, "/images/generations", unnamed=unnamed
@@ -376,6 +398,7 @@ async def create_image(
     "/images/graph",
     response_class=responses.Response,
     responses=_PICTURES,
+    dependencies=[fastapi.Depends(_same_api)],
 )
 async def create_image_from_graph(
     body: graph.ImageGraphIn,
@@ -383,7 +406,6 @@ async def create_image_from_graph(
     unnamed: _Unnamed = False,
     local_only: _LocalOnly = "",
     variant: _Variant = "",
-    api: _Api = None,
 ) -> responses.Response:
     """Draws the picture a graph of ComfyUI's classic nodes makes.
 
@@ -405,7 +427,7 @@ async def create_image_from_graph(
     A role bound to a worker's model has the worker fold and draw the
     graph, as `images/generations` has it draw a request.
     """
-    binding = _image_binding(rt, body.model, variant, local_only, api)
+    binding = _image_binding(rt, body.model, variant, local_only)
     if binding.remote:
         return await _to_worker(
             rt, binding, body, "/images/graph", unnamed=unnamed
@@ -445,33 +467,19 @@ def _image_binding(
     role: str,
     variant: str,
     local_only: str,
-    api: int | None,
 ) -> state.Binding:
     """What a picture is drawn with: the role's model, or the one named.
 
     Another Bloom names the variant it draws with here (`X-Bloom-Variant`):
     one of this catalog's image variants, never a provider's model, so a
-    picture is never sent on again. It says which version of this API it
-    wrote the request for (`X-Bloom-Api`), so that a worker updated since
-    it was added refuses what it would misread.
+    picture is never sent on again. Its version was checked before
+    (`_same_api`).
     """
     if not variant:
         binding = rt.binding(role, catalog.Capability.IMAGE)
         if binding.remote:
             _keep_local(role, local_only)
         return binding
-    if api != providers.API_VERSION:
-        # Without the header, the sender predates it.
-        newer = api is not None and api > providers.API_VERSION
-        raise problems.ProblemError(
-            409,
-            "worker_incompatible",
-            "Versions differ",
-            f"The worker runs {'an older' if newer else 'a newer'} Bloom "
-            "than the one that sent this picture, and cannot draw it. "
-            f"Update {'the worker' if newer else 'the Bloom that sent it'} "
-            "so that both run the same release.",
-        )
     found = rt.catalog.variant(variant)
     if found is None or found[0].capability != catalog.Capability.IMAGE:
         raise problems.ProblemError(

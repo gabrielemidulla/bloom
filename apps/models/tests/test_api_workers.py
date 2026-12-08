@@ -8,11 +8,16 @@ through the fake network, so every request takes the real path both ways.
 import asyncio
 import base64
 from collections.abc import AsyncIterator, Callable, Iterator
+import io
 import json
+import logging
 import pathlib
+import struct
+import zlib
 
 from fastapi import testclient
 import httpx
+from PIL import Image
 import pytest
 
 from app import catalog
@@ -668,21 +673,129 @@ def test_an_answer_bloom_cannot_use_is_a_provider_error(
     assert len(worker.sent) == sent + 1
 
 
-def test_a_picture_that_is_no_png_is_refused(
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(kind + data)
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
+
+
+def _large_png() -> bytes:
+    """A PNG larger than the painter draws (512 × 512)."""
+    out = io.BytesIO()
+    Image.new("L", (600, 600)).save(out, format="PNG")
+    return out.getvalue()
+
+
+# A PNG's header: width, height, bit depth, colour type and the rest.
+_SMALL_HEADER = _chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+@pytest.mark.parametrize(
+    ("picture", "said"),
+    [
+        (b"<script>alert(1)</script>", "no PNG"),
+        (_large_png(), "600 × 600"),
+        # A size where a header reader looks, in a chunk of another kind.
+        (
+            _SIGNATURE
+            + _chunk(b"prVt", struct.pack(">II", 1, 1) + bytes(5))
+            + _large_png()[8:],
+            "600 × 600",
+        ),
+        # A small header, then the real one, which the decoder keeps.
+        (_SIGNATURE + _SMALL_HEADER + _large_png()[8:], "600 × 600"),
+    ],
+    ids=["script", "large", "private-chunk", "second-header"],
+)
+def test_a_picture_bloom_could_not_have_drawn_is_refused(
     client: testclient.TestClient,
     worker: _Worker,
     network: conftest.FakeNetwork,
+    picture: bytes,
+    said: str,
 ) -> None:
     _bound(client)
     drawn = client.post("/v1/images/generations", json=_IMAGE).json()
-    script = base64.b64encode(b"<script>alert(1)</script>").decode()
-    drawn["data"][0]["b64_json"] = script
+    drawn["data"][0]["b64_json"] = base64.b64encode(picture).decode()
     network.sources = _drawing(worker, lambda: httpx.Response(200, json=drawn))
 
     response = client.post("/v1/images/generations", json=_IMAGE)
 
     assert response.status_code == 502
-    assert "no PNG" in response.json()["detail"]
+    assert response.json()["code"] == "provider_error"
+    assert said in response.json()["detail"]
+
+
+def _completed_with(client: testclient.TestClient, change: dict) -> list[bytes]:
+    """The worker's stream of one picture, its completed event changed."""
+    with client.stream(
+        "POST", "/v1/images/generations", json={**_IMAGE, "stream": True}
+    ) as response:
+        done = _events(response)[-1]
+    return [f"data: {json.dumps({**done, **change})}\n\n".encode()]
+
+
+@pytest.mark.parametrize(
+    "change", [{"size": "big"}, {"seed": 2**63}], ids=["size", "seed"]
+)
+def test_a_completed_event_out_of_range_ends_the_stream(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+    change: dict,
+) -> None:
+    _bound(client)
+    stream = _Stream(_completed_with(client, change))
+    network.sources = _drawing(worker, _events_of(stream))
+
+    with client.stream(
+        "POST", "/v1/images/generations", json={**_IMAGE, "stream": True}
+    ) as response:
+        events = _events(response)
+
+    assert [e["code"] for e in events] == ["provider_error"]
+
+
+def test_a_streamed_picture_keeps_its_loras(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    # As the worker answers a picture drawn with a LoRA of its library.
+    loras = [{"id": "watercolour", "strength": 0.7}]
+    stream = _Stream(_completed_with(client, {"loras": loras}))
+    network.sources = _drawing(worker, _events_of(stream))
+
+    with client.stream(
+        "POST", "/v1/images/generations", json={**_IMAGE, "stream": True}
+    ) as response:
+        [event] = _events(response)
+
+    assert event["type"] == "image_generation.completed"
+    assert event["loras"] == loras
+    assert event["variant"] == _VARIANT
+
+
+def test_a_line_larger_than_a_picture_ends_the_stream(
+    client: testclient.TestClient,
+    worker: _Worker,
+    network: conftest.FakeNetwork,
+) -> None:
+    _bound(client)
+    # Within the bound of four pictures, beyond that of one, in one line.
+    pieces = [b"data: " + b" " * 2**20] * 4
+    network.sources = _drawing(worker, _events_of(_Stream(pieces)))
+
+    with client.stream(
+        "POST",
+        "/v1/images/generations",
+        json={**_IMAGE, "stream": True, "n": 4},
+    ) as response:
+        events = _events(response)
+
+    assert [e["code"] for e in events] == ["provider_error"]
+    assert "more than its pictures can weigh" in events[0]["detail"]
 
 
 def test_a_model_gone_from_the_worker_says_where_to_fetch_it(
@@ -732,15 +845,25 @@ def test_a_worker_of_another_version_now_is_marked(
     _bound(client)
 
     def older(request: httpx.Request) -> httpx.Response | None:
-        if request.url.host == "worker.test":
-            request.headers["X-Bloom-Api"] = str(providers.API_VERSION + 1)
-        return worker(request)
+        if request.url.host != "worker.test" or request.method != "POST":
+            return worker(request)
+        # A newer Bloom's request, with a setting this worker lacks.
+        sent = {
+            key: value
+            for key, value in request.headers.items()
+            if key != "content-length"
+        }
+        sent["x-bloom-api"] = str(providers.API_VERSION + 1)
+        body = {**json.loads(request.content), "newer_setting": 1}
+        return worker(
+            httpx.Request("POST", request.url, headers=sent, json=body)
+        )
 
     network.sources = older
 
     response = client.post("/v1/images/generations", json=_IMAGE)
 
-    assert response.status_code == 409
+    assert response.status_code == 409, response.text
     assert response.json()["code"] == "worker_incompatible"
     assert "Update the worker" in response.json()["detail"]
     assert client.get("/providers/worker").json()["status"] == "incompatible"
@@ -756,6 +879,20 @@ def test_a_refused_token_says_token(
 
     assert response.json()["title"] == "Token refused"
     assert "BLOOM_MODELS_TOKEN" in response.json()["detail"]
+
+
+def test_a_new_address_asks_for_the_token(
+    client: testclient.TestClient, worker: _Worker
+) -> None:
+    _add(client)
+
+    response = client.patch(
+        "/providers/worker", json={"base_url": "https://gpu.test"}
+    )
+
+    assert response.json()["code"] == "provider_key_required"
+    assert response.json()["title"] == "Token required"
+    assert "Worker's token again" in response.json()["detail"]
 
 
 def test_removing_the_worker_unbinds_its_roles(
@@ -939,13 +1076,50 @@ def test_pull_downloads_the_variants_named_at_start(
     assert asyncio.run(start()) == ([], 0)
 
 
-def test_pull_of_an_unknown_variant_stops_the_start(
-    catalog_dir: pathlib.Path, data_dir: pathlib.Path
+def _start(monkeypatch: pytest.MonkeyPatch, rt: runtime.Runtime) -> None:
+    """Starts and stops the service's lifespan, as uvicorn does, on `rt`."""
+    monkeypatch.setenv("BLOOM_MODELS_TOKEN", "t")
+    monkeypatch.setenv("BLOOM_MODELS_DATA_DIR", str(rt.settings.data_dir))
+    config.get_settings.cache_clear()
+    app = main.create_app(lambda settings: rt)
+
+    async def run() -> None:
+        async with app.router.lifespan_context(app):
+            pass
+
+    asyncio.run(run())
+
+
+def test_pull_of_an_unknown_variant_stops_the_start_in_words(
+    catalog_dir: pathlib.Path,
+    data_dir: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     rt = _runtime(catalog_dir, data_dir, "painter-q4,nope")
 
-    with pytest.raises(ValueError, match="BLOOM_MODELS_PULL names nope"):
-        asyncio.run(rt.start())
+    with pytest.raises(SystemExit):
+        _start(monkeypatch, rt)
+
+    [said] = [r for r in caplog.records if r.levelno == logging.CRITICAL]
+    assert said.getMessage().startswith("BLOOM_MODELS_PULL names nope,")
+    assert rt.downloader.list() == []
+
+
+def test_another_failure_at_start_keeps_its_traceback(
+    catalog_dir: pathlib.Path,
+    data_dir: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rt = _runtime(catalog_dir, data_dir, "")
+
+    async def broken() -> None:
+        raise ValueError("a bug")
+
+    monkeypatch.setattr(rt, "start", broken)
+
+    with pytest.raises(ValueError, match="a bug"):
+        _start(monkeypatch, rt)
 
 
 def _graph(steps: int) -> dict:

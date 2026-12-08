@@ -41,6 +41,10 @@ _ACTIONS = {
 }
 
 
+class PullError(Exception):
+    """`BLOOM_MODELS_PULL` names a variant the catalog does not have."""
+
+
 class Runtime:
     """The service's state, built once at startup.
 
@@ -144,8 +148,8 @@ class Runtime:
         """Starts the keep-alive reaper and the downloads asked at start.
 
         Raises:
-            ValueError: `BLOOM_MODELS_PULL` names a variant the catalog
-                does not have.
+            PullError: `BLOOM_MODELS_PULL` names a variant the catalog does
+                not have.
         """
         pulled = [self.catalog.variant(name) for name in self.settings.pull]
         unknown = [
@@ -159,7 +163,7 @@ class Runtime:
                 "catalog does not have. Use variant ids from GET /catalog, "
                 "e.g. flux.2-klein-4b-q4_0, separated by commas."
             )
-            raise ValueError(message)
+            raise PullError(message)
         for found in pulled:
             assert found is not None
             missing = self.store.missing_bytes(found[1])

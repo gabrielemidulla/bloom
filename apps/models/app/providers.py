@@ -66,6 +66,13 @@ NAMES = {
     state.Kind.OPENAI_COMPATIBLE: "Your server",
     state.Kind.BLOOM: "Bloom worker",
 }
+
+
+def secret(kind: state.Kind) -> str:
+    """What a provider's secret is called: a worker's is its token."""
+    return "token" if kind == state.Kind.BLOOM else "key"
+
+
 # Features a model of each kind is assumed to have until someone says
 # otherwise: tools are near universal at the large providers; a server of
 # one's own needs flags for them (vLLM's --enable-auto-tool-choice).
@@ -212,13 +219,14 @@ def decrypt(secret_key: str, provider: state.Provider, blob: bytes) -> str:
             blob[:_NONCE_BYTES], blob[_NONCE_BYTES:], _bound_to(provider)
         )
     except Exception:
+        word = secret(provider.kind)
         raise problems.ProblemError(
             409,
             "provider_key_unreadable",
-            "Key cannot be read",
-            f"{provider.name}'s key was saved under another "
-            "BLOOM_SECRET_KEY, or for another address. Enter the key again "
-            "on the provider's page.",
+            f"{word.capitalize()} cannot be read",
+            f"{provider.name}'s {word} was saved under another "
+            f"BLOOM_SECRET_KEY, or for another address. Enter the {word} "
+            "again on the provider's page.",
         ) from None
     return plain.decode()
 
@@ -824,7 +832,7 @@ def refusal(
     organisations and moderation too.
     """
     status = reply.status_code
-    said = message(content, api_key)
+    said = message(content, api_key, secret(provider.kind))
     quoted = f' It said: "{said}"' if said else ""
     name = provider.name
     if reply.is_redirect or status < http.HTTPStatus.BAD_REQUEST:
@@ -916,8 +924,11 @@ def record(
     )
 
 
-def message(content: bytes, api_key: str | None) -> str:
-    """Pulls a provider's error message out of its answer, key removed."""
+def message(content: bytes, api_key: str | None, word: str) -> str:
+    """Pulls a provider's error message out of its answer, key removed.
+
+    The key is replaced by `[word]`, what the provider calls it.
+    """
     try:
         body = json.loads(content)
     except ValueError:
@@ -929,5 +940,5 @@ def message(content: bytes, api_key: str | None) -> str:
         body = error.get("message", "") if isinstance(error, dict) else error
     text = " ".join(str(body).split())
     if api_key:
-        text = text.replace(api_key, "[key]")
+        text = text.replace(api_key, f"[{word}]")
     return text[:300]

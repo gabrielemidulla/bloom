@@ -100,12 +100,13 @@ async def update_provider(
             if provider.kind in providers.BASE_URLS:
                 raise _fixed(provider.kind)
             if body.api_key is None and api_key:
+                word = providers.secret(provider.kind)
                 raise problems.ProblemError(
                     400,
                     "provider_key_required",
-                    "Key required",
-                    f"Enter {provider.name}'s key again with the new "
-                    "address: a saved key is only sent where it was "
+                    f"{word.capitalize()} required",
+                    f"Enter {provider.name}'s {word} again with the new "
+                    f"address: a saved {word} is only sent where it was "
                     "entered for.",
                 )
             provider.base_url = body.base_url.rstrip("/")
