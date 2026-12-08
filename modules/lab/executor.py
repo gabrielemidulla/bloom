@@ -11,6 +11,7 @@ manager (`workflow.segment`), and its events are theirs too.
 """
 
 import asyncio
+import base64
 import dataclasses
 import datetime
 import hashlib
@@ -19,6 +20,7 @@ import logging
 from typing import Any
 
 import bloom_sdk
+from bloom_sdk import inference
 import pydantic
 
 import nodes
@@ -189,6 +191,62 @@ def _first_passes(
     return found
 
 
+def _samplers(document: workflow.WorkflowIn, members: list[str]) -> list[str]:
+    """A segment's KSamplers in the order they sample: a first pass first."""
+    second = _first_passes(document, members)
+    samplers = [m for m in members if document.nodes[m].type == "sd.sampler"]
+    return sorted(samplers, key=lambda member: member in second)
+
+
+class _Live:
+    """Shows a call's progress and previews on the node that samples.
+
+    A segment's KSamplers sample in turn, its first pass then the one that
+    samples that latent again: the engine's `sampling_pass` 1 and 2. A
+    call without a KSampler (Generate image, Chat) shows them on its node.
+    Once previews come they say how far a pass is, step by step.
+    """
+
+    def __init__(
+        self, log: runlog.Log, node_id: str, samplers: list[str]
+    ) -> None:
+        self._log = log
+        self._nodes = samplers or [node_id]
+        self._at = 0
+        self._seen = False
+
+    def tell(self, progress: float | None, text: str | None) -> None:
+        """Hands on the fraction done and the text so far."""
+        if self._seen and text is None:
+            return
+        self._say(self._at, progress=progress, text=text)
+
+    def show(self, preview: inference.ImagePreview) -> None:
+        """Hands on a preview, on the KSampler of its pass."""
+        self._seen = True
+        at = min(max(preview.sampling_pass, 1), len(self._nodes)) - 1
+        for done in range(self._at, at):
+            self._say(done, progress=1.0)
+        self._at = max(self._at, at)
+        data = base64.b64encode(preview.data).decode()
+        self._say(
+            at,
+            progress=preview.step / preview.total_steps
+            if preview.total_steps
+            else None,
+            preview=runlog.Preview(
+                data=f"data:{preview.media_type};base64,{data}",
+                step=preview.step,
+                total_steps=preview.total_steps,
+            ),
+        )
+
+    def _say(self, at: int, **told: object) -> None:
+        self._log.tell(
+            runlog.NodeEvent(node=self._nodes[at], state="running", **told)
+        )
+
+
 def _passes_on(node: workflow.Node) -> bool:
     """Whether a node changes a latent between two KSamplers.
 
@@ -335,15 +393,10 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
                 await each(members, "cached", found)
                 continue
         await each(members, "running")
-
-        def tell(progress: float | None, text: str | None, node_id=node_id):
-            log.tell(
-                runlog.NodeEvent(
-                    node=node_id, state="running", progress=progress, text=text
-                )
-            )
-
-        context = nodes.Context(app, user_id, job.workflow_id, tell)
+        live = _Live(log, node_id, _samplers(document, members))
+        context = nodes.Context(
+            app, user_id, job.workflow_id, live.tell, live.show
+        )
         try:
             outputs = await _run(context, log, each.open(members), node, values)
         except asyncio.CancelledError:
