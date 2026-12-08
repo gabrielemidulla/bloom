@@ -636,7 +636,7 @@ def test_a_request_within_the_grant_holds_the_ram_it_needs_in_place() -> None:
 
     # At its own least it holds 5 GB of RAM, not 3: no restart needed.
     assert decided.step is plan.Step.REUSE
-    assert decided.spec is pictures
+    assert decided.spec == pictures
     assert ledger.needs(decided.placement, decided.grant_mb)["cpu"] == 5000
 
 
@@ -1236,7 +1236,7 @@ def test_loras_on_a_cpu_instance_are_reserved_in_place() -> None:
     decided = _plan(loras, [klein], {"cpu": _reading(want + 3000)})
 
     assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, want)
-    assert decided.spec is loras
+    assert decided.spec == loras
     assert ledger.needs(decided.placement, want) == {"cpu": want + 2400}
 
 
@@ -1252,7 +1252,7 @@ def test_loras_on_a_cpu_instance_unload_an_idle_neighbour() -> None:
 
     assert decided.step is plan.Step.RESTART
     assert set(decided.victims) == {klein, chat}
-    assert decided.spec is loras
+    assert decided.spec == loras
 
 
 def test_loras_a_cpu_can_never_hold_are_refused() -> None:
@@ -1612,3 +1612,76 @@ def test_a_merged_set_is_never_dropped_to_grow_in_place() -> None:
 
     # In place, it would no longer reserve the set its engine keeps.
     assert (decided.step, decided.spec) == (plan.Step.RESTART, refs)
+
+
+def test_a_first_set_never_takes_the_room_left_for_a_model_to_come_back() -> (
+    None
+):
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(), chat)
+    pixel = _sdxl(("pixel", 1.0))
+    readings = _readings(11_398, 26_000)
+
+    decided = _plan(pixel, [sdxl], readings)
+
+    # In place it would grow out of the chat model's room: it restarts in
+    # what it held instead, and keeps leaving that room.
+    assert (decided.step, decided.grant_mb) == (plan.Step.RESTART, 8382)
+    assert decided.room_for == (chat,)
+    restarted = dataclasses.replace(
+        sdxl, spec=pixel, room_for=decided.room_for, last_used=_NOW
+    )
+    back = _plan(chat.spec, [restarted], readings)
+    assert (back.step, back.victims) == (plan.Step.SHRINK, ())
+
+
+def test_a_first_set_takes_in_place_what_the_room_left_spares() -> None:
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(), chat)
+    pixel = _sdxl(("pixel", 1.0))
+
+    # 1,000 MiB more on the GPU than SDXL and the chat model's least.
+    decided = _plan(pixel, [sdxl], _readings(12_398, 26_000))
+
+    assert decided.step is plan.Step.REUSE
+    assert decided.grant_mb == 8382 + 734
+
+
+def test_a_first_set_in_place_keeps_off_the_gpu_it_failed_on() -> None:
+    full = _spec("m", 4000, 2000, devices=("cuda:0", "cpu"))
+    # Failed on the GPU, it runs on the CPU (`Scheduler._load_instead`).
+    on_cpu = dataclasses.replace(full, placements=full.placements[1:])
+    m = _instance("m", 4000, spec=on_cpu, last_used=_WARM, device="cpu")
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(full, (lora,), 100, 500)
+    readings = _readings(11_398, 40_000)
+
+    decided = _plan(asked, [m], readings)
+
+    assert decided.step is plan.Step.REUSE
+    assert [p.device for p in decided.spec.placements] == ["cpu"]
+    grown = dataclasses.replace(
+        m,
+        spec=decided.spec,
+        placement=decided.placement,
+        reserved_mb=decided.grant_mb,
+    )
+    again = _plan(asked, [grown], readings)
+    assert (again.step, again.placement.device) == (plan.Step.REUSE, "cpu")
+
+
+def test_a_first_set_in_place_keeps_what_references_grew() -> None:
+    _, refs = _with_references(lora=False)
+    m = _instance("p", 6000, spec=refs, last_used=_WARM)
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(refs.plain, (lora,), 163, 4213)
+    past = asked.placements[0].need.want_mb - 9000
+
+    decided = _plan(asked, [m], _readings(11_398, 40_000))
+
+    # Its least and RAM, with what the set adds: never less than it held.
+    assert decided.step is plan.Step.REUSE
+    assert decided.grant_mb == 6000 + past
+    assert decided.placement.need.min_mb == 4500 + past
+    grown = ledger.needs(decided.placement, decided.grant_mb)["cpu"]
+    assert grown > ledger.held(m, "cpu")

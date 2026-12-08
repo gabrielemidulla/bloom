@@ -10,7 +10,8 @@ leaves out in RAM, and they are restarted larger once they could have
 15 % more, but for a mixture of experts, which keeps its grant until it
 loads again. Some are asked with LoRAs merged into their weights, at
 two strengths: like sd-server, an engine keeps a copy in RAM for every set
-it was asked for until it ends. Engines take a few
+it was asked for until it ends, and working a set holds more on a GPU than
+the budget it was started with. Engines take a few
 event-loop turns to start, answer and stop, and a stop now and then many;
 they sometimes fail to start, sometimes fail to stop (and then sometimes
 keep running), return their memory a little after they stopped, hold more
@@ -47,7 +48,12 @@ failure) and asserted at its end:
   instance unused for the warm window was left on that device.
 - No thrash: an instance restarted on the same device is granted at least
   15 % more than before, unless it restarted for another merged set.
-- No engine is asked for a merged set other than the one it started for.
+- No engine is asked for a merged set other than the one it started for,
+  and no engine on a GPU holds more than its reservation there, beyond
+  what its estimate is short of.
+- A restart for another merged set, while its instance left room for a
+  model that may come back, grows past what it held only if it still
+  leaves that room.
 - No request task ends with an error other than the scheduler's own.
 - Liveness: once every request has ended, none is left waiting; then each
   model loads on its preferred kind of device whenever its preferred
@@ -80,7 +86,6 @@ from tests import sim
 _STEPS = 80
 _GPU_RESERVE = 512
 _RAM_RESERVE = 1024
-_WARM_FOR = 60
 
 
 class Clock:
@@ -94,7 +99,7 @@ class Clock:
 class World:
     """One run: the machine, the scheduler and what the checks need."""
 
-    def __init__(self, rng: random.Random) -> None:
+    def __init__(self, rng: random.Random, warm_for: int) -> None:
         gpus = [f"cuda:{i}" for i in range(rng.choice([1, 1, 2]))]
         sizes = {
             gpu: rng.choice([4096, 6144, 8192, 12_288, 24_576]) for gpu in gpus
@@ -114,25 +119,27 @@ class World:
         # Devices the reaper unloaded instances from for other programs.
         self.relieved: set[str] = set()
         self.violations: list[tuple] = []
-        self.specs, resident, over, copies = _specs(rng, gpus)
-        self.engine = sim.Engine(self.machine, resident, over, rng)
+        self.specs, resident, self.over, copies, past = _specs(rng, gpus)
+        self.engine = sim.Engine(self.machine, resident, self.over, rng)
         self.engine.copy_mb = copies
+        self.engine.past_mb = past
         if rng.random() < 0.5:
             # Above its reservation even when idle: its CUDA context alone
             # is larger than the estimate allows for.
             for spec in self.specs:
-                if spec.key in over:
-                    mb = spec.placements[0].need.min_mb + over[spec.key]
+                if spec.key in self.over and spec.plain is None:
+                    mb = spec.placements[0].need.min_mb + self.over[spec.key]
                     self.engine.idle_mb[spec.key] = mb
         self.engine.on_spawn = self.check_admission
         self.clock = Clock()
+        self.warm_for = warm_for
         self.live: dict[str, ledger.Instance] = {}
         self.scheduler = sched.Scheduler(
             {"sim": self.engine},
             self.machine.usage,
             reserve_mb=self.reserve,
             cap_mb=self.cap,
-            warm_for=_WARM_FOR,
+            warm_for=warm_for,
             clock=self.clock,
             on_event=self.check_placement,
         )
@@ -231,6 +238,18 @@ class World:
         for process in self.machine.processes:
             if not process.exited and len(process.sets) > 1:
                 self.violate("merged", process.key, process.sets)
+        for instance in self.scheduler.instances():
+            device = instance.placement.device
+            if (
+                hardware.kind(device) == "cpu"
+                or instance.handle is None
+                or instance.handle.exited
+            ):
+                continue
+            held = self.actual(instance, device)
+            short = self.over.get(instance.key, 0)
+            if held > ledger.held(instance, device) + short:
+                self.violate("held", instance.key, device, held)
 
     def check_capacity(self) -> None:
         """The scheduler never sees more room than there is."""
@@ -272,7 +291,9 @@ class World:
         """A slower device only when no faster one could ever hold it.
 
         And a grant below the want only once nothing cold was left there,
-        and a restart in place only for 15 % more.
+        and a restart in place only for 15 % more; one for another merged
+        set grows past what it held only if it keeps the room its instance
+        left for models that may come back.
         """
         if (
             kind in ("unloaded", "failed")
@@ -286,6 +307,7 @@ class World:
         need = instance.placement.need
         if not need.min_mb <= instance.reserved_mb <= need.want_mb:
             self.violate("grant", instance.key, instance.reserved_mb)
+        self._check_room_kept(before, instance)
         if before is not None and before.placement == instance.placement:
             if before.state is ledger.State.LOADING:
                 return  # It failed to start: again, in the grant it had.
@@ -300,7 +322,7 @@ class World:
                 for i in self.scheduler.instances()
                 if ledger.idle(i)
                 and not i.pinned
-                and self.clock.now - i.last_used >= _WARM_FOR
+                and self.clock.now - i.last_used >= self.warm_for
                 and ledger.held(i, device)
             ]
             if cold:
@@ -323,6 +345,22 @@ class World:
                 self.violate(
                     "went past", placement.device, instance.placement.device
                 )
+
+    def _check_room_kept(
+        self, before: ledger.Instance | None, instance: ledger.Instance
+    ) -> None:
+        if (
+            before is None
+            or before.state is ledger.State.LOADING
+            or before.spec.merged == instance.spec.merged
+        ):
+            return
+        instances = self.scheduler.instances()
+        back = plan.awaited(before, instances, self.clock.now, self.warm_for)
+        kept = set(back) <= set(instance.room_for)
+        least = max(before.reserved_mb, instance.placement.need.min_mb)
+        if back and instance.reserved_mb > least and not kept:
+            self.violate("room taken", instance.key, back)
 
     def _could_hold(
         self, placement: ledger.Placement, room: Callable[[str], int]
@@ -480,9 +518,13 @@ class World:
 def _specs(
     rng: random.Random, gpus: list[str]
 ) -> tuple[
-    list[ledger.LoadSpec], dict[str, float], dict[str, int], dict[str, int]
+    list[ledger.LoadSpec],
+    dict[str, float],
+    dict[str, int],
+    dict[str, int],
+    dict[str, int],
 ]:
-    specs, resident, over, copies = [], {}, {}, {}
+    specs, resident, over, copies, past = [], {}, {}, {}, {}
     orders = [(*gpus, "cpu"), tuple(gpus), ("cpu",), (gpus[-1], "cpu")]
     for index in range(rng.randint(3, 7)):
         key = f"m{index}"
@@ -513,23 +555,33 @@ def _specs(
         resident[key] = rng.uniform(0.5, 1.0)
         if rng.random() < 0.4:
             # Asked with LoRAs merged into its weights, at two strengths:
-            # a copy in RAM for each set, priced as `sdcpp.for_loras` does.
+            # a copy in RAM for each set and more on a GPU working it,
+            # priced as `sdcpp.for_loras` does.
             copies[key] = copy = rng.randint(100, 3000)
-            specs += [_merged(alone, copy, strength) for strength in (1, 0.5)]
+            past[key] = extra = rng.randint(50, 1500)
+            specs += [
+                _merged(alone, copy, extra, strength) for strength in (1, 0.5)
+            ]
     # One estimate is too small: its engine works above its reservation.
     over[rng.choice(specs).key] = rng.randint(0, _GPU_RESERVE - 1)
-    return specs, resident, over, copies
+    return specs, resident, over, copies, past
 
 
 def _merged(
-    alone: ledger.LoadSpec, copy: int, strength: float
+    alone: ledger.LoadSpec, copy: int, past: int, strength: float
 ) -> ledger.LoadSpec:
-    """`alone` asked with a LoRA merged at `strength`, its copy reserved."""
+    """`alone` asked with a LoRA merged at `strength`, priced for it.
 
-    def priced(need: ledger.Need) -> ledger.Need:
+    Its copy in RAM, and on a GPU what working it holds there besides.
+    """
+
+    def priced(device: str, need: ledger.Need) -> ledger.Need:
         least_ram = need.min_ram_mb
+        extra = 0 if device == "cpu" else past
         return dataclasses.replace(
             need,
+            want_mb=need.want_mb + extra,
+            min_mb=need.min_mb + extra,
             ram_mb=need.ram_mb + copy,
             min_ram_mb=None if least_ram is None else least_ram + copy,
         )
@@ -537,7 +589,7 @@ def _merged(
     return dataclasses.replace(
         alone,
         placements=tuple(
-            dataclasses.replace(p, need=priced(p.need))
+            dataclasses.replace(p, need=priced(p.device, p.need))
             for p in alone.placements
         ),
         plain=alone,
@@ -592,7 +644,7 @@ async def _step(world: World, rng: random.Random, running: list) -> None:
     elif step == "finish" and running:
         running[rng.randrange(len(running))][1].finish_one()
     elif step == "wait":
-        world.clock.now += rng.choice([5, 30, _WARM_FOR])
+        world.clock.now += rng.choice([5, 30, world.warm_for])
     elif step == "foreign":
         device = rng.choice(list(machine.sizes))
         polite = world.foreign_room(device, rude=False)
@@ -628,9 +680,9 @@ async def _step(world: World, rng: random.Random, running: list) -> None:
         scheduler.pin(instance.key, not instance.pinned)
 
 
-async def _run(seed: int) -> None:
+async def _run(seed: int, warm_for: int) -> None:
     rng = random.Random(seed)
-    world = World(rng)
+    world = World(rng, warm_for)
     machine, scheduler = world.machine, world.scheduler
     running: list[tuple[asyncio.Task, _Job]] = []
     for _ in range(_STEPS):
@@ -693,10 +745,11 @@ async def _run(seed: int) -> None:
     assert not world.violations, world.violations
 
 
+@pytest.mark.parametrize("warm_for", [60, 300])
 @pytest.mark.parametrize("seed", range(300))
 async def test_no_sequence_over_commits_or_stalls(
-    seed: int, monkeypatch: pytest.MonkeyPatch
+    seed: int, warm_for: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(sched, "_ROOM_POLL", 0)
     # A request that waits for ever stalls the run: a failure too.
-    await asyncio.wait_for(_run(seed), 10)
+    await asyncio.wait_for(_run(seed, warm_for), 10)

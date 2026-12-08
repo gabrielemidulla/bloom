@@ -7,6 +7,7 @@ by `Sources`; the files are LoRAs rebuilt from recorded tensor tables.
 import collections
 import contextlib
 import copy
+import dataclasses
 import hashlib
 import io
 import json
@@ -19,6 +20,7 @@ import httpx
 from PIL import Image
 import pytest
 
+from app import ledger
 from app import library
 from app import problems
 from app import schemas
@@ -1062,6 +1064,26 @@ def test_other_merged_loras_restart_the_painter_and_say_why(
     # already held.
     assert len(engine.spawned) == 2
     assert (first, again, plain, other) == ([], [], [], ["restarted"])
+
+
+def test_a_restart_for_a_request_on_fewer_devices_is_still_its_own() -> None:
+    gpu = ledger.Placement("cuda:0", ledger.Need(4000, 2000))
+    cpu = ledger.Placement("cpu", ledger.Need(4000, 4000))
+    plain = ledger.LoadSpec("m", "sdcpp", (gpu, cpu), 300)
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(plain, (lora,), 100, 500)
+    other = sdcpp.for_loras(
+        plain, (dataclasses.replace(lora, multiplier=0.5),), 100, 500
+    )
+
+    def on(spec: ledger.LoadSpec) -> ledger.Instance:
+        # Failed on the GPU, it runs on the CPU alone.
+        spec = dataclasses.replace(spec, placements=spec.placements[1:])
+        return ledger.Instance(spec, spec.placements[0])
+
+    # Its `restarted` note is its own, not another picture's.
+    assert inference._same_ask(on(asked), asked)
+    assert not inference._same_ask(on(other), asked)
 
 
 def test_a_picture_waiting_on_a_restart_for_other_loras_is_not_told_why(
