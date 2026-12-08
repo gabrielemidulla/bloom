@@ -15,6 +15,7 @@ from collections.abc import (
 import dataclasses
 import inspect
 import json
+import logging
 from typing import Any
 
 import httpx
@@ -22,8 +23,34 @@ import httpx
 from bloom_sdk import core as core_lib
 from bloom_sdk import users
 
+_LOG = logging.getLogger(__name__)
+
 Messages = str | list[dict[str, Any]]
 Progress = Callable[[float], Awaitable[None] | None]
+
+
+@dataclasses.dataclass(frozen=True)
+class ImagePreview:
+    """A look at a picture while its model samples it.
+
+    Attributes:
+        data: A WebP file's bytes, at most 256 pixels on its longest side:
+            the model's latent projected to colour, rough but recognisable.
+        sampling_pass: The sampling pass it shows, from 1: a hires fix's
+            second pass (a second KSampler) is 2.
+        step: The step of that pass it shows.
+        total_steps: The steps of that pass.
+        media_type: Always `image/webp`.
+    """
+
+    data: bytes
+    sampling_pass: int
+    step: int
+    total_steps: int
+    media_type: str = "image/webp"
+
+
+Preview = Callable[[ImagePreview], Awaitable[None] | None]
 
 
 @dataclasses.dataclass(frozen=True)
@@ -429,13 +456,15 @@ class Models:
         ref_images: Sequence[bytes] = (),
         loras: Mapping[str, float] | None = None,
         on_progress: Progress | None = None,
+        on_preview: Preview | None = None,
     ) -> GeneratedImage:
         """Makes a picture from a prompt.
 
         It can take seconds on a GPU and minutes on a CPU; `on_progress`
-        hears how far it is. Every setting but the prompt, size and seed
-        works only where the slot's model declares it (see `image`); left
-        None, the model's own default is used.
+        hears how far it is, and `on_preview` sees it come along. Every
+        setting but the prompt, size and seed works only where the slot's
+        model declares it (see `image`); left None, the model's own
+        default is used.
 
         Args:
             slot: The slot name, e.g. `"painter"`.
@@ -462,6 +491,13 @@ class Models:
                 full, negative inverts), at most 8; see `loras`.
             on_progress: Called with the fraction done, from 0 to 1; may
                 be a coroutine function.
+            on_preview: Called with an `ImagePreview` of the picture so far
+                as the model samples, at most once a step (fewer when the
+                steps are quick); may be a coroutine function. Passing it
+                asks for previews, which cost the model next to nothing.
+                Should it raise, the error is logged, it is called no
+                more, and the picture is drawn on. A worker of an earlier
+                release sends none.
 
         Returns:
             The picture and what made it.
@@ -502,7 +538,7 @@ class Models:
             if value is not None:
                 body[name] = value
         return await self._draw(
-            "/inference/v1/images/generations", body, on_progress
+            "/inference/v1/images/generations", body, on_progress, on_preview
         )
 
     async def generate_image_graph(
@@ -511,6 +547,7 @@ class Models:
         nodes: Mapping[str, Mapping[str, Any]],
         *,
         on_progress: Progress | None = None,
+        on_preview: Preview | None = None,
     ) -> GeneratedImage:
         """Makes the picture a graph of ComfyUI's classic nodes draws.
 
@@ -531,6 +568,9 @@ class Models:
                 `pixels`) may be given as the bytes of a PNG, JPEG or WebP.
             on_progress: Called with the fraction done, from 0 to 1; may be
                 a coroutine function.
+            on_preview: Called with an `ImagePreview` as the model samples,
+                as `generate_image` calls it; its `sampling_pass` tells a
+                second KSampler's (2) from the first's (1).
 
         Returns:
             The picture and what made it.
@@ -558,12 +598,20 @@ class Models:
             },
             "stream": True,
         }
-        return await self._draw("/inference/v1/images/graph", body, on_progress)
+        return await self._draw(
+            "/inference/v1/images/graph", body, on_progress, on_preview
+        )
 
     async def _draw(
-        self, path: str, body: dict[str, Any], on_progress: Progress | None
+        self,
+        path: str,
+        body: dict[str, Any],
+        on_progress: Progress | None,
+        on_preview: Preview | None,
     ) -> GeneratedImage:
         """Asks for a picture as server-sent events and returns it."""
+        if on_preview is not None:
+            body = {**body, "previews": True}
         try:
             async with self._core.client().stream(
                 "POST", path, json=body
@@ -580,6 +628,25 @@ class Models:
                         heard = on_progress(event["progress"])
                         if inspect.isawaitable(heard):
                             await heard
+                    elif kind == "image_generation.preview" and on_preview:
+                        shown = ImagePreview(
+                            data=base64.b64decode(event["b64_json"]),
+                            sampling_pass=event["pass"],
+                            step=event["step"],
+                            total_steps=event["total_steps"],
+                        )
+                        try:
+                            seen = on_preview(shown)
+                            if inspect.isawaitable(seen):
+                                await seen
+                        except Exception:
+                            # A look along the way is never worth the
+                            # picture: it is drawn on, without them.
+                            _LOG.exception(
+                                "on_preview failed; no more previews of "
+                                "this picture are shown."
+                            )
+                            on_preview = None
                     elif kind == "image_generation.completed":
                         width, height = event["size"].split("x")
                         return GeneratedImage(

@@ -17,6 +17,7 @@ from typing import Any
 import uuid
 
 import bloom_sdk
+from bloom_sdk import inference
 from PIL import Image
 from PIL import ImageOps
 
@@ -57,6 +58,7 @@ class Context:
         workflow_id: The workflow it runs.
         tell: Hands readers the node's progress, its fraction done and
             text so far.
+        show: Hands readers a preview of the picture it samples.
         notes: What its model said it gave up or changed, for people.
     """
 
@@ -64,6 +66,7 @@ class Context:
     user_id: str
     workflow_id: str
     tell: Callable[[float | None, str | None], None]
+    show: Callable[[inference.ImagePreview], None] = lambda _: None
     notes: list[str] = dataclasses.field(default_factory=list)
 
 
@@ -430,6 +433,7 @@ async def _generate_image(context: Context, values: Values) -> Outputs:
         scheduler=values["scheduler"] or None,
         strength=values["strength"],
         on_progress=lambda fraction: context.tell(fraction, None),
+        on_preview=context.show,
         **pictures,
     )
     context.notes.extend(image.notes)
@@ -466,6 +470,7 @@ async def _vae_decode(context: Context, values: Values) -> Outputs:
         "painter",
         graph,
         on_progress=lambda fraction: context.tell(fraction, None),
+        on_preview=context.show,
     )
     context.notes.extend(image.notes)
     return {"image": await _keep_drawn(context, image)}

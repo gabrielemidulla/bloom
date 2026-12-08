@@ -89,13 +89,24 @@ class Link(pydantic.BaseModel):
 Value = Link | str | float | None
 
 
-class Position(pydantic.BaseModel):
-    """Where a node sits on the canvas, in canvas pixels."""
+class NodeUi(pydantic.BaseModel):
+    """How a node sits on the canvas.
+
+    Attributes:
+        x: Where, in canvas pixels.
+        y: Where, in canvas pixels.
+        pictures_hidden: Whether the pictures it shows under itself, what
+            it made and its previews, are folded away. Left out when
+            False.
+    """
 
     model_config = pydantic.ConfigDict(extra="forbid")
 
     x: float = 0
     y: float = 0
+    pictures_hidden: bool = pydantic.Field(
+        default=False, exclude_if=lambda hidden: not hidden
+    )
 
 
 class Node(pydantic.BaseModel):
@@ -105,7 +116,7 @@ class Node(pydantic.BaseModel):
         type: Its type, e.g. `model.chat`; see `GET /node-types`.
         version: The version of its type it was made with.
         inputs: Its inputs by name: a literal, or a link to an output.
-        ui: Where it sits on the canvas.
+        ui: Where it sits on the canvas, and how.
     """
 
     model_config = pydantic.ConfigDict(extra="forbid")
@@ -113,7 +124,7 @@ class Node(pydantic.BaseModel):
     type: Annotated[str, pydantic.StringConstraints(max_length=80)]
     version: Annotated[int, pydantic.Field(ge=1)] = 1
     inputs: dict[str, Value] = {}
-    ui: Position = Position()
+    ui: NodeUi = NodeUi()
 
 
 class WorkflowIn(pydantic.BaseModel):

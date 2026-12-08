@@ -27,6 +27,8 @@ export interface Lab {
   /** What stops the workflow from running, by node. */
   problems: Record<string, Problem[]>;
   change: Change;
+  /** A change of how the canvas looks: saved, and no step of undo. */
+  keep: (update: (doc: WorkflowIn) => WorkflowIn) => void;
   runTo: (node: string) => void;
   duplicate: (node: string) => void;
   remove: (node: string) => void;

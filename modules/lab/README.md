@@ -110,8 +110,10 @@ on; the run then ends `failed`. A run that breaks outside any node ends
 Events: `run` with `state` and `error`, and `node` with `node`, `state`,
 `outputs` (`text`, `number`, or `image` with `id`, `width`, `height`) and
 `error`.
-Progress (`progress`, a chat's `text` so far) comes with `live: true` and
-no id, and is not kept.
+Progress (`progress`, a chat's `text` so far, and the `preview` of a
+picture as it samples, on its Generate image or KSampler) comes with
+`live: true` and no id, and is not kept. Each node that made a picture or
+a mask shows it under itself, unless its `ui.pictures_hidden` folds them.
 
 ## Pictures
 

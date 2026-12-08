@@ -619,8 +619,8 @@ first-party module with no private doors: its model nodes use its own slots
 - **Workflows** are the person's items, saved as Bloom's own versioned
   JSON: `{"bloom_workflow": 1, "name", "nodes": {<id>: {"type", "version",
   "inputs": {<name>: <literal> | {"from": <node>, "output": <name>}},
-  "ui": {"x", "y"}}}}`. Inputs go by name, never by position; node ids are
-  stable names. Saving checks the shape and answers `invalid_workflow` with
+  "ui": {"x", "y", "pictures_hidden"?}}}}`. Inputs go by name, never by
+  position; node ids are stable names. Saving checks the shape and answers `invalid_workflow` with
   `errors[{node, input, code, detail}]` (`invalid_node_id`,
   `unknown_node_type`, `unknown_input`, `unknown_output`, `missing_node`,
   `invalid_value`, `type_mismatch`, `cycle`, `too_large`); running also
@@ -779,7 +779,10 @@ first-party module with no private doors: its model nodes use its own slots
   for people, `skipped`, `cancelled`; with its outputs), served as SSE with
   `seq` ids and replayed after `after` or `Last-Event-ID`; the stream of a
   run that has ended ends after the replay. Progress (a fraction, a chat's
-  text so far) comes live, without an id, and is not kept. It has the
+  text so far, a sampling picture's preview from the manager, on the
+  Generate image or the KSampler of the pass it comes from) comes live,
+  without an id, and is not kept. Each node that made a picture or a mask
+  shows it under itself; a node folded into a segment has none. It has the
   shape of a conversation's log, so a platform run store can replace it
   without changing the Lab's API.
 - **Media stays inside the Lab.** Pictures (uploads, results, the gallery)
@@ -1141,7 +1144,20 @@ model by rebinding the slot (for everyone, with `models:choose`). A
 aspect kept, beyond it; sides are multiples of 16. With `stream: true` the
 answer is server-sent events: `image_generation.progress` (`progress` from
 0 to 1, `stage`), one `image_generation.completed` per image, or `error`
-(`code`, `detail`). The instance is busy for the whole generation, which
+(`code`, `detail`). With `previews: true` as well (off by default, so a
+caller that does not show them pays nothing) the engine is asked for a
+projection of each step's latent to colour (`sd-server`'s `proj`, nearly
+free), and the stream carries `image_generation.preview` (`index`, `pass`,
+`step`, `total_steps`, a WebP of at most 256 pixels a side): only the latest
+at each poll, each step once, made small here off the event loop; one that
+cannot be read is dropped, never an error. `sd-server` counts passes over
+the whole job, picture after picture; the manager splits them into the
+picture's `index` and its `pass` (2 a hires fix's second). A worker's
+previews are checked as its pictures are (decoded, a WebP within that size
+and 64 KiB, of a picture and pass asked for), with room for them in its
+stream's bound. A worker is asked for previews only when its catalog says
+`previews: true`; one of the release before is sent none and draws without.
+The instance is busy for the whole generation, which
 the manager drives through `sd-server`'s job API and cancels when its
 client goes away. `notes` (on the answer and on each `completed` event)
 say what the pictures gave up: the instance's notes, `restarted` when
