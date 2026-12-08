@@ -1329,12 +1329,14 @@ class Twin:
             otherwise, by the simple node's name.
         choices: What each of ComfyUI's choices means to the simple node,
             by input (ComfyUI's name) and value.
+        of_version: The simple node's version the twin was made from.
     """
 
     of: str
     inputs: dict[str, str] = dataclasses.field(default_factory=dict)
     outputs: dict[str, str] = dataclasses.field(default_factory=dict)
     choices: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+    of_version: int = 1
 
 
 def _label(name: str) -> str:
@@ -1365,19 +1367,26 @@ def _twin(
     simple = next(spec for spec in NODE_TYPES if spec.type == twin.of)
     named = {mine: theirs for theirs, mine in twin.inputs.items()}
 
-    def input_(each: InputSpec) -> InputSpec:
+    def input_(each: InputSpec) -> dict[str, object]:
         name = named.get(each.name, each.name)
         field = (fields or {}).get(name, each.field)
-        return each.model_copy(
-            update={"name": name, "label": _label(name), "field": field}
-        )
+        return {
+            **each.model_dump(),
+            "name": name,
+            "label": _label(name),
+            "field": field,
+        }
 
-    def output(each: OutputSpec) -> OutputSpec:
+    def output(each: OutputSpec) -> dict[str, object]:
         name = twin.outputs.get(each.name, each.name)
-        return each.model_copy(update={"name": name, "label": _label(name)})
+        return {**each.model_dump(), "name": name, "label": _label(name)}
 
-    spec = simple.model_copy(
-        update={
+    # A twin starts at version 1 whatever its simple node's is: it takes the
+    # simple node's inputs as they are now, so a migration of the simple node
+    # needs one of the twin's too (`of_version` and a test hold the two).
+    spec = NodeType.model_validate(
+        {
+            **simple.model_dump(),
             "version": 1,
             "inputs": [input_(each) for each in simple.inputs],
             "outputs": [output(each) for each in simple.outputs],
@@ -1387,8 +1396,8 @@ def _twin(
     return spec, twin
 
 
-# Text's input and output, as ComfyUI's primitives name them.
-_STRING = {"value": "text"}, {"text": "string"}
+# ComfyUI's text primitives run without a value, as empty text.
+_EMPTY = {"default": "", "max_length": MAX_TEXT}
 _TWINS = [
     _twin(
         Twin("lab.picture", inputs={"image": "picture"}),
@@ -1398,7 +1407,7 @@ _TWINS = [
         aliases=["LoadImage"],
     ),
     _twin(
-        Twin("lab.save_image"),
+        Twin("lab.save_image", of_version=2),
         type="comfy.save_image",
         title="Save Image",
         category="Image",
@@ -1528,8 +1537,8 @@ _TWINS = [
         aliases=["MaskToImage", "Mask To Image"],
     ),
     _twin(
-        Twin("lab.text", *_STRING),
-        fields={"value": Field(kind="text", max_length=MAX_TEXT)},
+        Twin("lab.text", inputs={"value": "text"}, outputs={"text": "string"}),
+        fields={"value": Field(kind="text", **_EMPTY)},
         type="comfy.primitive_string",
         title="Text",
         category="Utilities",
@@ -1537,7 +1546,12 @@ _TWINS = [
         description="A line of text you write.",
     ),
     _twin(
-        Twin("lab.text", *_STRING),
+        Twin("lab.text", inputs={"value": "text"}, outputs={"text": "string"}),
+        fields={
+            "value": Field(
+                kind="long_text", placeholder="Write something", **_EMPTY
+            )
+        },
         type="comfy.primitive_string_multiline",
         title="Text (Multiline)",
         category="Utilities",

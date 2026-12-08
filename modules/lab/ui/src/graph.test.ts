@@ -398,6 +398,25 @@ void test('Generate image becomes the classic nodes that draw it', () => {
   assert.deepEqual(nodes.draw_checkpoint.ui, {x: 100, y: 50});
 });
 
+void test('a Preview the conversion fed becomes Preview Image', () => {
+  const doc: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      draw: {type: 'model.generate_image', inputs: {prompt: 'a fox'}},
+      shown: {
+        type: 'lab.preview_image',
+        inputs: {images: {from: 'draw', output: 'image'}},
+      },
+    },
+  };
+
+  const nodes = toClassic(doc, 'draw', SERVED).nodes!;
+
+  assert.equal(nodes.shown.type, 'comfy.preview_image');
+  assert.equal(nodes.shown.version, SERVED.get('comfy.preview_image')!.version);
+  assert.deepEqual(nodes.shown.inputs, doc.nodes!.shown.inputs);
+});
+
 void test('guidance converts to a Flux Guidance on each prompt', () => {
   const doc: WorkflowIn = {
     name: 'Test',

@@ -4036,7 +4036,7 @@
         "type": null,
         "field": {
           "kind": "text",
-          "default": null,
+          "default": "",
           "minimum": null,
           "maximum": null,
           "integer": false,
@@ -4079,7 +4079,7 @@
         "type": null,
         "field": {
           "kind": "long_text",
-          "default": null,
+          "default": "",
           "minimum": null,
           "maximum": null,
           "integer": false,
