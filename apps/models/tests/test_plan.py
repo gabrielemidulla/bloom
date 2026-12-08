@@ -1645,6 +1645,7 @@ def test_a_first_set_takes_in_place_what_the_room_left_spares() -> None:
 
     assert decided.step is plan.Step.REUSE
     assert decided.grant_mb == 8382 + 734
+    assert decided.room_for == (chat,)
 
 
 def test_a_first_set_in_place_keeps_off_the_gpu_it_failed_on() -> None:
@@ -1711,6 +1712,8 @@ def test_a_first_set_whose_restart_cannot_keep_the_room_grows_in_place() -> (
     decided = _plan(pixel, [sdxl], _readings(11_398, 10_000))
 
     assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, 8382 + 734)
+    # That takes the chat model's room: it no longer leaves it.
+    assert decided.room_for == ()
 
 
 def test_references_beside_the_room_left_for_a_model_grow_in_place() -> None:
@@ -1777,3 +1780,19 @@ def test_a_planned_restart_keeps_off_the_gpu_it_failed_on() -> None:
     assert [p.device for p in decided.spec.placements] == ["cpu"]
     again = _plan(asked, [_restarted(m, decided)], _readings(11_398, 40_000))
     assert (again.step, again.placement.device) == (plan.Step.REUSE, "cpu")
+
+
+def test_a_request_for_none_of_its_instances_devices_is_planned_as_asked() -> (
+    None
+):
+    on_1 = _spec("m", 4000, 2000, devices=("cuda:1",))
+    m = _instance("m", 4000, spec=on_1, device="cuda:1", last_used=_WARM)
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(_spec("m", 4000, 2000), (lora,), 100, 500)
+    readings = {**_readings(11_000, 40_000), "cuda:1": _reading(11_000)}
+
+    decided = _plan(asked, [m], readings)
+
+    # Never a refusal without a reason: it restarts where it is asked.
+    assert decided.step is plan.Step.RESTART
+    assert decided.placement.device == "cuda:0"

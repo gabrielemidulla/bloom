@@ -116,7 +116,8 @@ class Plan:
             again as it was if the restart fails.
         room_for: Victims it is granted less to leave room for, to come
             back beside it (`EVICT_WARM`, `_beside`); for a restart for
-            other merged LoRAs, those the instance still leaves room for.
+            other merged LoRAs, and a `REUSE` that holds more in place,
+            those the instance still leaves room for.
     """
 
     step: Step
@@ -667,11 +668,11 @@ def _grow(
             f"{asked.device}"
         )
         said = "Restarting with more memory, which this request needs."
-    # Only on the devices it may still use: not one its engine failed on.
+    # Only on the devices it may still use: not one its engine failed on;
+    # a request for none of them is planned as asked, as a load would be.
     tried = {p.device for p in existing.spec.placements}
-    spec = dataclasses.replace(
-        spec, placements=tuple(p for p in spec.placements if p.device in tried)
-    )
+    if own := tuple(p for p in spec.placements if p.device in tried):
+        spec = dataclasses.replace(spec, placements=own)
     back = awaited(existing, instances, now, warm_for)
     first = bool(spec.merged) and not existing.spec.merged
     grown = None
@@ -693,9 +694,11 @@ def _grow(
             capped = dataclasses.replace(restart, fallback=existing)
         elif capped is not None:
             capped = Plan(Step.WAIT)
-    found = capped or grown
-    if found is not None:
-        return found
+    if capped is None and grown is not None:
+        # In place all the same, it takes that room: it no longer leaves it.
+        capped = dataclasses.replace(grown, room_for=())
+    if capped is not None:
+        return capped
     kind = hardware.kind(existing.placement.device)
     here = dataclasses.replace(
         spec,
@@ -753,7 +756,9 @@ def _grown(
         for p in spec.placements
     )
     spec = dataclasses.replace(spec, placements=own)
-    return Plan(Step.REUSE, placement, grant, spec=spec)
+    return Plan(
+        Step.REUSE, placement, grant, spec=spec, room_for=existing.room_for
+    )
 
 
 def _capped(
