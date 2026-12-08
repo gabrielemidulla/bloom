@@ -454,7 +454,9 @@ export type NodeEvent = {
  *
  * Attributes:
  * type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
- * `sd.*` for ComfyUI's classic nodes.
+ * `sd.*` for ComfyUI's classic nodes, which run in a model
+ * manager call, and `comfy.*` for ComfyUI's picture, mask and
+ * value nodes, each run as the Lab op it is the twin of.
  * version: Its current version.
  * title: Its name for people.
  * category: Where the menu lists it.
@@ -485,7 +487,7 @@ export type NodeType = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities';
     /**
      * Description
      */
@@ -527,7 +529,7 @@ export type NodeType = {
     /**
      * Advanced
      *
-     * It is one of ComfyUI's classic nodes, which the menu lists apart.
+     * It is one of ComfyUI's nodes, which the menu lists apart.
      */
     readonly advanced: boolean;
 };
@@ -1056,7 +1058,9 @@ export type WorkflowUpdate = {
  *
  * Attributes:
  * type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,
- * `sd.*` for ComfyUI's classic nodes.
+ * `sd.*` for ComfyUI's classic nodes, which run in a model
+ * manager call, and `comfy.*` for ComfyUI's picture, mask and
+ * value nodes, each run as the Lab op it is the twin of.
  * version: Its current version.
  * title: Its name for people.
  * category: Where the menu lists it.
@@ -1087,7 +1091,7 @@ export type NodeTypeWritable = {
     /**
      * Category
      */
-    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent';
+    category: 'Text' | 'Numbers' | 'Pictures' | 'Masks' | 'Models' | 'Loaders' | 'Conditioning' | 'Sampling' | 'Latent' | 'Image' | 'Mask' | 'Utilities';
     /**
      * Description
      */

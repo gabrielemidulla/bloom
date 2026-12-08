@@ -5,12 +5,12 @@
 
 import type {NodeType} from './api/index.ts';
 
-/** The two sets the menu keeps apart: ComfyUI's classic nodes are Advanced. */
+/** The two sets the menu keeps apart: ComfyUI's nodes are Advanced. */
 export type NodeSet = 'simple' | 'advanced';
 
 /**
  * The menu's order of categories: the Lab's own, then ComfyUI's menu
- * sections for its classic nodes, in the order a graph runs through them.
+ * sections, in the order a graph runs through them, its utilities last.
  */
 export const CATEGORIES: NodeType['category'][] = [
   'Models',
@@ -22,6 +22,9 @@ export const CATEGORIES: NodeType['category'][] = [
   'Conditioning',
   'Sampling',
   'Latent',
+  'Image',
+  'Mask',
+  'Utilities',
 ];
 
 /** What the menu shows for a query in one set. */

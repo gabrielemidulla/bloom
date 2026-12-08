@@ -492,6 +492,26 @@ RUNS: dict[str, Run] = {
 }
 
 
+def _as(twin: workflow.Twin) -> Run:
+    """How one of ComfyUI's nodes runs: as its twin, under its names."""
+    run = RUNS[twin.of]
+
+    async def renamed(context: Context, values: Values) -> Outputs:
+        given = {}
+        for name, value in values.items():
+            choices = twin.choices.get(name)
+            given[twin.inputs.get(name, name)] = (
+                choices[value] if choices else value
+            )
+        made = await run(context, given)
+        return {twin.outputs.get(name, name): out for name, out in made.items()}
+
+    return renamed
+
+
+RUNS.update({type_: _as(twin) for type_, twin in workflow.TWINS.items()})
+
+
 def draw_seed() -> int:
     """A new seed."""
     return random.randrange(workflow.MAX_SEED + 1)

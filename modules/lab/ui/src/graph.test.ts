@@ -389,8 +389,11 @@ void test('Generate image becomes the classic nodes that draw it', () => {
     cfg: 5,
     sampler_name: 'euler',
   });
-  // What took the picture still does, moved right of the new nodes.
+  // What took the picture still does, moved right of the new nodes, as
+  // ComfyUI's Save Image, so the graph reads as ComfyUI.
   assert.deepEqual(nodes.keep.inputs, doc.nodes!.keep.inputs);
+  assert.equal(nodes.keep.type, 'comfy.save_image');
+  assert.equal(nodes.idea.type, 'lab.text');
   assert.ok(nodes.keep.ui!.x! > nodes.draw.ui!.x!);
   assert.deepEqual(nodes.draw_checkpoint.ui, {x: 100, y: 50});
 });
@@ -469,6 +472,15 @@ void test('a Picture that only becomes a mask is named Mask', () => {
     },
   };
   assert.equal(role(shown, 'painted'), null);
+  // ComfyUI's Load Image into Convert Image to Mask alike.
+  const comfy: WorkflowIn = {
+    name: 'Test',
+    nodes: {
+      painted: {type: 'comfy.load_image'},
+      mask: {type: 'comfy.image_to_mask', inputs: {image: painted}},
+    },
+  };
+  assert.equal(role(comfy, 'painted'), 'mask');
 });
 
 void test('what classic nodes cannot say is not converted', () => {

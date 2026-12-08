@@ -150,7 +150,7 @@ STARTERS = [
                     vae=_link("checkpoint", "vae"),
                 ),
                 "keep": _node(
-                    "lab.save_image", 1280, 0, images=_link("decode", "image")
+                    "comfy.save_image", 1280, 0, images=_link("decode", "image")
                 ),
             },
         ),
@@ -216,7 +216,7 @@ STARTERS = [
                     vae=_link("checkpoint", "vae"),
                 ),
                 "keep": _node(
-                    "lab.save_image", 1920, 0, images=_link("decode", "image")
+                    "comfy.save_image", 1920, 0, images=_link("decode", "image")
                 ),
             },
         ),
@@ -232,8 +232,8 @@ STARTERS = [
             name="Inpaint (nodes)",
             nodes={
                 "checkpoint": _node("sd.load_checkpoint", 0, 0),
-                "photo": _node("lab.picture", 0, 300),
-                "painted": _node("lab.picture", 0, 700),
+                "photo": _node("comfy.load_image", 0, 300),
+                "painted": _node("comfy.load_image", 0, 700),
                 "positive": _node(
                     "sd.encode_prompt",
                     320,
@@ -248,7 +248,7 @@ STARTERS = [
                     clip=_link("checkpoint", "clip"),
                 ),
                 "mask": _node(
-                    "lab.image_to_mask",
+                    "comfy.image_to_mask",
                     320,
                     700,
                     image=_link("painted", "image"),
@@ -287,7 +287,7 @@ STARTERS = [
                     vae=_link("checkpoint", "vae"),
                 ),
                 "keep": _node(
-                    "lab.save_image", 1600, 0, images=_link("decode", "image")
+                    "comfy.save_image", 1600, 0, images=_link("decode", "image")
                 ),
             },
         ),

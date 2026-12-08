@@ -206,7 +206,7 @@ test('the menu of nodes keeps Simple and Advanced apart', async ({
   await expect(simple.getByRole('option', {selected: true})).toHaveText('Chat');
   await page.keyboard.press('ArrowUp');
   await expect(simple.getByRole('option', {selected: true})).toHaveText(
-    'Convert Mask to Image',
+    'Picture from mask',
   );
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
@@ -266,6 +266,68 @@ test('the menu of nodes keeps Simple and Advanced apart', async ({
   await expect(menu).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
+});
+
+test("each simple picture node has ComfyUI's twin in Advanced", async ({
+  page,
+  mode,
+}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  const lab = await openLab(page);
+  await lab.getByRole('button', {name: 'New workflow'}).click();
+  await lab.getByRole('button', {name: 'Add a node'}).click();
+  const menu = lab.getByRole('dialog', {name: 'Add a node'});
+  const find = menu.getByRole('combobox', {name: 'Find a node'});
+  const simple = menu.getByRole('listbox', {name: 'Simple nodes'});
+  const advanced = menu.getByRole('listbox', {name: 'Advanced nodes'});
+
+  // Picture is Simple's alone, Load Image Advanced's.
+  await menu.getByRole('radio', {name: 'Simple'}).click();
+  await expect(simple.getByRole('option', {name: 'Picture'})).toBeVisible();
+  await expect(simple.getByRole('option', {name: 'Load Image'})).toHaveCount(0);
+  // ComfyUI's name in Simple finds nothing there, and says where it is.
+  await find.fill('LoadImage');
+  await expect(menu.getByText('No simple node does that.')).toBeVisible();
+  await menu.getByRole('button', {name: '1 more in Advanced'}).click();
+  await expect(
+    advanced.getByRole('option', {name: 'Load Image', selected: true}),
+  ).toBeVisible();
+  await find.fill('');
+  await expect(advanced.getByRole('option', {name: 'Picture'})).toHaveCount(0);
+  for (const section of ['Image', 'Mask', 'Utilities']) {
+    await expect(
+      advanced.getByRole('group', {name: section, exact: true}),
+    ).toBeAttached();
+  }
+
+  // Added, it keeps the name it was added under.
+  await find.fill('Load Image');
+  await page.keyboard.press('Enter');
+  await expect(menu).toHaveCount(0);
+  await expect(
+    lab.getByRole('group', {name: 'Load Image “load_image”'}),
+  ).toBeVisible();
+});
+
+test('a node starter reads as ComfyUI throughout', async ({page, mode}) => {
+  test.skip(mode === 'simple', 'The Lab is absent from Simple (above).');
+  const lab = await openLab(page);
+  await lab.getByRole('button', {name: /Inpaint \(nodes\)/}).click();
+  for (const name of [
+    'Load Checkpoint “checkpoint”',
+    'Load Image “photo”',
+    'Load Image “painted”',
+    'Convert Image to Mask “mask”',
+    'KSampler “sampler”',
+    'Save Image “keep”',
+  ]) {
+    await expect(lab.getByRole('group', {name})).toBeVisible();
+  }
+  for (const simple of ['Picture', 'Mask from picture', 'Save to gallery']) {
+    await expect(
+      lab.getByRole('group', {name: new RegExp(`^${simple} “`)}),
+    ).toHaveCount(0);
+  }
 });
 
 /** The id of the picture a node drew in its workflow's last run. */
@@ -474,10 +536,13 @@ test('a hires fix draws in two passes, and masks have their own socket', async (
   ).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // The mask nodes are found by ComfyUI's names, under Masks.
+  // ComfyUI's mask nodes are found by its names, under Mask in Advanced.
   await lab.getByRole('button', {name: 'Add a node'}).click();
+  await lab.getByRole('radio', {name: 'Advanced'}).click();
   await lab.getByRole('combobox', {name: 'Find a node'}).fill('GrowMask');
-  await expect(lab.getByRole('group', {name: 'Masks'})).toBeVisible();
+  await expect(
+    lab.getByRole('group', {name: 'Mask', exact: true}),
+  ).toBeVisible();
   await page.keyboard.press('Enter');
   const grow = lab.getByRole('group', {name: 'Grow Mask “grow_mask”'});
   await expect(grow.getByLabel('Mask in', {exact: true})).toHaveAttribute(
