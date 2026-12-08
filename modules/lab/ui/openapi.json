@@ -1374,7 +1374,10 @@
               "Pictures",
               "Masks",
               "Models",
-              "Sampling"
+              "Loaders",
+              "Conditioning",
+              "Sampling",
+              "Latent"
             ],
             "title": "Category"
           },
