@@ -34,6 +34,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -74,6 +75,7 @@
     "slot": null,
     "template_fields": true,
     "aliases": [],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -114,6 +116,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -154,6 +157,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -194,6 +198,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -289,6 +294,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -314,6 +320,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -339,6 +346,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -438,6 +446,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -524,6 +533,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -555,6 +565,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -653,6 +664,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -774,6 +786,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -848,6 +861,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -879,6 +893,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -953,6 +968,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1052,6 +1068,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1167,6 +1184,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1215,6 +1233,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1276,6 +1295,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1307,6 +1327,7 @@
     "slot": null,
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -1381,6 +1402,7 @@
     "slot": "writer",
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": true,
     "folded": false,
@@ -1636,6 +1658,7 @@
     "slot": "painter",
     "template_fields": false,
     "aliases": [],
+    "pack": null,
     "cached": true,
     "seeded": true,
     "folded": false,
@@ -1670,6 +1693,7 @@
     "aliases": [
       "CheckpointLoaderSimple"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -1767,6 +1791,7 @@
     "aliases": [
       "LoraLoader"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -1834,6 +1859,7 @@
     "aliases": [
       "LoraLoaderModelOnly"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -1885,6 +1911,7 @@
       "CLIPTextEncode",
       "Prompt"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -1945,6 +1972,7 @@
       "EmptyLatentImage",
       "EmptySD3LatentImage"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2104,6 +2132,7 @@
     "aliases": [
       "KSampler"
     ],
+    "pack": null,
     "cached": false,
     "seeded": true,
     "folded": true,
@@ -2145,6 +2174,7 @@
     "aliases": [
       "VAEEncode"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2212,6 +2242,7 @@
       "VAEEncodeForInpaint",
       "Inpaint"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2254,6 +2285,7 @@
       "SetLatentNoiseMask",
       "Inpaint"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2386,6 +2418,7 @@
       "LatentUpscale",
       "Hires fix"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2475,6 +2508,7 @@
       "LatentUpscaleBy",
       "Hires fix"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2526,6 +2560,7 @@
       "CLIPSetLastLayer",
       "Clip skip"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2577,6 +2612,7 @@
       "ModelSamplingSD3",
       "Shift"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2628,6 +2664,7 @@
       "ModelSamplingAuraFlow",
       "Shift"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2730,6 +2767,7 @@
       "ModelSamplingFlux",
       "Shift"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2780,6 +2818,7 @@
     "aliases": [
       "FluxGuidance"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": true,
@@ -2821,6 +2860,7 @@
     "aliases": [
       "VAEDecode"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -2863,6 +2903,7 @@
     "aliases": [
       "LoadImage"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -2890,6 +2931,7 @@
     "aliases": [
       "SaveImage"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -2917,6 +2959,7 @@
     "aliases": [
       "PreviewImage"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -3010,6 +3053,7 @@
     "aliases": [
       "ImageScale"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3099,6 +3143,7 @@
       "ImageScaleBy",
       "Scale By"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3201,6 +3246,7 @@
       "ImageCrop",
       "Trim"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3235,6 +3281,7 @@
       "ImageInvert",
       "Image Invert"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3336,6 +3383,7 @@
       "ImageBlend",
       "Mix images"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3460,6 +3508,7 @@
       "ImagePadForOutpaint",
       "Outpaint"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3537,6 +3586,7 @@
       "SolidMask",
       "Solid Mask"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3571,6 +3621,7 @@
       "InvertMask",
       "Reverse mask"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3649,6 +3700,7 @@
       "Expand mask",
       "Shrink mask"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3751,6 +3803,7 @@
       "FeatherMask",
       "Soft edge mask"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3869,6 +3922,7 @@
       "MaskComposite",
       "Mask Composite"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3920,6 +3974,7 @@
       "ThresholdMask",
       "Binary mask"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -3984,6 +4039,7 @@
       "ImageToMask",
       "Image To Mask"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -4018,6 +4074,7 @@
       "MaskToImage",
       "Mask To Image"
     ],
+    "pack": null,
     "cached": true,
     "seeded": false,
     "folded": false,
@@ -4061,6 +4118,7 @@
       "PrimitiveString",
       "String"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -4104,6 +4162,7 @@
       "PrimitiveStringMultiline",
       "String (Multiline)"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -4146,6 +4205,7 @@
     "aliases": [
       "PrimitiveInt"
     ],
+    "pack": null,
     "cached": false,
     "seeded": false,
     "folded": false,
@@ -4188,7 +4248,2490 @@
     "aliases": [
       "PrimitiveFloat"
     ],
+    "pack": null,
     "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.simple_math",
+    "version": 1,
+    "title": "Simple Math",
+    "category": "Essentials",
+    "description": "Works out what you write with a, b and c: + \u2212 * / // % **, comparisons, and, or, not, min, max and round.",
+    "inputs": [
+      {
+        "name": "value",
+        "label": "Value",
+        "type": null,
+        "field": {
+          "kind": "text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "a + b",
+          "max_length": 1000
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "a",
+        "label": "A",
+        "type": "number",
+        "field": null,
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "b",
+        "label": "B",
+        "type": "number",
+        "field": null,
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "c",
+        "label": "C",
+        "type": "number",
+        "field": null,
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "int",
+        "label": "Int",
+        "type": "number"
+      },
+      {
+        "name": "float",
+        "label": "Float",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "SimpleMath+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.get_image_size",
+    "version": 1,
+    "title": "Get Image Size",
+    "category": "Essentials",
+    "description": "A picture\u2019s width and height, in pixels.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number"
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "GetImageSize+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.image_resize",
+    "version": 1,
+    "title": "Image Resize",
+    "category": "Essentials",
+    "description": "Resizes a picture: stretched, kept in proportion, filled and cropped, or padded; always, or only to shrink or to grow it.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "interpolation",
+        "label": "Interpolation",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "nearest",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "nearest",
+              "label": "nearest"
+            },
+            {
+              "value": "bilinear",
+              "label": "bilinear"
+            },
+            {
+              "value": "bicubic",
+              "label": "bicubic"
+            },
+            {
+              "value": "area",
+              "label": "area"
+            },
+            {
+              "value": "nearest-exact",
+              "label": "nearest-exact"
+            },
+            {
+              "value": "lanczos",
+              "label": "lanczos"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "method",
+        "label": "Method",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "stretch",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "stretch",
+              "label": "stretch"
+            },
+            {
+              "value": "keep proportion",
+              "label": "keep proportion"
+            },
+            {
+              "value": "fill / crop",
+              "label": "fill / crop"
+            },
+            {
+              "value": "pad",
+              "label": "pad"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "condition",
+        "label": "Condition",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "always",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "always",
+              "label": "always"
+            },
+            {
+              "value": "downscale if bigger",
+              "label": "downscale if bigger"
+            },
+            {
+              "value": "upscale if smaller",
+              "label": "upscale if smaller"
+            },
+            {
+              "value": "if bigger area",
+              "label": "if bigger area"
+            },
+            {
+              "value": "if smaller area",
+              "label": "if smaller area"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "multiple_of",
+        "label": "Multiple of",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 512.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number"
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageResize+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.image_crop",
+    "version": 1,
+    "title": "Image Crop",
+    "category": "Essentials",
+    "description": "Cuts out part of a picture at a corner, a side or the centre, moved by offsets, and says where it was.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 256.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 256.0,
+          "minimum": 0.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "position",
+        "label": "Position",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "top-left",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "top-left",
+              "label": "top-left"
+            },
+            {
+              "value": "top-center",
+              "label": "top-center"
+            },
+            {
+              "value": "top-right",
+              "label": "top-right"
+            },
+            {
+              "value": "right-center",
+              "label": "right-center"
+            },
+            {
+              "value": "bottom-right",
+              "label": "bottom-right"
+            },
+            {
+              "value": "bottom-center",
+              "label": "bottom-center"
+            },
+            {
+              "value": "bottom-left",
+              "label": "bottom-left"
+            },
+            {
+              "value": "left-center",
+              "label": "left-center"
+            },
+            {
+              "value": "center",
+              "label": "center"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "x_offset",
+        "label": "X offset",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -99999.0,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "y_offset",
+        "label": "Y offset",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -99999.0,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      },
+      {
+        "name": "x",
+        "label": "X",
+        "type": "number"
+      },
+      {
+        "name": "y",
+        "label": "Y",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageCrop+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.image_flip",
+    "version": 1,
+    "title": "Image Flip",
+    "category": "Essentials",
+    "description": "Mirrors a picture left to right (x), top to bottom (y), or both.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "axis",
+        "label": "Axis",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "x",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "x",
+              "label": "x"
+            },
+            {
+              "value": "y",
+              "label": "y"
+            },
+            {
+              "value": "xy",
+              "label": "xy"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageFlip+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.image_composite",
+    "version": 1,
+    "title": "Image Composite",
+    "category": "Essentials",
+    "description": "Lays one picture on another at a position, through a mask where given.",
+    "inputs": [
+      {
+        "name": "destination",
+        "label": "Destination",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "source",
+        "label": "Source",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "x",
+        "label": "X",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -16384.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "y",
+        "label": "Y",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -16384.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "offset_x",
+        "label": "Offset x",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -16384.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "offset_y",
+        "label": "Offset y",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -16384.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageComposite+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.image_color_match",
+    "version": 1,
+    "title": "Image Color Match",
+    "category": "Essentials",
+    "description": "Gives a picture the colours of a reference: each channel\u2019s mean and spread, in a colour space.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "reference",
+        "label": "Reference",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "color_space",
+        "label": "Color space",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "LAB",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "LAB",
+              "label": "LAB"
+            },
+            {
+              "value": "YCbCr",
+              "label": "YCbCr"
+            },
+            {
+              "value": "RGB",
+              "label": "RGB"
+            },
+            {
+              "value": "YUV",
+              "label": "YUV"
+            },
+            {
+              "value": "XYZ",
+              "label": "XYZ"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "factor",
+        "label": "Factor",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "reference_mask",
+        "label": "Reference mask",
+        "type": "mask",
+        "field": null,
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageColorMatch+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.image_cas",
+    "version": 1,
+    "title": "Image Contrast Adaptive Sharpening",
+    "category": "Essentials",
+    "description": "Sharpens a picture, less where it is already sharp: AMD's contrast adaptive sharpening.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "amount",
+        "label": "Amount",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.8,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageCASharpening+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.mask_blur",
+    "version": 1,
+    "title": "Mask Blur",
+    "category": "Essentials",
+    "description": "Blurs a mask with a Gaussian kernel of some pixels.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "amount",
+        "label": "Amount",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 6.0,
+          "minimum": 0.0,
+          "maximum": 256.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MaskBlur+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.mask_fix",
+    "version": 1,
+    "title": "Mask Fix",
+    "category": "Essentials",
+    "description": "Tidies a mask: grows or shrinks it, fills small holes, removes specks, smooths and blurs its edge.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "erode_dilate",
+        "label": "Erode dilate",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -256.0,
+          "maximum": 256.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "fill_holes",
+        "label": "Fill holes",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 128.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "remove_isolated_pixels",
+        "label": "Remove isolated pixels",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 32.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "smooth",
+        "label": "Smooth",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 256.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blur",
+        "label": "Blur",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 256.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MaskFix+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.mask_bounding_box",
+    "version": 1,
+    "title": "Mask Bounding Box",
+    "category": "Essentials",
+    "description": "Cuts a mask, and a picture, to the box around what the mask covers, and says where it is.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "padding",
+        "label": "Padding",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blur",
+        "label": "Blur",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 256.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "image_optional",
+        "label": "Image optional",
+        "type": "image",
+        "field": null,
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      },
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      },
+      {
+        "name": "x",
+        "label": "X",
+        "type": "number"
+      },
+      {
+        "name": "y",
+        "label": "Y",
+        "type": "number"
+      },
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number"
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MaskBoundingBox+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.essentials.mask_from_color",
+    "version": 1,
+    "title": "Mask From Color",
+    "category": "Essentials",
+    "description": "A mask of where a picture is one colour, give or take a threshold.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "red",
+        "label": "Red",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 255.0,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "green",
+        "label": "Green",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 255.0,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blue",
+        "label": "Blue",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 255.0,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "threshold",
+        "label": "Threshold",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 127.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MaskFromColor+"
+    ],
+    "pack": "ComfyUI_essentials",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.custom_scripts.math_expression",
+    "version": 1,
+    "title": "Math Expression",
+    "category": "Custom Scripts",
+    "description": "Works out what you write with a, b and c: arithmetic, bitwise and logic operators, round, ceil, floor, min, max, sqrt, int and iif.",
+    "inputs": [
+      {
+        "name": "expression",
+        "label": "Expression",
+        "type": null,
+        "field": {
+          "kind": "long_text",
+          "default": null,
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": "a + b",
+          "max_length": 1000
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "a",
+        "label": "A",
+        "type": "number",
+        "field": null,
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "b",
+        "label": "B",
+        "type": "number",
+        "field": null,
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "c",
+        "label": "C",
+        "type": "number",
+        "field": null,
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "int",
+        "label": "Int",
+        "type": "number"
+      },
+      {
+        "name": "float",
+        "label": "Float",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "MathExpression|pysssss"
+    ],
+    "pack": "ComfyUI-Custom-Scripts",
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.custom_scripts.constrain_image",
+    "version": 1,
+    "title": "Constrain Image",
+    "category": "Custom Scripts",
+    "description": "Resizes a picture within a largest and smallest size, in proportion, cropping what is over if asked.",
+    "inputs": [
+      {
+        "name": "images",
+        "label": "Images",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "max_width",
+        "label": "Max width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1024.0,
+          "minimum": 0.0,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "max_height",
+        "label": "Max height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1024.0,
+          "minimum": 0.0,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "min_width",
+        "label": "Min width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "min_height",
+        "label": "Min height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": null,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "crop_if_required",
+        "label": "Crop if required",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "no",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "yes",
+              "label": "yes"
+            },
+            {
+              "value": "no",
+              "label": "no"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ConstrainImage|pysssss"
+    ],
+    "pack": "ComfyUI-Custom-Scripts",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.custom_scripts.string_function",
+    "version": 1,
+    "title": "String Function",
+    "category": "Custom Scripts",
+    "description": "Joins up to three texts, or replaces text b with text c in text a; tidied as tags if asked.",
+    "inputs": [
+      {
+        "name": "action",
+        "label": "Action",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "append",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "append",
+              "label": "append"
+            },
+            {
+              "value": "replace",
+              "label": "replace"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "tidy_tags",
+        "label": "Tidy tags",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "yes",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "yes",
+              "label": "yes"
+            },
+            {
+              "value": "no",
+              "label": "no"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "text_a",
+        "label": "Text a",
+        "type": "text",
+        "field": {
+          "kind": "long_text",
+          "default": "",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 20000
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "text_b",
+        "label": "Text b",
+        "type": "text",
+        "field": {
+          "kind": "long_text",
+          "default": "",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 20000
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "text_c",
+        "label": "Text c",
+        "type": "text",
+        "field": {
+          "kind": "long_text",
+          "default": "",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 20000
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "string",
+        "label": "String",
+        "type": "text"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "StringFunction|pysssss"
+    ],
+    "pack": "ComfyUI-Custom-Scripts",
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.was.image_blank",
+    "version": 1,
+    "title": "Image Blank",
+    "category": "WAS Suite",
+    "description": "A picture of one colour, its sides a multiple of 8.",
+    "inputs": [
+      {
+        "name": "width",
+        "label": "Width",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 8.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "height",
+        "label": "Height",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 512.0,
+          "minimum": 8.0,
+          "maximum": 4096.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "red",
+        "label": "Red",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 255.0,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "green",
+        "label": "Green",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 255.0,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blue",
+        "label": "Blue",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 255.0,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Image Blank"
+    ],
+    "pack": "WAS Node Suite",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.was.image_levels_adjustment",
+    "version": 1,
+    "title": "Image Levels Adjustment",
+    "category": "WAS Suite",
+    "description": "Sets a picture\u2019s black and white points and its midtone, as levels in a photo editor.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "black_level",
+        "label": "Black level",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "mid_level",
+        "label": "Mid level",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 127.5,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "white_level",
+        "label": "White level",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 255.0,
+          "minimum": 0.0,
+          "maximum": 255.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Image Levels Adjustment"
+    ],
+    "pack": "WAS Node Suite",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.was.image_filter_adjustments",
+    "version": 1,
+    "title": "Image Filter Adjustments",
+    "category": "WAS Suite",
+    "description": "Adjusts a picture\u2019s brightness, contrast, saturation and sharpness; blurs it, or enhances its edges and detail.",
+    "inputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "brightness",
+        "label": "Brightness",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -1.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "contrast",
+        "label": "Contrast",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": -1.0,
+          "maximum": 2.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "saturation",
+        "label": "Saturation",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": 0.0,
+          "maximum": 5.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "sharpness",
+        "label": "Sharpness",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": -5.0,
+          "maximum": 5.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "blur",
+        "label": "Blur",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 16.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "gaussian_blur",
+        "label": "Gaussian blur",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 1024.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "edge_enhance",
+        "label": "Edge enhance",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 1.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "detail_enhance",
+        "label": "Detail enhance",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "false",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Image Filter Adjustments"
+    ],
+    "pack": "WAS Node Suite",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.was.text_concatenate",
+    "version": 1,
+    "title": "Text Concatenate",
+    "category": "WAS Suite",
+    "description": "Joins up to four texts with a delimiter, leaving out empty ones.",
+    "inputs": [
+      {
+        "name": "delimiter",
+        "label": "Delimiter",
+        "type": null,
+        "field": {
+          "kind": "text",
+          "default": ", ",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 20000
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "clean_whitespace",
+        "label": "Clean whitespace",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "true",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "text_a",
+        "label": "Text a",
+        "type": "text",
+        "field": null,
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "text_b",
+        "label": "Text b",
+        "type": "text",
+        "field": null,
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "text_c",
+        "label": "Text c",
+        "type": "text",
+        "field": null,
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "text_d",
+        "label": "Text d",
+        "type": "text",
+        "field": null,
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "string",
+        "label": "String",
+        "type": "text"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Text Concatenate"
+    ],
+    "pack": "WAS Node Suite",
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.was.text_find_and_replace",
+    "version": 1,
+    "title": "Text Find and Replace",
+    "category": "WAS Suite",
+    "description": "Replaces each time a text is found in another, and counts them.",
+    "inputs": [
+      {
+        "name": "text",
+        "label": "Text",
+        "type": "text",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "find",
+        "label": "Find",
+        "type": null,
+        "field": {
+          "kind": "text",
+          "default": "",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 20000
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "replace",
+        "label": "Replace",
+        "type": null,
+        "field": {
+          "kind": "text",
+          "default": "",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": 20000
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "result_text",
+        "label": "Result text",
+        "type": "text"
+      },
+      {
+        "name": "replacement_count_number",
+        "label": "Replacement count number",
+        "type": "number"
+      },
+      {
+        "name": "replacement_count_float",
+        "label": "Replacement count float",
+        "type": "number"
+      },
+      {
+        "name": "replacement_count_int",
+        "label": "Replacement count int",
+        "type": "number"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Text Find and Replace"
+    ],
+    "pack": "WAS Node Suite",
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.was.text_random_line",
+    "version": 1,
+    "title": "Text Random Line",
+    "category": "WAS Suite",
+    "description": "One line of a text, drawn by a seed: the same seed, the same line.",
+    "inputs": [
+      {
+        "name": "text",
+        "label": "Text",
+        "type": "text",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "seed",
+        "label": "Seed",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 2147483647.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "string",
+        "label": "String",
+        "type": "text"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "Text Random Line"
+    ],
+    "pack": "WAS Node Suite",
+    "cached": false,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.kjnodes.grow_mask_with_blur",
+    "version": 1,
+    "title": "Grow Mask With Blur",
+    "category": "KJNodes",
+    "description": "Grows or shrinks a mask, fills its holes and blurs it; gives it and its inverse.",
+    "inputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "expand",
+        "label": "Expand",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": -16384.0,
+          "maximum": 16384.0,
+          "integer": true,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "tapered_corners",
+        "label": "Tapered corners",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "true",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "flip_input",
+        "label": "Flip input",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "false",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "blur_radius",
+        "label": "Blur radius",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 0.0,
+          "minimum": 0.0,
+          "maximum": 100.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "fill_holes",
+        "label": "Fill holes",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "false",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "mask",
+        "label": "Mask",
+        "type": "mask"
+      },
+      {
+        "name": "mask_inverted",
+        "label": "Mask inverted",
+        "type": "mask"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "GrowMaskWithBlur"
+    ],
+    "pack": "ComfyUI-KJNodes",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.kjnodes.color_match_v2",
+    "version": 1,
+    "title": "Color Match V2",
+    "category": "KJNodes",
+    "description": "Gives a picture the colours of a reference, by Monge\u2013Kantorovich transfer, histogram matching or Reinhard's in L*a*b*.",
+    "inputs": [
+      {
+        "name": "image_target",
+        "label": "Image target",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "image_ref",
+        "label": "Image ref",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "method",
+        "label": "Method",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "mkl",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "mkl",
+              "label": "mkl"
+            },
+            {
+              "value": "hm",
+              "label": "hm"
+            },
+            {
+              "value": "hm-mkl-hm",
+              "label": "hm-mkl-hm"
+            },
+            {
+              "value": "reinhard_lab_gpu",
+              "label": "reinhard_lab_gpu"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "strength",
+        "label": "Strength",
+        "type": "number",
+        "field": {
+          "kind": "number",
+          "default": 1.0,
+          "minimum": 0.0,
+          "maximum": 10.0,
+          "integer": false,
+          "choices": [],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": true,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ColorMatchV2"
+    ],
+    "pack": "ComfyUI-KJNodes",
+    "cached": true,
+    "seeded": false,
+    "folded": false,
+    "advanced": true
+  },
+  {
+    "type": "comfy.kjnodes.image_concatenate",
+    "version": 1,
+    "title": "Image Concatenate",
+    "category": "KJNodes",
+    "description": "Puts two pictures side by side or one above the other, the second resized to match if asked.",
+    "inputs": [
+      {
+        "name": "image1",
+        "label": "Image1",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "image2",
+        "label": "Image2",
+        "type": "image",
+        "field": null,
+        "required": true,
+        "feature": null
+      },
+      {
+        "name": "direction",
+        "label": "Direction",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "right",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "right",
+              "label": "right"
+            },
+            {
+              "value": "down",
+              "label": "down"
+            },
+            {
+              "value": "left",
+              "label": "left"
+            },
+            {
+              "value": "up",
+              "label": "up"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      },
+      {
+        "name": "match_image_size",
+        "label": "Match image size",
+        "type": null,
+        "field": {
+          "kind": "choice",
+          "default": "true",
+          "minimum": null,
+          "maximum": null,
+          "integer": false,
+          "choices": [
+            {
+              "value": "true",
+              "label": "Yes"
+            },
+            {
+              "value": "false",
+              "label": "No"
+            }
+          ],
+          "placeholder": null,
+          "max_length": null
+        },
+        "required": false,
+        "feature": null
+      }
+    ],
+    "outputs": [
+      {
+        "name": "image",
+        "label": "Image",
+        "type": "image"
+      }
+    ],
+    "slot": null,
+    "template_fields": false,
+    "aliases": [
+      "ImageConcanate"
+    ],
+    "pack": "ComfyUI-KJNodes",
+    "cached": true,
     "seeded": false,
     "folded": false,
     "advanced": true

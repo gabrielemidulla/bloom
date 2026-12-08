@@ -1380,7 +1380,11 @@
               "Latent",
               "Image",
               "Mask",
-              "Utilities"
+              "Utilities",
+              "Custom Scripts",
+              "Essentials",
+              "KJNodes",
+              "WAS Suite"
             ],
             "title": "Category"
           },
@@ -1428,6 +1432,17 @@
             "title": "Aliases",
             "default": []
           },
+          "pack": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack"
+          },
           "cached": {
             "type": "boolean",
             "title": "Cached",
@@ -1461,7 +1476,7 @@
           "advanced"
         ],
         "title": "NodeType",
-        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,\n        `sd.*` for ComfyUI's classic nodes, which run in a model\n        manager call, and `comfy.*` for ComfyUI's picture, mask and\n        value nodes, each run as the Lab op it is the twin of.\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's for its nodes.\n    cached: Its result is kept, and reused while what it takes is the\n        same; the rest cost less than a lookup, or act each time.\n    seeded: It is asked again each run unless given a seed."
+        "description": "What a node of this type takes, makes and means.\n\nAttributes:\n    type: Its id: `lab.*` for Lab ops, `model.*` for model nodes,\n        `sd.*` for ComfyUI's classic nodes, which run in a model\n        manager call, `comfy.*` for ComfyUI's picture, mask and\n        value nodes, each run as the Lab op it is the twin of, and\n        `comfy.<pack>.*` for its node packs' (`packs`).\n    version: Its current version.\n    title: Its name for people.\n    category: Where the menu lists it.\n    description: What it does, in a sentence.\n    inputs: Its inputs.\n    outputs: Its outputs.\n    slot: The model slot a model node uses.\n    template_fields: Each `{field}` of its `template` input becomes\n        a `text` input of that name.\n    aliases: Other names it is found by: ComfyUI's or its pack's\n        class name for their nodes.\n    pack: The node pack of ComfyUI's it comes from, if one.\n    cached: Its result is kept, and reused while what it takes is the\n        same; the rest cost less than a lookup, or act each time.\n    seeded: It is asked again each run unless given a seed."
       },
       "NumberOutput": {
         "properties": {
