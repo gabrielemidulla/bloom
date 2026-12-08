@@ -441,17 +441,18 @@ async def models_set_provider_models(
 async def models_search_library(
     _: Reader,
     client: deps.ModelsClient,
-    source: ms.LibrarySource = "civitai",
-    q: Annotated[str | None, fastapi.Query(max_length=100)] = None,
-    family: Annotated[str | None, fastapi.Query(max_length=64)] = None,
-    cursor: Annotated[str | None, fastapi.Query(max_length=400)] = None,
+    search: Annotated[ms.LibrarySearch, fastapi.Query()],
 ) -> ms.LibraryPage:
     """Searches Civitai or Hugging Face for LoRAs Bloom could add.
 
-    What the admin's settings leave out is never listed.
+    What the admin's settings leave out is never listed: filters only
+    narrow it. An order or filter the source lacks is refused
+    (`filter_unsupported`).
     """
-    query = {"source": source, "q": q, "family": family, "cursor": cursor}
-    given = {name: value for name, value in query.items() if value}
+    given = {
+        "source": search.source,
+        **search.model_dump(exclude_defaults=True, exclude={"source"}),
+    }
     return await model_manager.call(
         client, "GET", f"/library/search?{parse.urlencode(given)}"
     )

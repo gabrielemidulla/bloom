@@ -1896,7 +1896,7 @@
           "library"
         ],
         "summary": "Search Library",
-        "description": "Searches a source for LoRAs Bloom could add, a page at a time.\n\nOnly LoRAs for families Bloom takes LoRAs for are asked for, and what\nthe admin's settings leave out (mature content, real people) is never\nlisted. A key the admin set goes with the request, to its own host.",
+        "description": "Searches a source for LoRAs Bloom could add, a page at a time.\n\nOnly LoRAs for families Bloom takes LoRAs for are asked for, and what\nthe admin's settings leave out (mature content, real people) is never\nlisted: filters only narrow it. An order or filter the source lacks is\nrefused (`filter_unsupported`). A page asks the source up to three\ntimes, until it has about 40 LoRAs. A key the admin set goes with the\nrequest, to its own host.",
         "operationId": "search_library",
         "security": [
           {
@@ -1950,6 +1950,97 @@
                 }
               ],
               "title": "Family"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "downloads",
+                "likes",
+                "trending",
+                "newest",
+                "updated"
+              ],
+              "type": "string",
+              "default": "downloads",
+              "title": "Sort"
+            }
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "all",
+                "year",
+                "month",
+                "week",
+                "day"
+              ],
+              "type": "string",
+              "default": "all",
+              "title": "Period"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^\\w[\\w .-]*$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Tag"
+            }
+          },
+          {
+            "name": "creator",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 64,
+                  "pattern": "^[\\w.-]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Creator"
+            }
+          },
+          {
+            "name": "lora_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "lora",
+                    "locon",
+                    "dora"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lora Type"
             }
           },
           {
@@ -5741,6 +5832,40 @@
               }
             ],
             "title": "Added"
+          },
+          "downloads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloads"
+          },
+          "likes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Likes"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           }
         },
         "type": "object",
@@ -5751,7 +5876,7 @@
           "url"
         ],
         "title": "LibraryCard",
-        "description": "One search result.\n\nAttributes:\n    source: Where it is.\n    id: Its version's id at the source: Civitai's version id, or a\n        Hugging Face repository as `owner--name`.\n    name: Its name.\n    creator: Who made it.\n    url: Its page at the source, for people.\n    family: The family it was made for, as the source says; checked\n        from the file itself when it is added.\n    family_name: That family's name for people.\n    bytes: Its size, where the source says it before opening.\n    nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).\n    thumbnail: A picture of it to fetch from `GET /library/thumbnails`.\n    blurred: Whether that picture comes blurred: it is not PG.\n    trained_words: Words that call it up in a prompt.\n    added: The entry it already is, if added."
+        "description": "One search result.\n\nAttributes:\n    source: Where it is.\n    id: Its version's id at the source: Civitai's version id, or a\n        Hugging Face repository as `owner--name`.\n    name: Its name.\n    creator: Who made it.\n    url: Its page at the source, for people.\n    family: The family it was made for, as the source says; checked\n        from the file itself when it is added.\n    family_name: That family's name for people.\n    bytes: Its size, where the source says it before opening.\n    nsfw_level: Its mature-content bits (1 PG, 2 PG-13, 4 R, 8 X).\n    thumbnail: A picture of it to fetch from `GET /library/thumbnails`.\n    blurred: Whether that picture comes blurred: it is not PG.\n    trained_words: Words that call it up in a prompt.\n    added: The entry it already is, if added.\n    downloads: How often it was downloaded: ever on Civitai, in the\n        last 30 days on Hugging Face; None where the source does not say.\n    likes: Its likes: thumbs up on Civitai, likes on Hugging Face.\n    updated_at: When it last changed: its version's publication on\n        Civitai, its last commit on Hugging Face."
       },
       "LibraryEntryOut": {
         "properties": {
@@ -6176,6 +6301,40 @@
               }
             ],
             "title": "Added"
+          },
+          "downloads": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Downloads"
+          },
+          "likes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Likes"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
           },
           "version": {
             "anyOf": [
