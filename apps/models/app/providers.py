@@ -475,6 +475,9 @@ async def worker_models(
             f"{provider.name}'s catalog could not be read, though it "
             "speaks this Bloom's version. Update both to the same release.",
         ) from None
+    # A worker of the release before previews says nothing of them, and
+    # refuses a request that asks for them.
+    previews = body.get("previews") is True
     offered = []
     for model in models:
         if model.capability != catalog.Capability.IMAGE or not model.image:
@@ -491,6 +494,7 @@ async def worker_models(
                 features=model.features,
                 family=model.family,
                 image=model.image,
+                previews=previews,
             )
             for variant in downloaded
         ]

@@ -27,7 +27,7 @@ def _node(
     node_type: str, x: float, y: float, **inputs: workflow.Value
 ) -> workflow.Node:
     return workflow.Node(
-        type=node_type, inputs=inputs, ui=workflow.Position(x=x, y=y)
+        type=node_type, inputs=inputs, ui=workflow.NodeUi(x=x, y=y)
     )
 
 

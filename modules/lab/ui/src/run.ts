@@ -1,11 +1,12 @@
 /**
  * A run as its event log tells it: the run's state and each node's.
- * Saved events come once each, in order; live ones (a picture's progress, a
- * chat's text so far) come between them and are replaced by the next saved
- * event of their node.
+ * Saved events come once each, in order; live ones (a picture's progress
+ * and preview, a chat's text so far) come between them and are replaced by
+ * the next saved event of their node, all but the preview: a sampler keeps
+ * showing its last for as long as the page does, as ComfyUI's does.
  */
 
-import type {Entry, Failure, NodeEvent, Run} from './api';
+import type {Entry, Failure, NodeEvent, Preview, Run} from './api';
 
 export type RunState = Run['state'];
 export type Outputs = NonNullable<NodeEvent['outputs']>;
@@ -14,6 +15,7 @@ export interface NodeRun {
   state: NodeEvent['state'];
   progress?: number | null;
   text?: string | null;
+  preview?: Preview | null;
   outputs?: Outputs | null;
   notes?: string[] | null;
   error?: Failure | null;
@@ -25,12 +27,29 @@ export interface RunView {
   nodes: Record<string, NodeRun>;
   /** The last saved event's seq, to resume after. */
   seq: number;
+  /**
+   * What each node showed in the runs this page followed before, so a node
+   * keeps its place, and its picture dimmed, until it shows anew.
+   */
+  before: Record<string, NodeRun>;
 }
 
 export const ACTIVE: ReadonlySet<RunState> = new Set(['queued', 'running']);
 
-export function started(state: RunState = 'queued'): RunView {
-  return {state, nodes: {}, seq: 0};
+/**
+ * A run as it starts, keeping what `previous` showed of the nodes the
+ * workflow still has (`kept`).
+ */
+export function started(
+  state: RunState = 'queued',
+  previous: RunView | null = null,
+  kept: ReadonlySet<string> = new Set(),
+): RunView {
+  const shown = previous ? {...previous.before, ...previous.nodes} : {};
+  const before = Object.fromEntries(
+    Object.entries(shown).filter(([node]) => kept.has(node)),
+  );
+  return {state, nodes: {}, seq: 0, before};
 }
 
 /** The run once an entry is read; the same object when it changes nothing. */
@@ -47,9 +66,11 @@ export function apply(view: RunView, entry: Entry): RunView {
         state: 'running',
         progress: event.progress ?? before?.progress,
         text: event.text ?? before?.text,
+        preview: event.preview ?? before?.preview,
       }
     : {
         state: event.state,
+        preview: before?.preview,
         outputs: event.outputs,
         notes: event.notes,
         error: event.error,
