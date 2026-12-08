@@ -476,6 +476,11 @@ test('a rating narrows within the ceiling, whose higher levels are absent', asyn
     await openFilters();
     await expect(ratings()).toHaveCount(3);
     await expect(page.getByRole('checkbox', {name: 'XXX'})).toHaveCount(0);
+    // What each level counts is in a hint, not under the boxes.
+    await page.getByRole('button', {name: 'About ratings'}).click();
+    await expect(
+      page.getByRole('dialog', {name: 'About ratings'}),
+    ).toContainText('counts as R');
 
     await settle(page, {max_level: 'r'});
     await openFind(page);

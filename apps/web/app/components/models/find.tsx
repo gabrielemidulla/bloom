@@ -650,14 +650,14 @@ function FilterSelect<T extends string>({
 function TextFilter({
   id,
   label,
-  hint,
+  placeholder,
   value,
   drop,
   onChange,
 }: {
   id: string;
   label: string;
-  hint: string;
+  placeholder: string;
   value: string;
   drop: RegExp;
   onChange: (value: string) => void;
@@ -672,12 +672,9 @@ function TextFilter({
         value={value}
         maxLength={64}
         autoComplete="off"
-        aria-describedby={`${id}-hint`}
+        placeholder={placeholder}
         onChange={event => onChange(event.target.value.replace(drop, ''))}
       />
-      <p id={`${id}-hint`} className="text-caption text-muted-foreground">
-        {hint}
-      </p>
     </div>
   );
 }
@@ -704,8 +701,15 @@ function RatingFilter({
   onChange: (rating: Level[]) => void;
 }) {
   return (
-    <fieldset className="space-y-2">
-      <legend className="mb-2 text-sm font-medium">Rating</legend>
+    // Named by the word alone, not by the hint's button beside it.
+    <fieldset aria-labelledby="find-rating">
+      <legend className="mb-2 flex items-center gap-1 text-sm font-medium">
+        <span id="find-rating">Rating</span>
+        <InfoHint about="ratings">
+          PG-13 includes PG; what Civitai hasn’t rated counts as R. One stays
+          ticked.
+        </InfoHint>
+      </legend>
       <div className="flex flex-wrap gap-x-5 gap-y-2">
         {allowed.map(level => {
           const on = chosen.includes(level);
@@ -731,10 +735,6 @@ function RatingFilter({
           );
         })}
       </div>
-      <p className="text-caption text-muted-foreground">
-        PG-13 includes PG; what Civitai hasn’t rated counts as R. One stays
-        ticked.
-      </p>
     </fieldset>
   );
 }
@@ -1038,7 +1038,7 @@ export function FindTab() {
                   <TextFilter
                     id="find-tag"
                     label="Tag"
-                    hint={`Only ${noun} ${SOURCES[source]} tags so, such as “style”.`}
+                    placeholder="style"
                     value={tag}
                     drop={TAG}
                     onChange={setTag}
@@ -1046,10 +1046,8 @@ export function FindTab() {
                   <TextFilter
                     id="find-creator"
                     label="Creator"
-                    hint={
-                      civitai
-                        ? `Only ${noun} by this Civitai username.`
-                        : `Only ${noun} by this Hugging Face account or organisation.`
+                    placeholder={
+                      civitai ? 'Civitai username' : 'Hugging Face account'
                     }
                     value={creator}
                     drop={ACCOUNT}
