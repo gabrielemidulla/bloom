@@ -11,7 +11,10 @@ data=$(mktemp -d)
 # `uv run` does not pass the signal on: its children are stopped too.
 stop() {
   for pid in $pids; do pkill -P "$pid"; kill "$pid"; done 2>/dev/null
-  rm -rf "$data"
+  # Core is still stopping its modules, which write here until they exit;
+  # a leftover temporary directory is no reason to fail a green run.
+  wait $pids 2>/dev/null || true
+  rm -rf "$data" || true
 }
 pids=
 trap stop EXIT INT TERM
