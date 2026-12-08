@@ -639,7 +639,8 @@ first-party module with no private doors: its model nodes use its own slots
   wired into it (`workflow.output_type`), checked against what it feeds as
   a wire from there would be, and a run takes it out first
   (`workflow.bypass`), so it is never a step, an event or a cache key, and a
-  run up to it runs up to what feeds it. Model nodes: `Chat` (text in, text out,
+  run up to it runs up to what feeds it; one that leads to no other node
+  needs nothing to run. Model nodes: `Chat` (text in, text out,
   with an optional seed) and `Generate image`, the whole pipeline with the
   settings the painter's model declares. The model manager checks those
   settings: the node types give them no range, the canvas shows only the
@@ -787,9 +788,11 @@ first-party module with no private doors: its model nodes use its own slots
   run that has ended ends after the replay. Progress (a fraction, a chat's
   text so far, a sampling picture's preview from the manager, on the
   Generate image or the KSampler of the pass it comes from) comes live,
-  without an id, and is not kept. An event carries at most the first
+  without an id, and is not kept. The stream carries at most the first
   10,000 characters of a text (`runlog.SHOWN_TEXT`), with its whole
-  `length` when cut; the next node and the cache have it whole. Each node
+  `length` in characters when cut; the next node, the cache and the log
+  have it whole, and `GET /runs/{id}/nodes/{node}/outputs/{output}/text`
+  serves it to a page that shows or copies it all. Each node
   shows under itself what it made, pictures, masks, texts and numbers, a
   Display Any what it is given and an Image Comparer its two pictures; a
   value its own field shows is not shown twice, and a node folded into a

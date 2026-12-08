@@ -3,7 +3,16 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
 import type {Link, NodeType} from './api/index.ts';
-import {across, numberText, type Output, shownValues} from './made.ts';
+import {
+  across,
+  characters,
+  lastRun,
+  numberText,
+  type Output,
+  reader,
+  shownValues,
+} from './made.ts';
+import {apply, started} from './run.ts';
 
 // The Lab's own node types, as `/node-types` serves them.
 const SERVED = new Map<string, NodeType>(
@@ -103,7 +112,13 @@ void test('Display Any shows what it is given, through what reads it', () => {
   const given = (asked: Link): Output | undefined =>
     asked.from === 'sum' ? {type: 'number', value: 1 / 3} : undefined;
   assert.deepEqual(shownValues(display, data, {}, given), [
-    {name: 'source', label: 'Source', kind: 'number', text: '0.333333333333'},
+    {
+      name: 'source',
+      label: 'Source',
+      kind: 'number',
+      text: '0.333333333333',
+      link,
+    },
   ]);
   assert.deepEqual(shownValues(display, data, {}, nothing), []);
   assert.deepEqual(shownValues(display, {type: display.type}, {}, given), []);
@@ -121,4 +136,57 @@ void test("the comparer's slider is where the pointer is, held to it", () => {
   assert.equal(across(50, 100, 200), 0);
   assert.equal(across(400, 100, 200), 100);
   assert.equal(across(100, 100, 0), 50);
+});
+
+void test('a text is counted in characters, as the Lab counts them', () => {
+  assert.equal(characters('fox'), 3);
+  assert.equal(characters('🦊'.repeat(10_001)), 10_001);
+  assert.equal('🦊'.length, 2);
+});
+
+void test('a node dimmed in a new run shows what the last run gave it', () => {
+  const doc = {
+    name: 'Shown',
+    nodes: {
+      sum: {type: 'comfy.custom_scripts.math_expression', inputs: {}},
+      on: {
+        type: 'comfy.reroute',
+        inputs: {input: {from: 'sum', output: 'int'}},
+      },
+      shown: {
+        type: 'comfy.rgthree.display_any',
+        inputs: {source: {from: 'on', output: 'output'}},
+      },
+    },
+  };
+  const made = (seq: number, node: string, value: number) => ({
+    seq,
+    at: '2026-12-08T00:00:00Z',
+    event: {
+      type: 'node' as const,
+      node,
+      state: 'done' as const,
+      outputs: {int: {type: 'number' as const, value}},
+    },
+  });
+  let first = started('r1', 'running');
+  first = apply(first, made(1, 'sum', 1));
+  first = apply(first, {
+    ...made(2, 'shown', 0),
+    event: {type: 'node', node: 'shown', state: 'done', outputs: {}},
+  });
+  const kept = new Set(Object.keys(doc.nodes));
+  // The new run has made a new sum, and not yet reached Display Any.
+  const second = apply(
+    started('r2', 'running', first, kept),
+    made(1, 'sum', 2),
+  );
+  const display = served('comfy.rgthree.display_any');
+  const data = doc.nodes.shown;
+  const last = reader(doc, SERVED, lastRun(second));
+  const [shown] = shownValues(display, data, {}, last);
+  assert.equal(shown.text, '1');
+  assert.equal(lastRun(second).sum.run, 'r1');
+  const now = reader(doc, SERVED, second.nodes);
+  assert.equal(shownValues(display, data, {}, now)[0].text, '2');
 });

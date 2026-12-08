@@ -28,8 +28,9 @@ _READER_BACKLOG = 1000
 # How far behind a reader may be and still be handed previews: each is up
 # to 64 KiB, so a stalled reader holds at most half a megabyte of them.
 _PREVIEWS_BEHIND = 8
-# The most characters of a node's text an event carries, made or being
-# written: its first, which the page shows under the node.
+# The most characters of a node's text the stream carries, made or being
+# written: its first, which the page shows under the node. The log keeps
+# it whole, for `GET .../text`.
 SHOWN_TEXT = 10_000
 
 
@@ -49,10 +50,10 @@ class TextOutput(pydantic.BaseModel):
     """Text a node made.
 
     Attributes:
-        value: The text; in an event, at most its first `SHOWN_TEXT`
+        value: The text; in the stream, at most its first `SHOWN_TEXT`
             characters.
-        length: Its whole length, when an event has only its start: the
-            nodes it feeds get all of it.
+        length: Its whole length in characters, when the stream has only
+            its start: the nodes it feeds, and the log, have all of it.
     """
 
     type: Literal["text"] = "text"
@@ -88,28 +89,6 @@ Output = Annotated[
     TextOutput | NumberOutput | ImageOutput,
     pydantic.Field(discriminator="type"),
 ]
-
-
-def shown(outputs: dict[str, Output]) -> dict[str, Output]:
-    """Outputs as an event carries them: text cut to `SHOWN_TEXT`.
-
-    A node's text may be up to `workflow.MAX_MADE_TEXT` characters, and a
-    run has up to 200 nodes: its log, and each page that follows it,
-    holds only what a person reads under a node.
-    """
-    return {
-        name: (
-            output.model_copy(
-                update={
-                    "value": output.value[:SHOWN_TEXT],
-                    "length": len(output.value),
-                }
-            )
-            if isinstance(output, TextOutput) and len(output.value) > SHOWN_TEXT
-            else output
-        )
-        for name, output in outputs.items()
-    }
 
 
 class Preview(pydantic.BaseModel):
@@ -149,11 +128,11 @@ class NodeEvent(pydantic.BaseModel):
             inputs), `failed`, `cancelled`, or `skipped` (a node it needs
             failed).
         progress: How far it is, from 0 to 1, when it says.
-        text: The text it has written so far, while a model writes: at
-            most its first `SHOWN_TEXT` characters.
+        text: The text it has written so far, while a model writes; in
+            the stream, at most its first `SHOWN_TEXT` characters.
         preview: The picture so far, while it samples one: live only.
-        outputs: What it made, once `done` or `cached`; its text cut as
-            `shown` cuts it.
+        outputs: What it made, once `done` or `cached`; in the stream, its
+            text cut as `sent` cuts it.
         notes: What its model gave up or changed to make it, once `done`,
             for people: a hires fix drawn smaller than asked, say.
         error: Why it failed.
@@ -168,18 +147,6 @@ class NodeEvent(pydantic.BaseModel):
     outputs: dict[str, Output] | None = None
     notes: list[str] | None = None
     error: Failure | None = None
-
-    @pydantic.field_validator("text")
-    @classmethod
-    def _cut_text(cls, text: str | None) -> str | None:
-        return text and text[:SHOWN_TEXT]
-
-    @pydantic.field_validator("outputs")
-    @classmethod
-    def _cut_outputs(
-        cls, outputs: dict[str, Output] | None
-    ) -> dict[str, Output] | None:
-        return outputs and shown(outputs)
 
 
 Event = Annotated[RunEvent | NodeEvent, pydantic.Field(discriminator="type")]
@@ -202,6 +169,54 @@ class Entry(pydantic.BaseModel):
     at: datetime.datetime
     live: bool = False
     event: Event
+
+
+def _cut(output: Output) -> Output:
+    if not isinstance(output, TextOutput) or len(output.value) <= SHOWN_TEXT:
+        return output
+    return output.model_copy(
+        update={"value": output.value[:SHOWN_TEXT], "length": len(output.value)}
+    )
+
+
+def sent(entry: Entry) -> Entry:
+    """An entry as the stream carries it: each text cut to `SHOWN_TEXT`.
+
+    A node's text may be up to `workflow.MAX_MADE_TEXT` characters, and a
+    run has up to 200 nodes: each page that follows a run gets only what
+    a person reads under a node, and asks for the rest of one text when
+    they want it.
+    """
+    event = entry.event
+    if not isinstance(event, NodeEvent):
+        return entry
+    cut = {}
+    if event.text and len(event.text) > SHOWN_TEXT:
+        cut["text"] = event.text[:SHOWN_TEXT]
+    if event.outputs and any(
+        isinstance(o, TextOutput) and len(o.value) > SHOWN_TEXT
+        for o in event.outputs.values()
+    ):
+        cut["outputs"] = {k: _cut(o) for k, o in event.outputs.items()}
+    if not cut:
+        return entry
+    return entry.model_copy(update={"event": event.model_copy(update=cut)})
+
+
+async def made_text(
+    db: db_lib.Database, run_id: str, node: str, output: str
+) -> str | None:
+    """The whole text a node of a run made at `output`, if it made one."""
+    row = await db.fetchone(
+        "SELECT data FROM run_events WHERE run_id = ? AND type = 'node' "
+        "AND json_extract(data, '$.node') = ? "
+        "AND json_extract(data, '$.outputs') IS NOT NULL "
+        "ORDER BY seq DESC LIMIT 1",
+        (run_id, node),
+    )
+    event = row and _EVENT.validate_json(row["data"])
+    made = event.outputs.get(output) if isinstance(event, NodeEvent) else None
+    return made.value if isinstance(made, TextOutput) else None
 
 
 def now() -> datetime.datetime:

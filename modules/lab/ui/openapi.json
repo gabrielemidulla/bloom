@@ -501,6 +501,64 @@
         }
       }
     },
+    "/runs/{run_id}/nodes/{node_id}/outputs/{output}/text": {
+      "get": {
+        "summary": "Get Output Text",
+        "description": "Returns the whole text a node made in a run.\n\nThe stream carries a text's first 10,000 characters; this is all of\nit, for the page to show and copy.",
+        "operationId": "get_output_text",
+        "parameters": [
+          {
+            "name": "node_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Node Id"
+            }
+          },
+          {
+            "name": "output",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Output"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeText"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/runs/{run_id}/cancel": {
       "post": {
         "summary": "Cancel Run",
@@ -1190,6 +1248,20 @@
         "title": "Loras",
         "description": "The LoRAs the Lab's image model can take.\n\nAttributes:\n    family: The model's family, or null when nothing serves the\n        painter or its model belongs to none.\n    family_name: The family's name for people.\n    supported: Whether Bloom applies LoRAs to that family.\n    why_not: Why not, in words, when it does not.\n    loras: The library's LoRAs for that family, newest first."
       },
+      "MadeText": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "MadeText",
+        "description": "The whole of a text a node made.\n\nAttributes:\n    text: Up to 100,000 characters."
+      },
       "Node": {
         "properties": {
           "type": {
@@ -1360,7 +1432,7 @@
           "state"
         ],
         "title": "NodeEvent",
-        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes: at\n        most its first `SHOWN_TEXT` characters.\n    preview: The picture so far, while it samples one: live only.\n    outputs: What it made, once `done` or `cached`; its text cut as\n        `shown` cuts it.\n    notes: What its model gave up or changed to make it, once `done`,\n        for people: a hires fix drawn smaller than asked, say.\n    error: Why it failed."
+        "description": "A node moved on.\n\nAttributes:\n    node: The node's id.\n    state: `running`, or `waiting` while its model is busy with other\n        work; then `done`, `cached` (an earlier result, the same\n        inputs), `failed`, `cancelled`, or `skipped` (a node it needs\n        failed).\n    progress: How far it is, from 0 to 1, when it says.\n    text: The text it has written so far, while a model writes; in\n        the stream, at most its first `SHOWN_TEXT` characters.\n    preview: The picture so far, while it samples one: live only.\n    outputs: What it made, once `done` or `cached`; in the stream, its\n        text cut as `sent` cuts it.\n    notes: What its model gave up or changed to make it, once `done`,\n        for people: a hires fix drawn smaller than asked, say.\n    error: Why it failed."
       },
       "NodeType": {
         "properties": {
@@ -2029,7 +2101,7 @@
           "value"
         ],
         "title": "TextOutput",
-        "description": "Text a node made.\n\nAttributes:\n    value: The text; in an event, at most its first `SHOWN_TEXT`\n        characters.\n    length: Its whole length, when an event has only its start: the\n        nodes it feeds get all of it."
+        "description": "Text a node made.\n\nAttributes:\n    value: The text; in the stream, at most its first `SHOWN_TEXT`\n        characters.\n    length: Its whole length in characters, when the stream has only\n        its start: the nodes it feeds, and the log, have all of it."
       },
       "ValidationError": {
         "properties": {

@@ -518,6 +518,9 @@ test('a KSampler previews its picture as it samples, and every picture node show
   ).toBeVisible();
 });
 
+// Past the 10,000 characters a run sends of a text.
+const STORY = 'fox '.repeat(2_500) + 'the end';
+
 test('nodes show the numbers and text they made, and two pictures compared', async ({
   page,
   mode,
@@ -559,6 +562,12 @@ test('nodes show the numbers and text they made, and two pictures compared', asy
       type: 'comfy.custom_scripts.show_text',
       inputs: {text: {from: 'words', output: 'text'}},
       ui: at(1, 1),
+    },
+    story: {type: 'lab.text', inputs: {text: STORY}, ui: at(0, 4)},
+    long: {
+      type: 'comfy.custom_scripts.show_text',
+      inputs: {text: {from: 'story', output: 'text'}},
+      ui: at(1, 4),
     },
     a: {type: 'comfy.load_image', inputs: {image: dark}, ui: at(0, 2)},
     b: {type: 'comfy.load_image', inputs: {image: light}, ui: at(0, 3)},
@@ -607,6 +616,25 @@ test('nodes show the numbers and text they made, and two pictures compared', asy
       .getByRole('region', {name: /^Results of/}),
   ).toHaveCount(0);
 
+  // A text past what the run sends shows its start, and all of it on
+  // request; a copy is always of all of it.
+  const long = lab.getByRole('group', {name: 'Show Text “long”'});
+  await expect(long).toContainText(
+    `The first 10,000 of ${STORY.length.toLocaleString('en')} characters.`,
+  );
+  await expect(long).not.toContainText('the end');
+  await long.getByRole('button', {name: 'Show all'}).click();
+  await expect(long).toContainText('the end');
+  await expect(long).not.toContainText('The first 10,000');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await long
+    .getByRole('button', {name: 'Copy the string of “long”'})
+    .click({force: true});
+  await expect(
+    long.getByRole('button', {name: 'Copied the string of “long”'}),
+  ).toBeAttached();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(STORY);
+
   // The comparer's slider moves by keyboard and says where it is.
   const slider = lab.getByRole('slider', {
     name: 'Compare the pictures of “compare”',
@@ -618,7 +646,7 @@ test('nodes show the numbers and text they made, and two pictures compared', asy
   await expect(slider).toHaveValue('52');
   await expect(slider).toHaveAttribute(
     'aria-valuetext',
-    'Image b to 52%, image a from there',
+    'Image a to 52%, image b from there',
   );
   await page.keyboard.press('Home');
   await expect(slider).toHaveValue('0');

@@ -361,6 +361,21 @@ export type Loras = {
 };
 
 /**
+ * MadeText
+ *
+ * The whole of a text a node made.
+ *
+ * Attributes:
+ * text: Up to 100,000 characters.
+ */
+export type MadeText = {
+    /**
+     * Text
+     */
+    text: string;
+};
+
+/**
  * Node
  *
  * A node of a workflow.
@@ -401,11 +416,11 @@ export type Node = {
  * inputs), `failed`, `cancelled`, or `skipped` (a node it needs
  * failed).
  * progress: How far it is, from 0 to 1, when it says.
- * text: The text it has written so far, while a model writes: at
- * most its first `SHOWN_TEXT` characters.
+ * text: The text it has written so far, while a model writes; in
+ * the stream, at most its first `SHOWN_TEXT` characters.
  * preview: The picture so far, while it samples one: live only.
- * outputs: What it made, once `done` or `cached`; its text cut as
- * `shown` cuts it.
+ * outputs: What it made, once `done` or `cached`; in the stream, its
+ * text cut as `sent` cuts it.
  * notes: What its model gave up or changed to make it, once `done`,
  * for people: a hires fix drawn smaller than asked, say.
  * error: Why it failed.
@@ -933,10 +948,10 @@ export type Starter = {
  * Text a node made.
  *
  * Attributes:
- * value: The text; in an event, at most its first `SHOWN_TEXT`
+ * value: The text; in the stream, at most its first `SHOWN_TEXT`
  * characters.
- * length: Its whole length, when an event has only its start: the
- * nodes it feeds get all of it.
+ * length: Its whole length in characters, when the stream has only
+ * its start: the nodes it feeds, and the log, have all of it.
  */
 export type TextOutput = {
     /**
@@ -1533,6 +1548,44 @@ export type StreamRunEventsResponses = {
      */
     200: unknown;
 };
+
+export type GetOutputTextData = {
+    body?: never;
+    path: {
+        /**
+         * Node Id
+         */
+        node_id: string;
+        /**
+         * Output
+         */
+        output: string;
+        /**
+         * Run Id
+         */
+        run_id: string;
+    };
+    query?: never;
+    url: '/runs/{run_id}/nodes/{node_id}/outputs/{output}/text';
+};
+
+export type GetOutputTextErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetOutputTextError = GetOutputTextErrors[keyof GetOutputTextErrors];
+
+export type GetOutputTextResponses = {
+    /**
+     * Successful Response
+     */
+    200: MadeText;
+};
+
+export type GetOutputTextResponse = GetOutputTextResponses[keyof GetOutputTextResponses];
 
 export type CancelRunData = {
     body?: never;

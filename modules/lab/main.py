@@ -245,6 +245,16 @@ class Picture(pydantic.BaseModel):
     height: int
 
 
+class MadeText(pydantic.BaseModel):
+    """The whole of a text a node made.
+
+    Attributes:
+        text: Up to 100,000 characters.
+    """
+
+    text: str
+
+
 class PictureIn(pydantic.BaseModel):
     """A picture to upload.
 
@@ -709,8 +719,26 @@ async def stream_run_events(
 
 def _sent(entry: runlog.Entry) -> sse.ServerSentEvent:
     return sse.ServerSentEvent(
-        data=entry, id=None if entry.live else str(entry.seq)
+        data=runlog.sent(entry), id=None if entry.live else str(entry.seq)
     )
+
+
+@app.get("/runs/{run_id}/nodes/{node_id}/outputs/{output}/text")
+async def get_output_text(run: OwnedRun, node_id: str, output: str) -> MadeText:
+    """Returns the whole text a node made in a run.
+
+    The stream carries a text's first 10,000 characters; this is all of
+    it, for the page to show and copy.
+    """
+    text = await runlog.made_text(app.db, run.id, node_id, output)
+    if text is None:
+        raise bloom_sdk.ProblemError(
+            http.HTTPStatus.NOT_FOUND,
+            "output_not_found",
+            f"“{node_id}” made no text called “{output}” in this run. "
+            "Run it again to make one.",
+        )
+    return MadeText(text=text)
 
 
 @app.post("/runs/{run_id}/cancel")
