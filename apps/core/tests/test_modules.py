@@ -200,7 +200,10 @@ def test_enable_binds_planned_roles_and_downloads(admin: httpx.Client) -> None:
         ("PUT", "/roles/probe.writer"),
         ("PUT", "/roles/probe.ears"),
     ]
-    plan_body = fake_models.calls[0][2]
+    # A read from an earlier test's background task may land first.
+    plan_body = next(
+        body for _, path, body in fake_models.calls if path == "/plan"
+    )
     assert plan_body["slots"][1] == {
         "role": "probe.ears",
         "capability": "stt",

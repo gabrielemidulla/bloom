@@ -24,6 +24,7 @@ import {
   Progress,
   Skeleton,
   Spinner,
+  Switch,
 } from '@bloom/ui';
 import {copyText, SidePanel} from '~/components/settings/parts';
 import {
@@ -238,7 +239,35 @@ function KeyNeeded({
   );
 }
 
-/** Where the person stands with this LoRA, and the one thing to do. */
+/**
+ * For an SDXL checkpoint, in Advanced: draw with the VAE baked into its
+ * file rather than the shared one that does not overflow in half
+ * precision, as some checkpoints' own VAEs are tuned for their look.
+ */
+function OwnVae({
+  checked,
+  onChange,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className="flex items-start justify-between gap-4 text-caption">
+      <span className="min-w-0">
+        <span className="block font-medium text-foreground">
+          Use the checkpoint’s own VAE
+        </span>
+        <span className="block text-muted-foreground">
+          Bloom draws SDXL with a shared VAE that stays sharp in half precision.
+          Some checkpoints tune their own.
+        </span>
+      </span>
+      <Switch checked={checked} onCheckedChange={onChange} />
+    </label>
+  );
+}
+
+/** Where the person stands with this file, and the one thing to do. */
 function Action({
   offer,
   found,
@@ -250,8 +279,15 @@ function Action({
 }) {
   const manage = useCan('models:manage');
   const add = useAddLora();
+  const [ownVae, setOwnVae] = useState(false);
   const source = SOURCES[offer.source];
-  const start = () => add.mutate({source: offer.source, id: offer.id});
+  const sdxlCheckpoint = offer.kind === 'checkpoint' && offer.family === 'sdxl';
+  const start = () =>
+    add.mutate({
+      source: offer.source,
+      id: offer.id,
+      ...(sdxlCheckpoint && ownVae ? {own_vae: true} : {}),
+    });
 
   if (found?.status === 'running') {
     const {value, words} = importProgress(found);
@@ -321,6 +357,11 @@ function Action({
           </div>
         </div>
       )}
+      {sdxlCheckpoint && (
+        <Advanced>
+          <OwnVae checked={ownVae} onChange={setOwnVae} />
+        </Advanced>
+      )}
       <FormError error={add.error} />
       <Button className="w-full" disabled={add.isPending} onClick={start}>
         {add.isPending ? <Spinner /> : failed ? <RotateCwIcon /> : <PlusIcon />}
@@ -359,6 +400,8 @@ function OfferBody({
   const license = offer.license ?? {};
   const terms = license.terms ?? [];
   const base = license.base ?? [];
+  const image = offer.image;
+  const vae = offer.vae_bytes ?? 0;
   return (
     <>
       <div className="flex flex-col gap-7 p-6 pb-8">
@@ -394,9 +437,26 @@ function OfferBody({
           {offer.trained_on && (
             <Fact label="Trained on">{offer.trained_on}</Fact>
           )}
+          {image && (
+            <Fact label="Draws">
+              {image.size} px
+              <Advanced>
+                <span className="text-muted-foreground">
+                  {' '}
+                  · {image.steps} steps · CFG {image.cfg_scale}
+                </span>
+              </Advanced>
+            </Fact>
+          )}
           {offer.bytes !== null && offer.bytes !== undefined && (
             <Fact label="Disk">
-              Uses {formatBytes(offer.bytes)}
+              Uses {formatBytes(offer.bytes + vae)}
+              {vae > 0 && (
+                <span className="text-muted-foreground">
+                  {' '}
+                  with its {formatBytes(vae)} VAE
+                </span>
+              )}
               {after !== null && after !== undefined && (
                 <span className="text-muted-foreground">
                   {' '}
@@ -484,7 +544,10 @@ function OfferBody({
   );
 }
 
-/** A search result in full, and the one way to add it to the library. */
+/**
+ * A search result in full, LoRA or checkpoint, and the one way to add it
+ * to the library.
+ */
 export function LoraSheet({
   card,
   onClose,

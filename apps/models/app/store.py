@@ -10,7 +10,8 @@ Layout under the data directory:
 """
 
 import asyncio
-from collections.abc import Callable
+import collections
+from collections.abc import AsyncIterator, Callable
 import contextlib
 import dataclasses
 import datetime
@@ -46,6 +47,24 @@ class BlobStore:
         self.models = root / "models"
         self.blobs.mkdir(parents=True, exist_ok=True)
         self.models.mkdir(parents=True, exist_ok=True)
+        # A catalog download and a library import can want the same blob
+        # (the SDXL VAE): each takes its turn at the one partial file.
+        self._locks: dict[str, asyncio.Lock] = {}
+        self._writers: collections.Counter[str] = collections.Counter()
+
+    @contextlib.asynccontextmanager
+    async def writing(self, sha256: str) -> AsyncIterator[None]:
+        """Holds a blob for one writer at a time, whoever writes it."""
+        lock = self._locks.setdefault(sha256, asyncio.Lock())
+        self._writers[sha256] += 1
+        try:
+            async with lock:
+                yield
+        finally:
+            self._writers[sha256] -= 1
+            if not self._writers[sha256]:
+                del self._writers[sha256]
+                del self._locks[sha256]
 
     def blob(self, sha256: str) -> pathlib.Path:
         """Returns the path of a verified blob."""
@@ -227,9 +246,6 @@ class Downloader:
         self._token = token
         self._on_event = on_event
         self._jobs: dict[str, _Job] = {}
-        # Variants can share files, so concurrent downloads take turns per
-        # blob instead of writing the same partial file.
-        self._blob_locks: dict[str, asyncio.Lock] = {}
 
     def list(self) -> list[Download]:
         """Returns every download of this run, newest first."""
@@ -298,8 +314,7 @@ class Downloader:
         record = job.record
         try:
             for file in job.variant.source.files:
-                lock = self._blob_locks.setdefault(file.sha256, asyncio.Lock())
-                async with lock:
+                async with self._store.writing(file.sha256):
                     if self._store.has(file):
                         continue
                     await self._fetch(job, file)

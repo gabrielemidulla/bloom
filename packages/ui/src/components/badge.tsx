@@ -11,6 +11,9 @@ const badgeVariants = cva(
         secondary: 'bg-secondary text-secondary-foreground',
         outline: 'border text-muted-foreground',
         success: 'bg-success/12 text-success',
+        // A state that is done and good, such as a key that is set; an
+        // icon, if any, is its first child.
+        'success-solid': 'bg-success-solid text-success-solid-foreground',
         warning: 'bg-warning/14 text-warning',
         destructive: 'bg-destructive/10 text-destructive',
       },

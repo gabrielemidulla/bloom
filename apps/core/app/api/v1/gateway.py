@@ -443,18 +443,19 @@ async def models_search_library(
     client: deps.ModelsClient,
     search: Annotated[ms.LibrarySearch, fastapi.Query()],
 ) -> ms.LibraryPage:
-    """Searches Civitai or Hugging Face for LoRAs Bloom could add.
+    """Searches Civitai or Hugging Face for LoRAs or checkpoints to add.
 
     What the admin's settings leave out is never listed: filters only
-    narrow it. An order or filter the source lacks is refused
-    (`filter_unsupported`).
+    narrow it. Checkpoints are on Civitai only. An order or filter the
+    source lacks is refused (`filter_unsupported`), and a `rating` past the
+    admin's ceiling (`rating_above_ceiling`).
     """
     given = {
         "source": search.source,
         **search.model_dump(exclude_defaults=True, exclude={"source"}),
     }
     return await model_manager.call(
-        client, "GET", f"/library/search?{parse.urlencode(given)}"
+        client, "GET", f"/library/search?{parse.urlencode(given, doseq=True)}"
     )
 
 
@@ -477,7 +478,10 @@ async def models_get_library_version(
 async def models_create_library_import(
     body: ms.LibraryImportIn, _: Manager, client: deps.ModelsClient
 ) -> ms.LibraryImport:
-    """Starts adding a file to the library, once it passes every check."""
+    """Starts adding a file to the library, once it passes every check.
+
+    A checkpoint becomes a catalog model, which roles can be assigned to.
+    """
     return await model_manager.call(client, "POST", "/library/imports", body)
 
 
@@ -493,7 +497,7 @@ async def models_list_library_imports(
 async def models_list_library_entries(
     _: Reader, client: deps.ModelsClient
 ) -> list[ms.LibraryEntryOut]:
-    """Lists the LoRAs in the library, newest first."""
+    """Lists the LoRAs and checkpoints in the library, newest first."""
     return await model_manager.call(client, "GET", "/library/entries")
 
 
@@ -505,7 +509,11 @@ async def models_delete_library_entry(
     _: Manager,
     client: deps.ModelsClient,
 ) -> None:
-    """Deletes a LoRA and its file, unless a picture is using it now."""
+    """Deletes a LoRA or checkpoint and its file, unless it is in use.
+
+    In use: a picture is being drawn with it, or, for a checkpoint, a role
+    is assigned to it or it is loaded.
+    """
     await model_manager.call(client, "DELETE", f"/library/entries/{entry_id}")
 
 

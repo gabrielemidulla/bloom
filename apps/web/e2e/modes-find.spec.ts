@@ -235,7 +235,7 @@ test('an admin without a Civitai key is told what one is for', async ({
   page,
 }) => {
   const hint = page.getByText(
-    'Many Civitai LoRAs can only be added with a Civitai key.',
+    'Many Civitai files can only be added with a Civitai key.',
   );
   await openFind(page);
   await expect(hint).toBeVisible();
@@ -262,7 +262,7 @@ test('an admin with a Civitai key is not told to add one', async ({page}) => {
     await openFind(page);
     await expect(card(page, 'Film Grain')).toBeVisible();
     await expect(
-      page.getByText('Many Civitai LoRAs can only be added', {exact: false}),
+      page.getByText('Many Civitai files can only be added', {exact: false}),
     ).toHaveCount(0);
   } finally {
     await settle(page, {civitai_key: ''});
@@ -399,9 +399,125 @@ test('families that take no LoRAs say so, and are not offered', async ({
   await expect(
     filters.getByRole('button', {name: 'Stable Diffusion 3'}),
   ).toHaveCount(0);
+  // Why is behind the hint at the end of the chips, not under them.
+  await expect(page.getByText('cannot yet check')).toHaveCount(0);
+  await page.getByRole('button', {name: 'About families'}).click();
+  const hint = page.getByRole('dialog', {name: 'About families'});
+  await expect(hint).toContainText('Stable Diffusion 3');
+  await expect(hint).toContainText(
+    'Bloom cannot yet check that a LoRA fits SD 3.5.',
+  );
+  await expect(hint).not.toContainText('SDXL');
+});
+
+for (const width of [1280, 1512, 390]) {
+  test(`the toolbar stays inside the page at ${width} px`, async ({page}) => {
+    await page.setViewportSize({width, height: 900});
+    for (const kind of ['lora', 'checkpoint']) {
+      await page.goto(`/models?tab=find&kind=${kind}`);
+      const chips = page.getByRole('toolbar', {name: /^Filter /});
+      await expect(chips.getByRole('button', {name: 'All'})).toBeVisible();
+      const column = page.getByRole('searchbox', {name: /^Search /});
+      // The content column: the search field's container row.
+      const right = await column.evaluate(field => {
+        const toolbar = field.closest('.space-y-3');
+        return toolbar ? toolbar.getBoundingClientRect().right : 0;
+      });
+      const overflowing = await page.evaluate(limit => {
+        const toolbar = document.querySelector(
+          '[role=toolbar][aria-label^="Filter "]',
+        );
+        const row = toolbar?.closest('.space-y-3');
+        return [...(row?.querySelectorAll('*') ?? [])]
+          .filter(each => !each.closest('[role=toolbar]') || each === toolbar)
+          .filter(each => each.getBoundingClientRect().right > limit + 0.5)
+          .map(each => each.outerHTML.slice(0, 80));
+      }, right);
+      expect(overflowing).toEqual([]);
+      // The page itself never scrolls sideways.
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth,
+        ),
+      ).toBe(true);
+    }
+  });
+}
+
+test('families show their maker’s mark, and All none', async ({page}) => {
+  await openFind(page);
+  const chips = page.getByRole('toolbar', {name: 'Filter LoRAs'});
+  await expect(chips.getByRole('button', {name: 'FLUX.1'})).toBeVisible();
+  await expect(chips.locator('[data-mark="bfl"]')).toHaveCount(3);
+  await expect(chips.locator('[data-mark="stability"]')).toHaveCount(2);
   await expect(
-    page.getByText('No LoRAs for Stable Diffusion 3 yet.', {exact: false}),
-  ).toBeVisible();
+    chips.getByRole('button', {name: 'All'}).locator('[data-mark]'),
+  ).toHaveCount(0);
+});
+
+test('a rating narrows within the ceiling, whose higher levels are absent', async ({
+  page,
+}) => {
+  const ratings = () =>
+    page.getByRole('group', {name: 'Rating'}).getByRole('checkbox');
+  const openFilters = async () => {
+    await page.getByRole('button', {name: /^Filters/}).click();
+  };
+  try {
+    // PG-13 alone is nothing to choose.
+    await settle(page, {max_level: 'pg13'});
+    await openFind(page);
+    await openFilters();
+    await expect(page.getByRole('group', {name: 'Rating'})).toHaveCount(0);
+    await page.keyboard.press('Escape');
+
+    await settle(page, {max_level: 'x'});
+    await openFind(page);
+    await openFilters();
+    await expect(ratings()).toHaveCount(3);
+    await expect(page.getByRole('checkbox', {name: 'XXX'})).toHaveCount(0);
+    // What each level counts is in a hint, not under the boxes.
+    await page.getByRole('button', {name: 'About ratings'}).click();
+    await expect(
+      page.getByRole('dialog', {name: 'About ratings'}),
+    ).toContainText('counts as R');
+
+    await settle(page, {max_level: 'r'});
+    await openFind(page);
+    await openFilters();
+    await expect(ratings()).toHaveCount(2);
+    await expect(
+      page.getByRole('checkbox', {name: 'X', exact: true}),
+    ).toHaveCount(0);
+    const searched = page.waitForRequest(request =>
+      request.url().includes('rating=pg13'),
+    );
+    await page.getByRole('checkbox', {name: 'R'}).click();
+    await searched;
+    await expect(page).toHaveURL(/rating=pg13/);
+    // The last one ticked stays so.
+    await expect(page.getByRole('checkbox', {name: 'PG-13'})).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(
+      page.getByRole('button', {name: 'Filters, 1 set'}),
+    ).toBeVisible();
+    await page.getByRole('button', {name: 'Clear filters'}).click();
+    await expect(page).not.toHaveURL(/rating=/);
+
+    // A link past the ceiling is read within it.
+    await page.goto('/models?tab=find&rating=xxx');
+    await expect(page.getByRole('button', {name: 'Filters'})).toBeVisible();
+  } finally {
+    await settle(page, {max_level: 'pg13'});
+  }
+});
+
+test('the endpoint refuses a rating past the ceiling', async ({page}) => {
+  const past = await page.request.get('/api/v1/models/library/search', {
+    params: {rating: 'r'},
+  });
+  expect(past.status()).toBe(400);
+  expect((await past.json()).code).toBe('rating_above_ceiling');
 });
 
 test('a busy source says so and to try again', async ({page}) => {
@@ -566,7 +682,7 @@ test('someone who may not manage models is asked to find an admin', async ({
   // Only an admin can add a key: a member is not told about one.
   await expect(card(page, 'Film Grain')).toBeVisible();
   await expect(
-    page.getByText('Many Civitai LoRAs can only be added', {exact: false}),
+    page.getByText('Many Civitai files can only be added', {exact: false}),
   ).toHaveCount(0);
   await card(page, 'Film Grain').click();
   const sheet = page.getByRole('dialog');

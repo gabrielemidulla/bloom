@@ -61,10 +61,14 @@ class SourceFile(pydantic.BaseModel):
 
 
 class Source(pydantic.BaseModel):
-    """A pinned Hugging Face revision a variant's files come from."""
+    """A pinned Hugging Face revision a variant's files come from.
 
-    hf_repo: str
-    revision: str
+    A checkpoint added from the library names none: its file came from
+    its own source (`Model.origin`).
+    """
+
+    hf_repo: str | None = None
+    revision: str | None = None
     files: list[SourceFile]
 
 
@@ -202,6 +206,20 @@ class Maker(pydantic.BaseModel):
     name: str
 
 
+class ModelOrigin(pydantic.BaseModel):
+    """Where a checkpoint added from the library came from.
+
+    Attributes:
+        source: `civitai` or `hf`.
+        url: Its page there, for people.
+        entry: Its library entry, which deleting it deletes.
+    """
+
+    source: Literal["civitai", "hf"]
+    url: str
+    entry: str
+
+
 class Model(pydantic.BaseModel):
     """A catalog entry.
 
@@ -213,6 +231,8 @@ class Model(pydantic.BaseModel):
         details: The longer description.
         family: An image model's family, as LoRAs are made for it.
         sampling: Sampling for what a request does not set.
+        origin: Where a checkpoint added from the library came from;
+            unset for the catalog's own models.
     """
 
     id: str
@@ -230,6 +250,7 @@ class Model(pydantic.BaseModel):
     details: str | None = None
     sampling: Sampling | None = None
     variants: list[Variant]
+    origin: ModelOrigin | None = None
 
 
 class RoleDefault(pydantic.BaseModel):
@@ -669,6 +690,7 @@ class ProviderModelsIn(_Request):
 
 
 LibrarySource = Literal["civitai", "hf"]
+LibraryKind = Literal["lora", "checkpoint"]
 
 
 class LibrarySearch(_Request):
@@ -677,15 +699,18 @@ class LibrarySearch(_Request):
     Attributes:
         source: Where to search.
         q: Words to look for.
-        family: Only LoRAs made for this family.
+        family: Only what was made for this family.
         sort: The order: most `downloads` or `likes`, `trending`, `newest`
             or, on Hugging Face only, last `updated`.
         period: On Civitai only, the time `downloads`, `likes` and
             `trending` count over.
-        tag: Only LoRAs with this tag at the source.
-        creator: Only LoRAs by this account at the source.
+        tag: Only what has this tag at the source.
+        creator: Only what this account at the source made.
         lora_type: On Civitai only, one kind of LoRA.
         cursor: The `next` of the page before.
+        kind: What to find: `lora`, or `checkpoint` (Civitai only).
+        rating: On Civitai only, only these levels (`pg13` brings PG),
+            each at most the admin's ceiling; all it allows when unset.
     """
 
     source: LibrarySource = "civitai"
@@ -703,6 +728,11 @@ class LibrarySearch(_Request):
     ] = None
     lora_type: Literal["lora", "locon", "dora"] | None = None
     cursor: Annotated[str | None, pydantic.Field(max_length=400)] = None
+    kind: LibraryKind = "lora"
+    rating: Annotated[
+        list[Literal["pg13", "r", "x", "xxx"]] | None,
+        pydantic.Field(min_length=1, max_length=4),
+    ] = None
 
 
 class LibraryLicense(pydantic.BaseModel):
@@ -730,6 +760,7 @@ class LibraryCard(pydantic.BaseModel):
     """One search result.
 
     Attributes:
+        kind: `lora` or `checkpoint`.
         id: Its version's id at the source.
         url: Its page at the source, for people.
         family: The family it was made for, as the source says.
@@ -747,6 +778,7 @@ class LibraryCard(pydantic.BaseModel):
     """
 
     source: LibrarySource
+    kind: LibraryKind = "lora"
     id: str
     name: str
     creator: str | None = None
@@ -777,6 +809,10 @@ class LibraryOffer(LibraryCard):
     Attributes:
         trained_on: The model it was trained on, as the source names it.
         refusal: Why Bloom cannot add it, if it cannot.
+        image: For a checkpoint, how it would draw when a request does not
+            say.
+        vae_bytes: For an SDXL checkpoint, the shared VAE that adding it
+            downloads too, when it is not on disk yet.
     """
 
     version: str | None = None
@@ -787,6 +823,8 @@ class LibraryOffer(LibraryCard):
     disk_free_after_bytes: int | None = None
     refusal: LibraryRefusal | None = None
     unchecked: str | None = None
+    image: ImageDefaults | None = None
+    vae_bytes: int | None = None
 
 
 class LibraryOrigin(pydantic.BaseModel):
@@ -799,17 +837,25 @@ class LibraryOrigin(pydantic.BaseModel):
 
 
 class LibraryEntryOut(pydantic.BaseModel):
-    """A LoRA in the library.
+    """A LoRA or checkpoint in the library.
 
     Attributes:
-        id: Its id, which requests and Load LoRA nodes name.
+        id: Its id, which requests and Load LoRA nodes name; a
+            checkpoint's catalog model and variant have it too.
         family: The family its layers say it was made for.
         covers: The parts of a model it changes: `model`, `text_encoder`.
-        in_use: Whether a picture is being drawn with it now.
+        in_use: Whether a picture is being drawn with it now; for a
+            checkpoint, also whether a role is assigned to it or it is
+            loaded.
+        trained_on: The base model its source names.
+        own_vae: For an SDXL checkpoint, whether it draws with its own VAE.
+        learned_mb: For a checkpoint, the most it held on a GPU over its
+            first pictures at a full grant.
+        learned_pictures: How many of those pictures were measured.
     """
 
     id: str
-    kind: Literal["lora"] = "lora"
+    kind: LibraryKind = "lora"
     name: str
     creator: str | None = None
     origin: LibraryOrigin
@@ -822,6 +868,10 @@ class LibraryEntryOut(pydantic.BaseModel):
     covers: list[Literal["model", "text_encoder"]] = ["model"]
     trained_words: list[str] = []
     added_at: datetime.datetime
+    trained_on: str | None = None
+    own_vae: bool = False
+    learned_mb: int | None = None
+    learned_pictures: int = 0
     family_name: str
     in_use: bool
 
@@ -831,6 +881,7 @@ class LibraryImport(pydantic.BaseModel):
 
     id: str
     source: LibrarySource
+    kind: LibraryKind = "lora"
     version: str
     entry: str
     name: str
@@ -844,20 +895,29 @@ class LibraryImport(pydantic.BaseModel):
 
 
 class LibraryImportIn(_Request):
-    """What to add: a version's id at its source."""
+    """What to add: a version's id at its source.
+
+    Attributes:
+        own_vae: For an SDXL checkpoint, draw with the VAE in its file
+            rather than the shared one; ignored for anything else.
+    """
 
     source: LibrarySource
     id: str
+    own_vae: bool = False
 
 
 class LibraryFamily(pydantic.BaseModel):
-    """A model family, and whether Bloom takes LoRAs for it."""
+    """A model family, and whether Bloom takes its LoRAs and checkpoints."""
 
     id: str
     name: str
     loras: bool
     why_not: str | None = None
+    checkpoints: bool = False
+    why_no_checkpoints: str | None = None
     models: list[str] = []
+    logo: str | None = None
 
 
 LibraryLevel = Literal["pg13", "r", "x", "xxx"]

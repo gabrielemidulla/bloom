@@ -31,7 +31,20 @@ async def create_download(
             "Unknown variant",
             f"No catalog variant is called {body.variant!r}; see GET /catalog.",
         )
-    return rt.downloader.start(*found)
+    model, variant = found
+    if model.origin is not None and any(
+        not file.hf_repo and not rt.store.has(file)
+        for file in variant.source.files
+    ):
+        # Only an import fetches a library file: it checks what arrives.
+        raise problems.ProblemError(
+            409,
+            "entry_file_missing",
+            "File missing",
+            f"{model.name}'s file is no longer on disk. Delete it in Models "
+            "› Find, then add it again.",
+        )
+    return rt.downloader.start(model, variant)
 
 
 @router.get("")

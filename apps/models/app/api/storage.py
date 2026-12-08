@@ -122,7 +122,9 @@ async def delete_stored_variant(
 
     Refused while a role is bound to it, it is loaded or it is downloading.
     Files another downloaded variant shares stay. Its finished downloads
-    are forgotten, so it reads as never downloaded.
+    are forgotten, so it reads as never downloaded. A checkpoint added from
+    the library is deleted from the library, as `DELETE
+    /library/entries/{entry_id}` does.
     """
     found = rt.catalog.variant(variant_id)
     if found is None:
@@ -161,6 +163,11 @@ async def delete_stored_variant(
             "Model downloading",
             f"{model.name} is downloading. Cancel the download first.",
         )
+    if model.origin is not None:
+        freed = await rt.library.delete(model.origin.entry, catalog_files(rt))
+        return schemas.ReclaimOut(
+            freed_bytes=freed, removed_files=int(freed > 0)
+        )
     others = {
         other.id
         for other_model in rt.catalog.models.values()
@@ -186,10 +193,11 @@ def _referenced(rt: runtime.Runtime) -> set[str]:
 
 
 def catalog_files(rt: runtime.Runtime) -> set[str]:
-    """Every file a catalog variant names, which no library entry owns."""
+    """Every file the catalog's own variants name: no library entry's."""
     return {
         file.sha256
         for model in rt.catalog.models.values()
+        if model.origin is None
         for variant in model.variants
         for file in variant.source.files
     }

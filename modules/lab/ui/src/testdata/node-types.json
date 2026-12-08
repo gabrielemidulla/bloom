@@ -1692,7 +1692,7 @@
     "version": 1,
     "title": "Load Checkpoint",
     "category": "Loaders",
-    "description": "The Lab\u2019s image model, as its diffusion model, text encoder and VAE.",
+    "description": "The Lab\u2019s image model, as its diffusion model, text encoder and VAE. The checkpoint is chosen in Models \u203a Assignments.",
     "inputs": [],
     "outputs": [
       {

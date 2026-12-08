@@ -1301,11 +1301,12 @@ export const modelsSetProviderModels = <ThrowOnError extends boolean = true>(par
 /**
  * Models Search Library
  *
- * Searches Civitai or Hugging Face for LoRAs Bloom could add.
+ * Searches Civitai or Hugging Face for LoRAs or checkpoints to add.
  *
  * What the admin's settings leave out is never listed: filters only
- * narrow it. An order or filter the source lacks is refused
- * (`filter_unsupported`).
+ * narrow it. Checkpoints are on Civitai only. An order or filter the
+ * source lacks is refused (`filter_unsupported`), and a `rating` past the
+ * admin's ceiling (`rating_above_ceiling`).
  */
 export const modelsSearchLibrary = <ThrowOnError extends boolean = true>(parameters?: {
     source?: 'civitai' | 'hf';
@@ -1317,6 +1318,8 @@ export const modelsSearchLibrary = <ThrowOnError extends boolean = true>(paramet
     creator?: string | null;
     lora_type?: 'lora' | 'locon' | 'dora' | null;
     cursor?: string | null;
+    kind?: 'lora' | 'checkpoint';
+    rating?: Array<'pg13' | 'r' | 'x' | 'xxx'> | null;
 }, options?: Options<never, ThrowOnError>): RequestResult<ModelsSearchLibraryResponses, ModelsSearchLibraryErrors, ThrowOnError, 'data'> => {
     const params = buildClientParams([parameters], [{ args: [
                 { in: 'query', key: 'source' },
@@ -1327,7 +1330,9 @@ export const modelsSearchLibrary = <ThrowOnError extends boolean = true>(paramet
                 { in: 'query', key: 'tag' },
                 { in: 'query', key: 'creator' },
                 { in: 'query', key: 'lora_type' },
-                { in: 'query', key: 'cursor' }
+                { in: 'query', key: 'cursor' },
+                { in: 'query', key: 'kind' },
+                { in: 'query', key: 'rating' }
             ] }]);
     return (options?.client ?? client).get<ModelsSearchLibraryResponses, ModelsSearchLibraryErrors, ThrowOnError, 'data'>({
         responseStyle: 'data',
@@ -1370,6 +1375,8 @@ export const modelsListLibraryImports = <ThrowOnError extends boolean = true>(op
  * Models Create Library Import
  *
  * Starts adding a file to the library, once it passes every check.
+ *
+ * A checkpoint becomes a catalog model, which roles can be assigned to.
  */
 export const modelsCreateLibraryImport = <ThrowOnError extends boolean = true>(parameters: {
     libraryImportIn: LibraryImportIn;
@@ -1391,7 +1398,7 @@ export const modelsCreateLibraryImport = <ThrowOnError extends boolean = true>(p
 /**
  * Models List Library Entries
  *
- * Lists the LoRAs in the library, newest first.
+ * Lists the LoRAs and checkpoints in the library, newest first.
  */
 export const modelsListLibraryEntries = <ThrowOnError extends boolean = true>(options?: Options<never, ThrowOnError>): RequestResult<ModelsListLibraryEntriesResponses, ModelsListLibraryEntriesErrors, ThrowOnError, 'data'> => (options?.client ?? client).get<ModelsListLibraryEntriesResponses, ModelsListLibraryEntriesErrors, ThrowOnError, 'data'>({
     responseStyle: 'data',
@@ -1402,7 +1409,10 @@ export const modelsListLibraryEntries = <ThrowOnError extends boolean = true>(op
 /**
  * Models Delete Library Entry
  *
- * Deletes a LoRA and its file, unless a picture is using it now.
+ * Deletes a LoRA or checkpoint and its file, unless it is in use.
+ *
+ * In use: a picture is being drawn with it, or, for a checkpoint, a role
+ * is assigned to it or it is loaded.
  */
 export const modelsDeleteLibraryEntry = <ThrowOnError extends boolean = true>(parameters: {
     entry_id: string;
