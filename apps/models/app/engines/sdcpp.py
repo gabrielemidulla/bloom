@@ -492,8 +492,14 @@ def tiles(instance: ledger.Instance, inputs: Inputs) -> bool:
     return not config.one_piece or instance.short or bool(inputs.ref_images)
 
 
-def _progress(job: dict[str, Any], images: int) -> tuple[float, str]:
-    """Returns how far a job is, from 0 to 1, and its current stage."""
+def _progress(
+    job: dict[str, Any], images: int, passes: int = 1
+) -> tuple[float, str]:
+    """Returns how far a job is, from 0 to 1, and its current stage.
+
+    `sd-server`'s `pass` counts sampling passes through the whole job from
+    1: picture *i*'s pass *p* of `passes` is `i * passes + p`.
+    """
     progress = job.get("progress") or {}
     stage = progress.get("stage") or job.get("status", "")
     done = max(0, (progress.get("pass") or 1) - 1)
@@ -504,7 +510,41 @@ def _progress(job: dict[str, Any], images: int) -> tuple[float, str]:
         within = _SAMPLING_ENDS
     else:
         within = 0.0
-    return min(1.0, (done + within) / images), stage
+    return min(1.0, (done + within) / (images * passes)), stage
+
+
+def _preview(sent: object, passes: int) -> dict[str, Any] | None:
+    """A preview a poll of `sd-server` saw, in Bloom's terms.
+
+    Args:
+        sent: The job's `preview`: `{"pass", "step", "total_steps",
+            "b64_json"}`, its `pass` counted as `_progress` reads it.
+        passes: Sampling passes of each picture: 2 with a hires fix.
+
+    Returns:
+        `{"index", "pass", "step", "total_steps", "b64_json"}`: the
+        picture's index from 0 and its pass from 1. None for anything
+        else, which is dropped rather than ending the job.
+    """
+    if not isinstance(sent, dict):
+        return None
+    data = sent.get("b64_json")
+    counts = [sent.get(name) for name in ("pass", "step", "total_steps")]
+    if not isinstance(data, str) or not data:
+        return None
+    # A bool is an int too, and no count.
+    if not all(type(count) is int and count >= 1 for count in counts):
+        return None
+    number, step, total = counts
+    if step > total:
+        return None
+    return {
+        "index": (number - 1) // passes,
+        "pass": (number - 1) % passes + 1,
+        "step": step,
+        "total_steps": total,
+        "b64_json": data,
+    }
 
 
 class SdCpp:
@@ -729,9 +769,10 @@ class SdCpp:
 
         Yields:
             `{"progress": <0 to 1>, "stage": ...}` while it works, with
-            `previews` also `{"preview": {"pass", "step", "total_steps",
-            "b64_json"}}` for each step a poll sees (a base64 PNG of the
-            latent, `pass` counting sampling passes from 1), then
+            `previews` also `{"preview": {"index", "pass", "step",
+            "total_steps", "b64_json"}}` for each step a poll sees (a
+            base64 PNG of the latent; the picture's index from 0, and its
+            sampling pass from 1, 2 a hires fix's second), then
             `{"images": [<base64 PNG>, ...]}`.
 
         Raises:
@@ -758,6 +799,7 @@ class SdCpp:
             self._release(links)
             raise
         finished = False
+        passes = 1 if inputs.hires is None else 2
         try:
             last = None
             seen = None
@@ -766,14 +808,16 @@ class SdCpp:
                 if job["status"] in _DONE:
                     finished = True
                     break
-                now = _progress(job, n)
+                now = _progress(job, n, passes)
                 if now != last:
                     last = now
                     yield {"progress": now[0], "stage": now[1]}
-                preview = job.get("preview") if previews else None
-                if isinstance(preview, dict) and preview.get("b64_json"):
+                preview = (
+                    _preview(job.get("preview"), passes) if previews else None
+                )
+                if preview is not None:
                     # It keeps only the latest, so a poll may see it again.
-                    step = (preview.get("pass"), preview.get("step"))
+                    step = (preview["index"], preview["pass"], preview["step"])
                     if step != seen:
                         seen = step
                         yield {"preview": preview}

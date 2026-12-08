@@ -79,6 +79,8 @@ class RemoteModel(pydantic.BaseModel):
         image: A worker's image model: what it can do, as its catalog
             declares it.
         missing: A worker's model it no longer has, as of the last test.
+        previews: A worker's model: its catalog said, as of the last
+            test, that it sends previews when asked.
     """
 
     model: str
@@ -89,6 +91,7 @@ class RemoteModel(pydantic.BaseModel):
     family: str | None = None
     image: catalog.ImageDefaults | None = None
     missing: bool = False
+    previews: bool = False
 
 
 class Provider(pydantic.BaseModel):

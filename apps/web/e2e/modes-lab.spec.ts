@@ -462,6 +462,8 @@ test('a KSampler previews its picture as it samples, and every picture node show
     decode.getByRole('button', {name: /^Open the picture of “decode”/}),
   ).toHaveCount(0);
   expect((await saved).ok()).toBe(true);
+  // How the canvas looks is no step of undo.
+  await expect(lab.getByRole('button', {name: 'Undo'})).toBeDisabled();
   await page.reload();
   const again = page.frameLocator('iframe[title="Module"]');
   const shown = again

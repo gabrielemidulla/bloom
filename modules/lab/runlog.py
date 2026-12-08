@@ -25,6 +25,9 @@ ENDED = ("done", "failed", "cancelled", "interrupted")
 # How many events a reader may fall behind by before its stream ends; it
 # then resumes from the last one it has.
 _READER_BACKLOG = 1000
+# How far behind a reader may be and still be handed previews: each is up
+# to 64 KiB, so a stalled reader holds at most half a megabyte of them.
+_PREVIEWS_BEHIND = 8
 
 
 class Failure(pydantic.BaseModel):
@@ -216,9 +219,16 @@ class Log:
         self._publish(entry)
 
     def _publish(self, entry: Entry | None) -> None:
+        bare = None
+        if entry is not None and entry.live and entry.event.preview:
+            unseen = entry.event.model_copy(update={"preview": None})
+            bare = entry.model_copy(update={"event": unseen})
         for reader in [*self.readers]:
             try:
-                reader.put_nowait(entry)
+                # A reader far behind gets no previews until it catches up,
+                # so it holds a few at most, not a backlog's worth.
+                behind = reader.qsize() >= _PREVIEWS_BEHIND
+                reader.put_nowait(bare if bare and behind else entry)
             except asyncio.QueueFull:
                 # Too far behind: its stream ends, and it resumes from
                 # what it has.

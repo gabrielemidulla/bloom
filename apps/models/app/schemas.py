@@ -39,11 +39,15 @@ class CatalogOut(pydantic.BaseModel):
     Attributes:
         api: The version of this API, which another Bloom checks before
             it draws through this one as its worker.
+        previews: That a stream of pictures takes `previews`, so another
+            Bloom drawing through this one may ask for them. A worker of
+            an earlier release says nothing, and is never asked.
         models: Every catalog model.
         roles: How each system role picks a model when unbound.
     """
 
     api: int = providers.API_VERSION
+    previews: bool = True
     models: list[ModelOut]
     roles: dict[str, catalog.RoleDefault]
 

@@ -948,11 +948,10 @@ function framed(
 
 /**
  * What a node shows under its fields: the pictures it made, or the one it
- * samples coming along, at the node's width with its proportions. Once a
- * node is known to show one its place is kept, so the canvas does not
- * jump: through the next run, dimmed, until it shows anew, and from the
- * moment it starts sampling. A chevron folds them away, saved with the
- * workflow.
+ * samples coming along, at the node's width with its proportions. A node
+ * that showed one keeps it through the next run, dimmed, until it shows
+ * anew or settles, so the canvas does not jump; a new picture comes in
+ * over what was there. A chevron folds them away, saved with the workflow.
  */
 function Pictures({
   node,
@@ -966,70 +965,78 @@ function Pictures({
   run: NodeRun | undefined;
 }) {
   const lab = useLab();
+  const id = useId();
   const made = (link: Link) => {
     const output = lab.run?.nodes[link.from]?.outputs?.[link.output];
     return output?.type === 'image' ? output : undefined;
   };
   const before = lab.run?.before[node];
   const now = run ? framed(type, data, run, made) : [];
-  const ended = ['failed', 'skipped', 'cancelled'].includes(run?.state ?? '');
-  const stale = now.length === 0 && !ended && before !== undefined;
+  const settled = run && run.state !== 'running' && run.state !== 'waiting';
+  const stale = now.length === 0 && !settled && before !== undefined;
   const frames = stale ? framed(type, data, before, made) : now;
-  const sampling =
-    SAMPLING.has(type.type) &&
-    (run?.state === 'running' || run?.state === 'waiting');
-  if (frames.length === 0 && !sampling) return null;
+  if (frames.length === 0) return null;
+  // What each frame showed before, for its new picture to come in over.
+  const under = before ? framed(type, data, before, made) : [];
 
   const aspect = SAMPLING.has(type.type)
     ? drawnAspect(lab.doc, node, lab.types, made)
     : 1;
   const hidden = data.ui?.pictures_hidden === true;
   const [first] = frames;
-  const title =
-    frames.length > 0
-      ? frames.map(each => each.label).join(' and ')
-      : 'Preview';
+  const title = frames.map(each => each.label).join(' and ');
   const detail = stale
     ? 'Last run'
-    : first?.preview
+    : first.preview
       ? `Step ${first.preview.step} of ${first.preview.total_steps}`
-      : first?.picture && frames.length === 1
+      : first.picture && frames.length === 1
         ? `${first.picture.width} × ${first.picture.height}`
-        : !first
-          ? 'Waiting for the first step'
-          : null;
-  const frame = (each: Framed) => {
-    const style = {
-      aspectRatio: each.picture
-        ? each.picture.width / each.picture.height
-        : aspect,
-    };
-    const box =
-      'block max-h-64 w-full overflow-hidden rounded-(--radius-item) bg-muted';
-    if (each.picture) {
-      const {id, width, height} = each.picture;
-      return (
+        : null;
+  const frame = (each: Framed, index: number) => {
+    const {picture, preview} = each;
+    const was = under[index]?.picture;
+    const sampled = preview ?? run?.preview ?? under[index]?.preview;
+    // One keyed list, so each layer is kept as the frame changes: a new
+    // picture comes in over the preview, or the last run's, never a blank.
+    const layers = [];
+    if (sampled) {
+      layers.push(
+        <Shown
+          key="preview"
+          src={sampled.data}
+          alt={
+            preview
+              ? `Preview of “${node}”, step ${preview.step} of ${preview.total_steps}`
+              : ''
+          }
+          className="object-contain"
+        />,
+      );
+    }
+    if (was && was.id !== picture?.id) {
+      layers.push(<Picture key={was.id} id={was.id} alt="" quiet />);
+    }
+    if (picture) {
+      layers.push(
+        <Picture key={picture.id} id={picture.id} alt="" quiet />,
         <button
-          key={each.name}
+          key="open"
           type="button"
-          style={style}
-          className={cn('nodrag', box)}
-          aria-label={`Open the ${each.kind} of “${node}”, ${width} × ${height}`}
-          onClick={() => lab.view(id)}
-        >
-          <Picture id={id} alt="" className="size-full" />
-        </button>
+          className="nodrag"
+          aria-label={`Open the ${each.kind} of “${node}”, ${picture.width} × ${picture.height}`}
+          onClick={() => lab.view(picture.id)}
+        />,
       );
     }
     return (
-      <div key={each.name} style={style} className={box}>
-        {each.preview && (
-          <Shown
-            src={each.preview.data}
-            alt={`Preview of “${node}”, step ${each.preview.step} of ${each.preview.total_steps}`}
-            className="size-full object-contain"
-          />
-        )}
+      <div
+        key={index}
+        style={{
+          aspectRatio: picture ? picture.width / picture.height : aspect,
+        }}
+        className="grid max-h-64 w-full overflow-hidden rounded-(--radius-item) bg-muted *:col-start-1 *:row-start-1 *:size-full"
+      >
+        {layers}
       </div>
     );
   };
@@ -1047,10 +1054,9 @@ function Pictures({
           size="icon-sm"
           className="nodrag ml-auto"
           aria-expanded={!hidden}
+          aria-controls={id}
           aria-label={`${hidden ? 'Show' : 'Hide'} the pictures of “${node}”`}
-          onClick={() =>
-            lab.change(doc => setPicturesHidden(doc, node, !hidden))
-          }
+          onClick={() => lab.keep(doc => setPicturesHidden(doc, node, !hidden))}
         >
           <ChevronDownIcon
             className={cn(
@@ -1060,18 +1066,16 @@ function Pictures({
           />
         </Button>
       </div>
-      {!hidden && (
-        <div
-          className={cn(
-            'flex flex-col gap-2 transition-opacity duration-(--duration-fast) ease-out',
-            stale && 'opacity-50',
-          )}
-        >
-          {frames.length > 0
-            ? frames.map(frame)
-            : frame({name: 'preview', label: 'Preview', kind: 'picture'})}
-        </div>
-      )}
+      <div
+        id={id}
+        hidden={hidden}
+        className={cn(
+          'flex flex-col gap-2 transition-opacity duration-(--duration-fast) ease-out',
+          stale && 'opacity-50',
+        )}
+      >
+        {!hidden && frames.map(frame)}
+      </div>
     </section>
   );
 }

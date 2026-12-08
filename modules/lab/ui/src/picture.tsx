@@ -32,22 +32,27 @@ export function useFile(path: string | null): string | undefined {
   return url;
 }
 
-/** A picture of the Lab, its thumbnail unless `full`; grey until it loads. */
+/**
+ * A picture of the Lab, its thumbnail unless `full`; grey until it loads,
+ * or `quiet`, nothing: what lies beneath it shows until then.
+ */
 export function Picture({
   id,
   alt,
   full = false,
+  quiet = false,
   className,
 }: {
   id: string;
   alt: string;
   full?: boolean;
+  quiet?: boolean;
   className?: string;
 }) {
   const url = useFile(`/pictures/${id}${full ? '' : '/thumbnail'}`);
   return url ? (
     <Shown src={url} alt={alt} className={cn('object-contain', className)} />
-  ) : (
+  ) : quiet ? null : (
     <span
       role="img"
       aria-label={alt}

@@ -1119,12 +1119,17 @@ answer is server-sent events: `image_generation.progress` (`progress` from
 (`code`, `detail`). With `previews: true` as well (off by default, so a
 caller that does not show them pays nothing) the engine is asked for a
 projection of each step's latent to colour (`sd-server`'s `proj`, nearly
-free), and the stream carries `image_generation.preview` (`pass`, `step`,
-`total_steps`, a WebP of at most 256 pixels a side): only the latest at
-each poll, each step once, made small here off the event loop; one that
-cannot be read is dropped, never an error. A worker's previews are checked
-as its pictures are (a WebP within that size and 64 KiB), with room for
-them in its stream's bound. The instance is busy for the whole generation, which
+free), and the stream carries `image_generation.preview` (`index`, `pass`,
+`step`, `total_steps`, a WebP of at most 256 pixels a side): only the latest
+at each poll, each step once, made small here off the event loop; one that
+cannot be read is dropped, never an error. `sd-server` counts passes over
+the whole job, picture after picture; the manager splits them into the
+picture's `index` and its `pass` (2 a hires fix's second). A worker's
+previews are checked as its pictures are (decoded, a WebP within that size
+and 64 KiB, of a picture and pass asked for), with room for them in its
+stream's bound. A worker is asked for previews only when its catalog says
+`previews: true`; one of the release before is sent none and draws without.
+The instance is busy for the whole generation, which
 the manager drives through `sd-server`'s job API and cancels when its
 client goes away. `notes` (on the answer and on each `completed` event)
 say what the pictures gave up: the instance's notes, `restarted` when
