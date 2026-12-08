@@ -457,6 +457,14 @@ test('the library’s keys are set and removed, never shown', async ({page}) => 
   await page.getByRole('button', {name: 'Library settings'}).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('Not set', {exact: true})).toHaveCount(2);
+  await expect(dialog.getByRole('link', {name: 'Get a key'})).toHaveAttribute(
+    'href',
+    /civitai\.com/,
+  );
+  await expect(dialog.getByRole('link', {name: 'Get a token'})).toHaveAttribute(
+    'href',
+    /huggingface\.co/,
+  );
   await dialog
     .getByLabel('Civitai API key', {exact: true})
     .fill('secret-civitai-key');
