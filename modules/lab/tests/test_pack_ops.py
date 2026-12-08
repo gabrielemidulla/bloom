@@ -619,3 +619,82 @@ def test_image_concatenate_resizes_and_pads_black() -> None:
     assert made.getpixel((5, 3)) == (0, 0, 255)
     assert padded.getpixel((5, 0)) == (0, 0, 0)
     assert padded.getpixel((5, 1)) == (255, 255, 255)
+
+
+def _noise(height: int, width: int, seed: int) -> Image.Image:
+    rng = np.random.default_rng(seed)
+    gradient = np.linspace(0, 160, width)[None, :, None]
+    noise = rng.normal(0, 30, (height, width, 3))
+    values = np.clip(gradient + noise + 40, 0, 255)
+    return Image.fromarray(values.astype(np.uint8))
+
+
+def _by_distinct_values(
+    values: np.ndarray, reference: np.ndarray
+) -> np.ndarray:
+    """Histogram matching of one channel, counting its distinct floats."""
+    _, at, counts = np.unique(values, return_inverse=True, return_counts=True)
+    ideal, ideal_counts = np.unique(reference, return_counts=True)
+    quantiles = np.cumsum(counts) / values.size
+    ideal_quantiles = np.cumsum(ideal_counts) / reference.size
+    return np.interp(quantiles, ideal_quantiles, ideal)[at.ravel()]
+
+
+def test_histogram_matching_by_levels_is_by_distinct_values() -> None:
+    target, reference = _noise(30, 40, 1), _noise(20, 50, 2)
+    values = np.asarray(target, np.float32).reshape(-1, 3) / np.float32(255)
+    ideal = np.asarray(reference, np.float32).reshape(-1, 3) / np.float32(255)
+    wanted = np.stack(
+        [_by_distinct_values(values[:, c], ideal[:, c]) for c in range(3)],
+        axis=1,
+    )
+
+    made = pack_ops.color_match(target, reference, "hm", 1)
+
+    expected = np.round(np.clip(wanted, 0, 1) * 255).astype(np.uint8)
+    assert np.array_equal(np.asarray(made).reshape(-1, 3), expected)
+
+
+def _color_match(method: str) -> Callable[..., Image.Image]:
+    return lambda target, reference: pack_ops.color_match(
+        target, reference, method, 0.8
+    )
+
+
+@pytest.mark.parametrize(
+    "match",
+    [
+        *(_color_match(method) for method in pack_ops.COLOR_MATCHES),
+        lambda target, reference: pack_ops.image_color_match(
+            target, reference, "LAB", 0.6, None
+        ),
+        lambda target, reference: pack_ops.image_color_match(
+            target, reference, "YCbCr", 1, _square(50, slice(5, 30))
+        ),
+    ],
+)
+def test_colours_matched_by_strips_are_matched_as_a_whole(
+    monkeypatch: pytest.MonkeyPatch,
+    match: Callable[[Image.Image, Image.Image], Image.Image],
+) -> None:
+    target, reference = _noise(37, 41, 3), _noise(50, 50, 4)
+    whole = np.asarray(match(target, reference), int)
+
+    # Strips of a row, the last of the reference's too.
+    monkeypatch.setattr(pack_ops, "_STRIP", 60)
+    strips = np.asarray(match(target, reference), int)
+
+    # Summed in another order: at most a rounding apart.
+    assert np.abs(strips - whole).max() <= 1
+
+
+@pytest.mark.parametrize(("height", "passes"), [(1100, 1), (1100, 16), (9, 3)])
+def test_blur_passes_by_strips_are_the_whole_pictures(
+    height: int, passes: int
+) -> None:
+    picture = _noise(height, 64, 5)
+    whole = picture
+    for _ in range(passes):
+        whole = whole.filter(ImageFilter.BLUR)
+
+    assert _pixels(pack_ops.blurred(picture, passes)) == _pixels(whole)
