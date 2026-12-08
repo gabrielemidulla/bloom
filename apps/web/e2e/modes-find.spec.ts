@@ -241,7 +241,7 @@ test('an admin without a Civitai key is told what one is for', async ({
   await expect(hint).toBeVisible();
   await page.getByRole('button', {name: 'Add a key'}).click();
   await expect(
-    page.getByRole('dialog').getByLabel('Civitai API key'),
+    page.getByRole('dialog').getByLabel('Civitai API key', {exact: true}),
   ).toBeVisible();
   await page.keyboard.press('Escape');
 
@@ -316,7 +316,7 @@ test('a file that needs a key says so, and leads an admin to the key', async ({
   ).toHaveCount(0);
   await sheet.getByRole('button', {name: 'Add a key'}).click();
   await expect(
-    page.getByRole('dialog').getByLabel('Civitai API key'),
+    page.getByRole('dialog').getByLabel('Civitai API key', {exact: true}),
   ).toBeVisible();
 });
 
@@ -456,8 +456,10 @@ test('the library’s keys are set and removed, never shown', async ({page}) => 
   await openFind(page);
   await page.getByRole('button', {name: 'Library settings'}).click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText('Not set.', {exact: false})).toHaveCount(2);
-  await dialog.getByLabel('Civitai API key').fill('secret-civitai-key');
+  await expect(dialog.getByText('Not set', {exact: true})).toHaveCount(2);
+  await dialog
+    .getByLabel('Civitai API key', {exact: true})
+    .fill('secret-civitai-key');
   await dialog.getByRole('radio', {name: 'XXX', exact: true}).click();
   const people = dialog.getByRole('switch', {
     name: 'Allow models of real people',
@@ -472,15 +474,38 @@ test('the library’s keys are set and removed, never shown', async ({page}) => 
     dialog.getByRole('radio', {name: 'XXX', exact: true}),
   ).toHaveAttribute('aria-checked', 'true');
   await expect(people).toHaveAttribute('aria-checked', 'true');
-  await expect(dialog.getByLabel('Civitai API key')).toHaveValue('');
+  await expect(dialog.getByLabel('Civitai API key', {exact: true})).toHaveValue(
+    '',
+  );
+  await expect(dialog.getByText('Set', {exact: true})).toHaveCount(1);
   await dialog.getByRole('button', {name: 'Remove'}).click();
   await expect(page.getByText('Civitai API key removed')).toBeVisible();
-  await expect(dialog.getByText('Not set.', {exact: false})).toHaveCount(2);
+  await expect(dialog.getByText('Not set', {exact: true})).toHaveCount(2);
   await dialog.getByRole('radio', {name: 'PG-13'}).click();
   await people.click();
   await dialog.getByRole('button', {name: 'Save'}).click();
   // Saved and closed: the toast from the first save may still show.
   await expect(dialog).toHaveCount(0);
+});
+
+test('a library setting explains itself from the keyboard', async ({page}) => {
+  await openFind(page);
+  await page.getByRole('button', {name: 'Library settings'}).click();
+  const dialog = page.getByRole('dialog', {name: 'Library settings'});
+  const about = dialog.getByRole('button', {
+    name: 'About most mature content',
+  });
+  await expect(about).toHaveAttribute('aria-expanded', 'false');
+  await about.focus();
+  await page.keyboard.press('Enter');
+  await expect(about).toHaveAttribute('aria-expanded', 'true');
+  const hint = page.getByRole('dialog', {name: 'About most mature content'});
+  await expect(hint).toContainText('Civitai counts what it hasn’t rated as R.');
+  await page.keyboard.press('Escape');
+  await expect(hint).toHaveCount(0);
+  await expect(about).toBeFocused();
+  // Escape closed the hint only.
+  await expect(dialog).toBeVisible();
 });
 
 /**
