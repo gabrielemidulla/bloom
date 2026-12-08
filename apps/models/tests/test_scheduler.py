@@ -2405,3 +2405,59 @@ async def test_an_engine_that_merged_nothing_takes_its_first_set_in_place() -> (
     assert x.reserved_mb == _merged(1.0).placements[0].need.want_mb
     assert x.spec.merged == (("a.safetensors", 1.0),)
     scheduler.release(x)
+
+
+async def test_a_first_set_keeps_leaving_room_for_a_model_to_come_back() -> (
+    None
+):
+    engine = FakeEngine()
+    scheduler = _scheduler(engine, FakeClock())
+    scheduler.release(await scheduler.acquire(_spec("a", 8000, min_mb=4000)))
+    # `x` unloads `a`, and leaves it room to come back.
+    plain = _spec("x", 7000, ram_mb=100, min_mb=3000)
+    scheduler.release(await scheduler.acquire(plain))
+
+    x = await scheduler.acquire(_merged(1.0, mb=7000, min_mb=3000))
+
+    # In place, the set would take what `a` comes back in: x restarts in
+    # what it held instead.
+    assert len(engine.spawned) == 3
+    assert x.reserved_mb == 5984
+    assert "leaving room for a to come back" in scheduler.notes(x)[-1].message
+    scheduler.release(x)
+    a = await scheduler.acquire(_spec("a", 8000, min_mb=4000))
+    assert [i.key for i in scheduler.instances()] == ["x", "a"]
+    scheduler.release(a)
+
+
+async def test_a_restarts_old_engine_is_not_other_programs_in_the_gap() -> None:
+    machine = sim.Machine({"cuda:0": 12_288, "cpu": 32_768}, per_pid=True)
+    engine = sim.Engine(machine, {"x": 1.0, "y": 1.0})
+    engine.copy_mb = {"x": 500}
+    seen = []
+
+    def on_event(kind: str, instance: ledger.Instance) -> None:
+        # The restart is in the ledger; its old engine has not been asked
+        # to stop yet.
+        if kind == "loading" and instance.key == "x" and len(seen) < 2:
+            reading = scheduler._read("cuda:0")
+            refused = scheduler.refuses(_sim_spec("y", 6000))
+            seen.append((reading.others_mb, refused))
+
+    scheduler = _sim_scheduler(machine, engine, on_event=on_event)
+    plain = _sim_spec("x", 6000, min_mb=6000)
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    first = sdcpp.for_loras(plain, (lora,), 100, 500)
+    other = sdcpp.for_loras(
+        plain, (dataclasses.replace(lora, multiplier=0.5),), 100, 500
+    )
+    x = await scheduler.acquire(first)
+    engine.work(x, first)
+    engine.rest(x)
+    scheduler.release(x)
+
+    scheduler.release(await scheduler.acquire(other))
+
+    # Counted as other programs', it would refuse a model that fits once
+    # it has stopped.
+    assert seen[-1] == (0, False)

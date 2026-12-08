@@ -128,9 +128,13 @@ class Engine:
 
     An idle process holds `resident` (a share of what it wants, per key, at
     most its grant) on its device and, on a GPU, its `ram_mb` and what its
-    grant falls short of its want in RAM; working, it holds its whole grant
-    and `over` more (per key; a too-small estimate). Every merged LoRA set
-    it was asked for adds `copy_mb` (per key) of RAM it never gives back.
+    grant falls short of its want in RAM; working, it holds the grant it
+    was started with and `over` more (per key; a too-small estimate). Every
+    merged LoRA set it was asked for adds `copy_mb` (per key) of RAM it
+    never gives back.
+    Like sd-server, a process started for a set runs in its grant less
+    `past_mb` (per key, the set's GPU extra), and any process working a set
+    on a GPU holds `past_mb` beyond what it was started to run in.
 
     With an `rng`, starting, answering and stopping each take a few event
     loop turns, and a stop now and then takes many; a start sometimes
@@ -155,6 +159,8 @@ class Engine:
             the test calls `free`.
         on_spawn: Called with each device and grant as a spawn starts.
         copy_mb: Per key, the RAM a merged copy of its weights holds.
+        past_mb: Per key, what working a merged set holds on a GPU beyond
+            the budget the engine was started with.
     """
 
     def __init__(
@@ -179,6 +185,7 @@ class Engine:
         self.free_late = False
         self.on_spawn = lambda device, grant: None
         self.copy_mb: dict[str, int] = {}
+        self.past_mb: dict[str, int] = {}
 
     def need(self, variant: object, kind: str, context: int) -> None:
         """Unused: the tests' specs carry their needs."""
@@ -200,11 +207,12 @@ class Engine:
         if spec.merged:
             process.sets.add(spec.merged)
         self._machine.processes.append(process)
-        # What the model alone holds: its sets' copies come on top.
+        # What the model alone holds, in the budget it runs in: its sets'
+        # copies, and what working one holds on a GPU, come on top.
         alone = (spec.plain or spec).placements
         self._grants[process.pid] = (
             next(p for p in alone if p.device == device),
-            grant_mb,
+            grant_mb - self._past(process, spec),
         )
         await self._turns()
         return process
@@ -267,9 +275,13 @@ class Engine:
         process = instance.handle
         if spec is not None and spec.merged and not process.exited:
             process.sets.add(spec.merged)
-        on_device = instance.reserved_mb + self._over.get(process.key, 0)
+        over = self._over.get(process.key, 0)
         if process.device == "cpu":
-            on_device += self._copies(process)
+            on_device = instance.reserved_mb + over + self._copies(process)
+        else:
+            # What it was started to run in, not what the ledger says now.
+            _, budget = self._grants[process.pid]
+            on_device = budget + self._past(process, spec) + over
         if not process.exited and self._machine.hold(
             process, process.device, on_device
         ):
@@ -309,6 +321,13 @@ class Engine:
             return 0
         alone = ledger.needs(placement, grant).get("cpu", 0)
         return alone + self._copies(process)
+
+    def _past(self, process: Process, spec: ledger.LoadSpec | None) -> int:
+        """Returns what working `spec`'s set holds on the GPU beyond it."""
+        merged = spec.merged if spec is not None else process.sets
+        if process.device == "cpu" or not merged:
+            return 0
+        return self.past_mb.get(process.key, 0)
 
     def _copies(self, process: Process) -> int:
         """Returns the RAM the merged copies a process keeps hold."""

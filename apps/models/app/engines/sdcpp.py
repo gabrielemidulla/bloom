@@ -391,7 +391,7 @@ def for_loras(
     One merged into the weights copies every weight it changes, and
     `sd-server` keeps a merged copy for every set of LoRAs and strengths
     it is asked for until it stops (its model cache, at f036d77), so the
-    request runs only on an instance started for that set
+    request runs only on an instance that merged that set, or none yet
     (`LoadSpec.merged`). In RAM it holds those weights and more
     (`MERGED_RAM`); on a GPU it samples past its budget (`MERGED_GPU`),
     so its want and least grow by that, which its budget leaves out

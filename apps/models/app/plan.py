@@ -36,9 +36,10 @@
   neighbours are unloaded by the same rules as for a first load. It is
   refused only where it could never fit, before it waits for anything.
 - A request that merges LoRAs into the weights (`LoadSpec.merged`) runs
-  only on an instance started for the same LoRAs at the same strengths,
-  and restarts any other as such a need: its engine would keep each set
-  it merged in memory until it stops. A request that merges none runs on
+  only on an instance that merged the same LoRAs at the same strengths,
+  or none yet (it takes the first in place, where there is room), and
+  restarts any other as such a need: its engine would keep each set it
+  merged in memory until it stops. A request that merges none runs on
   any.
 """
 
@@ -664,34 +665,43 @@ def _grow(
             f"{asked.device}"
         )
         said = "Restarting with more memory, which this request needs."
-    # What merged LoRAs add to the grant, outside the budget its engine
-    # was told (`sdcpp.budget_mb`): the same budget, at this grant.
-    grant = existing.reserved_mb
-    if asked is not None and spec.merged and not existing.spec.merged:
-        grant += asked.need.want_mb - _own_want(spec, asked.device)
-        grant -= existing.placement.need.want_mb
-        grant += _own_want(existing.spec, asked.device)
-    if (
-        asked is not None
-        and (spec.merged == existing.spec.merged or not existing.spec.merged)
-        and grant >= asked.need.min_mb
-    ):
-        # Its grant is enough, only what it holds beside it is short: no
-        # budget its engine is told, so reserved in place where free.
-        more = {
-            d: mb - ledger.held(existing, d)
-            for d, mb in ledger.needs(asked, grant).items()
-            if mb > ledger.held(existing, d)
-        }
-        if all(readings[d] is not None for d in more):
-            room = _room(more, instances, readings)
-            if all(mb <= room[d] for d, mb in more.items()):
-                return Plan(Step.REUSE, asked, grant, spec=spec)
-    if (
-        remerge
-        and asked is not None
-        and awaited(existing, instances, now, warm_for)
-    ):
+    back = awaited(existing, instances, now, warm_for)
+    first = bool(spec.merged) and not existing.spec.merged
+    if asked is not None and (spec.merged == existing.spec.merged or first):
+        placement, grant = _in_place(spec, asked, existing, first=first)
+        held = ledger.needs(placement, grant)
+        if grant >= placement.need.min_mb and all(
+            held.get(d, 0) >= mb
+            for d, mb in ledger.needs(
+                existing.placement, existing.reserved_mb
+            ).items()
+        ):
+            # Its grant is enough, only what it holds beside it is short:
+            # no budget its engine is told, so reserved in place where free
+            # and not left for a model that may come back.
+            more = {
+                d: mb - ledger.held(existing, d)
+                for d, mb in held.items()
+                if mb > ledger.held(existing, d)
+            }
+            kept = _left_for(back)
+            if all(readings[d] is not None for d in more):
+                room = _room(more, instances, readings)
+                if all(
+                    mb + kept.get(d, 0) <= room[d] for d, mb in more.items()
+                ):
+                    # On the devices it may still use: not one it failed on.
+                    tried = {p.device for p in existing.spec.placements}
+                    own = dataclasses.replace(
+                        spec,
+                        placements=tuple(
+                            placement if p.device == placement.device else p
+                            for p in spec.placements
+                            if p.device in tried
+                        ),
+                    )
+                    return Plan(Step.REUSE, placement, grant, spec=own)
+    if remerge and asked is not None and back:
         grant = min(
             asked.need.want_mb, max(existing.reserved_mb, asked.need.min_mb)
         )
@@ -719,6 +729,52 @@ def _grow(
         return Plan(Step.WAIT)
     restart = _restart(found, existing, spec, reason, said)
     return dataclasses.replace(restart, fallback=existing)
+
+
+def _in_place(
+    spec: ledger.LoadSpec,
+    asked: ledger.Placement,
+    existing: ledger.Instance,
+    *,
+    first: bool,
+) -> tuple[ledger.Placement, int]:
+    """What `existing` holds grown in place for `spec`, and at what grant.
+
+    The larger of the least and RAM it holds and those the request asks,
+    so that a model grown for reference pictures keeps them until it
+    unloads (`_grow` checks it holds no less anywhere); its `first` set of
+    merged LoRAs adds what it adds to the model alone, the grant included
+    (`sdcpp.for_loras`): outside the budget its engine was told, as one
+    started for the set would have it.
+    """
+    need, had = asked.need, existing.placement.need
+    adds = dict.fromkeys(("want_mb", "min_mb", "ram_mb"), 0)
+    if first:
+        alone = next(
+            p.need for p in spec.plain.placements if p.device == asked.device
+        )
+        adds = {k: getattr(need, k) - getattr(alone, k) for k in adds}
+    grown = dataclasses.replace(
+        need,
+        **{
+            k: max(getattr(need, k), getattr(had, k) + v)
+            for k, v in adds.items()
+        },
+    )
+    placement = dataclasses.replace(asked, need=grown)
+    return placement, existing.reserved_mb + adds["want_mb"]
+
+
+def _left_for(back: Sequence[ledger.Instance]) -> dict[str, int]:
+    """The memory models that may come back take at their least (`_beside`)."""
+    left = {}
+    for i in back:
+        device = i.placement.device
+        if hardware.kind(device) != "cpu" and device not in left:
+            left[device] = _UNLISTED_MB
+        for d, mb in ledger.needs(i.placement, i.placement.need.min_mb).items():
+            left[d] = left.get(d, 0) + mb
+    return left
 
 
 def _restart(

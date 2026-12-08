@@ -1150,14 +1150,18 @@ every set of LoRAs and strengths it is asked for, until it stops (its
 model cache, measured: +1.8 to +5.8 GB of RAM a set on SDXL, freed
 by nothing else), so a request that merges LoRAs runs only on an
 instance that merged the same set (`LoadSpec.merged`), or none yet, which
-takes it in place where there is room for what it adds: any other
+takes it in place where there is room for what it adds, beside what it
+left for a model that may come back, on the devices it may still use,
+and keeping whatever larger least and RAM it grew for: any other
 restarts, as a need, with a `restarted` note saying why it is slower,
 and a request without LoRAs runs on any. A set needs no more than the
 last did beside its least, so while a model the instance left room for
-may come back, it restarts in what it held and keeps leaving that room. Merged, they are priced as measured on SDXL
-Lightning fp16, from its least to its want: in RAM their files plus 1.4 times the weights they change,
-and on the GPU 4.5 times their files more on its want and its least, which
-`--max-vram` leaves out, as it overshot the budget by that much. A grown
+may come back, it restarts in what it held and keeps leaving that room.
+Merged, they are priced as measured on SDXL Lightning fp16, from its
+least to its want: in RAM their files plus 1.4 times the weights they
+change, and on the GPU 4.5 times their files more on its want and its
+least, which `--max-vram` leaves out, as it overshot the budget by that
+much. A grown
 reservation stays with the instance until it restarts or unloads, and a
 neighbour never takes that room. That RAM is held beside the grant on
 any device (`Need.ram_mb`, which on the CPU is only ever a request's

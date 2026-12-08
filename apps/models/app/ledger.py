@@ -89,7 +89,8 @@ class LoadSpec:
         merged: The LoRAs a request merges into the weights, by name and
             strength, in order. An engine keeps a merged copy for every
             set it is asked for until it stops, so such a request runs
-            only on an instance started for the same set (`plan`).
+            only on an instance that merged the same set, or none yet
+            (`plan`).
     """
 
     key: str

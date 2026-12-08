@@ -453,9 +453,10 @@ async def _draw(
     )
     stack.push_async_callback(events.aclose)
     notes = rt.notes(instance, unnamed=unnamed)
-    if (instance is not before or not ready) and instance.spec == spec:
-        # It waited for a restart for what it asks: why, as a chat stream's
-        # `loading` says; not for one made for another picture's LoRAs.
+    if (instance is not before or not ready) and _same_ask(instance, spec):
+        # It waited for a restart for what it asks, on the devices the
+        # model may still use: why, as a chat stream's `loading` says; not
+        # for one made for another picture's LoRAs.
         notes[:0] = [
             schemas.Note(code=n.code, message=n.message)
             for n in instance.notes
@@ -562,6 +563,13 @@ def _untagged(text: str) -> str:
         if stripped == text:
             return text
         text = stripped
+
+
+def _same_ask(instance: ledger.Instance, spec: ledger.LoadSpec) -> bool:
+    """Whether `instance` runs as `spec`, on the devices it may still use."""
+    tried = {p.device for p in instance.spec.placements}
+    here = tuple(p for p in spec.placements if p.device in tried)
+    return instance.spec == dataclasses.replace(spec, placements=here)
 
 
 def _loras(
