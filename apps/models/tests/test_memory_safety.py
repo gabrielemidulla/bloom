@@ -53,7 +53,10 @@ failure) and asserted at its end:
   what its estimate is short of.
 - A restart for another merged set, while its instance left room for a
   model that may come back, grows past what it held only if it still
-  leaves that room.
+  leaves that room. Restarts only: growing in place is no event, and
+  `test_plan` pins it. A restart in what it held that does not fit (more
+  RAM than is free, say) rightly falls through to a load that may take
+  that room; no run here meets one, and one that did would be flagged.
 - No request task ends with an error other than the scheduler's own.
 - Liveness: once every request has ended, none is left waiting; then each
   model loads on its preferred kind of device whenever its preferred

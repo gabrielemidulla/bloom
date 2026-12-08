@@ -586,8 +586,8 @@ def test_a_request_needing_more_than_the_grant_restarts_it_larger() -> None:
     assert decided.step is plan.Step.RESTART
     assert decided.grant_mb == 4000
     assert decided.victims == (b,)
-    assert decided.spec is pictures
-    assert decided.placement is pictures.placements[0]
+    assert decided.spec == pictures
+    assert decided.placement == pictures.placements[0]
     # If it fails to start so, it starts again as it was.
     assert decided.fallback is b
 
@@ -1393,7 +1393,7 @@ def test_a_first_set_with_no_room_beside_restarts_the_instance() -> None:
 
     assert decided.step is plan.Step.RESTART
     assert set(decided.victims) == {sdxl, chat}
-    assert decided.spec is pixel
+    assert decided.spec == pixel
     assert decided.grant_mb == pixel.placements[0].need.want_mb
     assert decided.fallback is sdxl
     assert [note.code for note in decided.notes] == ["restarted"]
@@ -1685,3 +1685,95 @@ def test_a_first_set_in_place_keeps_what_references_grew() -> None:
     assert decided.placement.need.min_mb == 4500 + past
     grown = ledger.needs(decided.placement, decided.grant_mb)["cpu"]
     assert grown > ledger.held(m, "cpu")
+
+
+def test_a_first_set_short_of_ram_beside_the_room_left_grows_in_place() -> None:
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(), chat)
+    pixel = _sdxl(("pixel", 1.0))
+
+    # The GPU spares the chat model's room; RAM does not, and no restart
+    # would keep it there: one in what SDXL held leaves more out in RAM.
+    decided = _plan(pixel, [sdxl], _readings(12_398, 11_000))
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, 8382 + 734)
+
+
+def test_a_first_set_whose_restart_cannot_keep_the_room_grows_in_place() -> (
+    None
+):
+    chat = _chat_gone(_WARM)
+    sdxl = _sharing(_sdxl(), chat)
+    pixel = _sdxl(("pixel", 1.0))
+
+    # A restart in what SDXL held needs more RAM than there is; in place,
+    # rather than a load that would forget the room left for the chat model.
+    decided = _plan(pixel, [sdxl], _readings(11_398, 10_000))
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, 8382 + 734)
+
+
+def test_references_beside_the_room_left_for_a_model_grow_in_place() -> None:
+    chat = _chat_gone(_WARM)
+    _, refs = _with_references(lora=False)
+    p = dataclasses.replace(
+        _instance("p", 11_398 - 16 - 3000, spec=refs.plain, last_used=_WARM),
+        room_for=(chat,),
+    )
+    # RAM for the references, not for them and the chat model's least too:
+    # they grow RAM alone, so no restart would keep that room either.
+    readings = _readings(11_398, ledger.held(p, "cpu") + 9000)
+
+    decided = _plan(refs, [p], readings)
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.REUSE, 8382)
+
+
+def _on_cpu_after_failing_on_the_gpu(
+    room_for: tuple[ledger.Instance, ...] = (),
+) -> tuple[ledger.Instance, ledger.LoadSpec]:
+    """A model that failed on the GPU, and the same asked with a LoRA."""
+    full = _spec("m", 4000, 2000, devices=("cuda:0", "cpu"))
+    on_cpu = dataclasses.replace(full, placements=full.placements[1:])
+    m = _instance("m", 4000, spec=on_cpu, last_used=_WARM, device="cpu")
+    lora = sdcpp.Lora("a.safetensors", pathlib.Path("a"), 1.0, True)
+    asked = sdcpp.for_loras(full, (lora,), 100, 500)
+    return dataclasses.replace(m, room_for=room_for), asked
+
+
+def _restarted(m: ledger.Instance, decided: plan.Plan) -> ledger.Instance:
+    return dataclasses.replace(
+        m,
+        spec=decided.spec,
+        placement=decided.placement,
+        reserved_mb=decided.grant_mb,
+        room_for=decided.room_for,
+    )
+
+
+def test_a_restart_in_what_it_held_keeps_off_the_gpu_it_failed_on() -> None:
+    o_spec = _spec("o", 5000, devices=("cpu",))
+    o = _instance("o", 5000, spec=o_spec, last_used=_WARM, device="cpu")
+    m, asked = _on_cpu_after_failing_on_the_gpu(room_for=(o,))
+
+    # RAM for m, the room it left for o, and a little more.
+    decided = _plan(asked, [m], _readings(11_398, 4000 + 5000 + 200))
+
+    assert (decided.step, decided.grant_mb) == (plan.Step.RESTART, 4000)
+    assert [p.device for p in decided.spec.placements] == ["cpu"]
+    again = _plan(asked, [_restarted(m, decided)], _readings(11_398, 40_000))
+    assert (again.step, again.placement.device) == (plan.Step.REUSE, "cpu")
+
+
+def test_a_planned_restart_keeps_off_the_gpu_it_failed_on() -> None:
+    m, asked = _on_cpu_after_failing_on_the_gpu()
+    n_spec = _spec("n", 3000, devices=("cpu",))
+    n = _instance("n", 3000, spec=n_spec, last_used=_COLD, device="cpu")
+
+    decided = _plan(asked, [m, n], _readings(11_398, 4000 + 3000 + 100))
+
+    assert decided.step is plan.Step.RESTART
+    assert {v.key for v in decided.victims} == {"m", "n"}
+    assert [p.device for p in decided.spec.placements] == ["cpu"]
+    again = _plan(asked, [_restarted(m, decided)], _readings(11_398, 40_000))
+    assert (again.step, again.placement.device) == (plan.Step.REUSE, "cpu")
