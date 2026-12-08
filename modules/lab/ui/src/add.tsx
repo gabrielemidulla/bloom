@@ -42,7 +42,7 @@ function Dot({socket}: {socket?: string | null}) {
 /**
  * The menu of node types, as in ComfyUI: a search, the nodes of one set
  * grouped by category, and what the highlighted one does. The arrows move
- * the highlight, Enter adds, Tab switches between Simple and Advanced.
+ * the highlight, Enter adds.
  */
 export function AddNode({
   types,
@@ -69,12 +69,16 @@ export function AddNode({
   const highlighted = found.rows[active];
   const other: NodeSet = set === 'simple' ? 'advanced' : 'simple';
 
-  useEffect(() => {
-    if (!highlighted) return;
+  function reveal(type: NodeType | undefined) {
+    if (!type) return;
     document
-      .getElementById(`${id}-${highlighted.type}`)
+      .getElementById(`${id}-${type.type}`)
       ?.scrollIntoView({block: 'nearest'});
-  }, [id, highlighted]);
+  }
+
+  // A new search or set shows its best row. Hovering never scrolls: the
+  // list would move under the pointer.
+  useEffect(() => reveal(found.rows[found.best]), [query, set]);
 
   function choose(next: NodeSet) {
     lastSet = next;
@@ -87,6 +91,10 @@ export function AddNode({
 
   function add(type: NodeType) {
     added.current = true;
+    // The menu is closed by the canvas, not through onOpenChange: it opens
+    // again with an empty search.
+    setQuery('');
+    setPicked(null);
     onAdd(type);
   }
 
@@ -96,14 +104,17 @@ export function AddNode({
       event.preventDefault();
       if (!count) return;
       const step = event.key === 'ArrowDown' ? 1 : -1;
-      setPicked(found.rows[(active + step + count) % count].type);
-    } else if (event.key === 'Enter' && highlighted) {
+      const next = found.rows[(active + step + count) % count];
+      setPicked(next.type);
+      reveal(next);
+    } else if (
+      event.key === 'Enter' &&
+      // Enter that ends composing a word with an input method is not a pick.
+      !event.nativeEvent.isComposing &&
+      highlighted
+    ) {
       event.preventDefault();
       add(highlighted);
-    } else if (event.key === 'Tab') {
-      // Two sets: forward and back both reach the other one.
-      event.preventDefault();
-      choose(other);
     }
   }
 
@@ -193,8 +204,8 @@ export function AddNode({
       >
         <DialogTitle className="sr-only">Add a node</DialogTitle>
         <DialogDescription id={`${id}-about`} className="sr-only">
-          Type to find a node. The arrows move through the list, Enter adds the
-          one highlighted, Tab switches between Simple and Advanced nodes.
+          Type to find a node. The arrows move through the list and Enter adds
+          the one highlighted. Simple and Advanced nodes are listed apart.
         </DialogDescription>
         <div
           className={cn(

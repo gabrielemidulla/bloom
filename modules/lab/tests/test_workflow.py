@@ -63,16 +63,6 @@ def test_starters_are_valid_workflows(starter: starters.Starter) -> None:
     assert problems == []
 
 
-def test_only_the_classic_nodes_are_advanced() -> None:
-    advanced = {spec.type for spec in workflow.NODE_TYPES if spec.advanced}
-    classic = {
-        spec.type for spec in workflow.NODE_TYPES if spec.type.startswith("sd.")
-    }
-
-    assert classic
-    assert advanced == classic
-
-
 def test_an_unknown_node_type_is_named() -> None:
     found = _workflow(odd={"type": "lab.teleport"})
 

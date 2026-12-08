@@ -135,6 +135,9 @@ def test_node_types_list_every_node(core: testing.FakeCore) -> None:
     ]
     assert lora["inputs"][2]["field"]["kind"] == "lora"
     assert lora["folded"] is True
+    # The menu lists the classic nodes apart.
+    assert lora["advanced"] is True
+    assert draw["advanced"] is False
 
 
 def test_loras_are_the_painters(core: testing.FakeCore) -> None:

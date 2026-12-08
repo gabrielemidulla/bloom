@@ -171,22 +171,24 @@ test('the menu of nodes keeps Simple and Advanced apart', async ({
   await lab.getByRole('button', {name: 'New workflow'}).click();
   await expect(lab.getByText('Nothing here yet')).toBeVisible();
 
-  await lab.getByRole('button', {name: 'Add a node'}).click();
+  const addButton = lab.getByRole('button', {name: 'Add a node'});
+  await addButton.click();
   const menu = lab.getByRole('dialog', {name: 'Add a node'});
   const find = menu.getByRole('combobox', {name: 'Find a node'});
   await expect(find).toBeFocused();
   const simple = menu.getByRole('listbox', {name: 'Simple nodes'});
   await expect(simple.getByRole('option', {name: 'Chat'})).toBeVisible();
   await expect(simple.getByRole('option', {name: 'KSampler'})).toHaveCount(0);
-  // Tab switches the set and stays in the search.
+  // Tab moves on to the switch, as in any dialog; its arrows choose.
   await page.keyboard.press('Tab');
+  await expect(menu.getByRole('radio', {name: 'Simple'})).toBeFocused();
+  await page.keyboard.press('ArrowRight');
   const advanced = menu.getByRole('listbox', {name: 'Advanced nodes'});
   await expect(advanced.getByRole('option', {name: 'KSampler'})).toBeVisible();
   await expect(advanced.getByRole('option', {name: 'Chat'})).toHaveCount(0);
-  await expect(find).toBeFocused();
 
   // A ComfyUI name under Simple says where its node is.
-  await page.keyboard.press('Tab');
+  await menu.getByRole('radio', {name: 'Simple'}).click();
   await find.fill('KSampler');
   await expect(menu.getByText('No simple node does that.')).toBeVisible();
   await menu.getByRole('button', {name: /^\d+ more in Advanced$/}).click();
@@ -199,7 +201,7 @@ test('the menu of nodes keeps Simple and Advanced apart', async ({
   await expect(find).toBeFocused();
 
   // The arrows move the highlight, round the ends; Enter adds it.
-  await page.keyboard.press('Tab');
+  await menu.getByRole('radio', {name: 'Simple'}).click();
   await find.fill('');
   await expect(simple.getByRole('option', {selected: true})).toHaveText('Chat');
   await page.keyboard.press('ArrowUp');
@@ -217,21 +219,50 @@ test('the menu of nodes keeps Simple and Advanced apart', async ({
     lab.getByRole('group', {name: 'Generate image “generate_image”'}),
   ).toBeVisible();
 
+  // It opens again with an empty search.
+  await addButton.click();
+  await expect(find).toHaveValue('');
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+
   // Right-click on the canvas opens it too, and the node goes there.
   const pane = lab.locator('.react-flow__pane');
   const box = await pane.boundingBox();
-  const at = {x: 40, y: Math.round((box?.height ?? 400) - 160)};
-  await pane.click({button: 'right', position: at});
+  const near = async (id: string, at: {x: number; y: number}) => {
+    const placed = await lab
+      .locator(`.react-flow__node[data-id="${id}"]`)
+      .boundingBox();
+    expect(Math.abs((placed?.x ?? 0) - ((box?.x ?? 0) + at.x))).toBeLessThan(2);
+    expect(Math.abs((placed?.y ?? 0) - ((box?.y ?? 0) + at.y))).toBeLessThan(2);
+  };
+  const corner = {x: 40, y: 40};
+  await pane.click({button: 'right', position: corner});
   await expect(menu).toBeVisible();
   await find.fill('Text');
   await page.keyboard.press('Enter');
-  const text = lab.locator('.react-flow__node[data-id="text"]');
-  const placed = await text.boundingBox();
-  expect(Math.abs((placed?.x ?? 0) - ((box?.x ?? 0) + at.x))).toBeLessThan(2);
-  expect(Math.abs((placed?.y ?? 0) - ((box?.y ?? 0) + at.y))).toBeLessThan(2);
+  await near('text', corner);
 
-  // So does a double-click, as in ComfyUI; Escape closes it.
-  await pane.dblclick({position: {x: at.x, y: 40}});
+  // Inside a node, a right-click or a double-click is the field's own.
+  const field = lab
+    .getByRole('group', {name: 'Text “text”'})
+    .getByRole('textbox', {name: 'Text'});
+  await field.click({button: 'right'});
+  await field.dblclick();
+  await expect(menu).toHaveCount(0);
+
+  // A double-click on the canvas opens it, as in ComfyUI, low or not.
+  const low = {
+    x: Math.round((box?.width ?? 800) - 340),
+    y: Math.round((box?.height ?? 600) - 200),
+  };
+  await pane.dblclick({position: low});
+  await expect(menu).toBeVisible();
+  await find.fill('Number');
+  await page.keyboard.press('Enter');
+  await near('number', low);
+
+  // Escape closes it.
+  await pane.dblclick({position: {x: low.x, y: corner.y}});
   await expect(menu).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
@@ -277,7 +308,7 @@ test('Generate image converts to classic nodes that draw the same', async ({
   await expect(
     lab.getByRole('option', {name: /^CLIP Text Encode/}),
   ).toBeVisible();
-  await page.keyboard.press('Tab');
+  await lab.getByRole('radio', {name: 'Simple'}).click();
   await lab.getByRole('combobox', {name: 'Find a node'}).fill('Generate image');
   await page.keyboard.press('Enter');
   const draw = lab.getByRole('group', {
