@@ -81,6 +81,8 @@ export function slotModelsOf(
             .filter(
               item =>
                 item.exposed &&
+                // A worker no longer has it: it would only fail.
+                !item.missing &&
                 item.capability === slot.capability &&
                 (slot.features ?? []).every(name =>
                   item.features.includes(name),

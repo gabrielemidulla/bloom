@@ -9583,6 +9583,10 @@
             },
             "type": "array",
             "title": "Roles"
+          },
+          "missing": {
+            "type": "boolean",
+            "title": "Missing"
           }
         },
         "type": "object",
@@ -9596,10 +9600,11 @@
           "family",
           "image",
           "exposed",
-          "roles"
+          "roles",
+          "missing"
         ],
         "title": "RemoteModelOut",
-        "description": "A model a provider offers to roles, or could.\n\nAttributes:\n    variant: What roles are bound to: `<provider>:<model>`.\n    model: The provider's id for it; a worker's catalog variant id.\n    name: Its name for people.\n    capability: What it does: `chat`, or `image` for a worker's model.\n    features: Declared abilities.\n    context: Longest context, in tokens, if known.\n    family: A worker's image model: the family whose LoRAs it takes.\n    image: A worker's image model: what it can do.\n    exposed: Whether roles may be bound to it.\n    roles: Roles bound to it."
+        "description": "A model a provider offers to roles, or could.\n\nAttributes:\n    variant: What roles are bound to: `<provider>:<model>`.\n    model: The provider's id for it; a worker's catalog variant id.\n    name: Its name for people.\n    capability: What it does: `chat`, or `image` for a worker's model.\n    features: Declared abilities.\n    context: Longest context, in tokens, if known.\n    family: A worker's image model: the family whose LoRAs it takes.\n    image: A worker's image model: what it can do.\n    exposed: Whether roles may be bound to it.\n    roles: Roles bound to it.\n    missing: Offered by a worker that, when last tested, no longer had\n        it."
       },
       "Role": {
         "properties": {

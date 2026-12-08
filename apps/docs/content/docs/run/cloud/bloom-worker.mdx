@@ -75,7 +75,7 @@ You need an admin, or a role with `models:manage` and `models:choose`, in **Adva
 3. **Connect**. Bloom asks the worker for its catalog and keeps the provider only if the worker answers as a Bloom model manager of this version, with that token.
 4. Choose which of its downloaded image models roles may use.
 
-The token is stored encrypted, bound to the worker's address, and never shown again. When the worker downloads another model, **Test** it on its page in **Models › Providers** to see it.
+The token is stored encrypted, bound to the worker's address, and never shown again. When the worker downloads another model, **Test** it on its page in **Models › Providers** to see it. A model it no longer has shows **No longer on** the worker there after a test, and is no longer offered to roles; download it on the worker again and test.
 
 ## 3. Bind a role
 
@@ -101,6 +101,8 @@ curl -b cookies.txt -X PUT -H 'content-type: application/json' \
 
 A worker's model is `<provider>:<variant>`, and its pictures name it so.
 
+Through core, a module's slot is the role `<module>.<slot>`: Images draws with `images.painter` and the Lab with `lab.painter`. A model manager on its own, without core, knows only the catalog's system roles and those bound on it: there pictures are drawn by `image.default`, which its own [`PUT /roles/image.default`](/reference/model-manager-api#bodies) binds.
+
 ## When it fails
 
 | Code | What to do |
@@ -108,12 +110,12 @@ A worker's model is `<provider>:<variant>`, and its pictures name it so.
 | [`not_a_worker`](/reference/errors#not_a_worker) | The address did not answer as a Bloom model manager. Give the worker's address without `/v1`. |
 | [`worker_incompatible`](/reference/errors#worker_incompatible) | The worker runs another Bloom release. Update the side the message names. |
 | [`provider_key_rejected`](/reference/errors#provider_key_rejected) | The worker refused the token. Give its `BLOOM_MODELS_TOKEN`. |
-| [`provider_unreachable`](/reference/errors#provider_unreachable) | The worker did not answer: check that it runs and that its address is reachable from this machine. |
+| [`provider_unreachable`](/reference/errors#provider_unreachable) | The worker did not answer: check that it runs and that this is still its address (and, for a public address, this machine's internet connection). |
 | [`worker_model_missing`](/reference/errors#worker_model_missing) | The worker no longer has the model the role is bound to. Download it there again, or bind the role to another model. |
 | [`provider_error`](/reference/errors#provider_error) | The worker answered something Bloom does not use, such as a picture that is no PNG. Check that it runs this Bloom's release. |
 | [`slot_local_only`](/reference/errors#slot_local_only) | The slot keeps what it is sent on this machine. Bind it to a downloaded model. |
 
-Anything the worker refuses, such as a setting its model does not take or a LoRA past its content limits, comes back with the worker's own code and words.
+Anything the worker refuses, such as a setting its model does not take or a LoRA past its content limits, comes back with the worker's own code and words. Where those words point at its library or its files, they name the worker: a LoRA it lacks ([`lora_not_found`](/reference/errors#lora_not_found)) is added to the worker's library, not this Bloom's.
 
 ## Next
 

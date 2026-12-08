@@ -322,6 +322,9 @@ def _event(
     if isinstance(event, _Completed):
         _check_png(provider, model, event.b64_json)
         event = event.model_copy(update={"variant": variant})
+    elif isinstance(event, _Failed):
+        detail = providers.worker_words(provider, event.code, event.detail)
+        event = event.model_copy(update={"detail": detail})
     return event.model_dump_json().encode()
 
 

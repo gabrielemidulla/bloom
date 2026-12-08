@@ -175,7 +175,8 @@ async def test_provider(
 
     The provider's status records the outcome: `key_rejected` or
     `unreachable` when it fails, `ok` again when it answers. A worker's
-    models it offers take what its catalog says of them now.
+    models it offers take what its catalog says of them now, and one it no
+    longer has is marked `missing`.
     """
     provider = _get(rt, provider_id)
     try:
@@ -192,7 +193,7 @@ async def test_provider(
         provider.models = [
             _named(listed[model.model], model.name)
             if model.model in listed
-            else model
+            else model.model_copy(update={"missing": True})
             for model in provider.models
         ]
         rt.state.put_provider(provider)
@@ -208,9 +209,9 @@ async def set_provider_models(
     A model a role is bound to stays offered until that role is changed.
     A worker's models are its downloaded image models, asked of it now:
     their features, family and settings are what its catalog says, not
-    the request's. One it offered and no longer has stays as it was, so
-    that the others can be saved; a role bound to it is told so when it
-    draws (`worker_model_missing`).
+    the request's. One it offered and no longer has stays, marked
+    `missing`, so that the others can be saved; a role bound to it is told
+    so when it draws (`worker_model_missing`).
     """
     provider = _get(rt, provider_id)
     listed: dict[str, state.RemoteModel] | None = None
@@ -248,7 +249,8 @@ async def set_provider_models(
         elif model.model in listed:
             chosen.append(_named(listed[model.model], model.name))
         elif model.model in offered:
-            chosen.append(_named(offered[model.model], model.name))
+            gone = offered[model.model].model_copy(update={"missing": True})
+            chosen.append(_named(gone, model.name))
         else:
             raise problems.ProblemError(
                 404,
@@ -371,6 +373,7 @@ def _model_out(
         image=model.image,
         exposed=exposed,
         roles=roles.get(variant, []),
+        missing=model.missing,
     )
 
 

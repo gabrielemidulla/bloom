@@ -78,6 +78,7 @@ class RemoteModel(pydantic.BaseModel):
         family: A worker's image model: its family, whose LoRAs it takes.
         image: A worker's image model: what it can do, as its catalog
             declares it.
+        missing: A worker's model it no longer has, as of the last test.
     """
 
     model: str
@@ -87,6 +88,7 @@ class RemoteModel(pydantic.BaseModel):
     context: int | None = None
     family: str | None = None
     image: catalog.ImageDefaults | None = None
+    missing: bool = False
 
 
 class Provider(pydantic.BaseModel):
