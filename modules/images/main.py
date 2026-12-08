@@ -53,6 +53,9 @@ _SENT_SIDE = 1536
 # The most pixels a picture given may have: about 120 MB decoded.
 _INPUT_PIXELS = 40_000_000
 _INPUT_FORMATS = ("PNG", "JPEG", "WEBP")
+# The most pixels a picture drawn may have, as the model manager draws
+# them: what a model on another machine sends is opened within it too.
+_PICTURE_PIXELS = 16_000_000
 # How long an input no picture uses is kept, for a composer still holding
 # it; one a picture uses is kept as long as that picture.
 _UNUSED_INPUT = datetime.timedelta(days=1)
@@ -738,6 +741,14 @@ def _keep_input(data: str) -> Input:
     return Input(id=input_id, width=upright.width, height=upright.height)
 
 
+def _not_a_picture() -> bloom_sdk.BloomError:
+    return bloom_sdk.BloomError(
+        "The picture that came back is not a PNG of at most "
+        f"{_PICTURE_PIXELS // 1_000_000} megapixels, so it was not kept.",
+        code="model_error",
+    )
+
+
 def _too_large() -> bloom_sdk.ProblemError:
     return bloom_sdk.ProblemError(
         http.HTTPStatus.BAD_REQUEST,
@@ -780,10 +791,21 @@ async def _forget_unused_inputs() -> None:
 
 
 def _save(generation_id: str, png: bytes) -> None:
-    """Keeps the picture and a WebP thumbnail of it."""
-    _pictures().mkdir(parents=True, exist_ok=True)
-    (_pictures() / f"{generation_id}.png").write_bytes(png)
-    with Image.open(io.BytesIO(png)) as picture:
+    """Keeps the picture and a WebP thumbnail of it.
+
+    Raises:
+        bloom_sdk.BloomError: It is not a PNG of at most `_PICTURE_PIXELS`,
+            which a model on another machine could send.
+    """
+    try:
+        picture = Image.open(io.BytesIO(png), formats=("PNG",))
+    except (ValueError, OSError, Image.DecompressionBombError) as e:
+        raise _not_a_picture() from e
+    with picture:
+        if picture.width * picture.height > _PICTURE_PIXELS:
+            raise _not_a_picture()
+        _pictures().mkdir(parents=True, exist_ok=True)
+        (_pictures() / f"{generation_id}.png").write_bytes(png)
         picture.thumbnail((_THUMBNAIL_SIDE, _THUMBNAIL_SIDE))
         picture.save(_pictures() / f"{generation_id}.webp", quality=85)
 

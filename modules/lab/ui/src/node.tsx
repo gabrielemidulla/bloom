@@ -30,6 +30,7 @@ import {useBloom} from '@bloom/ui/react';
 import {
   ArrowUpRightIcon,
   CheckIcon,
+  CloudIcon,
   CopyIcon,
   DicesIcon,
   EllipsisIcon,
@@ -1154,10 +1155,28 @@ export function NodeCard({
         </DropdownMenu>
       </header>
       {type.type === 'sd.load_checkpoint' && (
-        <p className="px-4 pt-2.5 pb-1 text-caption text-muted-foreground">
-          {lab.painter
-            ? (lab.painter.model_name ?? lab.painter.model)
-            : 'No image model serves the Lab yet.'}
+        <p className="flex items-center gap-1.5 px-4 pt-2.5 pb-1 text-caption text-muted-foreground">
+          {lab.painter ? (
+            <>
+              <span className="truncate">
+                {lab.painter.model_name ?? lab.painter.model}
+              </span>
+              {/* Named, as in Images: a worker's model may share its name
+                  with one on this machine. */}
+              {lab.painter.provider && (
+                <>
+                  <span className="truncate">· {lab.painter.provider}</span>
+                  <CloudIcon
+                    role="img"
+                    aria-label="Leaves this machine"
+                    className="size-3.5 shrink-0"
+                  />
+                </>
+              )}
+            </>
+          ) : (
+            'No image model serves the Lab yet.'
+          )}
         </p>
       )}
       {outputs.length + beside > 0 && (

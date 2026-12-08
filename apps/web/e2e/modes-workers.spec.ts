@@ -8,12 +8,19 @@ import {expect, test} from './fixtures.ts';
 
 const WORKER = 'gpu:sdxl-e2e-q8';
 
-// The worker and Images' binding are everyone's: remove both after each
-// test, failed or not.
+// The Lab workflow a test made, if any.
+let workflow: string | undefined;
+
+// The worker and the bindings are everyone's: remove them after each test,
+// failed or not, with what the test made.
 test.afterEach(async ({page}) => {
   await page.request.delete('/api/v1/models/roles/images.painter');
   await page.request.delete('/api/v1/models/roles/lab.painter');
   await page.request.delete('/api/v1/models/providers/gpu');
+  if (workflow) {
+    await page.request.delete(`/api/modules/lab/workflows/${workflow}`);
+    workflow = undefined;
+  }
 });
 
 /** Adds the worker, offers its model and binds `role` to it, as an admin. */
@@ -183,6 +190,7 @@ test('a Lab graph runs on a worker’s model, in Advanced', async ({
     },
   });
   expect(made.ok()).toBe(true);
+  workflow = ((await made.json()) as {id: string}).id;
   // What the stand-in model manager was sent, and with which variant.
   const sent = async () =>
     (await (
@@ -193,6 +201,10 @@ test('a Lab graph runs on a worker’s model, in Advanced', async ({
   await page.goto('/m/lab');
   const lab = page.frameLocator('iframe[title="Module"]');
   await lab.getByRole('button', {name: new RegExp(`^${name}`)}).click();
+  // Its model is told apart from a local SDXL Base by its worker.
+  await expect(
+    lab.getByRole('group', {name: 'Load Checkpoint “ckpt”'}),
+  ).toContainText(/SDXL Base\s*· GPU box/);
   await lab.getByRole('button', {name: 'Run', exact: true}).click();
 
   await expect(
@@ -203,6 +215,4 @@ test('a Lab graph runs on a worker’s model, in Advanced', async ({
       .slice(before)
       .map(({model, prompt, variant}) => [model, prompt, variant]),
   ).toEqual([['lab.painter', 'a heron on a worker', WORKER]]);
-  const {id} = (await made.json()) as {id: string};
-  await page.request.delete(`/api/modules/lab/workflows/${id}`);
 });
