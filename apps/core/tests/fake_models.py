@@ -759,6 +759,11 @@ def search_library(request: fastapi.Request) -> dict[str, Any] | Any:
             400, "filter_unsupported", "Civitai cannot sort by updated."
         )
     words = (asked.get("q") or "").lower()
+    # Two searches for the dashboard's paging: "later" has nothing on its
+    # first page but more after it, "again" the same page however far on.
+    paging = words if words in ("later", "again") else None
+    if paging:
+        words = ""
     found = [
         version
         for version, lora in _LORAS.items()
@@ -773,6 +778,13 @@ def search_library(request: fastapi.Request) -> dict[str, Any] | Any:
         key=lambda version: _LORAS[version]["stats"][order], reverse=True
     )
     start = int(asked.get("cursor") or 0)
+    if paging == "later" and "cursor" not in asked:
+        return {"items": [], "next": "0"}
+    if paging == "again":
+        return {
+            "items": [_card(v) for v in found[:_PAGE]],
+            "next": str(start + _PAGE),
+        }
     more = start + _PAGE < len(found)
     return {
         "items": [_card(v) for v in found[start : start + _PAGE]],

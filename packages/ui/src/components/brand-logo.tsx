@@ -2,9 +2,10 @@ import {cn} from '../cn';
 import {MARKS, type BrandName} from './marks';
 
 // Padding is fixed per size: a percentage would follow the parent's width.
+// Small tiles keep little of it, or the mark is too small to recognise.
 const SIZES = {
-  20: 'size-5 rounded-sm p-1',
-  36: 'size-9 rounded-md p-2',
+  20: 'size-5 rounded-sm p-0.5',
+  36: 'size-9 rounded-md p-1.5',
   64: 'size-16 rounded-xl p-3.5',
 };
 

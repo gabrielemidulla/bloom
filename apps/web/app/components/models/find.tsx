@@ -3,6 +3,7 @@ import {
   CircleAlertIcon,
   DownloadIcon,
   HeartIcon,
+  KeyRoundIcon,
   LibraryBigIcon,
   ListFilterIcon,
   SearchIcon,
@@ -10,6 +11,7 @@ import {
   SettingsIcon,
   ThumbsUpIcon,
   Trash2Icon,
+  XIcon,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import {useSearchParams} from 'react-router';
@@ -36,10 +38,20 @@ import {
   SelectValue,
   Skeleton,
   Tooltip,
+  useAdvanced,
   useConfirm,
 } from '@bloom/ui';
 import {EmptyState, ErrorState, SectionLabel} from '@bloom/ui/page';
 import {useDebounced} from '~/components/chats';
+import {
+  cardsOf,
+  type LoraType,
+  type Period,
+  readFind,
+  type Sort,
+  SORTS_OF,
+  type Source,
+} from '~/components/models/find-params';
 import {
   importOf,
   importProgress,
@@ -63,11 +75,6 @@ import type {LibraryCard, LibraryEntry, LibraryImport} from '~/data/types';
 import {ApiError} from '~/data/types';
 import {formatBytes, formatCount, formatRelative} from '~/lib/format';
 
-type Source = LibraryCard['source'];
-type Sort = NonNullable<LibraryFilters['sort']>;
-type Period = NonNullable<LibraryFilters['period']>;
-type LoraType = NonNullable<LibraryFilters['lora_type']>;
-
 const SOURCE_OPTIONS = (Object.keys(SOURCES) as Source[]).map(value => ({
   value,
   label: SOURCES[value],
@@ -80,11 +87,6 @@ const SORTS: Record<Sort, string> = {
   trending: 'Trending',
   newest: 'Newest',
   updated: 'Recently updated',
-};
-// The orders each source has; Civitai keeps no time of last change.
-const SORTS_OF: Record<Source, Sort[]> = {
-  civitai: ['downloads', 'likes', 'trending', 'newest'],
-  hf: ['downloads', 'likes', 'trending', 'newest', 'updated'],
 };
 // Civitai only: Hugging Face counts downloads over the last 30 days.
 const PERIODS: Record<Period, string> = {
@@ -119,9 +121,6 @@ const facts = (card: {family_name?: string | null; bytes?: number | null}) =>
     .filter(Boolean)
     .join(' · ');
 
-const isOf = <T extends string>(values: readonly T[], value: string | null) =>
-  values.includes(value as T) ? (value as T) : undefined;
-
 /** A count at a glance, said in full to a screen reader. */
 function Stat({
   icon: Icon,
@@ -143,7 +142,7 @@ function Stat({
 }
 
 /** Downloads, likes and when it last changed, as the source counts them. */
-export function CardStats({card}: {card: LibraryCard}) {
+function CardStats({card}: {card: LibraryCard}) {
   const hf = card.source === 'hf';
   const stats = [
     typeof card.downloads === 'number' && (
@@ -245,16 +244,33 @@ function SearchProblem({error, retry}: {error: Error; retry: () => void}) {
 }
 
 /**
- * The next page, loaded as it comes into view; a button too, for the
- * keyboard and for a browser that does not say what is in view.
+ * The next page, loaded as it comes into view while pages keep adding
+ * cards; a button too, for the keyboard, for a browser that does not say
+ * what is in view, and after a page that added nothing, so a source that
+ * keeps sending empty pages is not asked again and again unseen.
  */
-function LoadMore({loading, onLoad}: {loading: boolean; onLoad: () => void}) {
+function LoadMore({
+  loading,
+  auto,
+  label = 'Load more',
+  onLoad,
+}: {
+  loading: boolean;
+  auto: boolean;
+  label?: string;
+  onLoad: () => void;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const load = useRef(onLoad);
   load.current = onLoad;
   useEffect(() => {
     const node = ref.current;
-    if (!node || loading || typeof IntersectionObserver === 'undefined') {
+    if (
+      !node ||
+      loading ||
+      !auto ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
       return;
     }
     // The page scrolls inside the layout, not the window: only with it as
@@ -269,11 +285,11 @@ function LoadMore({loading, onLoad}: {loading: boolean; onLoad: () => void}) {
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [loading]);
+  }, [loading, auto]);
   return (
     <div ref={ref} className="flex justify-center">
       <Button variant="secondary" disabled={loading} onClick={onLoad}>
-        {loading ? 'Loading' : 'Load more'}
+        {loading ? 'Loading' : label}
       </Button>
     </div>
   );
@@ -297,8 +313,25 @@ function Results({
       <SearchProblem error={search.error} retry={() => void search.refetch()} />
     );
   }
-  const cards = search.data.pages.flatMap(page => page.items);
-  if (!cards.length) {
+  const {cards, grew} = cardsOf(search.data.pages);
+  const more = search.hasNextPage && !search.isFetchNextPageError;
+  if (!cards.length && more) {
+    // Nothing Bloom can use yet, but the source has more to look through.
+    return (
+      <div className="space-y-4 py-10 text-center">
+        <p className="text-muted-foreground">
+          Nothing Bloom can use on {SOURCES[filters.source!]} so far.
+        </p>
+        <LoadMore
+          loading={search.isFetching}
+          auto={false}
+          label="Keep looking"
+          onLoad={() => void search.fetchNextPage()}
+        />
+      </div>
+    );
+  }
+  if (!cards.length && !search.isFetchNextPageError) {
     return (
       <EmptyState
         icon={<SearchXIcon />}
@@ -331,12 +364,65 @@ function Results({
           retry={() => void search.fetchNextPage()}
         />
       )}
-      {search.hasNextPage && !search.isFetchNextPageError && (
+      {more && (
         <LoadMore
           loading={search.isFetching}
+          auto={grew}
           onLoad={() => void search.fetchNextPage()}
         />
       )}
+    </div>
+  );
+}
+
+// Kept for the tab's session: the hint is not worth seeing again until
+// the next visit.
+const HINT_DISMISSED = 'bloom.find.civitai-key-hint';
+
+/**
+ * For an admin with no Civitai key: Civitai lets many of its files go
+ * only to people signed in, which a card cannot say until it is opened.
+ */
+function KeyHint({onAdd}: {onAdd: () => void}) {
+  const [shown, setShown] = useState(() => {
+    try {
+      return sessionStorage.getItem(HINT_DISMISSED) === null;
+    } catch {
+      return true;
+    }
+  });
+  if (!shown) return null;
+  function dismiss() {
+    setShown(false);
+    try {
+      sessionStorage.setItem(HINT_DISMISSED, '1');
+    } catch {
+      // Without storage it comes back on the next visit, no more.
+    }
+  }
+  // Its own margin, not the page's gap: it belongs to the results below.
+  return (
+    <div className="mb-4 flex items-start gap-2 text-caption text-muted-foreground">
+      <KeyRoundIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <p className="min-w-0">
+        Many Civitai LoRAs can only be added with a Civitai key.{' '}
+        <button
+          type="button"
+          onClick={onAdd}
+          className="font-medium text-foreground underline-offset-4 hover:underline"
+        >
+          Add a key
+        </button>
+      </p>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label="Hide this hint"
+        className="-my-1.5 ml-auto"
+        onClick={dismiss}
+      >
+        <XIcon />
+      </Button>
     </div>
   );
 }
@@ -560,27 +646,11 @@ function TextFilter({
 /**
  * The search as the address keeps it, so it can be shared and outlives a
  * reload: `source`, `q`, `family`, `sort`, `period`, `tag`, `creator` and
- * `type`. A value a source lacks is read as unset.
+ * `type`, read as `readFind` says.
  */
 function useFindParams() {
   const [params, setParams] = useSearchParams();
-  const source = isOf(['civitai', 'hf'] as const, params.get('source'));
-  const at = source ?? 'civitai';
-  const civitai = at === 'civitai';
-  const read = {
-    source: at,
-    q: params.get('q') ?? '',
-    family: params.get('family') ?? undefined,
-    sort: isOf(SORTS_OF[at], params.get('sort')),
-    period: civitai
-      ? isOf(Object.keys(PERIODS) as Period[], params.get('period'))
-      : undefined,
-    tag: params.get('tag') ?? '',
-    creator: params.get('creator') ?? '',
-    type: civitai
-      ? isOf(['lora', 'locon', 'dora'] as const, params.get('type'))
-      : undefined,
-  };
+  const read = readFind(params, useAdvanced());
   function set(change: Record<string, string | undefined>) {
     setParams(
       previous => {
@@ -619,12 +689,19 @@ export function FindTab() {
   const [asked, set] = useFindParams();
   const {source, family} = asked;
   // Typed here, and in the address once typing pauses.
-  const [query, setQuery] = useState(asked.q);
-  const [tag, setTag] = useState(asked.tag);
-  const [creator, setCreator] = useState(asked.creator);
+  const [query, setQuery] = useState(asked.q ?? '');
+  const [tag, setTag] = useState(asked.tag ?? '');
+  const [creator, setCreator] = useState(asked.creator ?? '');
   const q = useDebounced(query.trim(), SEARCH_DELAY_MS);
-  const typedTag = useDebounced(tag.trim(), SEARCH_DELAY_MS);
+  // A tag starts with a letter or digit: what comes before is dropped.
+  const typedTag = useDebounced(
+    tag.replace(/^[ .-]+/, '').trim(),
+    SEARCH_DELAY_MS,
+  );
   const typedCreator = useDebounced(creator.trim(), SEARCH_DELAY_MS);
+  // What typing last put in the address, to tell it from a change made
+  // elsewhere (back, a link) that the fields then follow.
+  const written = useRef({q: asked.q, tag: asked.tag, creator: asked.creator});
   const [showAdded, setShowAdded] = useState(false);
   const [open, setOpen] = useState<LibraryCard>();
   const [editing, setEditing] = useState(false);
@@ -643,18 +720,33 @@ export function FindTab() {
   const running = pending.filter(found => found.status === 'running').length;
 
   useEffect(() => {
-    set({q, tag: typedTag, creator: typedCreator});
+    const typed = {
+      q: q || undefined,
+      tag: typedTag || undefined,
+      creator: typedCreator || undefined,
+    };
+    written.current = typed;
+    set(typed);
     // Not on `set`: it changes with the address, which this sets.
   }, [q, typedTag, typedCreator]);
 
+  useEffect(() => {
+    if (asked.q !== written.current.q) setQuery(asked.q ?? '');
+    if (asked.tag !== written.current.tag) setTag(asked.tag ?? '');
+    if (asked.creator !== written.current.creator) {
+      setCreator(asked.creator ?? '');
+    }
+    written.current = {q: asked.q, tag: asked.tag, creator: asked.creator};
+  }, [asked.q, asked.tag, asked.creator]);
+
   const filters: LibraryFilters = {
     source,
-    q: asked.q || undefined,
+    q: asked.q,
     family,
     sort: asked.sort,
     period: asked.period,
-    tag: asked.tag.replace(/^[ .-]+/, '') || undefined,
-    creator: asked.creator || undefined,
+    tag: asked.tag,
+    creator: asked.creator,
     lora_type: asked.type,
   };
   const narrowed = [asked.tag, asked.creator, asked.type].filter(
@@ -708,6 +800,7 @@ export function FindTab() {
               type="search"
               aria-label="Search LoRAs"
               placeholder="Search LoRAs"
+              maxLength={100}
               value={query}
               onChange={event => {
                 setQuery(event.target.value);
@@ -812,13 +905,16 @@ export function FindTab() {
               </PopoverContent>
             </Popover>
             {filtered && (
+              // On a phone an icon, so the filters stay on one row.
               <Button
                 variant="ghost"
                 size="sm"
-                className="shrink-0"
+                aria-label="Clear filters"
+                className="shrink-0 max-sm:size-8 max-sm:px-0"
                 onClick={() => clear(false)}
               >
-                Clear filters
+                <XIcon className="sm:hidden" />
+                <span className="max-sm:hidden">Clear filters</span>
               </Button>
             )}
           </div>
@@ -855,6 +951,9 @@ export function FindTab() {
       ) : (
         <div className="space-y-8">
           {running > 0 && <Imports imports={pending} />}
+          {civitai && manage && settings && !settings.civitai_key && (
+            <KeyHint onAdd={() => setEditing(true)} />
+          )}
           <Results
             filters={filters}
             onOpen={setOpen}

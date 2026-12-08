@@ -5,7 +5,8 @@ import {ADMIN, expect, test} from './fixtures.ts';
 // The model manager is core's test fake: a Civitai search finds Paper Cut
 // (already added), Film Grain, Ink Wash (blurred), Clay Figures (refused)
 // and, on a second page, four more, Screen Legend a real person and Night
-// Market one Civitai gives only with a key, most downloaded first. Hugging
+// Market one Civitai gives only with a key, most downloaded first; "later"
+// finds nothing on its first page, "again" the same page every time. Hugging
 // Face is always busy. An import moves a step each time the imports are
 // listed.
 
@@ -162,6 +163,110 @@ test('the order and filters are in the address and are cleared at once', async (
   await expect(page.getByRole('button', {name: 'Clear filters'})).toHaveCount(
     0,
   );
+});
+
+test('a shared link sets only filters the page shows', async ({page, mode}) => {
+  const searched: URL[] = [];
+  page.on('request', sent => {
+    if (sent.url().includes('/library/search'))
+      searched.push(new URL(sent.url()));
+  });
+  // A tag Civitai would refuse, and a kind of LoRA Simple has no control for.
+  await page.goto('/models?tab=find&creator=lumen&tag=-x&type=dora');
+  await expect(card(page, 'Film Grain')).toBeVisible();
+  await expect(card(page, 'Paper Cut')).toHaveCount(0);
+  await expect(
+    page.getByRole('button', {
+      name: {simple: 'Filters, 1 set', advanced: 'Filters, 2 set'}[mode],
+    }),
+  ).toBeVisible();
+  const asked = searched.at(-1)!.searchParams;
+  expect(asked.get('creator')).toBe('lumen');
+  expect(asked.get('tag')).toBeNull();
+  expect(asked.get('lora_type')).toBe({simple: null, advanced: 'dora'}[mode]);
+});
+
+test('the search field follows the address back and forward', async ({
+  page,
+}) => {
+  await page.goto('/models?tab=find&q=ink');
+  const field = page.getByRole('searchbox', {name: 'Search LoRAs'});
+  await expect(field).toHaveValue('ink');
+  await page.evaluate(() => {
+    history.pushState(history.state, '', '/models?tab=find&q=film');
+    history.pushState(history.state, '', '/models?tab=find&q=clay');
+  });
+  await page.goBack();
+  await expect(field).toHaveValue('film');
+  await expect(card(page, 'Film Grain')).toBeVisible();
+  await expect(card(page, 'Ink Wash')).toHaveCount(0);
+});
+
+test('a first page with nothing yet offers to keep looking', async ({page}) => {
+  await page.goto('/models?tab=find&q=later');
+  await expect(
+    page.getByText('Nothing Bloom can use on Civitai so far.'),
+  ).toBeVisible();
+  await expect(page.getByText('No LoRAs match')).toHaveCount(0);
+  await page.getByRole('button', {name: 'Keep looking'}).click();
+  await expect(card(page, 'Film Grain')).toBeVisible();
+});
+
+test('scrolling stops loading at a page that added nothing', async ({page}) => {
+  let searches = 0;
+  page.on('request', sent => {
+    if (sent.url().includes('/library/search')) searches++;
+  });
+  // The stand-in sends the same four however far it is asked.
+  await page.goto('/models?tab=find&q=again');
+  await expect(card(page, 'Film Grain')).toBeVisible();
+  await loadMore(page);
+  await expect.poll(() => searches).toBe(2);
+  await loadMore(page);
+  await page.waitForTimeout(1000);
+  expect(searches).toBe(2);
+  // Each card once, though two pages listed it.
+  await expect(card(page, 'Film Grain')).toHaveCount(1);
+  await page.getByRole('button', {name: 'Load more'}).click();
+  await expect.poll(() => searches).toBe(3);
+});
+
+test('an admin without a Civitai key is told what one is for', async ({
+  page,
+}) => {
+  const hint = page.getByText(
+    'Many Civitai LoRAs can only be added with a Civitai key.',
+  );
+  await openFind(page);
+  await expect(hint).toBeVisible();
+  await page.getByRole('button', {name: 'Add a key'}).click();
+  await expect(
+    page.getByRole('dialog').getByLabel('Civitai API key'),
+  ).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('radio', {name: 'Hugging Face'}).click();
+  await expect(hint).toHaveCount(0);
+  await page.getByRole('radio', {name: 'Civitai'}).click();
+  await page.getByRole('button', {name: 'Hide this hint'}).click();
+  await expect(hint).toHaveCount(0);
+  // Hidden for the rest of the visit.
+  await page.reload();
+  await expect(card(page, 'Film Grain')).toBeVisible();
+  await expect(hint).toHaveCount(0);
+});
+
+test('an admin with a Civitai key is not told to add one', async ({page}) => {
+  await settle(page, {civitai_key: 'a-civitai-key'});
+  try {
+    await openFind(page);
+    await expect(card(page, 'Film Grain')).toBeVisible();
+    await expect(
+      page.getByText('Many Civitai LoRAs can only be added', {exact: false}),
+    ).toHaveCount(0);
+  } finally {
+    await settle(page, {civitai_key: ''});
+  }
 });
 
 test('each source offers only the orders and filters it has', async ({
@@ -424,6 +529,11 @@ test('someone who may not manage models is asked to find an admin', async ({
   await openFind(page);
   await expect(
     page.getByRole('button', {name: 'Library settings'}),
+  ).toHaveCount(0);
+  // Only an admin can add a key: a member is not told about one.
+  await expect(card(page, 'Film Grain')).toBeVisible();
+  await expect(
+    page.getByText('Many Civitai LoRAs can only be added', {exact: false}),
   ).toHaveCount(0);
   await card(page, 'Film Grain').click();
   const sheet = page.getByRole('dialog');

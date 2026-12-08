@@ -1659,7 +1659,10 @@ class Library:
         async with self._stream(
             source, url, {}, params=params, timeout=_METADATA_TIMEOUT
         ) as reply:
-            await reply.aread()
+            try:
+                await reply.aread()
+            except httpx.HTTPError as error:
+                raise _unreachable(source, error) from error
         return reply
 
     @contextlib.asynccontextmanager

@@ -53,10 +53,15 @@ export function formatRelative(iso: string): string {
   return 'just now';
 }
 
+/**
+ * `Jun 18, 2025`, the day as the server dated it: in UTC, so a date-only
+ * one (midnight UTC) is not the day before west of Greenwich.
+ */
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
+    timeZone: 'UTC',
   });
 }
