@@ -41,18 +41,21 @@ const KEYS: Array<{
   key: Key;
   source: keyof typeof KEY_PAGES;
   label: string;
+  get: string;
   hint: string;
 }> = [
   {
     key: 'civitai_key',
     source: 'civitai',
     label: 'Civitai API key',
+    get: 'Get a key',
     hint: 'For files Civitai gives only to people signed in.',
   },
   {
     key: 'hf_token',
     source: 'hf',
     label: 'Hugging Face token',
+    get: 'Get a token',
     hint: 'For gated files whose licence you accepted.',
   },
 ];
@@ -89,6 +92,7 @@ function InfoHint({about, children}: {about: string; children: string}) {
 /** A key: whether one is set, where to get one, and a field for a new one. */
 function KeyField({
   label,
+  get,
   hint,
   source,
   set,
@@ -97,6 +101,8 @@ function KeyField({
   removing,
 }: {
   label: string;
+  /** The link to the source's page that makes one. */
+  get: string;
   hint: string;
   source: keyof typeof KEY_PAGES;
   set: boolean;
@@ -130,7 +136,7 @@ function KeyField({
         rel="noreferrer"
         className="col-span-2 row-start-3 inline-flex items-center gap-1 justify-self-start text-caption text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:justify-self-end"
       >
-        Get a key
+        {get}
         <ArrowUpRightIcon aria-hidden className="size-3.5" />
       </a>
       <div className="col-span-2 row-start-2 flex items-center gap-2">
@@ -257,16 +263,17 @@ function SettingsForm({
             Keys
           </h3>
           <InfoHint about="keys">
-            Find works without them. Keys are stored encrypted, sent only to
+            Find works without them. They are stored encrypted, sent only to
             their own site, and never shown again.
           </InfoHint>
         </div>
-        {KEYS.map(({key, source, label, hint}) => (
+        {KEYS.map(({key, source, label, get, hint}) => (
           <KeyField
             key={key}
             name={key}
             source={source}
             label={label}
+            get={get}
             hint={hint}
             set={settings[key]}
             removing={update.isPending}
