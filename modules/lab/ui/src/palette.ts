@@ -25,6 +25,10 @@ export const CATEGORIES: NodeType['category'][] = [
   'Image',
   'Mask',
   'Utilities',
+  'Custom Scripts',
+  'Essentials',
+  'KJNodes',
+  'WAS Suite',
 ];
 
 /** What the menu shows for a query in one set. */

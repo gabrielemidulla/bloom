@@ -28,9 +28,12 @@ import pydantic
 
 import executor
 import media
+import packs
 import runlog
 import starters
 import workflow
+
+packs.register()
 
 # Runs that may wait for a person's one working run.
 _WAITING_PER_USER = 3
