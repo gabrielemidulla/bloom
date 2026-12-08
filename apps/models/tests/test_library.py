@@ -4,7 +4,10 @@ Civitai and Hugging Face are recorded answers (`fixtures/sources`), served
 by `Sources`; the files are LoRAs rebuilt from recorded tensor tables.
 """
 
+import asyncio
 import collections
+from collections.abc import AsyncIterator
+import concurrent.futures
 import contextlib
 import copy
 import dataclasses
@@ -362,22 +365,88 @@ def test_search_asks_at_most_three_times_and_says_where_it_stopped(
     assert page["next"] == "c"
 
 
-def test_search_keeps_what_it_found_when_the_source_slows_it_down(
-    client: testclient.TestClient, network: conftest.FakeNetwork
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.Response(429, headers={"Retry-After": "30"}),
+        httpx.Response(500),
+        httpx.ConnectError("no route to host"),
+    ],
+)
+def test_search_keeps_what_it_found_when_a_later_call_fails(
+    client: testclient.TestClient,
+    network: conftest.FakeNetwork,
+    failure: httpx.Response | Exception,
 ) -> None:
     found = Sources()
 
-    def busy_after_one(request: httpx.Request) -> httpx.Response | None:
-        if "cursor" in request.url.params:
-            return httpx.Response(429, headers={"Retry-After": "30"})
-        return found(request)
+    def fails_after_one(request: httpx.Request) -> httpx.Response | None:
+        if "cursor" not in request.url.params:
+            return found(request)
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
 
-    network.sources = busy_after_one
+    network.sources = fails_after_one
 
     page = client.get("/library/search").json()
 
     assert len(page["items"]) == 1
+    # The cursor that failed: the next page asks it again.
     assert page["next"] == "102572|10660|229213"
+
+
+def test_search_stops_when_the_source_hands_back_the_same_cursor(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    cursor = sources.search["metadata"]["nextCursor"]
+    sources.pages[cursor] = {"items": [], "metadata": {"nextCursor": cursor}}
+
+    page = client.get("/library/search").json()
+
+    assert len(sources.requests) == 2
+    assert page["next"] is None
+
+
+def test_searches_ask_the_source_two_at_a_time(
+    client: testclient.TestClient,
+    network: conftest.FakeNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = Sources()
+    at_once = []
+    asking = 0
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        nonlocal asking
+        asking += 1
+        at_once.append(asking)
+        await asyncio.sleep(0.05)
+        asking -= 1
+        return found(request) or httpx.Response(404)
+
+    original = conftest.FakeNetwork.__call__
+
+    async def routed(
+        self: conftest.FakeNetwork, request: httpx.Request
+    ) -> httpx.Response:
+        if request.url.host == "civitai.com":
+            return await slow(request)
+        return await original(self, request)
+
+    del network  # Answered through its class, below.
+    monkeypatch.setattr(conftest.FakeNetwork, "__call__", routed)
+
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        replies = list(
+            pool.map(
+                lambda q: client.get("/library/search", params={"q": q}),
+                ["a", "b", "c", "d", "e"],
+            )
+        )
+
+    assert all(reply.status_code == 200 for reply in replies)
+    assert max(at_once) <= 2
 
 
 @pytest.mark.parametrize(
@@ -1033,6 +1102,86 @@ def test_a_file_civitai_gives_only_to_people_signed_in_needs_a_key(
     assert not any("/download/" in r.url.path for r in sources.requests)
 
 
+def test_the_probe_of_a_download_is_kept_a_while(
+    client: testclient.TestClient, sources: Sources
+) -> None:
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+    sources.download_status = 401
+
+    for _ in range(3):
+        offer = client.get(f"/library/sources/civitai/versions/{version}")
+        assert offer.json()["refusal"]["code"] == "key_required"
+
+    probes = [r for r in sources.requests if "/download/" in r.url.path]
+    assert len(probes) == 1
+    assert probes[0].headers["range"] == "bytes=0-0"
+    assert "authorization" not in probes[0].headers
+
+
+@pytest.mark.parametrize(
+    ("status", "peer"),
+    [
+        # Forbidden is not "sign in": the import says what it is.
+        (403, None),
+        # An answer from this machine's network says nothing.
+        (401, "10.0.0.2"),
+    ],
+)
+def test_the_probe_refuses_only_civitais_own_401(
+    client: testclient.TestClient,
+    sources: Sources,
+    network: conftest.FakeNetwork,
+    status: int,
+    peer: str | None,
+) -> None:
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+
+    def download(request: httpx.Request) -> httpx.Response | None:
+        if "/download/" in request.url.path:
+            return httpx.Response(
+                status,
+                extensions={"network_stream": _Peer(peer)} if peer else {},
+            )
+        return sources(request)
+
+    network.sources = download
+
+    offer = client.get(f"/library/sources/civitai/versions/{version}").json()
+
+    assert offer["refusal"] is None
+
+
+def test_a_stalled_probe_refuses_nothing(
+    client: testclient.TestClient,
+    sources: Sources,
+    network: conftest.FakeNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(library, "_PROBE_SECONDS", 0.05)
+    version = sources.add_civitai(loras.lora("lora-sdxl"))
+
+    async def stalled(request: httpx.Request) -> httpx.Response:
+        if "/download/" in request.url.path:
+            await asyncio.sleep(5)
+        return sources(request)
+
+    original = conftest.FakeNetwork.__call__
+
+    async def routed(
+        self: conftest.FakeNetwork, request: httpx.Request
+    ) -> httpx.Response:
+        if request.url.host == "civitai.com":
+            return await stalled(request)
+        return await original(self, request)
+
+    del network
+    monkeypatch.setattr(conftest.FakeNetwork, "__call__", routed)
+
+    offer = client.get(f"/library/sources/civitai/versions/{version}").json()
+
+    assert offer["refusal"] is None
+
+
 def test_a_gated_repository_needs_a_token(
     client: testclient.TestClient, sources: Sources
 ) -> None:
@@ -1079,6 +1228,43 @@ def test_thumbnails_are_reencoded_and_blurred_unless_pg(
     assert sharp.format == "WEBP"
     assert sharp.convert("L").getpixel((4, 16)) < 32
     assert client.get(f"/library/thumbnails/{'0' * 32}").status_code == 404
+
+
+def test_a_stalled_picture_gives_up_its_place(
+    client: testclient.TestClient,
+    sources: Sources,
+    network: conftest.FakeNetwork,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(library, "_FETCH_SECONDS", 0.1)
+    cards = [
+        card
+        for card in client.get(
+            "/library/search", params={"family": "sdxl"}
+        ).json()["items"]
+        if card["thumbnail"]
+    ]
+
+    async def never() -> AsyncIterator[bytes]:
+        await asyncio.sleep(3600)
+        yield b""
+
+    def stalled(request: httpx.Request) -> httpx.Response | None:
+        if request.url.host == "image.civitai.com":
+            return httpx.Response(200, content=never())
+        return sources(request)
+
+    network.sources = stalled
+    # More stalled pictures than there are places: each gives up in time.
+    replies = [
+        client.get(f"/library/thumbnails/{cards[0]['thumbnail']}")
+        for _ in range(library._FETCHES + 1)
+    ]
+    network.sources = sources
+    after = client.get(f"/library/thumbnails/{cards[0]['thumbnail']}")
+
+    assert {reply.json()["code"] for reply in replies} == {"source_error"}
+    assert after.status_code == 200
 
 
 def test_a_picture_not_rated_yet_counts_as_r(

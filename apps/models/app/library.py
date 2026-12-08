@@ -101,8 +101,20 @@ _THUMBNAILS_KNOWN = 4096
 _THUMBNAIL_PIXELS = 4096 * 4096
 # Pictures decoded at once: their RAM is outside the ledger.
 _DECODES = 2
-# Pictures fetched from the source at once: a page shows up to 100.
+# Pictures fetched from the source at once, a page showing up to 100,
+# and the seconds one may take: a stalled one frees its place.
 _FETCHES = 4
+_FETCH_SECONDS = 20.0
+# Searches asking a source at once, across everyone.
+_SEARCHES = 2
+# What a request for metadata may take: a source that stops answering
+# fails it rather than holding a search's place.
+_METADATA_TIMEOUT = httpx.Timeout(10, read=30)
+# The probe of a Civitai download: how long it may take, how long its
+# answer is kept, and how many answers are.
+_PROBE_SECONDS = 5.0
+_PROBE_KEPT_SECONDS = 300.0
+_PROBES_KEPT = 1024
 _BLUR = 24
 # Seconds to wait when a source asks to slow down without saying, and the
 # most Bloom passes on.
@@ -543,6 +555,10 @@ class Library:
         self._encoded: dict[tuple[str, bool], bytes] = {}
         self._decoding = asyncio.Semaphore(_DECODES)
         self._fetching = asyncio.Semaphore(_FETCHES)
+        self._searching = asyncio.Semaphore(_SEARCHES)
+        # By Civitai version: until when its answer to the probe holds, and
+        # whether the file needs a signed-in account.
+        self._sign_in: dict[str, tuple[float, bool]] = {}
         self._shapes: dict[str, lora.Shape] = {}
         self._bases: dict[str, list[tensors.Header]] = {}
         # By the file's SHA-256: an entry id can come back with another file.
@@ -683,19 +699,23 @@ class Library:
         )
         found: dict[str, LibraryCard] = {}
         cursor = search.cursor
-        for call in range(_CALLS):
-            try:
-                page = await fetch(search, families, cursor)
-            except problems.ProblemError as problem:
-                # What was found stands; the cursor asks again from here.
-                if call and problem.problem.code == "source_rate_limited":
+        # A page may ask the source three times: how many pages ask at once
+        # is bounded, so no one can multiply what Bloom asks of a source.
+        async with self._searching:
+            for call in range(_CALLS):
+                try:
+                    page = await fetch(search, families, cursor)
+                except problems.ProblemError:
+                    # What was found stands; the cursor asks again from here.
+                    if call:
+                        break
+                    raise
+                for card in page.items:
+                    found.setdefault(card.id, card)
+                # A source that hands back the cursor it was given is done.
+                cursor = page.next if page.next != cursor else None
+                if cursor is None or len(found) >= _ENOUGH:
                     break
-                raise
-            for card in page.items:
-                found.setdefault(card.id, card)
-            cursor = page.next
-            if cursor is None or len(found) >= _ENOUGH:
-                break
         return LibraryPage(items=list(found.values()), next=cursor)
 
     async def offer(self, source: Source, version: str) -> LibraryOffer:
@@ -921,21 +941,18 @@ class Library:
 
         Its creator may ask for that, and only the download says so: asked
         for its first byte without a key, it answers 401, not a redirect.
-        Nothing is followed and nothing is sent but the address.
+        Nothing is followed, read or sent but the address, and the answer
+        is kept a few minutes. Any other answer, or none, refuses nothing
+        here: an import says what goes wrong, if anything does.
         """
-        request = self._client.build_request(
-            "GET",
-            f"{CIVITAI}/api/download/models/{version_id}",
-            headers={"Range": "bytes=0-0"},
-        )
-        try:
-            reply = await self._client.send(request, follow_redirects=False)
-        except httpx.HTTPError:
-            return None  # An import says what went wrong, if anything does.
-        if reply.status_code not in (
-            httpx.codes.UNAUTHORIZED,
-            httpx.codes.FORBIDDEN,
-        ):
+        now = asyncio.get_running_loop().time()
+        kept = self._sign_in.get(version_id)
+        if kept is None or kept[0] < now:
+            kept = (now + _PROBE_KEPT_SECONDS, await self._probe(version_id))
+            if len(self._sign_in) >= _PROBES_KEPT:
+                self._sign_in.pop(next(iter(self._sign_in)))
+            self._sign_in[version_id] = kept
+        if not kept[1]:
             return None
         return LibraryRefusal(
             code="key_required",
@@ -943,6 +960,27 @@ class Library:
             "download it. An admin adds a Civitai API key in Models › Find "
             "› Settings, then it can be added.",
         )
+
+    async def _probe(self, version_id: str) -> bool:
+        """Whether Civitai answers a keyless download of a version with 401."""
+        request = self._client.build_request(
+            "GET",
+            f"{CIVITAI}/api/download/models/{version_id}",
+            headers={"Range": "bytes=0-0"},
+        )
+        try:
+            async with asyncio.timeout(_PROBE_SECONDS):
+                reply = await self._client.send(
+                    request, stream=True, follow_redirects=False
+                )
+                await reply.aclose()
+        except (httpx.HTTPError, TimeoutError):
+            return False
+        # Held to `_stream`'s rule: an answer from this machine or its
+        # network, or not over https, says nothing.
+        if request.url.scheme != "https" or _private_peer(reply):
+            return False
+        return reply.status_code == httpx.codes.UNAUTHORIZED
 
     async def _hf_search(
         self,
@@ -1574,14 +1612,20 @@ class Library:
         if (thumbnail_id, blur) in self._encoded:
             return self._encoded[thumbnail_id, blur]
         raw = bytearray()
-        async with (
-            self._fetching,
-            self._stream("civitai", url, {}, keyless=True) as reply,
-        ):
-            async for chunk in reply.aiter_bytes(_CHUNK):
-                raw += chunk
-                if len(raw) > _THUMBNAIL_BYTES:
-                    raise _picture_unreadable()
+        try:
+            async with (
+                self._fetching,
+                asyncio.timeout(_FETCH_SECONDS),
+                self._stream("civitai", url, {}, keyless=True) as reply,
+            ):
+                async for chunk in reply.aiter_bytes(_CHUNK):
+                    raw += chunk
+                    if len(raw) > _THUMBNAIL_BYTES:
+                        raise _picture_unreadable()
+        except TimeoutError as error:
+            raise _source_error(
+                "civitai", "took too long to send a picture"
+            ) from error
         async with self._decoding:
             encoded = await asyncio.to_thread(_encode, bytes(raw), blur)
         if len(self._encoded) >= _THUMBNAILS_KEPT:
@@ -1612,7 +1656,9 @@ class Library:
         url: str,
         params: list[tuple[str, str | int]] | None = None,
     ) -> httpx.Response:
-        async with self._stream(source, url, {}, params=params) as reply:
+        async with self._stream(
+            source, url, {}, params=params, timeout=_METADATA_TIMEOUT
+        ) as reply:
             await reply.aread()
         return reply
 
@@ -1625,6 +1671,7 @@ class Library:
         *,
         params: list[tuple[str, str | int]] | None = None,
         keyless: bool = False,
+        timeout: httpx.Timeout | None = None,
     ) -> AsyncIterator[httpx.Response]:
         """A response, following redirects by hand.
 
@@ -1643,8 +1690,10 @@ class Library:
                 asks to slow down, or has no such thing.
         """
         keys = {} if keyless else self._keys()
+        # A file's download reads for as long as it takes; metadata does not.
+        limits = {"timeout": timeout} if timeout else {}
         request = self._client.build_request(
-            "GET", url, params=params, headers=headers
+            "GET", url, params=params, headers=headers, **limits
         )
         for hop in range(_REDIRECTS + 1):
             host = request.url.host
@@ -1674,6 +1723,7 @@ class Library:
                         for k, v in request.headers.items()
                         if k.lower() in ("range", "user-agent", "accept")
                     },
+                    **limits,
                 )
                 continue
             try:
