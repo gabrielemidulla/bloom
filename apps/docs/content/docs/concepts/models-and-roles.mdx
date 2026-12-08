@@ -97,7 +97,7 @@ Find works without any key: searching, sorting, filtering and most files need no
 - **Civitai**, for a file whose creator lets only people signed in download it (many popular LoRAs). Bloom checks this when you open the result, and says so in place of Add. Make a key at [civitai.com](https://civitai.com/user/account), **Account settings › API keys › Add API key**.
 - **Hugging Face**, for a gated repository: first accept its licence on its page, signed in to Hugging Face, then make a token at [huggingface.co](https://huggingface.co/settings/tokens), **Settings › Access tokens › Create new token**, of type **Read**.
 
-An admin pastes it in **Models › Find › Settings** (the gear). It is stored encrypted with `BLOOM_SECRET_KEY`, never shown again, and sent only to its own site (civitai.com or huggingface.co) over https, never to the storage services their files are served from. Searching needs no key: Hugging Face allows an address without one 500 requests every five minutes, far more than browsing uses, and if a source does ask Bloom to slow down, Find says how long to wait.
+Until a Civitai key is set, Find reminds an admin, above Civitai's results, with a link to the key field; it can be hidden until the next visit. An admin pastes it in **Models › Find › Settings** (the gear). It is stored encrypted with `BLOOM_SECRET_KEY`, never shown again, and sent only to its own site (civitai.com or huggingface.co) over https, never to the storage services their files are served from. Searching needs no key: Hugging Face allows an address without one 500 requests every five minutes, far more than browsing uses, and if a source does ask Bloom to slow down, Find says how long to wait.
 
 ## Next
 

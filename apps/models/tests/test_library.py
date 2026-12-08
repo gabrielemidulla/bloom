@@ -371,18 +371,26 @@ def test_search_asks_at_most_three_times_and_says_where_it_stopped(
         httpx.Response(429, headers={"Retry-After": "30"}),
         httpx.Response(500),
         httpx.ConnectError("no route to host"),
+        "silent",
     ],
 )
 def test_search_keeps_what_it_found_when_a_later_call_fails(
     client: testclient.TestClient,
     network: conftest.FakeNetwork,
-    failure: httpx.Response | Exception,
+    failure: httpx.Response | Exception | str,
 ) -> None:
     found = Sources()
+
+    async def silent() -> AsyncIterator[bytes]:
+        # What httpx raises when the read timeout passes mid-body.
+        raise httpx.ReadTimeout("no answer")
+        yield b""
 
     def fails_after_one(request: httpx.Request) -> httpx.Response | None:
         if "cursor" not in request.url.params:
             return found(request)
+        if failure == "silent":
+            return httpx.Response(200, content=silent())
         if isinstance(failure, Exception):
             raise failure
         return failure

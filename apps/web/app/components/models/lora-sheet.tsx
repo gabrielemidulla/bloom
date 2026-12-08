@@ -207,7 +207,7 @@ function KeyNeeded({
   const page = KEY_PAGES[offer.source];
   return (
     <div className="space-y-3 motion-enter">
-      <div className="flex gap-3 rounded-xl bg-muted px-4 py-3">
+      <div className="flex gap-3 rounded-(--radius-item) bg-muted px-4 py-3">
         <KeyRoundIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 break-words">
           <p className="font-medium">A {source} key is needed</p>
@@ -282,7 +282,7 @@ function Action({
   }
   if (offer.refusal) {
     return (
-      <div className="flex gap-3 rounded-xl bg-muted px-4 py-3 motion-enter">
+      <div className="flex gap-3 rounded-(--radius-item) bg-muted px-4 py-3 motion-enter">
         <CircleSlashIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 break-words">
           <p className="font-medium">Bloom can’t add this</p>
@@ -312,7 +312,7 @@ function Action({
       {failed && (
         <div
           role="alert"
-          className="flex gap-3 rounded-xl bg-destructive/10 px-4 py-3 text-destructive motion-enter"
+          className="flex gap-3 rounded-(--radius-item) bg-destructive/10 px-4 py-3 text-destructive motion-enter"
         >
           <CircleAlertIcon className="mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 break-words">
@@ -518,7 +518,7 @@ export function LoraSheet({
               <Skeleton className="h-4 w-40" />
             </div>
             <LoraPicture card={card} className={PICTURE} />
-            <Skeleton className="h-32 rounded-xl" />
+            <Skeleton className="h-32 rounded-(--radius-item)" />
           </div>
         ) : offer.isError ? (
           <div className="flex flex-col gap-4 p-6">
