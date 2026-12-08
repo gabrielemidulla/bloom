@@ -119,6 +119,7 @@ const REMOTE = {
   name: 'GPT-5',
   host: 'api.openai.com',
   logo: 'openai',
+  capability: 'chat',
   features: ['tools'],
 };
 

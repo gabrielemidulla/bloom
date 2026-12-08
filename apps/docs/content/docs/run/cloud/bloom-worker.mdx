@@ -1,0 +1,122 @@
+---
+title: Run a GPU worker
+description: Draw pictures on another machine's GPU with a second Bloom model manager, and bind Images or the Lab to it.
+---
+
+A **Bloom worker** is Bloom's model manager running alone on a machine with a GPU: your gaming PC, a rented Runpod Pod, a Modal container. This Bloom adds it as a provider of kind `bloom` and sends it the pictures of the roles you bind to it. The worker draws them with its own models and its own LoRA library, and answers as this Bloom's model manager would: progress, notes and refusals come back as the worker said them.
+
+It is for pictures only: the Images module and the Lab ([first-party modules](/concepts/first-party-modules)). For chat and Bloom Code on another GPU, use a provider of kind `openai_compatible` with vLLM, Ollama or llama.cpp ([Your own server](/run/cloud/own-server), [Runpod](/run/cloud/runpod), [Modal](/run/cloud/modal)). A Bloom worker can be one too: add its address followed by `/v1` as `openai_compatible`, with its token as the key; its model ids are the roles bound on the worker (`GET /v1/models` there), so bind a chat model to one, such as `chat.default`, on the worker first.
+
+What a bound role sends, its prompts and pictures, leaves this machine: Bloom says so in both modes, and a module slot marked `local_only` is never sent to a worker.
+
+## What runs where
+
+| | This Bloom | The worker |
+| --- | --- | --- |
+| Runs | The whole stack | The model manager alone: no core, no database, no dashboard |
+| Decides | Which roles use the worker, and who may draw | Which models and LoRAs exist, and its content limits |
+| Holds | The worker's address and token, encrypted | The model files and the LoRA library |
+
+The worker's downloaded image models are what this Bloom can offer, with the settings each declares, so the Images parameters and the Lab's nodes follow the worker's model as they follow a local one. The LoRAs the Lab and Images offer for a role bound to the worker are the worker's library entries for that model's family. This Bloom never loads the worker's models, and its own memory is not counted for them.
+
+## 1. Start the worker
+
+The worker is the model manager's image, `apps/models/Dockerfile`, built with CUDA from the repository root:
+
+```sh
+docker build -f apps/models/Dockerfile -t bloom-models:cuda \
+  --build-arg BASE=ghcr.io/ggml-org/llama.cpp:server-cuda-b13004 \
+  --build-arg SD=ghcr.io/leejet/stable-diffusion.cpp:master-cuda@sha256:91b7d54d995a8378bc100070a8f3a9e436195e284d66962764067f05c606001b .
+```
+
+These are the arguments `compose.gpu.yaml` uses. Run it with three variables:
+
+| Variable | Value |
+| --- | --- |
+| `BLOOM_MODELS_TOKEN` | A long random secret. Every route of the worker asks for it, as `Authorization: Bearer`; this Bloom sends it. |
+| `BLOOM_MODELS_DATA_DIR` | `/data`, on a volume: models are large, and a new container should not fetch them again. |
+| `BLOOM_MODELS_PULL` | The variants to download at start, separated by commas, such as `flux.2-klein-4b-q4_0,sdxl-lightning-4step-fp16`. Ids are the `variants` of `GET /catalog`, or the [model catalog](/reference/model-catalog). |
+
+```sh
+docker run -d --gpus all -p 4101:4101 -v bloom-worker:/data \
+  -e BLOOM_MODELS_TOKEN=<a long random secret> \
+  -e BLOOM_MODELS_DATA_DIR=/data \
+  -e BLOOM_MODELS_PULL=flux.2-klein-4b-q4_0 \
+  bloom-models:cuda
+```
+
+`BLOOM_MODELS_PULL` downloads only what is missing, so restarting is cheap. The worker's log says `Pulling <variant>: <size> GB to fetch`, or `already downloaded`, and `Downloaded <variant>` when it is done; a variant the catalog does not have stops the worker at start, naming it. Downloads also show on the worker's `GET /downloads` and `GET /events`. A model is offered only once it is downloaded.
+
+`BLOOM_MODELS_SECRET_KEY` is not needed on a worker: it holds no provider keys. Use the same Bloom release on both sides: the worker's `GET /catalog` says which version of the API it speaks, and a worker of another version is refused with [`worker_incompatible`](/reference/errors#worker_incompatible), which says which side to update.
+
+### Its address
+
+This Bloom reaches the worker at its address, without `/v1`:
+
+- **On your network**, plain `http://` is allowed, such as `http://192.168.1.30:4101`. The provider is marked `private`.
+- **On the internet**, the address must be `https://`. Put a reverse proxy with a certificate (Caddy, say) in front of port 4101, or use the host's own: a Runpod Pod's proxy and a Modal web endpoint both serve `https`.
+
+### On Runpod
+
+Start a **Pod** from your image (push it to a registry Runpod can pull), with a GPU, a network volume mounted at `/data`, port `4101` exposed over HTTP, and the three variables above. Its address is `https://<POD_ID>-4101.proxy.runpod.net`. The proxy gives up after 100 seconds without an answer, with a `524`: Images and the Lab stream their pictures, so they are not cut off, but a request of your own that does not stream is, if the picture takes longer.
+
+### On Modal
+
+Run the image as a web server on port `4101` with a GPU, its data directory on a Modal Volume, and the token as a Modal Secret. The worker checks its own token on every route, so the endpoint can be left without Modal's proxy authentication; with it, Modal would need the same `Authorization` header Bloom uses for the worker. After its idle window Modal stops the container: the next picture waits for it to start and load the model, and Bloom may answer [`provider_unreachable`](/reference/errors#provider_unreachable) meanwhile.
+
+The Runpod and Modal setups have not been tested end to end yet; the worker itself has, against another model manager.
+
+## 2. Add it to Bloom
+
+You need an admin, or a role with `models:manage` and `models:choose`, in **Advanced** mode.
+
+1. Open **Models › Providers** and add one.
+2. Pick **Bloom worker**. Give its **Address** and, as the **Token**, its `BLOOM_MODELS_TOKEN`.
+3. **Connect**. Bloom asks the worker for its catalog and keeps the provider only if the worker answers as a Bloom model manager of this version, with that token.
+4. Choose which of its downloaded image models roles may use.
+
+The token is stored encrypted, bound to the worker's address, and never shown again. When the worker downloads another model, **Test** it on its page in **Models › Providers** to see it.
+
+## 3. Bind a role
+
+In **Models › Assignments**, choose the worker's model for **Images** or the **Lab**: it is listed with the worker's name. Bloom asks first, saying that pictures will go to the worker, and binds once you confirm. In Images, Advanced mode can also choose it from the model chip, which asks the same.
+
+Only image roles are offered a worker's models; a chat role never is.
+
+## With the API
+
+The same steps through [core's API](/reference/core-api#models):
+
+```sh
+curl -b cookies.txt -H 'content-type: application/json' \
+  -d '{"kind": "bloom", "name": "GPU box", "base_url": "https://gpu.example.com", "api_key": "<its BLOOM_MODELS_TOKEN>"}' \
+  http://localhost:4100/api/v1/models/providers
+curl -b cookies.txt -X PUT -H 'content-type: application/json' \
+  -d '{"models": [{"model": "flux.2-klein-4b-q4_0"}]}' \
+  http://localhost:4100/api/v1/models/providers/gpu-box/models
+curl -b cookies.txt -X PUT -H 'content-type: application/json' \
+  -d '{"variant": "gpu-box:flux.2-klein-4b-q4_0"}' \
+  http://localhost:4100/api/v1/models/roles/images.painter
+```
+
+A worker's model is `<provider>:<variant>`, and its pictures name it so.
+
+## When it fails
+
+| Code | What to do |
+| --- | --- |
+| [`not_a_worker`](/reference/errors#not_a_worker) | The address did not answer as a Bloom model manager. Give the worker's address without `/v1`. |
+| [`worker_incompatible`](/reference/errors#worker_incompatible) | The worker runs another Bloom release. Update the side the message names. |
+| [`provider_key_rejected`](/reference/errors#provider_key_rejected) | The worker refused the token. Give its `BLOOM_MODELS_TOKEN`. |
+| [`provider_unreachable`](/reference/errors#provider_unreachable) | The worker did not answer: check that it runs and that its address is reachable from this machine. |
+| [`worker_model_missing`](/reference/errors#worker_model_missing) | The worker no longer has the model the role is bound to. Download it there again, or bind the role to another model. |
+| [`provider_error`](/reference/errors#provider_error) | The worker answered something Bloom does not use, such as a picture that is no PNG. Check that it runs this Bloom's release. |
+| [`slot_local_only`](/reference/errors#slot_local_only) | The slot keeps what it is sent on this machine. Bind it to a downloaded model. |
+
+Anything the worker refuses, such as a setting its model does not take or a LoRA past its content limits, comes back with the worker's own code and words.
+
+## Next
+
+- [Cloud models](/concepts/cloud-models)
+- [GPU setup](/run/gpu)
+- [Model manager API](/reference/model-manager-api#workers)

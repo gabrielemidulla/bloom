@@ -41,6 +41,10 @@ _ACTIONS = {
 }
 
 
+class PullError(Exception):
+    """`BLOOM_MODELS_PULL` names a variant the catalog does not have."""
+
+
 class Runtime:
     """The service's state, built once at startup.
 
@@ -141,7 +145,35 @@ class Runtime:
         self._reaper: asyncio.Task | None = None
 
     async def start(self) -> None:
-        """Starts the keep-alive reaper."""
+        """Starts the keep-alive reaper and the downloads asked at start.
+
+        Raises:
+            PullError: `BLOOM_MODELS_PULL` names a variant the catalog does
+                not have.
+        """
+        pulled = [self.catalog.variant(name) for name in self.settings.pull]
+        unknown = [
+            name
+            for name, found in zip(self.settings.pull, pulled, strict=True)
+            if found is None
+        ]
+        if unknown:
+            message = (
+                f"BLOOM_MODELS_PULL names {', '.join(unknown)}, which the "
+                "catalog does not have. Use variant ids from GET /catalog, "
+                "e.g. flux.2-klein-4b-q4_0, separated by commas."
+            )
+            raise PullError(message)
+        for found in pulled:
+            assert found is not None
+            missing = self.store.missing_bytes(found[1])
+            if not missing:
+                _LOG.info("Pulling %s: already downloaded", found[1].id)
+                continue
+            self.downloader.start(*found)
+            _LOG.info(
+                "Pulling %s: %.1f GB to fetch", found[1].id, missing / 1e9
+            )
         self._reaper = asyncio.create_task(self._reap_forever())
 
     async def close(self) -> None:

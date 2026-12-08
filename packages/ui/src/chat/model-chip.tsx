@@ -85,11 +85,16 @@ export function ModelChip({
               <ModelMark model={model} size={20} />
               <span className="min-w-0 flex-1 truncate">{model.name}</span>
               {model.remote && (
-                <CloudIcon
-                  role="img"
-                  aria-label={`Leaves this machine · ${model.remote.provider}`}
-                  className="size-3.5 shrink-0 text-muted-foreground"
-                />
+                // Named, as in Assignments: a worker's model may share its
+                // name with one on this machine.
+                <span className="flex max-w-28 shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <span className="truncate">{model.remote.provider}</span>
+                  <CloudIcon
+                    role="img"
+                    aria-label="Leaves this machine"
+                    className="size-3.5 shrink-0"
+                  />
+                </span>
               )}
               <ModelFeatures
                 features={model.features.filter(

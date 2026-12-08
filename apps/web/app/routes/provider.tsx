@@ -42,6 +42,7 @@ import {
   ProviderStatus,
   providerFailure,
   REMOTE_FEATURES,
+  secretOf,
 } from '~/components/models/providers';
 import {useCrumbs} from '~/components/shell/crumbs';
 import {QueryView} from '~/components/states';
@@ -66,6 +67,7 @@ function KeyDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const update = useUpdateProvider();
+  const secret = secretOf(provider.kind);
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -75,14 +77,14 @@ function KeyDialog({
       {
         onSuccess: () => {
           onOpenChange(false);
-          toast.success(key ? 'Key replaced' : 'Key removed');
+          toast.success(`${capital(secret)} ${key ? 'replaced' : 'removed'}`);
         },
       },
     );
   }
 
   const problem = update.error
-    ? providerFailure(update.error, provider.name)
+    ? providerFailure(update.error, provider.name, provider.kind)
     : undefined;
   return (
     <Dialog
@@ -95,14 +97,14 @@ function KeyDialog({
       <DialogContent className="max-w-md">
         <Form onSubmit={submit} className="flex flex-col gap-6">
           <DialogHeader>
-            <DialogTitle>Replace the key</DialogTitle>
+            <DialogTitle>Replace the {secret}</DialogTitle>
             <DialogDescription>
               Bloom keeps it only once {provider.name} accepts it, and never
               shows the old one.
             </DialogDescription>
           </DialogHeader>
           <Field
-            label="New key"
+            label={`New ${secret}`}
             hint={
               problem && (
                 <span role="alert" className="text-destructive">
@@ -131,6 +133,10 @@ function KeyDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+function capital(word: string): string {
+  return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
 function Meta({
@@ -182,36 +188,40 @@ function ModelRow({
           {model.model}
         </code>
       </span>
-      <span
-        role="group"
-        aria-label={`What ${model.name} can do`}
-        // A wrapped line sits a touch target below the last, so no chip's
-        // target reaches into another's.
-        className="flex flex-wrap gap-x-1.5 gap-y-3 max-sm:order-last max-sm:basis-full"
-      >
-        {REMOTE_FEATURES.map(feature => {
-          const on = model.features.includes(feature.id);
-          return (
-            <Tooltip key={feature.id} label={feature.label}>
-              <Chip
-                pressed={on}
-                disabled={!manage || pending}
-                onClick={() =>
-                  onChange(
-                    on
-                      ? model.features.filter(other => other !== feature.id)
-                      : [...model.features, feature.id],
-                  )
-                }
-                className="disabled:pointer-events-none"
-              >
-                <feature.icon aria-hidden />
-                {feature.short}
-              </Chip>
-            </Tooltip>
-          );
-        })}
-      </span>
+      {/* A worker says what its picture models can do; only chat models
+          take features from a person. */}
+      {model.capability === 'chat' && (
+        <span
+          role="group"
+          aria-label={`What ${model.name} can do`}
+          // A wrapped line sits a touch target below the last, so no chip's
+          // target reaches into another's.
+          className="flex flex-wrap gap-x-1.5 gap-y-3 max-sm:order-last max-sm:basis-full"
+        >
+          {REMOTE_FEATURES.map(feature => {
+            const on = model.features.includes(feature.id);
+            return (
+              <Tooltip key={feature.id} label={feature.label}>
+                <Chip
+                  pressed={on}
+                  disabled={!manage || pending}
+                  onClick={() =>
+                    onChange(
+                      on
+                        ? model.features.filter(other => other !== feature.id)
+                        : [...model.features, feature.id],
+                    )
+                  }
+                  className="disabled:pointer-events-none"
+                >
+                  <feature.icon aria-hidden />
+                  {feature.short}
+                </Chip>
+              </Tooltip>
+            );
+          })}
+        </span>
+      )}
       <UsedBy roles={model.roles} />
       {inUse ? (
         <Tooltip label="In use: change its roles first">
@@ -233,6 +243,7 @@ function ProviderPage({provider}: {provider: Provider}) {
   const navigate = useNavigate();
   const owners = useRoleOwners();
   const [keyOpen, setKeyOpen] = useState(false);
+  const secret = secretOf(provider.kind);
   const [available, setAvailable] = useState<RemoteModel[]>();
 
   function check(then?: (models: RemoteModel[]) => void) {
@@ -242,7 +253,7 @@ function ProviderPage({provider}: {provider: Provider}) {
         else toast.success(`${provider.name} answered`);
       },
       onError: error => {
-        const problem = providerFailure(error, provider.name);
+        const problem = providerFailure(error, provider.name, provider.kind);
         toast.error(problem.title, {description: problem.detail});
       },
     });
@@ -267,8 +278,8 @@ function ProviderPage({provider}: {provider: Provider}) {
     const confirmed = await confirm({
       title: `Remove ${provider.name}?`,
       message: bound.length
-        ? `It answers for ${using}. They go back to models on this machine, and its key is deleted.`
-        : 'Its key is deleted. No role uses its models.',
+        ? `It answers for ${using}. They go back to models on this machine, and its ${secret} is deleted.`
+        : `Its ${secret} is deleted. No role uses its models.`,
       confirmLabel: 'Remove',
       destructive: true,
     });
@@ -292,7 +303,7 @@ function ProviderPage({provider}: {provider: Provider}) {
               <ProviderStatus provider={provider} />
             </h1>
             <p className="flex items-center gap-1.5 text-caption text-muted-foreground">
-              <CloudIcon aria-hidden className="size-3.5" />
+              <CloudIcon aria-hidden className="size-3.5 shrink-0" />
               {provider.private
                 ? 'On your network'
                 : 'Models here run elsewhere: what they are sent leaves this machine.'}
@@ -320,8 +331,10 @@ function ProviderPage({provider}: {provider: Provider}) {
             <p className="min-w-0 flex-1 basis-56 break-words">
               <span className="font-medium">
                 {provider.status === 'key_rejected'
-                  ? `${provider.name} refused the key.`
-                  : `Bloom can’t reach ${provider.name}.`}
+                  ? `${provider.name} refused the ${secret}.`
+                  : provider.status === 'incompatible'
+                    ? `${provider.name} runs another Bloom release.`
+                    : `Bloom can’t reach ${provider.name}.`}
               </span>{' '}
               <span className="text-muted-foreground">
                 Roles using it fail until this is fixed.
@@ -339,7 +352,7 @@ function ProviderPage({provider}: {provider: Provider}) {
                   size="sm"
                   onClick={() => setKeyOpen(true)}
                 >
-                  Replace key
+                  Replace {secret}
                 </Button>
               ) : (
                 <Button
@@ -394,10 +407,12 @@ function ProviderPage({provider}: {provider: Provider}) {
             />
           ) : (
             <>
-              <p className="mb-3 text-caption text-muted-foreground">
-                Say what each can do: Bloom only offers a model to roles that
-                need what it has.
-              </p>
+              {provider.kind !== 'bloom' && (
+                <p className="mb-3 text-caption text-muted-foreground">
+                  Say what each can do: Bloom only offers a model to roles that
+                  need what it has.
+                </p>
+              )}
               <ul className="divide-y border-y">
                 {provider.models.map(model => (
                   <ModelRow
@@ -423,7 +438,7 @@ function ProviderPage({provider}: {provider: Provider}) {
               </span>
             </Tooltip>
           </Meta>
-          <Meta icon={KeyRoundIcon} label="Key">
+          <Meta icon={KeyRoundIcon} label={capital(secret)}>
             {provider.has_key ? 'Set' : 'None'}
           </Meta>
           <Meta icon={ClockIcon} label="Last checked">
@@ -440,7 +455,7 @@ function ProviderPage({provider}: {provider: Provider}) {
               onClick={() => setKeyOpen(true)}
             >
               <KeyRoundIcon />
-              Replace key
+              Replace {secret}
             </Button>
             <Button
               variant="destructive-ghost"

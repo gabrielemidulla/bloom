@@ -70,7 +70,24 @@ const KINDS: Array<{kind: Kind; name: string; logo: string; hint: string}> = [
     logo: 'cloud',
     hint: 'Any address',
   },
+  {kind: 'bloom', name: 'Bloom worker', logo: 'cloud', hint: 'Pictures'},
 ];
+
+/** What the address field says for a kind people type an address for. */
+const ADDRESSES: Partial<
+  Record<Kind, {label: string; hint: string; placeholder: string}>
+> = {
+  openai_compatible: {
+    label: 'Base URL',
+    hint: 'Up to and including /v1. https, or http on this network.',
+    placeholder: 'https://api.runpod.ai/v2/…/openai/v1',
+  },
+  bloom: {
+    label: 'Address',
+    hint: 'Where its model manager answers. https, or http on this network.',
+    placeholder: 'https://gpu.example.com:4101',
+  },
+};
 
 /** Features a person may declare for a cloud model, in the order shown. */
 export const REMOTE_FEATURES = [
@@ -100,28 +117,38 @@ export const modelIn = (model: RemoteModel) => ({
   context: model.context,
 });
 
+/** What a provider's secret is called: a Bloom worker's is its token. */
+export function secretOf(kind: Kind): 'key' | 'token' {
+  return kind === 'bloom' ? 'token' : 'key';
+}
+
 /** Why a provider could not be reached, for people, and which field. */
 export function providerFailure(
   error: unknown,
   name: string,
+  kind: Kind,
 ): {title: string; detail: string; field?: 'key' | 'url'} {
   if (!(error instanceof ApiError)) {
     return {title: 'Not added', detail: String(error)};
   }
   const {code, detail, title} = error.problem;
   const said = detail ?? title;
+  const secret = secretOf(kind);
   switch (code) {
     case 'provider_key_rejected':
       return {
-        title: `${name} refused the key`,
-        detail: 'Check that it was copied whole and is still active.',
+        title: `${name} refused the ${secret}`,
+        detail:
+          kind === 'bloom'
+            ? 'Enter the worker’s BLOOM_MODELS_TOKEN, copied whole.'
+            : 'Check that it was copied whole and is still active.',
         field: 'key',
       };
     case 'provider_key_required':
       // A saved key is only sent to the address it was entered for.
       return {
-        title: 'Enter the key again',
-        detail: `A new address needs ${name}’s key with it.`,
+        title: `Enter the ${secret} again`,
+        detail: `A new address needs ${name}’s ${secret} with it.`,
         field: 'key',
       };
     case 'provider_refused':
@@ -131,6 +158,10 @@ export function providerFailure(
       return {title: 'Check the address', detail: said, field: 'url'};
     case 'provider_unreachable':
       return {title: `Couldn’t reach ${name}`, detail: said};
+    case 'not_a_worker':
+      return {title: 'Not a Bloom worker', detail: said, field: 'url'};
+    case 'worker_incompatible':
+      return {title: 'Versions don’t match', detail: said};
     case 'provider_rate_limited':
       return {title: `${name} is busy`, detail: said};
     case 'permission_denied':
@@ -168,7 +199,10 @@ function ConnectStep({
   const [url, setUrl] = useState('');
   const [problem, setProblem] = useState<ReturnType<typeof providerFailure>>();
   const chosen = KINDS.find(option => option.kind === kind)!;
-  const own = kind === 'openai_compatible';
+  const address = ADDRESSES[kind];
+  const own = Boolean(address);
+  // A server of your own may take no key; a worker never does.
+  const optionalKey = kind === 'openai_compatible';
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -185,14 +219,14 @@ function ConnectStep({
       });
       onConnected(check.provider, check.available);
     } catch (error) {
-      setProblem(providerFailure(error, name || chosen.name));
+      setProblem(providerFailure(error, name || chosen.name, kind));
     }
   }
 
   return (
     <Form onSubmit={submit} className="flex flex-col gap-6">
       <DialogHeader>
-        <DialogTitle>Add a cloud provider</DialogTitle>
+        <DialogTitle>Add a provider</DialogTitle>
         <DialogDescription>
           Its models can answer for Bloom. What they are sent leaves this
           machine.
@@ -230,15 +264,15 @@ function ConnectStep({
           ))}
         </div>
       </fieldset>
-      {own && (
+      {address && (
         <>
           <Field
-            label="Base URL"
+            label={address.label}
             hint={
               problem?.field === 'url' ? (
                 <span className="text-destructive">{problem.detail}</span>
               ) : (
-                'Up to and including /v1. https, or http on this network.'
+                address.hint
               )
             }
           >
@@ -247,7 +281,7 @@ function ConnectStep({
                 id={id}
                 type="url"
                 required
-                placeholder="https://api.runpod.ai/v2/…/openai/v1"
+                placeholder={address.placeholder}
                 value={url}
                 aria-invalid={problem?.field === 'url'}
                 onChange={event => setUrl(event.target.value)}
@@ -261,20 +295,24 @@ function ConnectStep({
                 id={id}
                 name="name"
                 maxLength={40}
-                placeholder="Your server"
+                placeholder={chosen.name}
               />
             )}
           </Field>
         </>
       )}
       <Field
-        label={own ? 'Key' : `${chosen.name} API key`}
+        label={
+          kind === 'bloom' ? 'Token' : own ? 'Key' : `${chosen.name} API key`
+        }
         hint={
           problem?.field === 'key' ? (
             <span role="alert" className="text-destructive">
               {problem.title}. {problem.detail}
             </span>
-          ) : own ? (
+          ) : kind === 'bloom' ? (
+            'The worker’s BLOOM_MODELS_TOKEN. Stored encrypted.'
+          ) : optionalKey ? (
             'Optional. Sent as a Bearer token, stored encrypted.'
           ) : (
             'Stored encrypted. Bloom never shows it again.'
@@ -286,9 +324,9 @@ function ConnectStep({
             id={id}
             key={kind}
             name="key"
-            required={!own}
+            required={!optionalKey}
             autoComplete="off"
-            placeholder={own ? 'None' : undefined}
+            placeholder={optionalKey ? 'None' : undefined}
             aria-invalid={problem?.field === 'key'}
           />
         )}
@@ -501,7 +539,13 @@ export function ProviderStatus({provider}: {provider: Provider}) {
   return (
     <span className="flex shrink-0 items-center gap-1.5 text-xs text-destructive">
       <span className="size-1.5 rounded-full bg-destructive" />
-      {provider.status === 'key_rejected' ? 'Key refused' : 'Can’t reach'}
+      {provider.status === 'key_rejected'
+        ? provider.kind === 'bloom'
+          ? 'Token refused'
+          : 'Key refused'
+        : provider.status === 'incompatible'
+          ? 'Versions differ'
+          : 'Can’t reach'}
     </span>
   );
 }
@@ -574,7 +618,7 @@ export function ProvidersTab() {
             <EmptyState
               icon={<CloudIcon />}
               title="No cloud providers"
-              description="Use models from OpenAI, Gemini, Claude, OpenRouter or a server of your own. What they are sent leaves this machine."
+              description="Use models from OpenAI, Gemini, Claude, OpenRouter, a server of your own or a Bloom worker’s GPU. What they are sent leaves this machine."
               action={manage ? add : undefined}
             />
           ) : (

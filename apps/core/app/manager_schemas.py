@@ -244,10 +244,13 @@ class CatalogOut(pydantic.BaseModel):
     """The catalog; each variant says whether it is downloaded.
 
     Attributes:
+        api: The version of the model manager's API, which another Bloom
+            checks before it draws through this one as its worker.
         models: Every catalog model.
         roles: How each system role picks a model when unbound.
     """
 
+    api: int
     models: list[Model]
     roles: dict[str, RoleDefault]
 
@@ -319,23 +322,26 @@ class PlanIn(_Request):
 
 
 ProviderKind = Literal[
-    "openai", "gemini", "openrouter", "anthropic", "openai_compatible"
+    "openai", "gemini", "openrouter", "anthropic", "openai_compatible", "bloom"
 ]
 
 
 class Remote(pydantic.BaseModel):
-    """A cloud provider's model: what it is sent leaves this machine.
+    """A provider's model: what it is sent leaves this machine.
 
     Attributes:
         provider: The provider's id.
         provider_name: Its name for people.
-        kind: Its kind.
+        kind: Its kind; `bloom` for a worker.
         model: The provider's id for the model.
         name: The model's name for people.
         host: Where requests go.
         logo: A maker mark of `ModelMark`, or `cloud` for a letter.
+        capability: What it does: `chat`, or `image` for a worker's model.
         features: Its declared abilities.
         context: Its context window, in tokens, if known.
+        family: A worker's image model: the family whose LoRAs it takes.
+        image: A worker's image model: what it can do.
     """
 
     provider: str
@@ -345,8 +351,11 @@ class Remote(pydantic.BaseModel):
     name: str
     host: str
     logo: str
+    capability: manifest.Capability = "chat"
     features: list[str]
     context: int | None = None
+    family: str | None = None
+    image: ImageDefaults | None = None
 
 
 class SlotPlan(pydantic.BaseModel):
@@ -532,15 +541,17 @@ class ReclaimOut(pydantic.BaseModel):
 
 
 class ProviderIn(_Request):
-    """A cloud provider to add; it is tested before it is saved.
+    """A provider to add; it is tested before it is saved.
 
     Attributes:
-        kind: What kind of API it is.
+        kind: What kind of API it is; `bloom` for a worker.
         name: Its name for people; the kind's name when unset.
-        base_url: Up to and including the API version; required for
-            `openai_compatible`. `https`, except on this machine or a private
-            network.
-        api_key: Sent as a bearer token; never returned.
+        base_url: Up to and including the API version, required for
+            `openai_compatible`; a worker's models service, e.g.
+            `https://gpu.example.com:4101`, required for `bloom`. `https`,
+            except on this machine or a private network.
+        api_key: Sent as a bearer token; never returned. A worker's
+            `BLOOM_MODELS_TOKEN`.
     """
 
     kind: ProviderKind
@@ -554,7 +565,7 @@ class ProviderUpdate(_Request):
 
     Attributes:
         name: Its name for people.
-        base_url: A new base URL (`openai_compatible` only).
+        base_url: A new base URL (`openai_compatible` and `bloom` only).
         api_key: A new key; an empty one removes it.
     """
 
@@ -568,10 +579,13 @@ class RemoteModelOut(pydantic.BaseModel):
 
     Attributes:
         variant: What roles are bound to: `<provider>:<model>`.
-        model: The provider's id for it.
+        model: The provider's id for it; a worker's catalog variant id.
         name: Its name for people.
+        capability: What it does: `chat`, or `image` for a worker's model.
         features: Declared abilities.
         context: Longest context, in tokens, if known.
+        family: A worker's image model: the family whose LoRAs it takes.
+        image: A worker's image model: what it can do.
         exposed: Whether roles may be bound to it.
         roles: Roles bound to it.
     """
@@ -579,8 +593,11 @@ class RemoteModelOut(pydantic.BaseModel):
     variant: str
     model: str
     name: str
+    capability: manifest.Capability
     features: list[str]
     context: int | None
+    family: str | None
+    image: ImageDefaults | None
     exposed: bool
     roles: list[str]
 
@@ -597,7 +614,8 @@ class ProviderOut(pydantic.BaseModel):
         logo: A maker mark of `ModelMark`, or `cloud` for a letter.
         has_key: Whether it has an API key.
         private: Whether the URL is on this machine or a private network.
-        status: `ok`, `key_rejected` or `unreachable`, as last learnt.
+        status: `ok`, `key_rejected`, `unreachable` or, for a worker of
+            another release, `incompatible`, as last learnt.
         status_detail: The provider's own words for a failure.
         checked_at: When the status was learnt.
         models: The models it offers to roles.
@@ -611,7 +629,7 @@ class ProviderOut(pydantic.BaseModel):
     logo: str
     has_key: bool
     private: bool
-    status: Literal["ok", "key_rejected", "unreachable"]
+    status: Literal["ok", "key_rejected", "unreachable", "incompatible"]
     status_detail: str | None
     checked_at: datetime.datetime | None
     models: list[RemoteModelOut]

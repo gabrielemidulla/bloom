@@ -131,7 +131,11 @@ class Models:
             `max_guidance`, `negative_prompt`, `samplers` and `sampler`,
             `schedulers` and `scheduler`, `init_image` and `strength`,
             `mask`, `ref_images`) with the slot's `model`, `model_name`
-            and `variant`; None when no image model serves the slot.
+            and `variant`, and `provider`, the name of the Bloom worker
+            that draws it (None on this machine); None when no image
+            model serves the slot. A worker's model declares these
+            itself; its `model` is None and its `variant`
+            `<provider>:<variant>`.
 
         Raises:
             bloom_sdk.BloomError: The call failed, e.g. the module lacks
@@ -145,13 +149,15 @@ class Models:
             "model": found["model"],
             "model_name": found["model_name"],
             "variant": found["variant"],
+            "provider": (found.get("remote") or {}).get("provider_name"),
         }
 
     async def loras(self, slot: str) -> dict[str, Any]:
         """Returns the library's LoRAs that an image slot's model can take.
 
-        An admin adds LoRAs in Models › Find; offer people these by name,
-        and pass their ids as `loras` to `generate_image`.
+        An admin adds LoRAs in Models › Find; a slot a Bloom worker serves
+        takes the worker's own instead. Offer people these by name, and
+        pass their ids as `loras` to `generate_image`.
 
         Args:
             slot: The slot name, e.g. `"painter"`.

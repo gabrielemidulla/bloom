@@ -252,9 +252,10 @@ export type Made = {
  * mirrors the catalog's `image` features: change them together.
  *
  * Attributes:
- * model: Its catalog id.
+ * model: Its catalog id; none for a Bloom worker's model.
  * model_name: Its name.
- * variant: The catalog id of its variant.
+ * variant: The catalog id of its variant, or `<provider>:<variant>`
+ * for a Bloom worker's.
  * size: The side of its native square, in pixels.
  * steps: Its default steps; `max_steps` the most.
  * cfg_scale: Its default CFG scale; `max_cfg_scale` the most.
@@ -272,7 +273,7 @@ export type Painter = {
     /**
      * Model
      */
-    model: string;
+    model: string | null;
     /**
      * Model Name
      */

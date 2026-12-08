@@ -92,7 +92,7 @@ def test_fake_core_tells_what_an_image_slot_can_do(
         core.images["painter"] = painter
         after = client.get("/painter").json()
 
-    assert (before, after) == (None, painter)
+    assert (before, after) == (None, {**painter, "provider": None})
 
 
 def test_fake_core_streams_and_reports_missing_routes(

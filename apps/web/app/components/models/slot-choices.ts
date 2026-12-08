@@ -75,12 +75,13 @@ export function slotModelsOf(
       })
     : [];
   const cloud =
-    canChange && slot.capability === 'chat' && !slot.local_only
+    canChange && !slot.local_only
       ? providers.flatMap(provider =>
           provider.models
             .filter(
               item =>
                 item.exposed &&
+                item.capability === slot.capability &&
                 (slot.features ?? []).every(name =>
                   item.features.includes(name),
                 ),
@@ -95,6 +96,7 @@ export function slotModelsOf(
                   name: item.name,
                   host: provider.host,
                   logo: provider.logo,
+                  capability: item.capability,
                   features: item.features,
                 },
                 item.variant,

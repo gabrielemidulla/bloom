@@ -283,10 +283,16 @@ export type BindingOut = {
  * The catalog; each variant says whether it is downloaded.
  *
  * Attributes:
+ * api: The version of the model manager's API, which another Bloom
+ * checks before it draws through this one as its worker.
  * models: Every catalog model.
  * roles: How each system role picks a model when unbound.
  */
 export type CatalogOut = {
+    /**
+     * Api
+     */
+    api: number;
     /**
      * Models
      */
@@ -2298,7 +2304,7 @@ export type ModuleSettings = {
  * already), `tier` (the module's preference that fits) or
  * `default` (the system default for its capability).
  * model: Catalog model id, if a local model serves it.
- * model_name: Display name of that model.
+ * model_name: Display name of that model, or of the provider's.
  * variant: Catalog variant id (quantization, format).
  * remote: The cloud provider's model, if one answers: what the
  * module sends it leaves this machine.
@@ -2310,8 +2316,9 @@ export type ModuleSettings = {
  * license: License of the model.
  * shared_with: Other roles bound to the same variant, which share
  * its loaded instance.
- * image: What its image model can do, for image slots: the
- * settings a request may change, and their ranges.
+ * image: What its image model can do, for image slots (a worker's
+ * as the worker declares it): the settings a request may change,
+ * and their ranges.
  * reason: Why this model, or why none, for people.
  */
 export type ModuleSlotPlan = {
@@ -2647,21 +2654,23 @@ export type ProviderCheck = {
 /**
  * ProviderIn
  *
- * A cloud provider to add; it is tested before it is saved.
+ * A provider to add; it is tested before it is saved.
  *
  * Attributes:
- * kind: What kind of API it is.
+ * kind: What kind of API it is; `bloom` for a worker.
  * name: Its name for people; the kind's name when unset.
- * base_url: Up to and including the API version; required for
- * `openai_compatible`. `https`, except on this machine or a private
- * network.
- * api_key: Sent as a bearer token; never returned.
+ * base_url: Up to and including the API version, required for
+ * `openai_compatible`; a worker's models service, e.g.
+ * `https://gpu.example.com:4101`, required for `bloom`. `https`,
+ * except on this machine or a private network.
+ * api_key: Sent as a bearer token; never returned. A worker's
+ * `BLOOM_MODELS_TOKEN`.
  */
 export type ProviderIn = {
     /**
      * Kind
      */
-    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible';
+    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible' | 'bloom';
     /**
      * Name
      */
@@ -2702,7 +2711,8 @@ export type ProviderModelsIn = {
  * logo: A maker mark of `ModelMark`, or `cloud` for a letter.
  * has_key: Whether it has an API key.
  * private: Whether the URL is on this machine or a private network.
- * status: `ok`, `key_rejected` or `unreachable`, as last learnt.
+ * status: `ok`, `key_rejected`, `unreachable` or, for a worker of
+ * another release, `incompatible`, as last learnt.
  * status_detail: The provider's own words for a failure.
  * checked_at: When the status was learnt.
  * models: The models it offers to roles.
@@ -2715,7 +2725,7 @@ export type ProviderOut = {
     /**
      * Kind
      */
-    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible';
+    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible' | 'bloom';
     /**
      * Name
      */
@@ -2743,7 +2753,7 @@ export type ProviderOut = {
     /**
      * Status
      */
-    status: 'ok' | 'key_rejected' | 'unreachable';
+    status: 'ok' | 'key_rejected' | 'unreachable' | 'incompatible';
     /**
      * Status Detail
      */
@@ -2765,7 +2775,7 @@ export type ProviderOut = {
  *
  * Attributes:
  * name: Its name for people.
- * base_url: A new base URL (`openai_compatible` only).
+ * base_url: A new base URL (`openai_compatible` and `bloom` only).
  * api_key: A new key; an empty one removes it.
  */
 export type ProviderUpdate = {
@@ -2802,18 +2812,21 @@ export type ReclaimOut = {
 /**
  * Remote
  *
- * A cloud provider's model: what it is sent leaves this machine.
+ * A provider's model: what it is sent leaves this machine.
  *
  * Attributes:
  * provider: The provider's id.
  * provider_name: Its name for people.
- * kind: Its kind.
+ * kind: Its kind; `bloom` for a worker.
  * model: The provider's id for the model.
  * name: The model's name for people.
  * host: Where requests go.
  * logo: A maker mark of `ModelMark`, or `cloud` for a letter.
+ * capability: What it does: `chat`, or `image` for a worker's model.
  * features: Its declared abilities.
  * context: Its context window, in tokens, if known.
+ * family: A worker's image model: the family whose LoRAs it takes.
+ * image: A worker's image model: what it can do.
  */
 export type Remote = {
     /**
@@ -2827,7 +2840,7 @@ export type Remote = {
     /**
      * Kind
      */
-    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible';
+    kind: 'openai' | 'gemini' | 'openrouter' | 'anthropic' | 'openai_compatible' | 'bloom';
     /**
      * Model
      */
@@ -2845,6 +2858,10 @@ export type Remote = {
      */
     logo: string;
     /**
+     * Capability
+     */
+    capability?: 'chat' | 'embed' | 'stt' | 'tts' | 'image';
+    /**
      * Features
      */
     features: Array<string>;
@@ -2852,6 +2869,11 @@ export type Remote = {
      * Context
      */
     context?: number | null;
+    /**
+     * Family
+     */
+    family?: string | null;
+    image?: ImageDefaults | null;
 };
 
 /**
@@ -2892,10 +2914,13 @@ export type RemoteModelIn = {
  *
  * Attributes:
  * variant: What roles are bound to: `<provider>:<model>`.
- * model: The provider's id for it.
+ * model: The provider's id for it; a worker's catalog variant id.
  * name: Its name for people.
+ * capability: What it does: `chat`, or `image` for a worker's model.
  * features: Declared abilities.
  * context: Longest context, in tokens, if known.
+ * family: A worker's image model: the family whose LoRAs it takes.
+ * image: A worker's image model: what it can do.
  * exposed: Whether roles may be bound to it.
  * roles: Roles bound to it.
  */
@@ -2913,6 +2938,10 @@ export type RemoteModelOut = {
      */
     name: string;
     /**
+     * Capability
+     */
+    capability: 'chat' | 'embed' | 'stt' | 'tts' | 'image';
+    /**
      * Features
      */
     features: Array<string>;
@@ -2920,6 +2949,11 @@ export type RemoteModelOut = {
      * Context
      */
     context: number | null;
+    /**
+     * Family
+     */
+    family: string | null;
+    image: ImageDefaults | null;
     /**
      * Exposed
      */

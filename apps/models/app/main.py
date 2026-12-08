@@ -71,7 +71,15 @@ def create_app(
         )
         rt = make_runtime(settings)
         app.state.runtime = rt
-        await rt.start()
+        try:
+            await rt.start()
+        except runtime.PullError as error:
+            # A mistake in the settings: its message says what to change.
+            # The server still prints where the start stopped, but the
+            # message comes first and no traceback of ours follows it.
+            _LOG.critical("%s", error)
+            await rt.close()
+            raise SystemExit(1) from None
         try:
             yield
         finally:
