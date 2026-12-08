@@ -97,7 +97,14 @@
       }
      ]
     }
-   ]
+   ],
+   "stats": {
+    "downloadCount": 471799,
+    "thumbsUpCount": 43910,
+    "thumbsDownCount": 67,
+    "commentCount": 124,
+    "tippedAmountCount": 0
+   }
   },
   {
    "id": 212532,
@@ -200,7 +207,14 @@
       }
      ]
     }
-   ]
+   ],
+   "stats": {
+    "downloadCount": 8123,
+    "thumbsUpCount": 602,
+    "thumbsDownCount": 5,
+    "commentCount": 31,
+    "tippedAmountCount": 0
+   }
   },
   {
    "id": 124347,
@@ -300,7 +314,14 @@
       }
      ]
     }
-   ]
+   ],
+   "stats": {
+    "downloadCount": 112309,
+    "thumbsUpCount": 6915,
+    "thumbsDownCount": 12,
+    "commentCount": 48,
+    "tippedAmountCount": 0
+   }
   },
   {
    "id": 200255,
@@ -403,7 +424,14 @@
       }
      ]
     }
-   ]
+   ],
+   "stats": {
+    "downloadCount": 95210,
+    "thumbsUpCount": 4120,
+    "thumbsDownCount": 9,
+    "commentCount": 77,
+    "tippedAmountCount": 0
+   }
   }
  ],
  "metadata": {

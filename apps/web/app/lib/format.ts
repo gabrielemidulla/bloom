@@ -12,6 +12,17 @@ export function formatBytes(bytes: number): string {
   return `${Number(value.toFixed(digits))} ${UNITS[unit]}`;
 }
 
+const COMPACT = new Intl.NumberFormat('en', {
+  notation: 'compact',
+  maximumSignificantDigits: 3,
+});
+const FULL = new Intl.NumberFormat('en');
+
+/** A count at a glance, `12.3K`, or in full, `12,345`. */
+export function formatCount(count: number, full = false): string {
+  return (full ? FULL : COMPACT).format(count);
+}
+
 /**
  * Formats memory as the model manager counts it, in MiB, the way people say
  * it: `844 MB`, `12 GB`.
@@ -42,10 +53,15 @@ export function formatRelative(iso: string): string {
   return 'just now';
 }
 
+/**
+ * `Jun 18, 2025`, the day as the server dated it: in UTC, so a date-only
+ * one (midnight UTC) is not the day before west of Greenwich.
+ */
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
+    timeZone: 'UTC',
   });
 }

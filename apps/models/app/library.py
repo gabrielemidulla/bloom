@@ -69,7 +69,13 @@ _LOG = logging.getLogger(__name__)
 CIVITAI = "https://civitai.com"
 _CIVITAI_IMAGES = ("image.civitai.com",)
 _NAMES = {"civitai": "Civitai", "hf": "Hugging Face"}
-_PAGE = 20
+# The most each source gives a page (Civitai refuses more than 100), and
+# what a page of Bloom's means: what is left after leaving out what Bloom
+# cannot use is often far fewer, so a search asks again for the next page,
+# within the same request, until it has this many or has asked this often.
+_PAGE = 100
+_ENOUGH = 40
+_CALLS = 3
 # A Hugging Face repository: owner/name, no dots or dashes first.
 _REPO = r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*"
 _REDIRECTS = 5
@@ -95,6 +101,20 @@ _THUMBNAILS_KNOWN = 4096
 _THUMBNAIL_PIXELS = 4096 * 4096
 # Pictures decoded at once: their RAM is outside the ledger.
 _DECODES = 2
+# Pictures fetched from the source at once, a page showing up to 100,
+# and the seconds one may take: a stalled one frees its place.
+_FETCHES = 4
+_FETCH_SECONDS = 20.0
+# Searches asking a source at once, across everyone.
+_SEARCHES = 2
+# What a request for metadata may take: a source that stops answering
+# fails it rather than holding a search's place.
+_METADATA_TIMEOUT = httpx.Timeout(10, read=30)
+# The probe of a Civitai download: how long it may take, how long its
+# answer is kept, and how many answers are.
+_PROBE_SECONDS = 5.0
+_PROBE_KEPT_SECONDS = 300.0
+_PROBES_KEPT = 1024
 _BLUR = 24
 # Seconds to wait when a source asks to slow down without saying, and the
 # most Bloom passes on.
@@ -108,6 +128,35 @@ Kind = Literal["lora"]
 Level = Literal["pg13", "r", "x", "xxx"]
 # Civitai's model types that are LoRAs, as its API names them.
 _LORA_TYPES = ("LORA", "LoCon", "DoRA")
+Sort = Literal["downloads", "likes", "trending", "newest", "updated"]
+Period = Literal["all", "year", "month", "week", "day"]
+LoraType = Literal["lora", "locon", "dora"]
+# How each source names an order; one it lacks is not offered for it.
+_SORTS: dict[Source, dict[str, str]] = {
+    "civitai": {
+        "downloads": "Most Downloaded",
+        "likes": "Most Liked",
+        "trending": "Hot",
+        "newest": "Newest",
+    },
+    "hf": {
+        "downloads": "downloads",
+        "likes": "likes",
+        "trending": "trendingScore",
+        "newest": "createdAt",
+        "updated": "lastModified",
+    },
+}
+_PERIODS = {
+    "all": "AllTime",
+    "year": "Year",
+    "month": "Month",
+    "week": "Week",
+    "day": "Day",
+}
+_TYPES = {"lora": "LORA", "locon": "LoCon", "dora": "DoRA"}
+# What a Hugging Face search asks of each repository.
+_HF_FIELDS = ("downloads", "likes", "lastModified", "tags")
 _FORMATS = {"SafeTensor": "safetensors", "GGUF": "gguf"}
 
 
@@ -151,6 +200,43 @@ class LibraryRefusal(pydantic.BaseModel):
     detail: str
 
 
+class LibrarySearch(pydantic.BaseModel):
+    """What to search for. Every filter only narrows what the admin allows.
+
+    Attributes:
+        source: Where to search.
+        q: Words to look for.
+        family: Only LoRAs made for this family.
+        sort: The order: most `downloads` or `likes`, `trending`, `newest`
+            or, on Hugging Face only, last `updated`.
+        period: On Civitai only, the time `downloads`, `likes` and
+            `trending` count over.
+        tag: Only LoRAs with this tag at the source.
+        creator: Only LoRAs by this account at the source.
+        lora_type: On Civitai only, one kind of LoRA: `lora`, `locon`
+            or `dora`.
+        cursor: The `next` of the page before.
+        kind: What to find: `lora`, the only kind for now.
+    """
+
+    model_config = pydantic.ConfigDict(extra="forbid")
+
+    source: Source = "civitai"
+    q: Annotated[str | None, pydantic.Field(max_length=100)] = None
+    family: Annotated[str | None, pydantic.Field(max_length=64)] = None
+    sort: Sort = "downloads"
+    period: Period = "all"
+    tag: Annotated[
+        str | None, pydantic.Field(max_length=64, pattern=r"^\w[\w .-]*$")
+    ] = None
+    creator: Annotated[
+        str | None, pydantic.Field(max_length=64, pattern=r"^[\w.-]+$")
+    ] = None
+    lora_type: LoraType | None = None
+    cursor: Annotated[str | None, pydantic.Field(max_length=400)] = None
+    kind: Kind = "lora"
+
+
 class LibraryCard(pydantic.BaseModel):
     """One search result.
 
@@ -170,6 +256,11 @@ class LibraryCard(pydantic.BaseModel):
         blurred: Whether that picture comes blurred: it is not PG.
         trained_words: Words that call it up in a prompt.
         added: The entry it already is, if added.
+        downloads: How often it was downloaded: ever on Civitai, in the
+            last 30 days on Hugging Face; None where the source does not say.
+        likes: Its likes: thumbs up on Civitai, likes on Hugging Face.
+        updated_at: When it last changed: its version's publication on
+            Civitai, its last commit on Hugging Face.
     """
 
     source: Source
@@ -185,6 +276,9 @@ class LibraryCard(pydantic.BaseModel):
     blurred: bool = False
     trained_words: list[str] = []
     added: str | None = None
+    downloads: int | None = None
+    likes: int | None = None
+    updated_at: datetime.datetime | None = None
 
 
 class LibraryPage(pydantic.BaseModel):
@@ -460,6 +554,11 @@ class Library:
         self._thumbnails: dict[str, tuple[str, int]] = {}
         self._encoded: dict[tuple[str, bool], bytes] = {}
         self._decoding = asyncio.Semaphore(_DECODES)
+        self._fetching = asyncio.Semaphore(_FETCHES)
+        self._searching = asyncio.Semaphore(_SEARCHES)
+        # By Civitai version: until when its answer to the probe holds, and
+        # whether the file needs a signed-in account.
+        self._sign_in: dict[str, tuple[float, bool]] = {}
         self._shapes: dict[str, lora.Shape] = {}
         self._bases: dict[str, list[tensors.Header]] = {}
         # By the file's SHA-256: an entry id can come back with another file.
@@ -580,29 +679,44 @@ class Library:
 
     # Search and offers.
 
-    async def search(
-        self,
-        source: Source,
-        q: str | None,
-        family: str | None,
-        cursor: str | None,
-    ) -> LibraryPage:
-        """One page of LoRAs Bloom could add, from a source.
+    async def search(self, search: LibrarySearch) -> LibraryPage:
+        """A page of LoRAs Bloom could add, from a source.
 
-        Args:
-            source: Where to search.
-            q: Words to look for.
-            family: Only LoRAs made for this family.
-            cursor: The `next` of the page before.
+        The source is asked again for its next page, within this call, while
+        fewer than `_ENOUGH` usable LoRAs came back, at most `_CALLS` times.
 
         Raises:
-            problems.ProblemError: The family takes no LoRAs, or the source
-                failed or asks to slow down.
+            problems.ProblemError: The family takes no LoRAs, the source
+                cannot sort or filter as asked, or it failed or asks to slow
+                down before anything was found.
         """
-        families = _offered(family)
-        if source == "civitai":
-            return await self._civitai_search(q, families, cursor)
-        return await self._hf_search(q, families, cursor)
+        families = _offered(search.family)
+        _check_supported(search)
+        fetch = (
+            self._civitai_search
+            if search.source == "civitai"
+            else self._hf_search
+        )
+        found: dict[str, LibraryCard] = {}
+        cursor = search.cursor
+        # A page may ask the source three times: how many pages ask at once
+        # is bounded, so no one can multiply what Bloom asks of a source.
+        async with self._searching:
+            for call in range(_CALLS):
+                try:
+                    page = await fetch(search, families, cursor)
+                except problems.ProblemError:
+                    # What was found stands; the cursor asks again from here.
+                    if call:
+                        break
+                    raise
+                for card in page.items:
+                    found.setdefault(card.id, card)
+                # A source that hands back the cursor it was given is done.
+                cursor = page.next if page.next != cursor else None
+                if cursor is None or len(found) >= _ENOUGH:
+                    break
+        return LibraryPage(items=list(found.values()), next=cursor)
 
     async def offer(self, source: Source, version: str) -> LibraryOffer:
         """What one file is, and whether Bloom can add it.
@@ -640,20 +754,32 @@ class Library:
         return offer
 
     async def _civitai_search(
-        self, q: str | None, families: list[lora.Family], cursor: str | None
+        self,
+        search: LibrarySearch,
+        families: list[lora.Family],
+        cursor: str | None,
     ) -> LibraryPage:
         mask = LEVELS[self.settings().max_level]
+        kinds = [_TYPES[search.lora_type]] if search.lora_type else _LORA_TYPES
         params: list[tuple[str, str | int]] = [
-            ("types", kind) for kind in _LORA_TYPES
+            ("types", kind) for kind in kinds
         ]
-        params += [("limit", _PAGE), ("sort", "Most Downloaded")]
+        params += [
+            ("limit", _PAGE),
+            ("sort", _SORTS["civitai"][search.sort]),
+            ("period", _PERIODS[search.period]),
+        ]
         params += [
             ("baseModels", base) for each in families for base in each.civitai
         ]
         if mask == _PG13:
             params.append(("nsfw", "false"))
-        if q:
-            params.append(("query", q[:100]))
+        if search.q:
+            params.append(("query", search.q))
+        if search.tag:
+            params.append(("tag", search.tag))
+        if search.creator:
+            params.append(("username", search.creator))
         if cursor:
             params.append(("cursor", cursor[:200]))
         data = await self._json("civitai", f"{CIVITAI}/api/v1/models", params)
@@ -688,6 +814,7 @@ class Library:
             main = next((f for f in files if f.get("primary")), None) or (
                 files[0] if files else {}
             )
+            stats = model.get("stats") or {}
             card = LibraryCard(
                 source="civitai",
                 id=str(version.get("id")),
@@ -700,6 +827,9 @@ class Library:
                 bytes=_kib(main.get("sizeKB")),
                 nsfw_level=level,
                 trained_words=_words(version.get("trainedWords")),
+                downloads=_count(stats.get("downloadCount")),
+                likes=_count(stats.get("thumbsUpCount")),
+                updated_at=_when(version.get("publishedAt")),
             )
             card.thumbnail, card.blurred = self._civitai_picture(
                 version.get("images"), mask
@@ -769,6 +899,7 @@ class Library:
         level = _rated(model.get("nsfwLevel")) | int(
             version.get("nsfwLevel") or 0
         )
+        stats = model.get("stats") or {}
         offer = LibraryOffer(
             source="civitai",
             id=str(version.get("id")),
@@ -784,6 +915,9 @@ class Library:
             file=main.get("name"),
             nsfw_level=level,
             trained_words=_words(version.get("trainedWords")),
+            downloads=_count(stats.get("downloadCount")),
+            likes=_count(stats.get("thumbsUpCount")),
+            updated_at=_when(version.get("publishedAt")),
             license=LibraryLicense(
                 terms=_civitai_terms(model),
                 base=self._base_license(family.id if family else None),
@@ -792,6 +926,8 @@ class Library:
         offer.refusal = _civitai_refusal(
             model, version, main, family, level, settings
         )
+        if offer.refusal is None and not self._key("library.civitai"):
+            offer.refusal = await self._civitai_sign_in(offer.id)
         offer.thumbnail, offer.blurred = self._civitai_picture(
             version.get("images"),
             mask,
@@ -800,21 +936,74 @@ class Library:
         )
         return offer
 
+    async def _civitai_sign_in(self, version_id: str) -> LibraryRefusal | None:
+        """Refuses a file Civitai gives only to people signed in, keyless.
+
+        Its creator may ask for that, and only the download says so: asked
+        for its first byte without a key, it answers 401, not a redirect.
+        Nothing is followed, read or sent but the address, and the answer
+        is kept a few minutes. Any other answer, or none, refuses nothing
+        here: an import says what goes wrong, if anything does.
+        """
+        now = asyncio.get_running_loop().time()
+        kept = self._sign_in.get(version_id)
+        if kept is None or kept[0] < now:
+            kept = (now + _PROBE_KEPT_SECONDS, await self._probe(version_id))
+            if len(self._sign_in) >= _PROBES_KEPT:
+                self._sign_in.pop(next(iter(self._sign_in)))
+            self._sign_in[version_id] = kept
+        if not kept[1]:
+            return None
+        return LibraryRefusal(
+            code="key_required",
+            detail="Its creator lets only people signed in to Civitai "
+            "download it. An admin adds a Civitai API key in Models › Find "
+            "› Settings, then it can be added.",
+        )
+
+    async def _probe(self, version_id: str) -> bool:
+        """Whether Civitai answers a keyless download of a version with 401."""
+        request = self._client.build_request(
+            "GET",
+            f"{CIVITAI}/api/download/models/{version_id}",
+            headers={"Range": "bytes=0-0"},
+        )
+        try:
+            async with asyncio.timeout(_PROBE_SECONDS):
+                reply = await self._client.send(
+                    request, stream=True, follow_redirects=False
+                )
+                await reply.aclose()
+        except (httpx.HTTPError, TimeoutError):
+            return False
+        # Held to `_stream`'s rule: an answer from this machine or its
+        # network, or not over https, says nothing.
+        if request.url.scheme != "https" or _private_peer(reply):
+            return False
+        return reply.status_code == httpx.codes.UNAUTHORIZED
+
     async def _hf_search(
-        self, q: str | None, families: list[lora.Family], cursor: str | None
+        self,
+        search: LibrarySearch,
+        families: list[lora.Family],
+        cursor: str | None,
     ) -> LibraryPage:
         params: list[tuple[str, str | int]] = [
             ("filter", "lora"),
             ("limit", _PAGE),
-            ("sort", "downloads"),
-            ("full", "false"),
+            ("sort", _SORTS["hf"][search.sort]),
         ]
+        params += [("expand[]", field) for field in _HF_FIELDS]
         if len(families) == 1 and families[0].hf:
             params.append(("filter", f"base_model:adapter:{families[0].hf[0]}"))
         else:
             params.append(("pipeline_tag", "text-to-image"))
-        if q:
-            params.append(("search", q[:100]))
+        if search.q:
+            params.append(("search", search.q))
+        if search.tag:
+            params.append(("filter", search.tag))
+        if search.creator:
+            params.append(("author", search.creator))
         if cursor:
             params.append(("cursor", cursor[:400]))
         reply = await self._get("hf", f"{self._hf}/api/models", params)
@@ -849,6 +1038,9 @@ class Library:
             family=family.id,
             family_name=family.name,
             nsfw_level=level,
+            downloads=_count(model.get("downloads")),
+            likes=_count(model.get("likes")),
+            updated_at=_when(model.get("lastModified")),
         )
         card.added = next(
             (
@@ -909,6 +1101,9 @@ class Library:
             file=main["rfilename"] if main else None,
             nsfw_level=level,
             trained_words=_words([words] if isinstance(words, str) else words),
+            downloads=_count(model.get("downloads")),
+            likes=_count(model.get("likes")),
+            updated_at=_when(model.get("lastModified")),
             license=LibraryLicense(
                 terms=[
                     f"Licence: {spdx}. Read it on the model's page before "
@@ -1417,11 +1612,20 @@ class Library:
         if (thumbnail_id, blur) in self._encoded:
             return self._encoded[thumbnail_id, blur]
         raw = bytearray()
-        async with self._stream("civitai", url, {}, keyless=True) as reply:
-            async for chunk in reply.aiter_bytes(_CHUNK):
-                raw += chunk
-                if len(raw) > _THUMBNAIL_BYTES:
-                    raise _picture_unreadable()
+        try:
+            async with (
+                self._fetching,
+                asyncio.timeout(_FETCH_SECONDS),
+                self._stream("civitai", url, {}, keyless=True) as reply,
+            ):
+                async for chunk in reply.aiter_bytes(_CHUNK):
+                    raw += chunk
+                    if len(raw) > _THUMBNAIL_BYTES:
+                        raise _picture_unreadable()
+        except TimeoutError as error:
+            raise _source_error(
+                "civitai", "took too long to send a picture"
+            ) from error
         async with self._decoding:
             encoded = await asyncio.to_thread(_encode, bytes(raw), blur)
         if len(self._encoded) >= _THUMBNAILS_KEPT:
@@ -1452,8 +1656,13 @@ class Library:
         url: str,
         params: list[tuple[str, str | int]] | None = None,
     ) -> httpx.Response:
-        async with self._stream(source, url, {}, params=params) as reply:
-            await reply.aread()
+        async with self._stream(
+            source, url, {}, params=params, timeout=_METADATA_TIMEOUT
+        ) as reply:
+            try:
+                await reply.aread()
+            except httpx.HTTPError as error:
+                raise _unreachable(source, error) from error
         return reply
 
     @contextlib.asynccontextmanager
@@ -1465,6 +1674,7 @@ class Library:
         *,
         params: list[tuple[str, str | int]] | None = None,
         keyless: bool = False,
+        timeout: httpx.Timeout | None = None,
     ) -> AsyncIterator[httpx.Response]:
         """A response, following redirects by hand.
 
@@ -1483,8 +1693,10 @@ class Library:
                 asks to slow down, or has no such thing.
         """
         keys = {} if keyless else self._keys()
+        # A file's download reads for as long as it takes; metadata does not.
+        limits = {"timeout": timeout} if timeout else {}
         request = self._client.build_request(
-            "GET", url, params=params, headers=headers
+            "GET", url, params=params, headers=headers, **limits
         )
         for hop in range(_REDIRECTS + 1):
             host = request.url.host
@@ -1514,6 +1726,7 @@ class Library:
                         for k, v in request.headers.items()
                         if k.lower() in ("range", "user-agent", "accept")
                     },
+                    **limits,
                 )
                 continue
             try:
@@ -1587,6 +1800,25 @@ def _offered(family: str | None) -> list[lora.Family]:
             f"Bloom takes no LoRAs for {found.name}. {found.why_not}",
         )
     return [found]
+
+
+def _check_supported(search: LibrarySearch) -> None:
+    """Refuses an order or filter the source does not have."""
+    lacks = None
+    if search.sort not in _SORTS[search.source]:
+        lacks = f"sort by {search.sort}"
+    elif search.source == "hf" and search.period != "all":
+        lacks = "count over a period"
+    elif search.source == "hf" and search.lora_type:
+        lacks = "tell kinds of LoRA apart"
+    if lacks:
+        raise problems.ProblemError(
+            400,
+            "filter_unsupported",
+            "Not on this source",
+            f"{_NAMES[search.source]} cannot {lacks}. Choose another order "
+            "or filter, or search the other source.",
+        )
 
 
 def _family_refusal(family: lora.Family | None) -> LibraryRefusal | None:
@@ -1737,6 +1969,24 @@ def _next_cursor(reply: httpx.Response) -> str | None:
         return None
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)
     return (query.get("cursor") or [None])[0]
+
+
+def _count(value: object) -> int | None:
+    """A source's count, or None for anything that is not one."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _when(value: object) -> datetime.datetime | None:
+    """A source's timestamp, or None for anything that is not one."""
+    if not isinstance(value, str):
+        return None
+    try:
+        found = datetime.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return found if found.tzinfo else found.replace(tzinfo=datetime.UTC)
 
 
 def _kib(size: object) -> int | None:
