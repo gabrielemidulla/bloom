@@ -32,7 +32,10 @@ Decode and the nodes feeding it through handles are one segment, which a
 run sends whole to the model manager's `POST /v1/images/graph` as one
 picture request: they share its events, and a refusal (`not_expressible`,
 `invalid_graph`) shows on the node the model manager names. A segment is
-cached by its structure and settings, not its node ids. A node type's
+cached by its structure and settings, not its node ids. The `comfy.*`
+nodes are ComfyUI's picture, mask and value nodes under its names, each
+the twin of a simple `lab.*` node (`workflow.TWINS`): it runs as that
+node's op, its inputs and outputs renamed. A node type's
 `version` moves on when its inputs change; `workflow.MIGRATIONS` brings a
 saved node up to date when it is read or saved.
 
