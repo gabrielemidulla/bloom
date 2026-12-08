@@ -988,10 +988,11 @@ class Library:
         params += [
             ("baseModels", base) for each in families for base in each.civitai
         ]
-        # Civitai's own filter saves calls; each card is still checked. It
-        # takes no finer level without a key (`browsingLevel` is refused).
-        if not wanted & ~_PG13:
-            params.append(("nsfw", "false"))
+        # Civitai leaves out what it marks mature unless asked for it, so
+        # the answer is always given; each card is still checked. It takes
+        # no finer level without a key (`browsingLevel` is refused).
+        mature = "true" if wanted & ~_PG13 else "false"
+        params.append(("nsfw", mature))
         if search.q:
             params.append(("query", search.q))
         if search.tag:
