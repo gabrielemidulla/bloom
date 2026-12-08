@@ -1896,7 +1896,7 @@
           "library"
         ],
         "summary": "Search Library",
-        "description": "Searches a source for LoRAs or checkpoints Bloom could add, by page.\n\nOnly what is made for families Bloom takes it for is asked for, and\nwhat the admin's settings leave out (mature content, real people) is\nnever listed: filters only narrow it. Checkpoints are found on Civitai\nonly, single-file SD 1.5 and SDXL ones that draw from a prompt. An\norder or filter the source lacks is refused (`filter_unsupported`). A\npage asks the source up to three times, until it has about 40 results.\nA key the admin set goes with the request, to its own host.",
+        "description": "Searches a source for LoRAs or checkpoints Bloom could add, by page.\n\nOnly what is made for families Bloom takes it for is asked for, and\nwhat the admin's settings leave out (mature content, real people) is\nnever listed: filters only narrow it. Checkpoints are found on Civitai\nonly, single-file SD 1.5 and SDXL ones that draw from a prompt. An\norder or filter the source lacks is refused (`filter_unsupported`), and\na `rating` past the admin's ceiling (`rating_above_ceiling`). A page\nasks the source up to three times, until it has 20 results. A key the\nadmin set goes with the request, to its own host.",
         "operationId": "search_library",
         "security": [
           {
@@ -2072,6 +2072,33 @@
               "type": "string",
               "default": "lora",
               "title": "Kind"
+            }
+          },
+          {
+            "name": "rating",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "pg13",
+                      "r",
+                      "x",
+                      "xxx"
+                    ],
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "maxItems": 4
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rating"
             }
           }
         ],
@@ -6092,6 +6119,17 @@
             "type": "array",
             "title": "Models",
             "default": []
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo"
           }
         },
         "type": "object",
@@ -6101,7 +6139,7 @@
           "loras"
         ],
         "title": "LibraryFamily",
-        "description": "A model family, and whether Bloom takes LoRAs and checkpoints of it.\n\nAttributes:\n    id: Its id.\n    name: Its name for people.\n    loras: Whether Bloom offers LoRAs for it.\n    why_not: Why not, when it does not.\n    checkpoints: Whether Bloom offers its checkpoints.\n    why_no_checkpoints: Why not, when it does not.\n    models: The catalog's own models of the family."
+        "description": "A model family, and whether Bloom takes LoRAs and checkpoints of it.\n\nAttributes:\n    id: Its id.\n    name: Its name for people.\n    loras: Whether Bloom offers LoRAs for it.\n    why_not: Why not, when it does not.\n    checkpoints: Whether Bloom offers its checkpoints.\n    why_no_checkpoints: Why not, when it does not.\n    models: The catalog's own models of the family.\n    logo: Its maker's mark, as a catalog model's `logo`, if it has one."
       },
       "LibraryImport": {
         "properties": {

@@ -447,14 +447,15 @@ async def models_search_library(
 
     What the admin's settings leave out is never listed: filters only
     narrow it. Checkpoints are on Civitai only. An order or filter the
-    source lacks is refused (`filter_unsupported`).
+    source lacks is refused (`filter_unsupported`), and a `rating` past the
+    admin's ceiling (`rating_above_ceiling`).
     """
     given = {
         "source": search.source,
         **search.model_dump(exclude_defaults=True, exclude={"source"}),
     }
     return await model_manager.call(
-        client, "GET", f"/library/search?{parse.urlencode(given)}"
+        client, "GET", f"/library/search?{parse.urlencode(given, doseq=True)}"
     )
 
 

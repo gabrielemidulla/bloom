@@ -28,9 +28,10 @@ async def search_library(
     what the admin's settings leave out (mature content, real people) is
     never listed: filters only narrow it. Checkpoints are found on Civitai
     only, single-file SD 1.5 and SDXL ones that draw from a prompt. An
-    order or filter the source lacks is refused (`filter_unsupported`). A
-    page asks the source up to three times, until it has about 40 results.
-    A key the admin set goes with the request, to its own host.
+    order or filter the source lacks is refused (`filter_unsupported`), and
+    a `rating` past the admin's ceiling (`rating_above_ceiling`). A page
+    asks the source up to three times, until it has 20 results. A key the
+    admin set goes with the request, to its own host.
     """
     return await rt.library.search(search)
 
