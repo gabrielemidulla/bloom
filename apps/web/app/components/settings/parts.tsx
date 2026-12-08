@@ -2,12 +2,20 @@ import {CheckIcon, CopyIcon, XIcon, type LucideIcon} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import {toast} from 'sonner';
 
-import {Button, cn, Dialog, DialogClose, DialogPanel, Tooltip} from '@bloom/ui';
+import {
+  Button,
+  cn,
+  copyText as copy,
+  Dialog,
+  DialogClose,
+  DialogPanel,
+  Tooltip,
+} from '@bloom/ui';
 
 /** Copies text and says so; a browser without clipboard access says that. */
 export async function copyText(text: string, what: string): Promise<boolean> {
   try {
-    await navigator.clipboard.writeText(text);
+    await copy(text);
     toast.success(`${what} copied`);
     return true;
   } catch {

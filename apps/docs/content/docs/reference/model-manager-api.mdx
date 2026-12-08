@@ -42,7 +42,7 @@ A rejected body answers `422` with `validation_failed`, and `errors` as a list o
 | Method | Path | Who | What it does |
 | --- | --- | --- | --- |
 | `GET` | `/catalog` | Bearer token | Lists every model Bloom can download, and which variants it has. |
-| `GET` | `/hardware` | Bearer token | Describes this machine and the memory Bloom may use on each device. |
+| `GET` | `/hardware` | Bearer token | Describes this machine, what is free on it now and Bloom's budgets. |
 | `POST` | `/plan` | Bearer token | Resolves slots without changing anything (a dry run). |
 
 ### Downloads

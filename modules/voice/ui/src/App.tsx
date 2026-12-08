@@ -277,7 +277,11 @@ export function App() {
             description={
               notes.length
                 ? 'Its summary and transcript show here.'
-                : 'Record or upload something. Its transcript and a summary show here.'
+                : `${
+                    bloom.recordAudio
+                      ? 'Record or upload something.'
+                      : 'Upload a recording.'
+                  } Its transcript and a summary show here.`
             }
           />
         </div>

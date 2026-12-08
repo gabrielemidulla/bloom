@@ -70,6 +70,7 @@ class Runtime:
         self.settings = settings
         self.catalog = catalog
         self.hardware = hw
+        self.usage = usage
         self.bus = events.Bus()
         self.state = state.Store(settings.data_dir / "state.sqlite3")
         self.store = store_lib.BlobStore(settings.data_dir)

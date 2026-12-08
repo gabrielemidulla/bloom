@@ -6,6 +6,7 @@
 import {
   Button,
   cn,
+  copyText,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -422,7 +423,7 @@ function TriggerWord({word}: {word: string}) {
       title="Copy, to paste into a prompt"
       className="nodrag inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border bg-background px-2.5 font-mono text-caption transition-colors duration-(--duration-fast) ease-out hover:bg-accent [&_svg]:size-3 [&_svg]:shrink-0 [&_svg]:text-muted-foreground"
       onClick={() =>
-        navigator.clipboard.writeText(word).then(
+        copyText(word).then(
           () => setCopied(true),
           () =>
             bloom.toast(

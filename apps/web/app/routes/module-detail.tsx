@@ -48,7 +48,7 @@ import {
   ModuleStatus,
   ModuleTile,
 } from '~/components/module-bits';
-import {CopyButton} from '~/components/settings/parts';
+import {CopyButton, copyText} from '~/components/settings/parts';
 import {useCrumbs} from '~/components/shell/crumbs';
 import {roleLabel} from '~/components/people/roles';
 import {NotInstalled, QueryView} from '~/components/states';
@@ -297,11 +297,7 @@ function Logs({id}: {id: string}) {
                 variant="ghost"
                 size="sm"
                 disabled={!lines?.length}
-                onClick={() =>
-                  void navigator.clipboard
-                    .writeText(lines!.join('\n'))
-                    .then(() => toast.success('Logs copied'))
-                }
+                onClick={() => void copyText(lines!.join('\n'), 'Logs')}
               >
                 <CopyIcon />
                 Copy

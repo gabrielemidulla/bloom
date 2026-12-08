@@ -8,6 +8,7 @@ import {
   Advanced,
   Button,
   cn,
+  copyText,
   Dialog,
   DialogPanel,
   DialogTitle,
@@ -81,7 +82,7 @@ function useCopy() {
   const bloom = useBloom();
   return async (text: string, what: string) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await copyText(text);
       bloom.toast(`${what} copied.`);
     } catch {
       bloom.toast('Copying is not allowed here.', 'error');

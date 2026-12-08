@@ -30,7 +30,7 @@ async def get_system_info(
 ) -> schemas.SystemInfo:
     """Describes this Bloom instance, and how it sandboxes modules."""
     try:
-        await models_client.get("/hardware", timeout=2.0)
+        await models_client.get("/healthz", timeout=2.0)
         models_reachable = True
     except httpx.TransportError:
         models_reachable = False
