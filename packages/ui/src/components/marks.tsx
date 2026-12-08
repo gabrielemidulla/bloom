@@ -485,7 +485,8 @@ export const MARKS = {
   mcp: {label: 'Model Context Protocol', Mark: McpMark},
   modal: {label: 'Modal', Mark: ModalMark},
   nomic: {label: 'Nomic', Mark: NomicMark},
-  nvidia: {label: 'NVIDIA', Mark: NvidiaMark},
+  // Edge to edge, the eye all but touches the smallest tile's border.
+  nvidia: {label: 'NVIDIA', Mark: NvidiaMark, inset: 'p-px'},
   openai: {label: 'OpenAI', Mark: OpenaiMark},
   openrouter: {label: 'OpenRouter', Mark: OpenrouterMark},
   qwen: {label: 'Qwen', Mark: QwenMark},
@@ -493,7 +494,12 @@ export const MARKS = {
   stability: {label: 'Stability AI', Mark: StabilityMark},
 } satisfies Record<
   string,
-  {label: string; Mark: (props: MarkProps) => JSX.Element}
+  {
+    label: string;
+    Mark: (props: MarkProps) => JSX.Element;
+    /** Room the mark keeps inside the smallest tile, size 20, if any. */
+    inset?: string;
+  }
 >;
 
 export type BrandName = keyof typeof MARKS;
