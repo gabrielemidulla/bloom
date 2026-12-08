@@ -12,13 +12,27 @@ from tests import test_runs
 import workflow
 
 _link = test_runs._link
-# What a twin is given where the simple node and it take another literal.
-_GIVEN: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
-    "comfy.image_scale": (
-        {"width": 24, "height": 40, "mode": "fill"},
-        {"width": 24, "height": 40, "crop": "center"},
-    ),
+# What the simple node and its twin are given where they take another
+# literal: Upscale Image's crop, set or left to its default.
+_GIVEN: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {
+    "comfy.image_scale": [
+        (
+            {"width": 24, "height": 40, "mode": "fill"},
+            {"width": 24, "height": 40, "crop": "center"},
+        ),
+        (
+            {"width": 24, "height": 40, "mode": "stretch"},
+            {"width": 24, "height": 40},
+        ),
+    ],
+    "comfy.primitive_string": [({}, {"value": "a fox"})],
+    "comfy.primitive_string_multiline": [({}, {"value": "a fox"})],
 }
+_CASES = [
+    (twin_type, *given)
+    for twin_type in sorted(workflow.TWINS)
+    for given in _GIVEN.get(twin_type, [({}, {})])
+]
 
 
 def _inputs(
@@ -38,12 +52,14 @@ def _inputs(
     return inputs
 
 
-@pytest.mark.parametrize("twin_type", sorted(workflow.TWINS))
+@pytest.mark.parametrize(("twin_type", "simple_given", "twin_given"), _CASES)
 def test_a_twin_makes_what_its_simple_node_makes(
-    core: testing.FakeCore, twin_type: str
+    core: testing.FakeCore,
+    twin_type: str,
+    simple_given: dict[str, Any],
+    twin_given: dict[str, Any],
 ) -> None:
     twin = workflow.TWINS[twin_type]
-    simple_given, twin_given = _GIVEN.get(twin_type, ({}, {}))
     gradient = Image.linear_gradient("L").resize((32, 48)).convert("RGB")
     with core.client() as client:
         photo = test_masks._upload(client, gradient)
@@ -85,6 +101,88 @@ def test_a_twin_makes_what_its_simple_node_makes(
     }
     # A picture's id is its content's hash: the same picture, made once.
     assert done["twin"] == renamed
+
+
+def test_a_twin_is_made_from_its_simple_nodes_version() -> None:
+    for twin_type, twin in workflow.TWINS.items():
+        simple = workflow.TYPES[twin.of]
+
+        assert simple.version == twin.of_version, (
+            f"{twin.of} is at version {simple.version}, and its twin "
+            f"{twin_type} was made from version {twin.of_version}. Give "
+            f"{twin_type} the same migration as {twin.of} (a version of its "
+            "own and a step in workflow.MIGRATIONS), then set its "
+            f"of_version to {simple.version}."
+        )
+
+
+@pytest.mark.parametrize(
+    "twin_type",
+    ["comfy.primitive_string", "comfy.primitive_string_multiline"],
+)
+def test_comfyuis_text_left_empty_is_empty(
+    core: testing.FakeCore, twin_type: str
+) -> None:
+    document = {"name": "Empty", "nodes": {"text": {"type": twin_type}}}
+    with core.client() as client:
+        run, entries = test_runs._run(client, test_runs._save(client, document))
+
+    assert run["state"] == "done"
+    assert test_runs._done(entries)["text"] == {
+        "string": {"type": "text", "value": ""}
+    }
+
+
+def test_the_simple_text_left_empty_is_still_missing() -> None:
+    found = workflow.validate(
+        workflow.WorkflowIn.model_validate(
+            {"name": "Empty", "nodes": {"text": {"type": "lab.text"}}}
+        ),
+        complete=True,
+    )
+
+    assert [(p.node, p.input, p.code) for p in found] == [
+        ("text", "text", "missing_input")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("simple", "twin"),
+    [
+        ("lab.save_image", "comfy.save_image"),
+        ("lab.preview_image", "comfy.preview_image"),
+    ],
+)
+def test_save_image_keeps_and_preview_image_only_shows(
+    core: testing.FakeCore, simple: str, twin: str
+) -> None:
+    keeps = simple == "lab.save_image"
+    with core.client() as client:
+        photo = test_masks._upload(client, Image.new("RGB", (8, 8), "teal"))
+        document = {
+            "name": "Kept",
+            "nodes": {
+                "photo": {
+                    "type": "comfy.load_image",
+                    "inputs": {"image": photo},
+                },
+                "out": {
+                    "type": twin,
+                    "inputs": {"images": _link("photo", "image")},
+                },
+            },
+        }
+        run, entries = test_runs._run(client, test_runs._save(client, document))
+        gallery = client.get("/gallery").json()
+
+    assert run["state"] == "done"
+    # What it shows is the picture it is given, as its node has it.
+    shown = test_runs._done(entries)["photo"]["image"]
+    assert shown["id"] == photo
+    assert test_runs._done(entries)["out"] == {}
+    assert [each["picture"]["id"] for each in gallery] == (
+        [photo] if keeps else []
+    )
 
 
 def test_a_twin_has_its_simple_nodes_sockets_under_comfyuis_names() -> None:
