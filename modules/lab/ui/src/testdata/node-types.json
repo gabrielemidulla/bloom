@@ -36,8 +36,8 @@
     "aliases": [],
     "cached": false,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.template",
@@ -76,8 +76,8 @@
     "aliases": [],
     "cached": false,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.number",
@@ -116,8 +116,8 @@
     "aliases": [],
     "cached": false,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.seed",
@@ -156,8 +156,8 @@
     "aliases": [],
     "cached": false,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.picture",
@@ -199,8 +199,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.resize",
@@ -297,8 +297,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.save_image",
@@ -325,8 +325,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.preview_image",
@@ -353,8 +353,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.crop",
@@ -455,8 +455,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.scale_by",
@@ -544,8 +544,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.invert",
@@ -578,8 +578,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.blend",
@@ -679,8 +679,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.pad_for_outpaint",
@@ -803,8 +803,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.solid_mask",
@@ -880,8 +880,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.invert_mask",
@@ -914,8 +914,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.grow_mask",
@@ -992,8 +992,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.feather_mask",
@@ -1094,8 +1094,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.composite_masks",
@@ -1212,8 +1212,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.threshold_mask",
@@ -1263,8 +1263,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.image_to_mask",
@@ -1327,8 +1327,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "lab.mask_to_image",
@@ -1361,8 +1361,8 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "model.chat",
@@ -1435,8 +1435,8 @@
     "aliases": [],
     "cached": true,
     "seeded": true,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "model.generate_image",
@@ -1690,8 +1690,8 @@
     "aliases": [],
     "cached": true,
     "seeded": true,
-    "advanced": false,
-    "folded": false
+    "folded": false,
+    "advanced": false
   },
   {
     "type": "sd.load_checkpoint",
@@ -1724,8 +1724,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.load_lora",
@@ -1821,8 +1821,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.load_lora_model_only",
@@ -1888,8 +1888,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.encode_prompt",
@@ -1939,8 +1939,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.empty_latent",
@@ -1999,8 +1999,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.sampler",
@@ -2158,8 +2158,8 @@
     ],
     "cached": false,
     "seeded": true,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.vae_encode",
@@ -2199,8 +2199,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.vae_encode_inpaint",
@@ -2266,8 +2266,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.set_latent_noise_mask",
@@ -2308,8 +2308,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.latent_upscale",
@@ -2440,8 +2440,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.latent_upscale_by",
@@ -2529,8 +2529,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.clip_set_last_layer",
@@ -2580,8 +2580,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.model_sampling_sd3",
@@ -2631,8 +2631,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.model_sampling_auraflow",
@@ -2682,8 +2682,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.model_sampling_flux",
@@ -2784,8 +2784,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.flux_guidance",
@@ -2834,8 +2834,8 @@
     ],
     "cached": false,
     "seeded": false,
-    "advanced": true,
-    "folded": true
+    "folded": true,
+    "advanced": true
   },
   {
     "type": "sd.vae_decode",
@@ -2875,7 +2875,7 @@
     ],
     "cached": true,
     "seeded": false,
-    "advanced": true,
-    "folded": false
+    "folded": false,
+    "advanced": true
   }
 ]
