@@ -1034,6 +1034,7 @@ async def _image_events(
                         "output_format": "png",
                         "created_at": int(time.time()),
                         **done,
+                        "loras": [lora.model_dump() for lora in done["loras"]],
                         "notes": [note.model_dump() for note in done["notes"]],
                     }
                 )
