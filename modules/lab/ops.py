@@ -268,7 +268,7 @@ def blend_images(
     below = _values(first)
     above = _values(second)
     if above.shape != below.shape:
-        above = _resized(above, first.width, first.height, "bicubic", crop=True)
+        above = resized(above, first.width, first.height, "bicubic", crop=True)
     if blend_mode == "normal":
         blended = above
     elif blend_mode == "multiply":
@@ -341,10 +341,10 @@ def scale_by(picture: Image.Image, method: Method, scale: float) -> Image.Image:
     height = round(picture.height * scale)
     if method == "lanczos":
         return picture.resize((width, height), Image.Resampling.LANCZOS)
-    return _picture(_resized(_values(picture), width, height, method))
+    return _picture(resized(_values(picture), width, height, method))
 
 
-def _resized(
+def resized(
     values: Array, width: int, height: int, method: str, *, crop: bool = False
 ) -> Array:
     """Values resized as torch's `interpolate` does, without antialiasing.
@@ -380,6 +380,9 @@ def _resample(values: Array, size: int, axis: int, method: str) -> Array:
         )
         spans = (end - start).reshape(-1, *([1] * (moved.ndim - 1)))
         out = (sums[end] - sums[start]) / spans
+    elif method == "nearest":
+        # torch's legacy nearest: each output takes the input at its start.
+        out = moved[np.minimum(np.floor(at * scale), old - 1).astype(int)]
     elif method == "nearest-exact":
         out = moved[
             np.minimum(np.floor((at + 0.5) * scale), old - 1).astype(int)
