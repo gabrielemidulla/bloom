@@ -861,7 +861,7 @@ def test_a_model_gone_from_the_worker_says_where_to_fetch_it(
 _NO_LORA = (
     "Worker does not have the LoRA 'ink': it draws with LoRAs from its own "
     "library, not this Bloom's. Choose one Worker has, or ask its admin to "
-    "add it there, in Models › Find on Worker."
+    "add it to Worker's library."
 )
 
 

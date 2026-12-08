@@ -626,7 +626,7 @@ def worker_words(provider: state.Provider, code: str, detail: str) -> str:
         return (
             f"{name} does not have {which}: it draws with LoRAs from its "
             f"own library, not this Bloom's. Choose one {name} has, or ask "
-            f"its admin to add it there, in Models › Find on {name}."
+            f"its admin to add it to {name}'s library."
         )
     if code == "engine_error":
         return detail.replace(
