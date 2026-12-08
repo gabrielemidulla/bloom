@@ -16,6 +16,7 @@ import datetime
 import hashlib
 import json
 import logging
+import math
 from typing import Any
 
 import bloom_sdk
@@ -73,8 +74,36 @@ def _signature(output: runlog.Output) -> Any:
     return output.id if isinstance(output, runlog.ImageOutput) else output.value
 
 
+def _check_number(
+    node_id: str,
+    link: workflow.Link,
+    output: runlog.Output,
+    into: workflow.InputSpec,
+) -> None:
+    """Refuses a number a link gives that its input would refuse typed."""
+    if not isinstance(output, runlog.NumberOutput) or (
+        into.field is None or into.field.kind != "number"
+    ):
+        return
+    value = output.value
+    if into.field.integer and math.isfinite(value):
+        # A linked number is cut to a whole one, as `_value` does.
+        value = int(value)
+    if problem := workflow.number_problem(into, value):
+        given = output.value
+        shown = f"{given:,.0f}" if float(given).is_integer() else f"{given:g}"
+        raise nodes.NodeError(
+            "invalid_value",
+            f"{problem} “{link.from_}” gives it {shown}: change "
+            "what it gives, or put a step between them.",
+            node_id,
+        )
+
+
 def _prepare(
-    node: workflow.Node, made: dict[str, dict[str, runlog.Output]]
+    node_id: str,
+    node: workflow.Node,
+    made: dict[str, dict[str, runlog.Output]],
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """A node's input values, and what of them its cache key holds."""
     values: dict[str, Any] = {}
@@ -87,6 +116,7 @@ def _prepare(
             continue
         if isinstance(given, workflow.Link):
             output = made[given.from_][given.output]
+            _check_number(node_id, given, output, spec)
             values[name] = _value(output, spec)
             signature[name] = _signature(output)
             continue
@@ -131,7 +161,8 @@ def _segment(
     drawn: dict[str, int | None] = {}
     first = _first_passes(document, members)
     prepared = {
-        member: _prepare(document.nodes[member], made) for member in members
+        member: _prepare(member, document.nodes[member], made)
+        for member in members
     }
     # As set on the nodes, before any is drawn.
     set_seeds = {
@@ -322,7 +353,13 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
         if not _ready(document, members, made):
             await each(members, "skipped")
             continue
-        values, signature, drawn = _call(document, members, made, drawn_seeds)
+        try:
+            values, signature, drawn = _call(
+                document, members, made, drawn_seeds
+            )
+        except nodes.NodeError as e:
+            await _fail(log, each, members, node_id, e)
+            continue
         variant = variants.get(spec.slot or "")
         # A seed the model will draw is not known yet: nothing to look up.
         known = None not in drawn.values()
@@ -355,14 +392,7 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
                 nodes.NodeError | bloom_sdk.BloomError | bloom_sdk.ProblemError,
             ):
                 _logger.exception("Node %s (%s) failed.", node_id, node.type)
-            failed = nodes.failure(e)
-            # The node the model manager named, else the one that called.
-            at = failed.node if failed.node in members else node_id
-            await each([m for m in members if m != at], "skipped")
-            error = runlog.Failure(code=failed.code, detail=failed.detail)
-            await log.append(
-                runlog.NodeEvent(node=at, state="failed", error=error)
-            )
+            await _fail(log, each, members, node_id, nodes.failure(e))
             continue
         made[node_id] = outputs
         if spec.cached and not known:
@@ -375,6 +405,21 @@ async def execute(app: bloom_sdk.Module, job: Job) -> bool:
         for node_id in workflow.order(document, job.target)
         if not workflow.TYPES[document.nodes[node_id].type].folded
     )
+
+
+async def _fail(
+    log: runlog.Log,
+    each: _Events,
+    members: list[str],
+    node_id: str,
+    failed: nodes.NodeError,
+) -> None:
+    """Says a node failed, and that the rest of its segment was skipped."""
+    # The node the error names, else the one that called.
+    at = failed.node if failed.node in members else node_id
+    await each([m for m in members if m != at], "skipped")
+    error = runlog.Failure(code=failed.code, detail=failed.detail)
+    await log.append(runlog.NodeEvent(node=at, state="failed", error=error))
 
 
 def _call(
@@ -394,7 +439,7 @@ def _call(
         graph, signature, drawn = _segment(document, members, made, seeds)
         return {"graph": graph}, signature, drawn
     node = document.nodes[members[0]]
-    values, signature = _prepare(node, made)
+    values, signature = _prepare(members[0], node, made)
     if node.type == "lab.seed" and values["seed"] is None:
         values["seed"] = signature["seed"] = nodes.draw_seed()
     fresh = workflow.TYPES[node.type].seeded and values["seed"] is None

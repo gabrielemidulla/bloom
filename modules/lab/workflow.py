@@ -1868,14 +1868,35 @@ def _check_literal(
     elif field.kind == "picture":
         if not isinstance(value, str) or not _PICTURE.match(value):
             bad("Upload the picture again.")
-    elif isinstance(value, str | bool) or not math.isfinite(value):
-        bad(f"{spec.label} must be a number.")
-    elif field.integer and value != int(value):
-        bad(f"{spec.label} must be a whole number.")
-    elif (field.minimum is not None and value < field.minimum) or (
+    elif problem := number_problem(spec, value):
+        bad(problem)
+
+
+def number_problem(spec: InputSpec, value: object) -> str | None:
+    """What is wrong with a value for a number field, if anything.
+
+    Args:
+        spec: An input with a number field.
+        value: The value it is set to, or given by a link.
+
+    Returns:
+        A sentence that says what the input takes; None if it takes it.
+    """
+    field = spec.field
+    assert field is not None
+    if (
+        isinstance(value, str | bool)
+        or not isinstance(value, int | float)
+        or not math.isfinite(value)
+    ):
+        return f"{spec.label} must be a number."
+    if field.integer and value != int(value):
+        return f"{spec.label} must be a whole number."
+    if (field.minimum is not None and value < field.minimum) or (
         field.maximum is not None and value > field.maximum
     ):
-        bad(f"{spec.label} must be {_range(field)}.")
+        return f"{spec.label} must be {_range(field)}."
+    return None
 
 
 def _range(field: Field) -> str:

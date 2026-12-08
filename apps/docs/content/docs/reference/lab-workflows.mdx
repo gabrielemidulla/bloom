@@ -167,7 +167,7 @@ Chat with a `seed` gives the same answer to the same question; without one, each
 
 Some of the most used picture, mask, text and number nodes of ComfyUI's node packs are built into the Lab, under **Advanced**, each pack in a section of its own after ComfyUI's: **Custom Scripts**, **Essentials**, **KJNodes** and **WAS Suite**. Each keeps its pack's display name (without its emoji), input and output names, defaults, ranges and choices, and the menu finds it by the pack's class name too, such as `ImageResize+` or `MathExpression|pysssss`. Its id is `comfy.`, the pack and its name in snake case. The node's **About** pane names the pack it comes from. They are Bloom's own code, written from what each node does, and run in the Lab on one picture at a time, as every Lab node does; they need no model.
 
-What a person writes is never run. Simple Math and Math Expression read an expression into its parts and work out only numbers, the names `a`, `b` and `c`, the operators and the functions listed below, refusing anything else with `invalid_expression` and the part they did not understand: an expression is at most 1,000 characters, nests at most 32 levels, and reaches no whole number past 2^63, which is refused before it is worked out. A name not connected to a number is refused, except in Simple Math, where it is 0 as in its pack. Text nodes find text as it is written, never as a regular expression. A node that would make more than 16,000,000 pixels fails with `picture_too_large` before it makes them, and text past 100,000 characters with `text_too_long`.
+What a person writes is never run. Simple Math and Math Expression read an expression into its parts and work out only numbers, the names `a`, `b` and `c`, the operators and the functions listed below, refusing anything else with `invalid_expression` and the part they did not understand: an expression is at most 1,000 characters and nests at most 32 levels; a whole number it reaches must fit 64 bits (−2^63 to 2^63 − 1), and a power that would pass that is refused before it is worked out; a number too large to hold, or one that is not a number, is refused too. A name not connected to a number is refused, except in Simple Math, where it is 0 as in its pack. A line break in an expression is a space. Text nodes find text as it is written, never as a regular expression. A node that would make more than 16,000,000 pixels fails with `picture_too_large` before it makes them, and text past 100,000 characters with `text_too_long`.
 
 #### Essentials [#essentials]
 
@@ -205,21 +205,21 @@ From [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) (GPL-3.0); none
 | Node | What it does | What differs from the pack |
 | --- | --- | --- |
 | Grow Mask With Blur (`comfy.kjnodes.grow_mask_with_blur`) | Grows or shrinks a mask, flipped first if asked, fills its holes and blurs it; gives it and its inverse. | `incremental_expandrate`, `lerp_alpha` and `decay_factor` are left out: they act across a batch of masks. |
-| Color Match V2 (`comfy.kjnodes.color_match_v2`) | Gives a picture a reference's colours by `mkl`, `hm`, `hm-mkl-hm` or `reinhard_lab_gpu`, at a strength. | `reinhard`, `mvgd` and `hm-mvgd-hm` are left out until they can be matched exactly, and `multithread`, as one picture needs none. Its earlier Color Match is deprecated in the pack. |
+| Color Match V2 (`comfy.kjnodes.color_match_v2`) | Gives a picture a reference's colours by `mkl`, `hm`, `hm-mkl-hm` or `reinhard_lab_gpu`, at a strength. | `reinhard`, `mvgd` and `hm-mvgd-hm` are left out until they can be matched exactly, and `multithread`, as one picture needs none. A picture of one colour, or of one pixel, takes the other's mean colour, where the pack fails. Its earlier Color Match is deprecated in the pack. |
 | Image Concatenate (`comfy.kjnodes.image_concatenate`) | Puts two pictures side by side or one above the other, the second resized to match if asked. | Its class name is spelt `ImageConcanate`, which the menu finds; its id is spelt right. `image2` takes a picture only. |
 
 #### WAS Suite [#was-suite]
 
-From [WAS Node Suite](https://github.com/ltdrdata/was-node-suite-comfyui) (MIT), which the menu finds by its display names.
+From [WAS Node Suite](https://github.com/WASasquatch/was-node-suite-comfyui) (MIT), which the menu finds by its display names. The nodes, their inputs and what they do are those of its single-file `WAS_Node_Suite.py` as [ltdrdata's fork](https://github.com/ltdrdata/was-node-suite-comfyui) keeps it (main, December 2026), but for Text Concatenate's delimiter, which is the current version's. WAS Node Suite 3.17.6, the current version, rewrote these nodes; what it adds is left out: Text Concatenate's texts past `text_d` (to `text_x`), texts typed on the node, and `clean_whitespace` as a switch; Image Blank's `divisible_by`, `batch_size`, `alpha_channel` and `alpha`, and sides past 4096; Text Find and Replace's further pairs of `find` and `replace`; and Image Filter Adjustments' batches of frames. Image Levels Adjustment and Text Random Line are the same in both.
 
 | Node | What it does | What differs from the pack |
 | --- | --- | --- |
 | Image Blank (`comfy.was.image_blank`) | A picture of one colour, its sides cut to a multiple of 8. | 4096 × 4096 is past the Lab's pixels and fails with `picture_too_large`. |
 | Image Levels Adjustment (`comfy.was.image_levels_adjustment`) | Sets the black and white points and the midtone. | A white level not above the black, or a mid level not below the white, fails with `invalid_levels`. |
 | Image Filter Adjustments (`comfy.was.image_filter_adjustments`) | Brightness, contrast, saturation, sharpness, blur, edge and detail enhancing. | None. |
-| Text Concatenate (`comfy.was.text_concatenate`) | Joins up to four texts with a delimiter, leaving out empty ones; `\n` in the delimiter is a line break. | None. |
+| Text Concatenate (`comfy.was.text_concatenate`) | Joins up to four texts with a delimiter, leaving out empty ones; a typed `\n` anywhere in the delimiter is a line break and `\t` a tab. | As 3.17.6; the fork's takes `\n` only as the whole delimiter. |
 | Text Find and Replace (`comfy.was.text_find_and_replace`) | Replaces each time `find` is found in a text, and counts them. | `find` is found as written, not run as a regular expression. |
-| Text Random Line (`comfy.was.text_random_line`) | One line of a text, drawn by a seed: the same seed draws the same line. | `seed` goes to 2,147,483,647, the Lab's seeds, not 2^64. |
+| Text Random Line (`comfy.was.text_random_line`) | One line of a text, empty ones included, drawn by a seed: the line the pack draws for the same seed. | `seed` goes to 2,147,483,647, the Lab's seeds, not 2^64. |
 
 Left out on purpose: nodes that only arrange the canvas (reroutes, notes, labels, anything-everywhere), switches and other nodes that choose between branches, which the Lab's runs do not have; Inpaint Crop and Stitch, which need a mask carried through a model's picture with its context; Draw Text, which needs fonts; and every node that loads or runs a model, such as upscalers, segmenters and detectors, which belong to the model manager. Nodes that act on a batch of pictures take the one picture a Lab node has.
 
@@ -276,7 +276,7 @@ Saving checks the shape and answers `422` with code `invalid_workflow`, a `detai
 | `unknown_input` | The node type has no such input. |
 | `unknown_output` | A link names an output its node does not have. |
 | `missing_node` | A link names a node the workflow does not have. |
-| `invalid_value` | A value does not fit its field (a number out of range, text over 20,000 characters, a choice not offered), an input that cannot be connected is linked, or a template's field is named `{template}`. |
+| `invalid_value` | A value does not fit its field (a number out of range, text over 20,000 characters, a choice not offered), an input that cannot be connected is linked, or a template's field is named `{template}`. A run says it too, on the node, of a number a link gives that its input would refuse typed. |
 | `type_mismatch` | A link joins sockets of different types, other than a `number` into `text`. A handle joins only its own kind. |
 | `cycle` | Nodes take from each other in a loop. |
 | `too_large` | More than 200 nodes, or more than a million characters. |
@@ -287,7 +287,7 @@ Inputs may be missing while a workflow is built. Running it, or running it up to
 
 `POST /api/modules/lab/workflows/{id}/runs` with `{"revision": <the one read>}` runs the whole workflow, and with `"to": <node id>` as well that node and what it takes from (`node_not_found` if there is none, `not_runnable` if it runs only inside a [segment](#classic-nodes)). A revision saved since answers `409 workflow_changed`. A run may ask the models at most 16 times (`422 too_large`): run part of it with `to`, or split the workflow. It answers `202` with the run; a fourth waiting run answers `429 too_many_waiting`. `POST /api/modules/lab/runs/{id}/cancel` stops one, waiting or working.
 
-A model busy with other work is asked again after 2, 4, 8 and up to 30 seconds, its node `waiting` meanwhile. After ten minutes the node fails with `queue_full`. A node's text may be at most 100,000 characters: a Template that would make more, or a Chat that writes more, fails with `text_too_long`. A run that breaks outside any node ends `failed` with the run's `error` `run_failed`.
+A model busy with other work is asked again after 2, 4, 8 and up to 30 seconds, its node `waiting` meanwhile. After ten minutes the node fails with `queue_full`. A node's text may be at most 100,000 characters: a Template that would make more, or a Chat that writes more, fails with `text_too_long`. A number a link gives is held to the input it feeds as a typed one is: cut to a whole number for a whole input, as it always was, then refused with `invalid_value` on the node, before it runs, when it is not a finite number or is outside the input's range; the sentence names the range and the node it came from. A run that breaks outside any node ends `failed` with the run's `error` `run_failed`.
 
 `GET /api/modules/lab/runs/{id}/events` sends the run's events as server-sent events, each `{seq, at, live, event}`, after `after` or `Last-Event-ID`, then live until the run ends. Its first events are the saved ones, so a page opened later shows the same run; for a run that has ended, the stream ends after them.
 
