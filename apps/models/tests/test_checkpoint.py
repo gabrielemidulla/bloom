@@ -114,6 +114,21 @@ def test_a_distilled_checkpoint_starts_at_few_steps() -> None:
     assert (plain.size, plain.steps, plain.cfg_scale) == (1024, 25, 7)
     assert (fast.steps, fast.cfg_scale, fast.sampler) == (8, 2, "euler")
     assert (lcm.size, lcm.sampler) == (512, "lcm")
+    # `lcm` draws well only with a model distilled for it.
+    assert "lcm" in lcm.samplers
+    assert "lcm" not in plain.samplers
+    assert "lcm" not in fast.samplers
+
+
+def test_playground_v25_is_refused() -> None:
+    plain = loras.header("checkpoint-sdxl").tensors
+    edm = tensors.Tensor("F32", (1, 4, 1, 1), 16)
+    found = checkpoint.detect(
+        _header({**plain, "edm_mean": edm, "edm_std": edm})
+    )
+
+    assert (found.family, found.code) == ("sdxl", "checkpoint_unsupported")
+    assert "Playground" in found.detail
 
 
 _PRIOR = catalog.Memory(

@@ -164,9 +164,7 @@ async def delete_stored_variant(
             f"{model.name} is downloading. Cancel the download first.",
         )
     if model.origin is not None:
-        freed = await asyncio.to_thread(
-            rt.library.delete, model.origin.entry, catalog_files(rt)
-        )
+        freed = await rt.library.delete(model.origin.entry, catalog_files(rt))
         return schemas.ReclaimOut(
             freed_bytes=freed, removed_files=int(freed > 0)
         )

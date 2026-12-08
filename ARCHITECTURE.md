@@ -1215,72 +1215,78 @@ node ever becomes engine source.
 **The library** (`app/library.py`, Models › Find in the dashboard) holds
 LoRAs found on Civitai or Hugging Face, and single-file checkpoints found
 on Civitai (`kind`: `lora` or `checkpoint`; Hugging Face marks no file as
-a whole checkpoint, so asking it for one is `filter_unsupported`). Search and an offer show, before
-anything downloads, the name, creator, licence in words, the disk it
-costs and leaves free, the family and the trigger words, or why Bloom
-refuses it. Search sorts and filters as each source can without a key
-(`sort`, Civitai's `period` and kind of LoRA, `tag`, `creator`), typed
-and checked here and never passed on raw; one a source lacks is
-`filter_unsupported`, and none widens what the settings allow. A page
-asks the source for 100 and, while fewer than 40 are left once what
-Bloom cannot use is taken out, for its next, at most three times; a
+a whole checkpoint, so asking it for one is `filter_unsupported`). Search
+and an offer show, before anything downloads, the name, creator, licence
+in words, the disk it costs and leaves free, the family and the trigger
+words, or why Bloom refuses it. Search sorts and filters as each source
+can without a key (`sort`, Civitai's `period`, kind of LoRA and `rating`,
+`tag`, `creator`), typed and checked here and never passed on raw; one a
+source lacks is `filter_unsupported`, and none widens what the settings
+allow: a `rating` past the ceiling is `rating_above_ceiling`, and a result
+counts by its most mature level. A page asks the source for 100 and, while
+fewer than 20 are left once what Bloom cannot use is taken out, for its
+next, at most three times (a call of 100 takes Civitai 4 to 5 seconds); a
 later call that fails ends the page with what was found. Two searches
-reach the sources at a time, so a script cannot multiply that load, and
-a source silent for 30 seconds is given up on. Cards carry the source's downloads, likes and
-date. Browsing needs no key; a Civitai offer made without one asks the
-download (not followed, its body not read, within 5 seconds, through the
-same https and private-address checks as any fetch) whether Civitai
-answers 401, and says `key_required` if so; the answer is kept five
-minutes per version.
-Content is the admin's call, with safe defaults: content
-past the ceiling (`max_level`: PG-13 by default, then R, X or XXX;
-Civitai content not rated yet counts as R) and models of real people
-(`allow_real_people`, off by default) are refused until an admin changes
-the settings, who is then responsible for what they add. Whatever the
-settings, Bloom refuses a minor in anything past PG-13, a pickle or a file
-whose scans failed (they can run code), an archived, taken-down or
-early-access version, a family the engine at the pin cannot apply LoRAs
-to, and a disk left under 10 GB free, or a tenth of a smaller disk
-(counting running imports).
-Hugging Face rates nothing and marks no real people or minors, so its
-offers say Bloom cannot check what they depict. Thumbnails are fetched
-here, four at a time and each within 20 seconds, and re-encoded as WebP,
-decoded two at a time and none past 4096 by 4096 pixels, since their RAM
-is outside the ledger; past PG they are blurred until a person
-clicks to see them (`reveal`), and none past the ceiling is served.
-Redirects are followed only over https and never to this machine or a
-private address: not by name (`localhost.` too), not by any numeric
-spelling of an address, and not by the address actually connected to,
-so a name resolving there, or rebound to it, is refused. An import streams into the blob store capped at the
-source's size, checks its SHA-256, reads only the safetensors header and
-decides the family from its own tensor names (90% of its layers must
-match an installed variant, `lora_incompatible` otherwise); it is then an
-entry, `<data>/catalog/added/<id>.yaml`, deleted unless a picture uses it
+reach the sources at a time, so a script cannot multiply that load, and a
+source silent for 30 seconds is given up on. Cards carry the source's
+downloads, likes and date, and each family its maker's `logo`. Browsing
+needs no key; a Civitai offer made without one asks the download (not
+followed, its body not read, within 5 seconds, through the same https and
+private-address checks as any fetch) whether Civitai answers 401, and says
+`key_required` if so; the answer is kept five minutes per version. Content
+is the admin's call, with safe defaults: content past the ceiling
+(`max_level`: PG-13 by default, then R, X or XXX; Civitai content not
+rated yet counts as R) and models of real people (`allow_real_people`, off
+by default) are refused until an admin changes the settings, who is then
+responsible for what they add. Whatever the settings, Bloom refuses a
+minor in anything past PG-13, a pickle or a file whose scans failed (they
+can run code), an archived, taken-down or early-access version, a family
+the engine at the pin cannot apply LoRAs to, and a disk left under 10 GB
+free, or a tenth of a smaller disk (counting running imports). Hugging
+Face rates nothing and marks no real people or minors, so its offers say
+Bloom cannot check what they depict. Thumbnails are fetched here, four at
+a time and each within 20 seconds, and re-encoded as WebP, decoded two at
+a time and none past 4096 by 4096 pixels, since their RAM is outside the
+ledger; past PG they are blurred until a person clicks to see them
+(`reveal`), and none past the ceiling is served. Redirects are followed
+only over https and never to this machine or a private address: not by
+name (`localhost.` too), not by any numeric spelling of an address, and
+not by the address actually connected to, so a name resolving there, or
+rebound to it, is refused. An import streams into the blob store capped at
+the source's size (one writer per blob at a time, shared with catalog
+downloads), checks its SHA-256, reads only the safetensors header and
+decides the family from its own tensor names (90% of its layers must match
+an installed variant, `lora_incompatible` otherwise); it is then an entry,
+`<data>/catalog/added/<id>.yaml`, deleted unless a picture uses it
 (`in_use`). A checkpoint (`app/checkpoint.py`) is taken for SD 1.5 and
 SDXL (Pony, Illustrious and NoobAI are SDXL) when its one file holds the
 diffusion model, text encoders and VAE; the header decides, and the
-source's claim is only shown beside it. Inpainting, pix2pix, refiner and
-v-prediction files and a diffusion model alone are
-`checkpoint_unsupported`, SD 2 and other families `family_unsupported`,
-a header of nothing Bloom knows `checkpoint_unrecognized`, and a family
-with no measured catalog model `family_unmeasured`. Its offer adds the
-settings it draws with (`image`: ComfyUI's defaults for the family, with
-low steps and CFG for a distilled base such as Lightning or Turbo) and,
-for SDXL, the shared fp16-fix VAE it downloads first (`vae_bytes`),
-unless the admin asks, in Advanced, for the checkpoint's own
-(`own_vae`). It is then also a catalog model with `origin` (`source`,
-`url`, `entry`), assignable like any image model: its memory is its
-family's measured model's, with the overhead × 1.25, always tiling
-(`min_mb`), until its own first three plain pictures teach it: then
-max(prior, learned + 10%). Deleting it is refused while a role is
-assigned to it or it is loaded (`in_use`, saying where), and a variant
-whose file has gone is `entry_file_missing`. The Civitai key and Hugging Face token are admin-entered,
-write-only, encrypted with `BLOOM_SECRET_KEY`, and sent only to their own
-host, never across a redirect. A source's 429 is `source_rate_limited`
-with its `Retry-After`. Families (`family` on a catalog model) that take
-LoRAs: SD 1.5, SDXL, FLUX.1, FLUX.2 klein 4B and 9B, Z-Image, Qwen-Image
-and Chroma; SDXS and SD 3 do not, and say why. SD 1.5 and SDXL take
-checkpoints (`checkpoints`); the others say why not
+source's claim is only shown beside it. Inpainting, pix2pix, refiner,
+v-prediction and Playground v2.5 (EDM) files and a diffusion model alone
+(a GGUF file among them) are `checkpoint_unsupported`, SD 2 and other
+families `family_unsupported`, a header of nothing Bloom knows
+`checkpoint_unrecognized`, and a family with no measured catalog model
+`family_unmeasured`. Civitai lists a whole checkpoint's primary file as
+"Model" or, on older versions, "Pruned Model". Its offer adds the settings
+it draws with (`image`: ComfyUI's defaults for the family, with low steps
+and CFG for a distilled base, Lightning, Hyper or LCM, and the `lcm`
+sampler only for LCM; Civitai's SDXL Turbo base is not offered, since
+Turbo, distilled at 512 px without guidance, was never measured here) and,
+for SDXL, the shared fp16-fix VAE it downloads first (`vae_bytes`), unless
+the admin asks, in Advanced, for the checkpoint's own (`own_vae`). It is
+then also a catalog model with `origin` (`source`, `url`, `entry`),
+assignable like any image model: its memory is its family's measured
+model's, with the overhead × 1.25, always tiling (`min_mb`), until its own
+first three plain pictures teach it: then max(prior, learned + 10%).
+Deleting it is refused while a role is assigned to it or it is loaded
+(`in_use`, saying where), and a variant whose file has gone is
+`entry_file_missing`. The Civitai key and Hugging Face token are
+admin-entered, write-only, encrypted with `BLOOM_SECRET_KEY`, and sent
+only to their own host, never across a redirect. A source's 429 is
+`source_rate_limited` with its `Retry-After`. Families (`family` on a
+catalog model) that take LoRAs: SD 1.5, SDXL, FLUX.1, FLUX.2 klein 4B and
+9B, Z-Image, Qwen-Image and Chroma; SDXS and SD 3 do not, and say why. SD
+1.5 and SDXL take checkpoints (`checkpoints`); the others say why not
 (`why_no_checkpoints`): their files mostly hold the diffusion model alone.
 
 Images and graphs take `loras: [{id, strength}]` (at most 8): the manager

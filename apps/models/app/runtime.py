@@ -505,7 +505,7 @@ class Runtime:
             # Once more at the end: what it holds after its last step.
             await read()
             if peak:
-                self.library.learn(instance.key, peak)
+                await self.library.learn(instance.key, peak)
 
     def _on_instance_event(self, kind: str, instance: ledger.Instance) -> None:
         _LOG.info(
