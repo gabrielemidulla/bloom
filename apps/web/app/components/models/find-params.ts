@@ -2,6 +2,7 @@ import type {LibraryFilters} from '~/data/queries';
 import type {LibraryCard} from '~/data/types';
 
 export type Source = LibraryCard['source'];
+export type Kind = NonNullable<LibraryCard['kind']>;
 export type Sort = NonNullable<LibraryFilters['sort']>;
 export type Period = NonNullable<LibraryFilters['period']>;
 export type LoraType = NonNullable<LibraryFilters['lora_type']>;
@@ -28,6 +29,7 @@ const matching = (pattern: RegExp, value: string | null) =>
 
 /** A search as the address asks for it. */
 export interface FindParams {
+  kind: Kind;
   source: Source;
   q?: string;
   family?: string;
@@ -49,9 +51,12 @@ export function readFind(
   advanced: boolean,
 ): FindParams {
   const source = isOf(['civitai', 'hf'] as const, params.get('source'));
+  const kind = isOf(['lora', 'checkpoint'] as const, params.get('kind'));
   const at = source ?? 'civitai';
   const civitai = at === 'civitai';
+  const loras = kind !== 'checkpoint';
   return {
+    kind: kind ?? 'lora',
     source: at,
     q: matching(Q, params.get('q')),
     family: matching(FAMILY, params.get('family')),
@@ -59,9 +64,11 @@ export function readFind(
     period: civitai ? isOf(PERIODS, params.get('period')) : undefined,
     tag: matching(TAG, params.get('tag')),
     creator: matching(CREATOR, params.get('creator')),
-    // Its control is in Advanced only.
+    // Its control is in Advanced only, and for LoRAs.
     type:
-      civitai && advanced ? isOf(LORA_TYPES, params.get('type')) : undefined,
+      civitai && advanced && loras
+        ? isOf(LORA_TYPES, params.get('type'))
+        : undefined,
   };
 }
 

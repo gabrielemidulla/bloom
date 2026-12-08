@@ -165,7 +165,14 @@ _LIBRARY = "/api/v1/models/library"
 # What changes the library, which needs `models:manage` in either mode.
 _LIBRARY_CHANGES = [
     ("POST", f"{_LIBRARY}/imports", {"source": "civitai", "id": "101"}),
+    (
+        "POST",
+        f"{_LIBRARY}/imports",
+        {"source": "civitai", "id": "301", "own_vae": True},
+    ),
     ("DELETE", f"{_LIBRARY}/entries/paper-cut", None),
+    ("DELETE", f"{_LIBRARY}/entries/retro-anime", None),
+    ("PUT", "/api/v1/models/roles/image.default", {"variant": "retro-anime"}),
     ("PATCH", f"{_LIBRARY}/settings", {"max_level": "r"}),
 ]
 
@@ -275,6 +282,37 @@ def test_library_search_forwards_nothing_unchecked(
 
     assert response.status_code == httpx.codes.UNPROCESSABLE_ENTITY
     assert fake_models.searches == []
+
+
+@pytest.mark.parametrize("mode", ["simple", "advanced"])
+def test_anyone_who_reads_models_may_browse_checkpoints(
+    member: httpx.Client, mode: str
+) -> None:
+    _set_mode(member, mode)
+    fake_models.searches.clear()
+
+    found = member.get(f"{_LIBRARY}/search", params={"kind": "checkpoint"})
+    offer = member.get(f"{_LIBRARY}/sources/civitai/versions/301").json()
+    catalog = member.get("/api/v1/models/catalog").json()
+
+    assert fake_models.searches == ["source=civitai&kind=checkpoint"]
+    assert {c["kind"] for c in found.json()["items"]} == {"checkpoint"}
+    assert (offer["kind"], offer["vae_bytes"]) == ("checkpoint", 334_641_162)
+    assert offer["image"]["size"] == 1024
+    added = next(m for m in catalog["models"] if m["id"] == "retro-anime")
+    assert added["origin"]["entry"] == "retro-anime"
+    assert added["variants"][0]["source"]["hf_repo"] is None
+
+
+def test_checkpoints_are_not_searched_on_hugging_face(
+    member: httpx.Client,
+) -> None:
+    response = member.get(
+        f"{_LIBRARY}/search", params={"kind": "checkpoint", "source": "hf"}
+    )
+
+    assert response.status_code == httpx.codes.BAD_REQUEST
+    assert response.json()["code"] == "filter_unsupported"
 
 
 def test_library_search_says_what_a_source_cannot_do(

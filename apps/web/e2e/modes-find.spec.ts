@@ -235,7 +235,7 @@ test('an admin without a Civitai key is told what one is for', async ({
   page,
 }) => {
   const hint = page.getByText(
-    'Many Civitai LoRAs can only be added with a Civitai key.',
+    'Many Civitai files can only be added with a Civitai key.',
   );
   await openFind(page);
   await expect(hint).toBeVisible();
@@ -262,7 +262,7 @@ test('an admin with a Civitai key is not told to add one', async ({page}) => {
     await openFind(page);
     await expect(card(page, 'Film Grain')).toBeVisible();
     await expect(
-      page.getByText('Many Civitai LoRAs can only be added', {exact: false}),
+      page.getByText('Many Civitai files can only be added', {exact: false}),
     ).toHaveCount(0);
   } finally {
     await settle(page, {civitai_key: ''});
@@ -566,7 +566,7 @@ test('someone who may not manage models is asked to find an admin', async ({
   // Only an admin can add a key: a member is not told about one.
   await expect(card(page, 'Film Grain')).toBeVisible();
   await expect(
-    page.getByText('Many Civitai LoRAs can only be added', {exact: false}),
+    page.getByText('Many Civitai files can only be added', {exact: false}),
   ).toHaveCount(0);
   await card(page, 'Film Grain').click();
   const sheet = page.getByRole('dialog');

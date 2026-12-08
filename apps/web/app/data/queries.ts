@@ -388,7 +388,8 @@ export const useDeleteProvider = () =>
     [...MODELS, ['modules']],
   );
 
-// The LoRA library: found on Civitai or Hugging Face, added by an admin.
+// The library of LoRAs and checkpoints: found on Civitai or Hugging Face,
+// added by an admin.
 
 const LIBRARY: QueryKey = ['models', 'library'];
 
@@ -421,7 +422,8 @@ export const useLibraryOffer = (card?: Pick<LibraryCard, 'source' | 'id'>) =>
 /**
  * The library's imports, asked again every second while one runs (the
  * model manager sends no events for them). One that ends changes the
- * entries, and what the search and offers say is added.
+ * entries, and what the search and offers say is added; a checkpoint
+ * also changes the catalog, and what roles may be assigned.
  */
 export function useLibraryImports() {
   const client = useQueryClient();
@@ -439,7 +441,7 @@ export function useLibraryImports() {
   useEffect(() => {
     if (running < before.current) {
       void client.invalidateQueries({
-        queryKey: LIBRARY,
+        queryKey: ['models'],
         predicate: query => query.queryKey[2] !== 'imports',
       });
     }
@@ -462,7 +464,8 @@ export const useLibraryEntries = () =>
 export const useDeleteLora = () =>
   useAction(
     (id: string) => api.modelsDeleteLibraryEntry({entry_id: id}),
-    [LIBRARY],
+    // A checkpoint is a catalog model too.
+    MODELS,
   );
 export const useLibrarySettings = () =>
   useQuery({

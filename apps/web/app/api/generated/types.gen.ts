@@ -1054,6 +1054,7 @@ export type ItemsChanged = {
  * One search result.
  *
  * Attributes:
+ * kind: `lora` or `checkpoint`.
  * id: Its version's id at the source.
  * url: Its page at the source, for people.
  * family: The family it was made for, as the source says.
@@ -1074,6 +1075,10 @@ export type LibraryCard = {
      * Source
      */
     source: 'civitai' | 'hf';
+    /**
+     * Kind
+     */
+    kind?: 'lora' | 'checkpoint';
     /**
      * Id
      */
@@ -1139,13 +1144,21 @@ export type LibraryCard = {
 /**
  * LibraryEntryOut
  *
- * A LoRA in the library.
+ * A LoRA or checkpoint in the library.
  *
  * Attributes:
- * id: Its id, which requests and Load LoRA nodes name.
+ * id: Its id, which requests and Load LoRA nodes name; a
+ * checkpoint's catalog model and variant have it too.
  * family: The family its layers say it was made for.
  * covers: The parts of a model it changes: `model`, `text_encoder`.
- * in_use: Whether a picture is being drawn with it now.
+ * in_use: Whether a picture is being drawn with it now; for a
+ * checkpoint, also whether a role is assigned to it or it is
+ * loaded.
+ * trained_on: The base model its source names.
+ * own_vae: For an SDXL checkpoint, whether it draws with its own VAE.
+ * learned_mb: For a checkpoint, the most it held on a GPU over its
+ * first pictures at a full grant.
+ * learned_pictures: How many of those pictures were measured.
  */
 export type LibraryEntryOut = {
     /**
@@ -1155,7 +1168,7 @@ export type LibraryEntryOut = {
     /**
      * Kind
      */
-    kind?: 'lora';
+    kind?: 'lora' | 'checkpoint';
     /**
      * Name
      */
@@ -1199,6 +1212,22 @@ export type LibraryEntryOut = {
      */
     added_at: string;
     /**
+     * Trained On
+     */
+    trained_on?: string | null;
+    /**
+     * Own Vae
+     */
+    own_vae?: boolean;
+    /**
+     * Learned Mb
+     */
+    learned_mb?: number | null;
+    /**
+     * Learned Pictures
+     */
+    learned_pictures?: number;
+    /**
      * Family Name
      */
     family_name: string;
@@ -1211,7 +1240,7 @@ export type LibraryEntryOut = {
 /**
  * LibraryFamily
  *
- * A model family, and whether Bloom takes LoRAs for it.
+ * A model family, and whether Bloom takes its LoRAs and checkpoints.
  */
 export type LibraryFamily = {
     /**
@@ -1230,6 +1259,14 @@ export type LibraryFamily = {
      * Why Not
      */
     why_not?: string | null;
+    /**
+     * Checkpoints
+     */
+    checkpoints?: boolean;
+    /**
+     * Why No Checkpoints
+     */
+    why_no_checkpoints?: string | null;
     /**
      * Models
      */
@@ -1250,6 +1287,10 @@ export type LibraryImport = {
      * Source
      */
     source: 'civitai' | 'hf';
+    /**
+     * Kind
+     */
+    kind?: 'lora' | 'checkpoint';
     /**
      * Version
      */
@@ -1293,6 +1334,10 @@ export type LibraryImport = {
  * LibraryImportIn
  *
  * What to add: a version's id at its source.
+ *
+ * Attributes:
+ * own_vae: For an SDXL checkpoint, draw with the VAE in its file
+ * rather than the shared one; ignored for anything else.
  */
 export type LibraryImportIn = {
     /**
@@ -1303,6 +1348,10 @@ export type LibraryImportIn = {
      * Id
      */
     id: string;
+    /**
+     * Own Vae
+     */
+    own_vae?: boolean;
 };
 
 /**
@@ -1338,12 +1387,20 @@ export type LibraryLicense = {
  * Attributes:
  * trained_on: The model it was trained on, as the source names it.
  * refusal: Why Bloom cannot add it, if it cannot.
+ * image: For a checkpoint, how it would draw when a request does not
+ * say.
+ * vae_bytes: For an SDXL checkpoint, the shared VAE that adding it
+ * downloads too, when it is not on disk yet.
  */
 export type LibraryOffer = {
     /**
      * Source
      */
     source: 'civitai' | 'hf';
+    /**
+     * Kind
+     */
+    kind?: 'lora' | 'checkpoint';
     /**
      * Id
      */
@@ -1430,6 +1487,11 @@ export type LibraryOffer = {
      * Unchecked
      */
     unchecked?: string | null;
+    image?: ImageDefaults | null;
+    /**
+     * Vae Bytes
+     */
+    vae_bytes?: number | null;
 };
 
 /**
@@ -1785,6 +1847,8 @@ export type Memory = {
  * details: The longer description.
  * family: An image model's family, as LoRAs are made for it.
  * sampling: Sampling for what a request does not set.
+ * origin: Where a checkpoint added from the library came from;
+ * unset for the catalog's own models.
  */
 export type Model = {
     /**
@@ -1835,6 +1899,32 @@ export type Model = {
      * Variants
      */
     variants: Array<Variant>;
+    origin?: ModelOrigin | null;
+};
+
+/**
+ * ModelOrigin
+ *
+ * Where a checkpoint added from the library came from.
+ *
+ * Attributes:
+ * source: `civitai` or `hf`.
+ * url: Its page there, for people.
+ * entry: Its library entry, which deleting it deletes.
+ */
+export type ModelOrigin = {
+    /**
+     * Source
+     */
+    source: 'civitai' | 'hf';
+    /**
+     * Url
+     */
+    url: string;
+    /**
+     * Entry
+     */
+    entry: string;
 };
 
 /**
@@ -3412,16 +3502,19 @@ export type SlotPlan = {
  * Source
  *
  * A pinned Hugging Face revision a variant's files come from.
+ *
+ * A checkpoint added from the library names none: its file came from
+ * its own source (`Model.origin`).
  */
 export type Source = {
     /**
      * Hf Repo
      */
-    hf_repo: string;
+    hf_repo?: string | null;
     /**
      * Revision
      */
-    revision: string;
+    revision?: string | null;
     /**
      * Files
      */
@@ -6230,6 +6323,10 @@ export type ModelsSearchLibraryData = {
          * Cursor
          */
         cursor?: string | null;
+        /**
+         * Kind
+         */
+        kind?: 'lora' | 'checkpoint';
     };
     url: '/api/v1/models/library/search';
 };

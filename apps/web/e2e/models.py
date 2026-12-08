@@ -180,6 +180,8 @@ _FAMILIES = {
     "sdxs-512": "sdxs",
 }
 _VARIANTS = {spec[3]: model for model, spec in _PAINTERS.items()}
+# Checkpoints added upstream that a role was bound to, drawn here too.
+_ADOPTED: set[str] = set()
 # Image roles bound here, to a variant; unbound ones get klein.
 _bound: dict[str, str] = {}
 # A Bloom worker a test may add as provider `gpu`: it offers its SDXL,
@@ -317,7 +319,9 @@ def _auth(request: fastapi.Request) -> dict[str, str]:
 async def catalog(request: fastapi.Request) -> Any:
     """The upstream catalog, and the image models."""
     found = (await _upstream.get("/catalog", headers=_auth(request))).json()
-    found["models"] += [_painter_model(model) for model in _PAINTERS]
+    found["models"] += [
+        _painter_model(model) for model in _PAINTERS if model not in _ADOPTED
+    ]
     return found
 
 
@@ -332,6 +336,26 @@ async def roles(request: fastapi.Request) -> Any:
     ]
 
 
+async def _adopt(variant: str | None, request: fastapi.Request) -> None:
+    """Draws here with a checkpoint the library added upstream.
+
+    Its model stays in the upstream catalog, which lists it already.
+    """
+    found = (await _upstream.get("/catalog", headers=_auth(request))).json()
+    for model in found["models"]:
+        if model.get("origin") and model["variants"][0]["id"] == variant:
+            _PAINTERS[model["id"]] = (
+                model["name"],
+                model["maker"],
+                model["logo"],
+                variant,
+                model["image"],
+            )
+            _VARIANTS[variant] = model["id"]
+            _FAMILIES[model["id"]] = model["family"]
+            _ADOPTED.add(model["id"])
+
+
 @app.put("/roles/{role}")
 async def put_role(role: str, request: fastapi.Request) -> Any:
     """Binds an image role here; anything else upstream."""
@@ -344,6 +368,8 @@ async def put_role(role: str, request: fastapi.Request) -> Any:
             "Not offered",
             "GPU box no longer offers SDXL Base.",
         )
+    if body.get("variant") not in {*_VARIANTS, _WORKER_VARIANT}:
+        await _adopt(body.get("variant"), request)
     if body.get("variant") not in {*_VARIANTS, _WORKER_VARIANT}:
         return await forward(f"roles/{role}", request)
     _bound[role] = body["variant"]

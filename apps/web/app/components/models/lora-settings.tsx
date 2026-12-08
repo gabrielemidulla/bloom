@@ -240,9 +240,9 @@ function SettingsForm({
             Allow models of real people
           </label>
           <InfoHint about="models of real people">
-            While off, Bloom refuses LoRAs made to draw a real person. Civitai
-            marks them; Hugging Face doesn’t, so check a LoRA’s page there
-            before adding it.
+            While off, Bloom refuses LoRAs and checkpoints made to draw a real
+            person. Civitai marks them; Hugging Face doesn’t, so check a LoRA’s
+            page there before adding it.
           </InfoHint>
         </div>
         <Switch

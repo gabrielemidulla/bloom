@@ -28,6 +28,7 @@ import {
   Progress,
   Skeleton,
   useAdvanced,
+  type BrandName,
 } from '@bloom/ui';
 import {EmptyState, ErrorState, Notice, SectionLabel} from '@bloom/ui/page';
 import {CAPABILITIES} from '~/components/capability';
@@ -139,7 +140,16 @@ function Expanded({
   stateOf: (variant: CatalogVariant) => VariantState;
 }) {
   const {license} = model;
+  // A checkpoint added from the library links to its page there.
+  const origin = model.origin;
   const repo = shown.source.hf_repo;
+  const link: {href: string; brand: BrandName; label: string} = origin
+    ? {href: origin.url, brand: 'civitai', label: 'Civitai'}
+    : {
+        href: `https://huggingface.co/${repo}`,
+        brand: 'huggingface',
+        label: repo ?? '',
+      };
   return (
     <div className="space-y-4 pt-4 pb-2 motion-enter sm:pl-14">
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-caption text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0">
@@ -161,13 +171,13 @@ function Expanded({
         )}
         <span aria-hidden>·</span>
         <a
-          href={`https://huggingface.co/${repo}`}
+          href={link.href}
           target="_blank"
           rel="noreferrer"
           className="flex min-w-0 items-center gap-1.5 text-foreground underline-offset-4 hover:underline"
         >
-          <BrandLogo name="huggingface" size={20} />
-          <span className="truncate">{repo}</span>
+          <BrandLogo name={link.brand} size={20} />
+          <span className="truncate">{link.label}</span>
           <ArrowUpRightIcon />
         </a>
       </p>

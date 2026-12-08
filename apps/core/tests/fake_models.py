@@ -155,7 +155,7 @@ def unload(instance_id: str) -> fastapi.Response:
 
 @app.get("/catalog")
 def catalog() -> dict[str, Any]:
-    """Offers one tiny chat model."""
+    """Offers one tiny chat model, and the library's checkpoints."""
     variant = {
         "id": "tiny-q4",
         "engine": "llamacpp",
@@ -188,7 +188,12 @@ def catalog() -> dict[str, Any]:
         "family": tiny_family,
         "variants": [variant],
     }
-    return {"api": 1, "models": [model], "roles": {}}
+    added = [
+        _checkpoint_model(entry)
+        for entry in _entries.values()
+        if entry.get("kind") == "checkpoint"
+    ]
+    return {"api": 1, "models": [model, *added], "roles": {}}
 
 
 @app.get("/roles")
@@ -546,6 +551,52 @@ _LORAS: dict[str, dict[str, Any]] = {
         "words": ["night market", "neon signs"],
     },
 }
+# Checkpoints on Civitai, as `_LORAS`: Illustrious Dream (SDXL) can be
+# added and brings the shared VAE; Retro Anime (SD 1.5) is in the library
+# from the start; Velvet Hour's scans have not passed.
+_CHECKPOINTS: dict[str, dict[str, Any]] = {
+    "301": {
+        "stats": (301_455, 18_120, "2026-09-14T09:30:00Z"),
+        "tags": ["anime", "illustration"],
+        "name": "Illustrious Dream",
+        "creator": "lumen",
+        "bytes": 6_938_000_000,
+        "words": [],
+        "kind": "checkpoint",
+        "family": "sdxl",
+        "trained_on": "Illustrious",
+        "vae_bytes": 334_641_162,
+    },
+    "302": {
+        "stats": (188_020, 9_311, "2025-02-03T09:30:00Z"),
+        "tags": ["anime", "retro"],
+        "name": "Retro Anime",
+        "creator": "cel",
+        "bytes": 2_133_000_000,
+        "words": [],
+        "kind": "checkpoint",
+        "family": "sd1",
+        "trained_on": "SD 1.5",
+    },
+    "303": {
+        "stats": (42_870, 2_004, "2026-11-28T09:30:00Z"),
+        "tags": ["photography", "portrait"],
+        "name": "Velvet Hour",
+        "creator": "studio9",
+        "bytes": 6_940_000_000,
+        "words": [],
+        "kind": "checkpoint",
+        "family": "sdxl",
+        "trained_on": "Pony",
+        "vae_bytes": 334_641_162,
+    },
+}
+_FAMILY_NAMES = {"sdxl": "SDXL", "sd1": "SD 1.5"}
+# How each family's checkpoints draw when a request does not say.
+_PROFILES = {
+    "sdxl": {"size": 1024, "steps": 25, "cfg_scale": 7.0},
+    "sd1": {"size": 512, "steps": 20, "cfg_scale": 8.0},
+}
 _PAGE = 4
 _DISK_FREE = 18_200_000_000
 _REFUSED = {
@@ -553,6 +604,11 @@ _REFUSED = {
         "code": "unsafe_format",
         "detail": "It is a .pt file, which can run code when it loads. "
         "Bloom only adds safetensors and GGUF files.",
+    },
+    "303": {
+        "code": "scan_failed",
+        "detail": "Civitai's scans of its file did not pass, or have not "
+        "run yet.",
     },
     "108": {
         "code": "key_required",
@@ -587,10 +643,17 @@ def _slug(name: str) -> str:
     return name.lower().replace(" ", "-")
 
 
+def _found(version: str) -> dict[str, Any]:
+    """A listed version: a LoRA or a checkpoint."""
+    return _LORAS.get(version) or _CHECKPOINTS[version]
+
+
 def _entry(version: str) -> dict[str, Any]:
-    lora = _LORAS[version]
+    lora = _found(version)
+    family = lora.get("family", "sdxl")
     return {
         "id": _slug(lora["name"]),
+        "kind": lora.get("kind", "lora"),
         "name": lora["name"],
         "creator": lora["creator"],
         "origin": {
@@ -601,17 +664,70 @@ def _entry(version: str) -> dict[str, Any]:
         },
         "sha256": "0" * 64,
         "bytes": lora["bytes"],
-        "family": "sdxl",
-        "family_name": "SDXL",
+        "family": family,
+        "family_name": _FAMILY_NAMES[family],
         "trained_words": lora["words"],
+        "trained_on": lora.get("trained_on", "SDXL 1.0"),
         "added_at": _AT,
         "in_use": False,
+    }
+
+
+def _checkpoint_model(entry: dict[str, Any]) -> dict[str, Any]:
+    """A checkpoint entry as the catalog lists it, downloaded."""
+    files = [
+        {
+            "path": f"{entry['id']}.safetensors",
+            "bytes": entry["bytes"],
+            "sha256": "0" * 64,
+            "component": "model",
+        }
+    ]
+    return {
+        "id": entry["id"],
+        "name": entry["name"],
+        "maker": {"id": entry["creator"], "name": entry["creator"]},
+        "logo": "civitai",
+        "capability": "image",
+        "license": {"spdx": "LicenseRef-Civitai", "commercial": True},
+        "image": {
+            **_PROFILES[entry["family"]],
+            "max_steps": 50,
+            "negative_prompt": True,
+        },
+        "family": entry["family"],
+        "description": f"A {entry['family_name']} checkpoint added from "
+        "Civitai.",
+        "origin": {
+            "source": "civitai",
+            "url": entry["origin"]["url"],
+            "entry": entry["id"],
+        },
+        "variants": [
+            {
+                "id": entry["id"],
+                "engine": "sdcpp",
+                "source": {"files": files},
+                "memory": {"weights_mb": entry["bytes"] // 2**20},
+                "devices": ["cuda", "cpu"],
+                "quality": 1,
+                "downloaded": True,
+                "missing_bytes": 0,
+                "fit": {
+                    "kind": "cpu",
+                    "device": "cpu",
+                    "memory_mb": 100,
+                    "reason": "Runs on CPU.",
+                },
+            }
+        ],
     }
 
 
 # The library, by entry id. Paper Cut is there from the start and stays:
 # core's tests delete it, and later ones expect it.
 _KEPT = "paper-cut"
+_KEPT_CHECKPOINT = "retro-anime"
 _entries: dict[str, dict[str, Any]] = {
     # A FLUX.1 LoRA: no other family's model is offered it. A picture is
     # always being drawn with it, so it cannot be deleted.
@@ -633,19 +749,22 @@ _entries: dict[str, dict[str, Any]] = {
         "in_use": True,
     },
     _KEPT: _entry("101"),
+    # An SD 1.5 checkpoint, a catalog model of its own; it stays too.
+    _KEPT_CHECKPOINT: _entry("302"),
 }
 
 
 def _import(version: str, number: int) -> dict[str, Any]:
-    lora = _LORAS[version]
+    lora = _found(version)
     return {
         "id": f"import-{number}",
         "source": "civitai",
+        "kind": lora.get("kind", "lora"),
         "version": version,
         "entry": _slug(lora["name"]),
         "name": lora["name"],
         "status": "running",
-        "bytes_total": lora["bytes"],
+        "bytes_total": lora["bytes"] + lora.get("vae_bytes", 0),
         "started_at": _AT,
         "step": 0,
     }
@@ -687,16 +806,18 @@ def _added(version: str) -> str | None:
 
 
 def _card(version: str) -> dict[str, Any]:
-    lora = _LORAS[version]
+    lora = _found(version)
     level = lora.get("nsfw_level", 1)
+    family = lora.get("family", "sdxl")
     return {
         "source": "civitai",
+        "kind": lora.get("kind", "lora"),
         "id": version,
         "name": lora["name"],
         "creator": lora["creator"],
         "url": f"https://civitai.com/models/1?modelVersionId={version}",
-        "family": "sdxl",
-        "family_name": "SDXL",
+        "family": family,
+        "family_name": _FAMILY_NAMES[family],
         "bytes": lora["bytes"],
         "nsfw_level": level,
         "thumbnail": _thumbnail(version),
@@ -715,7 +836,8 @@ _settings: dict[str, Any] = {
     "civitai_key": False,
     "hf_token": False,
     "families": [
-        {"id": "sdxl", "name": "SDXL", "loras": True},
+        {"id": "sdxl", "name": "SDXL", "loras": True, "checkpoints": True},
+        {"id": "sd1", "name": "SD 1.5", "loras": True, "checkpoints": True},
         # Takes LoRAs, but the library has none for it.
         {"id": "flux2-klein-4b", "name": "FLUX.2 klein 4B", "loras": True},
         {
@@ -737,16 +859,30 @@ _settings: dict[str, Any] = {
 
 def _refusal(version: str) -> dict[str, str] | None:
     """Why a listed version cannot be added, under today's settings."""
-    if _LORAS[version].get("poi") and not _settings["allow_real_people"]:
+    if _found(version).get("poi") and not _settings["allow_real_people"]:
         return _REAL_PERSON
     return _REFUSED.get(version)
 
 
 @app.get("/library/search", response_model=None)
-def search_library(request: fastapi.Request) -> dict[str, Any] | Any:
-    """Finds SDXL LoRAs on Civitai, a page at a time; Hugging Face is busy."""
+def search_library(  # noqa: PLR0911 (one answer per case)
+    request: fastapi.Request,
+) -> dict[str, Any] | Any:
+    """Finds SDXL LoRAs on Civitai, a page at a time; Hugging Face is busy.
+
+    Checkpoints are one page, on Civitai only.
+    """
     searches.append(request.url.query)
     asked = request.query_params
+    if asked.get("kind") == "checkpoint":
+        if asked.get("source") == "hf":
+            return _problem(
+                400,
+                "filter_unsupported",
+                "Hugging Face cannot tell single-file checkpoints from "
+                "other files.",
+            )
+        return {"items": [_card(v) for v in _CHECKPOINTS], "next": None}
     if asked.get("source") == "hf":
         return _problem(
             429,
@@ -796,14 +932,18 @@ def search_library(request: fastapi.Request) -> dict[str, Any] | Any:
 def get_library_version(source: str, version_id: str) -> dict[str, Any] | Any:
     """Offers a listed version, refused or not, with the disk it would take."""
     del source  # Unused.
-    if version_id not in _LORAS:
+    if version_id not in _LORAS and version_id not in _CHECKPOINTS:
         return _problem(404, "not_found", "Civitai has no such file.")
-    lora = _LORAS[version_id]
+    lora = _found(version_id)
     free = lora.get("free", _DISK_FREE)
+    family = lora.get("family", "sdxl")
+    checkpoint = lora.get("kind") == "checkpoint"
     return {
         **_card(version_id),
         "version": "v1.0",
-        "trained_on": "SDXL 1.0",
+        "trained_on": lora.get("trained_on", "SDXL 1.0"),
+        "image": {**_PROFILES[family], "max_steps": 50} if checkpoint else None,
+        "vae_bytes": lora.get("vae_bytes"),
         "file": f"{_slug(lora['name'])}.safetensors",
         "license": {
             "terms": [
@@ -814,7 +954,9 @@ def get_library_version(source: str, version_id: str) -> dict[str, Any] | Any:
             "base": ["SDXL 1.0: CreativeML-OpenRAIL-M, commercial use allowed"],
         },
         "disk_free_bytes": free,
-        "disk_free_after_bytes": free - lora["bytes"],
+        "disk_free_after_bytes": free
+        - lora["bytes"]
+        - lora.get("vae_bytes", 0),
         "refusal": _refusal(version_id),
     }
 
@@ -822,7 +964,7 @@ def get_library_version(source: str, version_id: str) -> dict[str, Any] | Any:
 @app.post("/library/imports", status_code=202, response_model=None)
 def create_library_import(body: dict[str, Any]) -> dict[str, Any] | Any:
     """Starts importing a listed version, unless it is refused."""
-    if body["id"] not in _LORAS:
+    if body["id"] not in _LORAS and body["id"] not in _CHECKPOINTS:
         return _problem(404, "not_found", "Civitai has no such file.")
     refusal = _refusal(body["id"])
     if refusal:
@@ -860,14 +1002,14 @@ def list_worker_library_entries(provider_id: str) -> list[dict[str, Any]]:
 
 @app.delete("/library/entries/{entry_id}", response_model=None)
 def delete_library_entry(entry_id: str) -> fastapi.Response:
-    """Refuses one in use, and `busy`; deletes anything else but Paper Cut."""
+    """Refuses one in use, and `busy`; deletes anything else but the kept."""
     if entry_id == "busy" or _entries.get(entry_id, {}).get("in_use"):
         return _problem(
             409,
             "in_use",
             "A picture is being drawn with it. Delete it once that is done.",
         )
-    if entry_id != _KEPT:
+    if entry_id not in (_KEPT, _KEPT_CHECKPOINT):
         _entries.pop(entry_id, None)
     return fastapi.Response(status_code=204)
 
