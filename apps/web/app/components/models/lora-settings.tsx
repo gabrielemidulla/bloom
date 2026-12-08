@@ -1,7 +1,9 @@
-import {useState} from 'react';
+import {ArrowUpRightIcon, InfoIcon} from 'lucide-react';
+import {useId, useState} from 'react';
 import {toast} from 'sonner';
 
 import {
+  Badge,
   BrandLogo,
   Button,
   Dialog,
@@ -10,10 +12,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Field,
   Form,
   FormError,
+  Label,
   PasswordInput,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   Segmented,
   Spinner,
   Switch,
@@ -36,25 +41,58 @@ const KEYS: Array<{
   key: Key;
   source: keyof typeof KEY_PAGES;
   label: string;
+  get: string;
   hint: string;
 }> = [
   {
     key: 'civitai_key',
     source: 'civitai',
     label: 'Civitai API key',
-    hint: 'For files whose creator lets only people signed in download them.',
+    get: 'Get a key',
+    hint: 'For files Civitai gives only to people signed in.',
   },
   {
     key: 'hf_token',
     source: 'hf',
     label: 'Hugging Face token',
-    hint: 'For gated files whose licence you accepted on Hugging Face.',
+    get: 'Get a token',
+    hint: 'For gated files whose licence you accepted.',
   },
 ];
 
-/** A key's field: whether one is set, a new one, or none at all. */
+/**
+ * An "i" beside a label that opens its explanation. A popover, not a
+ * tooltip: a phone has no hover, and the text is read, not glanced at.
+ */
+function InfoHint({about, children}: {about: string; children: string}) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={`About ${about}`}
+          className="size-6 text-muted-foreground hover:text-foreground data-[state=open]:bg-accent data-[state=open]:text-foreground"
+        >
+          <InfoIcon className="size-3.5" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="start"
+        aria-label={`About ${about}`}
+        className="w-72 px-3.5 py-3 text-caption"
+      >
+        {children}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A key: whether one is set, where to get one, and a field for a new one. */
 function KeyField({
   label,
+  get,
   hint,
   source,
   set,
@@ -63,6 +101,8 @@ function KeyField({
   removing,
 }: {
   label: string;
+  /** The link to the source's page that makes one. */
+  get: string;
   hint: string;
   source: keyof typeof KEY_PAGES;
   set: boolean;
@@ -70,54 +110,57 @@ function KeyField({
   onRemove: () => void;
   removing: boolean;
 }) {
+  const id = useId();
   const page = KEY_PAGES[source];
   return (
-    <div className="flex items-start gap-3">
-      <BrandLogo
-        name={source === 'hf' ? 'huggingface' : 'civitai'}
-        className="mt-7"
-      />
-      <Field
-        label={label}
-        className="min-w-0 flex-1"
-        hint={
-          <span className="flex items-start justify-between gap-3">
-            <span>
-              {set ? 'Set. ' : 'Not set. '}
-              {hint} Make one in{' '}
-              <a
-                href={page.url}
-                target="_blank"
-                rel="noreferrer"
-                className="text-foreground underline underline-offset-4"
-              >
-                {page.where}
-              </a>
-              .
-            </span>
-            {set && (
-              <Button
-                variant="destructive-ghost"
-                size="sm"
-                className="-my-1.5 -mr-3.5"
-                disabled={removing}
-                onClick={onRemove}
-              >
-                Remove
-              </Button>
-            )}
-          </span>
-        }
+    // On a phone the link moves under the field: beside the label and its
+    // state it would wrap onto a line of its own.
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <BrandLogo
+          name={source === 'hf' ? 'huggingface' : 'civitai'}
+          size={20}
+          className="mr-0.5"
+        />
+        <Label htmlFor={id}>{label}</Label>
+        <InfoHint about={`the ${label}`}>
+          {`${hint} Make one in ${page.where}.`}
+        </InfoHint>
+        <Badge variant={set ? 'secondary' : 'outline'}>
+          {set ? 'Set' : 'Not set'}
+        </Badge>
+      </div>
+      <a
+        href={page.url}
+        target="_blank"
+        rel="noreferrer"
+        className="col-span-2 row-start-3 inline-flex items-center gap-1 justify-self-start text-caption text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:justify-self-end"
       >
-        {id => (
+        {get}
+        <ArrowUpRightIcon aria-hidden className="size-3.5" />
+      </a>
+      <div className="col-span-2 row-start-2 flex items-center gap-2">
+        <div className="min-w-0 flex-1">
           <PasswordInput
             id={id}
             name={name}
             autoComplete="off"
-            placeholder={set ? 'Paste a new one to replace it' : undefined}
+            placeholder={set ? 'Paste one to replace it' : undefined}
           />
+        </div>
+        {set && (
+          <Button
+            variant="destructive-ghost"
+            size="sm"
+            className="-mr-3.5"
+            aria-label={`Remove the ${label}`}
+            disabled={removing}
+            onClick={onRemove}
+          >
+            Remove
+          </Button>
         )}
-      </Field>
+      </div>
     </div>
   );
 }
@@ -169,66 +212,75 @@ function SettingsForm({
     <Form onSubmit={save} className="flex flex-col gap-6">
       <DialogHeader>
         <DialogTitle>Library settings</DialogTitle>
-        <DialogDescription>
-          What Find lists and adds, for everyone on this Bloom. As the admin,
-          you are responsible for what you add.
-        </DialogDescription>
+        <DialogDescription>For everyone on this Bloom.</DialogDescription>
       </DialogHeader>
-      <div className="flex flex-col gap-2">
-        <span id="library-level" className="text-sm font-medium">
-          Most mature content
-        </span>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-1.5">
+          <span id="library-level" className="text-sm font-medium">
+            Most mature content
+          </span>
+          <InfoHint about="most mature content">
+            Find hides anything rated above this, and Bloom won’t add it.
+            Civitai counts what it hasn’t rated as R. Pictures above PG stay
+            blurred until clicked, and so do all of Hugging Face’s, which has no
+            ratings. You are responsible for what you add.
+          </InfoHint>
+        </div>
         <Segmented
           aria-labelledby="library-level"
           options={LEVELS}
           value={level}
           onChange={setLevel}
-          className="sm:w-full"
+          className="sm:w-56"
         />
-        <p className="text-caption text-muted-foreground">
-          Find hides anything rated above this, and Bloom won’t add it. Civitai
-          content not rated yet counts as R. Pictures rated above PG come
-          blurred until someone clicks them, and so do all of Hugging Face’s,
-          which are not rated.
-        </p>
       </div>
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-1">
-          <label htmlFor="library-people" className="block text-sm font-medium">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-1.5">
+          <label htmlFor="library-people" className="text-sm font-medium">
             Allow models of real people
           </label>
-          <p
-            id="library-people-hint"
-            className="text-caption text-muted-foreground"
-          >
-            While off, Bloom refuses LoRAs made to draw a real person. This
-            works on Civitai, which marks them. Hugging Face marks nothing, so
-            check a LoRA’s page there before adding it.
-          </p>
+          <InfoHint about="models of real people">
+            While off, Bloom refuses LoRAs made to draw a real person. Civitai
+            marks them; Hugging Face doesn’t, so check a LoRA’s page there
+            before adding it.
+          </InfoHint>
         </div>
         <Switch
           id="library-people"
-          aria-describedby="library-people-hint"
           checked={people}
           onCheckedChange={setPeople}
         />
       </div>
-      {KEYS.map(({key, source, label, hint}) => (
-        <KeyField
-          key={key}
-          name={key}
-          source={source}
-          label={label}
-          hint={hint}
-          set={settings[key]}
-          removing={update.isPending}
-          onRemove={() => remove(key, label)}
-        />
-      ))}
-      <p className="-mt-2 text-caption text-muted-foreground">
-        Find works without keys. Keys are stored encrypted, sent only to the
-        site they are for, and never shown again.
-      </p>
+      <section
+        aria-labelledby="library-keys"
+        className="flex flex-col gap-5 border-t pt-6"
+      >
+        <div className="flex items-center gap-1.5">
+          <h3
+            id="library-keys"
+            className="text-caption font-medium text-muted-foreground"
+          >
+            Keys
+          </h3>
+          <InfoHint about="keys">
+            Find works without them. They are stored encrypted, sent only to
+            their own site, and never shown again.
+          </InfoHint>
+        </div>
+        {KEYS.map(({key, source, label, get, hint}) => (
+          <KeyField
+            key={key}
+            name={key}
+            source={source}
+            label={label}
+            get={get}
+            hint={hint}
+            set={settings[key]}
+            removing={update.isPending}
+            onRemove={() => remove(key, label)}
+          />
+        ))}
+      </section>
       <FormError error={update.error} />
       <DialogFooter>
         <Button type="submit" disabled={update.isPending}>
